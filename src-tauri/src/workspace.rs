@@ -1,0 +1,542 @@
+//! Workspace management. A workspace is one Taskitty SQLite database file
+//! `taskitty.sqlite` by default, but any `.sqlite` / `.taskitty` file that
+//! carries the 19-table Unity schema (`board`, `list`, `card`, ...).
+//!
+//! The registry of known workspaces and the active selection persists in
+//! `<data dir>/workspaces.json`. On startup the app seeds it with every
+//! workspace file found (top level only) in the data directory and in the
+//! current working directory, so template databases such as
+//! `Documentation.sqlite` next to a dev checkout are offered
+//! for switching without any manual step.
+
+use std::path::{Path, PathBuf};
+
+/// One row of the workspace list shown to the user (IPC payload).
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct WorkspaceEntry {
+    /// Display label: the file name without extension.
+    pub name: String,
+    /// Absolute path of the database file.
+    pub path: String,
+    /// True for the workspace currently open in this app instance.
+    pub active: bool,
+    /// True for the built-in default (`taskitty.sqlite`), which cannot be removed.
+    pub default: bool,
+}
+
+/// One entry of a folder listing (workspace browser).
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct DirEntry {
+    pub name: String,
+    /// Absolute path of the entry (use as `dirPath` to navigate into it).
+    pub path: String,
+    pub is_dir: bool,
+}
+
+/// Result of [`list_dir`]: the resolved folder, its parent (`None` at a file
+/// system root) and the sorted entries.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct DirListing {
+    pub current: String,
+    pub parent: Option<String>,
+    pub entries: Vec<DirEntry>,
+}
+
+/// The persisted workspace registry (`workspaces.json`). Tolerates missing or
+/// corrupt files by falling back to an empty registry.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Registry {
+    /// Absolute paths of known workspace databases; the default is always first.
+    pub workspaces: Vec<String>,
+    /// The workspace that was open in the previous session (if any).
+    #[serde(default)]
+    pub active: Option<String>,
+}
+
+impl Registry {
+    pub fn load(file: &Path) -> Self {
+        std::fs::read_to_string(file)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    /// Persists the registry (creates parent folders as needed).
+    pub fn save(&self, file: &Path) -> Result<(), String> {
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(file, json).map_err(|e| format!("cannot save workspace list: {e}"))
+    }
+}
+
+/// True for file names that can be a Taskitty workspace database.
+pub fn is_workspace_file(file_name: &str) -> bool {
+    let lower = file_name.to_lowercase();
+    lower.ends_with(".sqlite") || lower.ends_with(".taskitty")
+}
+
+/// Per-user data directory (`%APPDATA%\taskitty` on Windows), matching the
+/// default database location used since before workspaces existed.
+pub fn data_dir() -> PathBuf {
+    dirs::data_dir()
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_default()
+        .join("taskitty")
+}
+
+/// The built-in default workspace database (always available, never removable).
+pub fn default_db_path() -> PathBuf {
+    data_dir().join("taskitty.sqlite")
+}
+
+/// Where the registry is stored.
+pub fn registry_file() -> PathBuf {
+    data_dir().join("workspaces.json")
+}
+
+/// Local bearer token for the optional localhost automation API. It is kept
+/// beside the workspace registry rather than inside a Unity-compatible DB.
+pub fn api_token_file() -> PathBuf {
+    data_dir().join("api-token")
+}
+
+/// Case handling for path comparison: Windows (and macOS) file systems are
+/// case-insensitive, Linux is not.
+pub fn same_path_str(a: &str, b: &str) -> bool {
+    if cfg!(target_os = "windows") || cfg!(target_os = "macos") {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+/// Human label for a workspace file: the file name without extension.
+pub fn display_name(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "workspace".to_string())
+}
+
+/// Turns user input into a safe file name for `create_workspace`: keeps ASCII
+/// letters, digits and `-`/`_`/`.`, maps whitespace or unsafe characters to `_`,
+/// strips leading/trailing dots and underscores. Falls back to `"workspace"`
+/// when nothing usable remains.
+pub fn sanitize_workspace_name(input: &str) -> String {
+    let cleaned: String = input
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' })
+        .collect();
+    let trimmed = cleaned.trim_matches(|c| c == '.' || c == '_');
+    if trimmed.is_empty() { "workspace".to_string() } else { trimmed.to_string() }
+}
+
+/// Prepares one row for `list_workspaces`.
+pub fn entry_for(path: &str, active_path: &Path) -> WorkspaceEntry {
+    let default = same_path_str(path, &default_db_path().to_string_lossy());
+    WorkspaceEntry {
+        name: display_name(Path::new(path)),
+        path: path.to_string(),
+        active: same_path_str(path, &active_path.to_string_lossy()),
+        default,
+    }
+}
+
+/// Ensures the registry starts with the default database and adds any
+/// workspace files found **top level** in `scan_dirs` (skipping hidden
+/// entries). Returns true when anything changed.
+pub fn seed(reg: &mut Registry, scan_dirs: &[PathBuf]) -> bool {
+    let before = reg.workspaces.clone();
+    let default = default_db_path().to_string_lossy().into_owned();
+
+    // Default first; keep the previously known workspaces in order.
+    let mut next: Vec<String> = vec![default.clone()];
+    for p in &reg.workspaces {
+        if !same_path_str(p, &default) && !next.iter().any(|x| same_path_str(x, p)) {
+            next.push(p.clone());
+        }
+    }
+    // Adopt template/legacy databases that sit directly in the scanned folders.
+    for dir in scan_dirs {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for entry in rd.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') || !is_workspace_file(&name) {
+                    continue;
+                }
+                let path_str = entry.path().to_string_lossy().into_owned();
+                if Path::new(&path_str).is_file() && !next.iter().any(|x| same_path_str(x, &path_str)) {
+                    next.push(path_str);
+                }
+            }
+        }
+    }
+
+    reg.workspaces = next;
+    reg.workspaces != before
+}
+
+/// Lists a folder for the workspace browser. An empty `path` means the current
+/// working directory (dev runs start in the project root, where the template
+/// workspaces live). Hidden entries are skipped; directories come first.
+pub fn list_dir(path: &str) -> Result<DirListing, String> {
+    let base = if path.trim().is_empty() {
+        std::env::current_dir().map_err(|e| format!("cannot resolve the current directory: {e}"))?
+    } else {
+        PathBuf::from(path)
+    };
+    if !base.is_dir() {
+        return Err(format!("no such folder: {}", base.display()));
+    }
+
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(&base).map_err(|e| format!("cannot list {}: {e}", base.display()))? {
+        let Ok(entry) = entry else { continue };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        entries.push(DirEntry {
+            name,
+            path: entry.path().to_string_lossy().into_owned(),
+            is_dir,
+        });
+    }
+    // Folders first, then files; each group case-insensitively alphabetical.
+    entries.sort_by(|a, b| match (a.is_dir, b.is_dir) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+    });
+
+    let parent = base
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.to_string_lossy().into_owned());
+    Ok(DirListing { current: base.to_string_lossy().into_owned(), parent, entries })
+}
+
+/// Depth / result caps so scanning a huge tree (e.g. `C:/`) stays responsive.
+const SCAN_MAX_DEPTH: usize = 16;
+const SCAN_MAX_FILES: usize = 4096;
+
+/// Recursively collects workspace database files under `dir` (skipping hidden
+/// entries and unreadable folders). Results are sorted by depth, then name.
+pub fn scan_dir_for_dbs(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    if !dir.is_dir() {
+        return Err(format!("no such folder: {}", dir.display()));
+    }
+    let mut found = Vec::new();
+    walk_for_dbs(dir, 0, &mut found)?;
+    // Depth first (component count), then file name.
+    found.sort_by(|a, b| {
+        a.components()
+            .count()
+            .cmp(&b.components().count())
+            .then_with(|| {
+                let file_name = |p: &Path| p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                file_name(a).to_lowercase().cmp(&file_name(b).to_lowercase())
+            })
+    });
+    Ok(found)
+}
+
+fn walk_for_dbs(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) -> Result<(), String> {
+    if depth > SCAN_MAX_DEPTH || found.len() >= SCAN_MAX_FILES {
+        return Ok(());
+    }
+    // Unreadable folders (permissions) are skipped instead of aborting the scan.
+    let Ok(rd) = std::fs::read_dir(dir) else { return Ok(()) };
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        // `file_type` does not follow symlinks, so linked folders are not descended into.
+        if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            walk_for_dbs(&path, depth + 1, found)?;
+        } else if is_workspace_file(&name) && path.is_file() {
+            found.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// Checks that `path` exists and looks like a Taskitty workspace database: it
+/// must carry at least one of the core tables (`board`, `list`, `card`). This
+/// keeps arbitrary SQLite files from being adopted (or opened) by accident -
+/// opening runs the Unity DDL, which would otherwise stamp 19 empty tables
+/// into a foreign file.
+pub fn validate_taskitty_db(path: &Path) -> Result<(), String> {
+    if !path.is_file() {
+        return Err(format!("no such file: {}", path.display()));
+    }
+    let conn = rusqlite::Connection::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let core_tables: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('board','list','card')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if core_tables == 0 {
+        return Err(format!(
+            "{} is not a Taskitty workspace database (no board/list/card tables)",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Writes a project-local `taskitty.json` for a workspace that has already
+/// been registered with Taskitty. This is shared by the desktop Workspaces
+/// view and the token-authenticated local API so they cannot drift apart.
+pub fn write_project_config(
+    dir_path: &str,
+    workspace_path: &str,
+    replace: bool,
+    board_id: Option<i64>,
+    board_name: Option<&str>,
+) -> Result<String, String> {
+    let registry = Registry::load(&registry_file());
+    write_project_config_for_registry(
+        dir_path,
+        workspace_path,
+        replace,
+        board_id,
+        board_name,
+        &registry,
+    )
+}
+
+fn write_project_config_for_registry(
+    dir_path: &str,
+    workspace_path: &str,
+    replace: bool,
+    board_id: Option<i64>,
+    board_name: Option<&str>,
+    registry: &Registry,
+) -> Result<String, String> {
+    let dir = PathBuf::from(dir_path.trim());
+    if !dir.is_dir() {
+        return Err(format!("not a folder: {}", dir.display()));
+    }
+    let workspace_path = workspace_path.trim();
+    if !registry.workspaces.iter().any(|known| same_path_str(known, workspace_path)) {
+        return Err("select a registered Taskitty workspace first".into());
+    }
+
+    let target = dir.join("taskitty.json");
+    if target.exists() && !replace {
+        return Err(format!("{} already exists (set replace to true to overwrite it)", target.display()));
+    }
+
+    let mut config = serde_json::Map::new();
+    config.insert(
+        "description".to_string(),
+        serde_json::json!("Taskitty database for this project. Generated from the Taskitty Workspaces view."),
+    );
+    config.insert("databasePath".to_string(), serde_json::json!(workspace_path));
+    if let Some(board_id) = board_id {
+        config.insert("boardId".to_string(), serde_json::json!(board_id));
+        if let Some(name) = board_name.map(str::trim).filter(|name| !name.is_empty()) {
+            config.insert("boardName".to_string(), serde_json::json!(name));
+        }
+    }
+    config.insert(
+        "apiBaseUrl".to_string(),
+        serde_json::json!(format!("http://127.0.0.1:{}", crate::api::default_port())),
+    );
+    config.insert("tokenFile".to_string(), serde_json::json!("%APPDATA%\\taskitty\\api-token"));
+    config.insert(
+        "workspaceRegistry".to_string(),
+        serde_json::json!("%APPDATA%\\taskitty\\workspaces.json"),
+    );
+    std::fs::write(&target, format!("{}\n", serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?))
+        .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    fn temp_dir() -> PathBuf {
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("taskitty-ws-test-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn is_workspace_file_matches_known_extensions() {
+        assert!(is_workspace_file("taskitty.sqlite"));
+        assert!(is_workspace_file("Documentation.SQLITE"));
+        assert!(is_workspace_file("old.taskitty"));
+        assert!(!is_workspace_file("notes.txt"));
+        assert!(!is_workspace_file("taskitty.sqlite-wal"));
+    }
+
+    #[test]
+    fn scan_finds_nested_databases_and_ignores_the_rest() {
+        let root = temp_dir();
+        std::fs::write(root.join("a.sqlite"), b"").unwrap();
+        std::fs::create_dir_all(root.join("sub/deeper")).unwrap();
+        std::fs::write(root.join("sub/b.taskitty"), b"").unwrap();
+        std::fs::write(root.join("sub/c.sqlite"), b"").unwrap();
+        std::fs::write(root.join("sub/deeper/d.sqlite"), b"").unwrap();
+        std::fs::write(root.join("readme.txt"), b"").unwrap();
+        std::fs::create_dir_all(root.join(".hidden")).unwrap();
+        std::fs::write(root.join(".hidden/e.sqlite"), b"").unwrap();
+
+        let found = scan_dir_for_dbs(&root).unwrap();
+        let names: Vec<String> = found.iter().map(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()).collect();
+        // Depth first, then name; hidden entries and non-databases excluded.
+        assert_eq!(names, vec!["a.sqlite", "b.taskitty", "c.sqlite", "d.sqlite"]);
+
+        assert!(scan_dir_for_dbs(&root.join("missing")).is_err());
+    }
+
+    #[test]
+    fn list_dir_sorts_folders_first_and_exposes_parent() {
+        let root = temp_dir();
+        std::fs::create_dir_all(root.join("zeta")).unwrap();
+        std::fs::create_dir_all(root.join("alpha")).unwrap();
+        std::fs::write(root.join("b.sqlite"), b"").unwrap();
+        std::fs::write(root.join("a.txt"), b"").unwrap();
+
+        let listing = list_dir(root.to_string_lossy().as_ref()).unwrap();
+        assert_eq!(listing.current, root.to_string_lossy().into_owned());
+        assert!(listing.parent.is_some());
+        let names: Vec<String> = listing.entries.iter().map(|e| e.name.clone()).collect();
+        // Folders first (alpha before zeta), then files alphabetically.
+        assert_eq!(names, vec!["alpha", "zeta", "a.txt", "b.sqlite"]);
+        assert!(listing.entries[0].is_dir && !listing.entries[2].is_dir);
+
+        let missing = list_dir(root.join("nope").to_string_lossy().as_ref());
+        assert!(missing.is_err());
+    }
+
+    #[test]
+    fn registry_roundtrip_and_corrupt_file_falls_back_to_empty() {
+        let file = temp_dir().join("workspaces.json");
+
+        let reg = Registry { workspaces: vec!["a".into(), "b".into()], active: Some("b".into()) };
+        reg.save(&file).unwrap();
+        let loaded = Registry::load(&file);
+        assert_eq!(loaded.workspaces, vec!["a", "b"]);
+        assert_eq!(loaded.active.as_deref(), Some("b"));
+
+        std::fs::write(&file, "{ not json").unwrap();
+        let broken = Registry::load(&file);
+        assert!(broken.workspaces.is_empty() && broken.active.is_none());
+
+        // Missing file behaves like an empty registry.
+        let absent = temp_dir().join("nope.json");
+        assert!(Registry::load(&absent).workspaces.is_empty());
+    }
+
+    #[test]
+    fn seed_puts_default_first_and_adopts_folder_databases() {
+        let dir = temp_dir();
+        std::fs::write(dir.join("Documentation.sqlite"), b"").unwrap();
+        std::fs::create_dir_all(dir.join("nested")).unwrap();
+        std::fs::write(dir.join("nested/deep.sqlite"), b"").unwrap(); // top level only
+        std::fs::write(dir.join(".hidden.sqlite"), b"").unwrap();
+
+        let mut reg = Registry { workspaces: vec![], active: None };
+        assert!(seed(&mut reg, &[dir.clone()]));
+        assert_eq!(reg.workspaces[0], default_db_path().to_string_lossy().into_owned());
+        assert!(reg.workspaces.iter().any(|p| p.ends_with("Documentation.sqlite")));
+        // Nested and hidden files are not adopted by the startup scan.
+        assert!(!reg.workspaces.iter().any(|p| p.ends_with("deep.sqlite")));
+        assert!(!reg.workspaces.iter().any(|p| p.ends_with(".hidden.sqlite")));
+
+        // Second seed with the same state changes nothing (idempotent).
+        let mut reg2 = reg.clone();
+        assert!(!seed(&mut reg2, &[dir]));
+    }
+
+    #[test]
+    fn sanitize_workspace_name_strips_unsafe_characters() {
+        assert_eq!(sanitize_workspace_name("My Project"), "My_Project");
+        assert_eq!(sanitize_workspace_name("../../etc/passwd"), "etc_passwd");
+        assert_eq!(sanitize_workspace_name(".hidden."), "hidden");
+        assert_eq!(sanitize_workspace_name("a-b_c.d"), "a-b_c.d");
+        assert_eq!(sanitize_workspace_name("   "), "workspace");
+        assert_eq!(sanitize_workspace_name(""), "workspace");
+    }
+
+    #[test]
+    fn validate_accepts_taskitty_databases_and_rejects_others() {
+        let dir = temp_dir();
+
+        // A database built from the preserved Unity DDL is a workspace.
+        let good = dir.join("good.sqlite");
+        crate::db::AppDb::open(&good).unwrap();
+        assert!(validate_taskitty_db(&good).is_ok());
+
+        // An arbitrary SQLite file without Taskitty tables is rejected.
+        let bad = dir.join("foreign.sqlite");
+        {
+            let conn = rusqlite::Connection::open(&bad).unwrap();
+            conn.execute_batch("CREATE TABLE users (id INTEGER PRIMARY KEY);").unwrap();
+        }
+        let msg = validate_taskitty_db(&bad).unwrap_err();
+        assert!(msg.contains("not a Taskitty workspace database"), "{msg}");
+
+        // Missing files are rejected too.
+        assert!(validate_taskitty_db(&dir.join("missing.sqlite")).is_err());
+    }
+
+    #[test]
+    fn project_config_requires_registered_workspace_and_explicit_replacement() {
+        let dir = temp_dir();
+        let registry = Registry {
+            workspaces: vec!["C:\\Taskitty\\Project.sqlite".into()],
+            active: None,
+        };
+        let workspace = "C:\\Taskitty\\Project.sqlite";
+
+        let path = write_project_config_for_registry(
+            dir.to_string_lossy().as_ref(),
+            workspace,
+            false,
+            Some(7),
+            Some("Documentation"),
+            &registry,
+        )
+        .unwrap();
+        let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(config["databasePath"], workspace);
+        assert_eq!(config["boardId"], 7);
+        assert_eq!(config["boardName"], "Documentation");
+
+        let exists = write_project_config_for_registry(
+            dir.to_string_lossy().as_ref(), workspace, false, None, None, &registry,
+        ).unwrap_err();
+        assert!(exists.contains("set replace to true"));
+        write_project_config_for_registry(
+            dir.to_string_lossy().as_ref(), workspace, true, None, None, &registry,
+        ).unwrap();
+        let replaced: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(replaced.get("boardId").is_none());
+
+        let unregistered = write_project_config_for_registry(
+            dir.to_string_lossy().as_ref(), "C:\\other.sqlite", true, None, None, &registry,
+        ).unwrap_err();
+        assert!(unregistered.contains("registered"));
+    }
+}
+

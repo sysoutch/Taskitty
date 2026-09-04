@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Taskitty</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: #1e2127; color: #e8eaed; display: flex; justify-content: center; padding-top: 6vh; }
+    main { width: min(720px, 92vw); }
+    h1 { font-size: 1.4rem; margin-bottom: .2em; }
+    h1 small { color: #8b93a1; font-weight: normal; }
+    p.hint { color: #8b93a1; line-height: 1.5; }
+    button { background: #305680; color: #fff; border: 0; padding: .5em 1em; margin-right: .5em; border-radius: 4px; font-size: .9rem; cursor: pointer; }
+    button:hover { background: #3a6aa8; }
+    pre { background: #12141a; border: 1px solid #2c313c; border-radius: 6px; padding: 1em; font-size: .8rem; white-space: pre-wrap; word-break: break-word; min-height: 6em; }
+    code { background: #12141a; padding: .1em .35em; border-radius: 3px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Taskitty <small>Rust / Tauri backend</small></h1>
+    <p class="hint">
+      Interim placeholder &mdash; the Leptos UI will replace this page. The buttons below call the real IPC
+      commands against your SQLite database (same files as the Unity app).
+    </p>
+    <button id="listBtn" type="button">List boards</button><button id="createBtn" type="button">Create &ldquo;Smoke test&rdquo; board</button>
+    <pre id="out">Loading&hellip;</pre>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

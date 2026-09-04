@@ -1,0 +1,24 @@
+[build]
+dist = "dist"
+index = "index.html"
+
+# Compile Tailwind CSS before Trunk bundles anything (needs Node.js / npx).
+# Tailwind is pinned in the root package.json: v4 uses a different (CSS-first)
+# configuration model that would ignore this project's configuration. `--no-install`
+# keeps release builds deterministic and prevents an implicit registry download.
+# Syntax below targets Trunk >= 0.21 ("stage"/"command"); on older versions use:
+#   [[hooks]]
+#   data = "npx --yes tailwindcss@3 -i ./style/tailwind.css -o ./style/tailwind.min.css --minify"
+#   mode = "pre_build"
+# Windows note: the stock Node.js installer ships npx/npm only as .cmd shims, which
+# Trunk's direct process spawn cannot resolve ("program not found"). Route through
+# cmd so PATHEXT resolution kicks in. On macOS/Linux you can revert to command = "npx".
+[[hooks]]
+stage = "pre_build"
+command = "cmd"
+command_arguments = ["/c", "npx", "--no-install", "tailwindcss", "-i", "./style/tailwind.css", "-o", "./style/tailwind.min.css", "--minify"]
+
+# NOTE: Trunk 0.21 applies (re-writes) dist/ AFTER the post_build hook runs, so a
+# post_build hook cannot add files to dist/. The static stylesheets referenced by
+# index.html are copied into dist/ by `npm run dist-css` (scripts/copy-dist-css.js),
+# which package.json chains after every trunk build.

@@ -1,0 +1,132 @@
+/*
+ * Critical layout guards kept as a small unminified final layer. The SCSS
+ * sources contain the same rules; this file also keeps release/dev output safe
+ * whenever a stylesheet rebuild is unavailable.
+ */
+:root[data-theme="ocean"] { --shell:#07131e; --rail:#040b12; --sidebar:#102432; --surface:#112b3b; --surface-raised:#17394d; --surface-hover:#1d465d; --line:#2a5268; --line-strong:#386b85; --text:#edf8ff; --text-soft:#c1dce9; --muted:#82a8ba; --accent:#41a7e8; --accent-hover:#6dc0f4; --success:#70d6a2; }
+:root[data-theme="forest"] { --shell:#0b1510; --rail:#060b08; --sidebar:#14231a; --surface:#1b2c20; --surface-raised:#233827; --surface-hover:#2d4633; --line:#35543d; --line-strong:#4d7356; --text:#f1f8ef; --text-soft:#cde0cd; --muted:#93ae96; --accent:#9bcf55; --accent-hover:#b4e674; --success:#84da84; }
+:root[data-theme="paper"] { --shell:#edf0f3; --rail:#dfe5e9; --sidebar:#f6f8fa; --surface:#fff; --surface-raised:#fff; --surface-hover:#edf1f4; --line:#c8d0d8; --line-strong:#aeb9c4; --text:#1f2933; --text-soft:#354452; --muted:#687786; --accent:#6055c9; --accent-hover:#4a42a8; --danger:#c7374b; --success:#26834a; }
+:root[data-theme="paper"] { color-scheme:light; }
+:root[data-theme="paper"] .window-chrome { color:var(--text-soft); background:#f7f9fb; border-bottom-color:var(--line); }
+:root[data-theme="paper"] .window-control:hover,:root[data-theme="paper"] .context-menu summary:hover,:root[data-theme="paper"] .card-quick-actions button:hover { color:var(--text); background:#e7ecf1; }
+:root[data-theme="paper"] .theme-select { color:var(--text); background:#fff; }
+:root[data-theme="paper"] .list,:root[data-theme="paper"] .cal-cell,:root[data-theme="paper"] .ms-cat,:root[data-theme="paper"] .rep-filters,:root[data-theme="paper"] .rep-document,:root[data-theme="paper"] .roadmap-quarter,:root[data-theme="paper"] .notes-list,:root[data-theme="paper"] .note-markdown,:root[data-theme="paper"] .ws-row,:root[data-theme="paper"] .ws-pathbar,:root[data-theme="paper"] .ws-browse-list,:root[data-theme="paper"] .ws-picked,:root[data-theme="paper"] .list-ops-menu,:root[data-theme="paper"] .context-popover { color:var(--text); background:#f8fafc; border-color:var(--line); }
+:root[data-theme="paper"] .card,:root[data-theme="paper"] .ms-row,:root[data-theme="paper"] .rep-row,:root[data-theme="paper"] .roadmap-task { color:var(--text); background:#fff; border-color:var(--line); }
+:root[data-theme="paper"] .list { background:#eef2f5; }:root[data-theme="paper"] .count { color:var(--text-soft); background:#e0e6ec; }:root[data-theme="paper"] .cal-cell.other { background:transparent; }:root[data-theme="paper"] .cal-daynum,:root[data-theme="paper"] .card-meta,:root[data-theme="paper"] .badge.due { color:var(--muted); }:root[data-theme="paper"] .ms-progress { background:#dfe5eb; }:root[data-theme="paper"] .ms-add input { background:#fff; }:root[data-theme="paper"] .roadmap-task.released { background:color-mix(in srgb,var(--accent) 12%,#fff); }
+:root[data-theme="paper"] .notes-list .note-item,:root[data-theme="paper"] .ws-entry { color:var(--text-soft); }:root[data-theme="paper"] .notes-list .note-item:hover,:root[data-theme="paper"] .ws-entry:hover { background:#e7ecf1; }:root[data-theme="paper"] .notes-list .note-item.active,:root[data-theme="paper"] .ws-entry.selected { color:var(--text); background:color-mix(in srgb,var(--accent) 16%,#fff); }
+:root[data-theme="paper"] .context-popover button { color:var(--text-soft); }:root[data-theme="paper"] .context-popover button:hover { color:var(--text); background:#e7ecf1; }:root[data-theme="paper"] .rep-document pre,:root[data-theme="paper"] .rep-editor,:root[data-theme="paper"] .markdown-preview { color:var(--text-soft); }:root[data-theme="paper"] .btn.quiet,:root[data-theme="paper"] .chip,:root[data-theme="paper"] .rep-tab { color:var(--text-soft); background:#f7f9fb; border-color:var(--line-strong); }:root[data-theme="paper"] input,:root[data-theme="paper"] textarea,:root[data-theme="paper"] select { color:var(--text); background:#fff; border-color:var(--line-strong); }
+@media (max-width: 1050px) {
+  .board-summary {
+    display: none;
+  }
+}
+
+.list {
+  min-height: 0;
+}
+
+.cards {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.load-more,
+.add-task {
+  flex: 0 0 auto;
+}
+
+.load-more {
+  margin: 0 9px 8px;
+}
+
+/* Board tools belong to a deliberate secondary row, never as accidental
+   siblings competing with the title and new-list control. */
+.board-action-tools { flex:0 0 100%; display:flex; justify-content:flex-end; align-items:flex-start; gap:8px; padding-top:2px; }
+.board-action-tools .workflow-settings { width:auto; min-width:0; margin:0; padding:8px 10px; }
+.board-action-tools .workflow-settings summary,.board-export .btn { white-space:nowrap; }
+.board-action-tools .workflow-settings[open] { width:min(100%,560px); }
+.board-export { display:flex; gap:6px; flex-wrap:wrap; }
+@media (max-width:1050px) { .board-action-tools { justify-content:flex-start; overflow-x:auto; padding-bottom:2px; } }
+
+/* Kept in the final runtime layer so the publishing editor stays usable when
+   the SCSS/minified stylesheet has not been regenerated yet. */
+.blog-view { padding:30px clamp(24px,4vw,68px) 46px; }
+.blog-head { display:flex; align-items:end; justify-content:space-between; gap:24px; max-width:1560px; margin:0 auto 22px; }
+.blog-head-meta { display:flex; gap:8px; flex-wrap:wrap; }
+.blog-head-meta span { padding:5px 9px; border:1px solid var(--line); border-radius:999px; color:var(--text-soft); background:var(--surface); font-size:12px; }
+.blog-workbench { display:grid; grid-template-columns:minmax(0,1fr) minmax(280px,350px); align-items:start; gap:20px; max-width:1560px; margin:auto; }
+.blog-writing,.blog-publish-card { border:1px solid var(--line); border-radius:var(--radius); background:var(--surface); }
+.blog-writing { min-width:0; padding:22px; }.blog-publish-card { position:sticky; top:52px; display:flex; flex-direction:column; gap:15px; padding:20px; }
+.blog-view .field { display:flex; flex-direction:column; gap:7px; }.blog-view .field>span,.field-label { color:var(--text-soft); font-size:12px; font-weight:700; }.blog-view input,.blog-view select,.blog-view textarea { width:100%; color:var(--text); border:1px solid var(--line-strong); border-radius:6px; background:var(--shell); }.blog-view input,.blog-view select { min-height:39px; padding:8px 10px; }.blog-view textarea:focus,.blog-view input:focus,.blog-view select:focus { border-color:var(--accent); outline:0; }.blog-title-field { margin-bottom:19px; }.blog-title-field input { min-height:46px; font-size:16px; }
+.blog-view select { color:var(--text) !important; -webkit-text-fill-color:var(--text); }.blog-view select option { color:#e2e8f0; background:#12161b; }
+.blog-editor-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px; }.blog-editor-head>div { display:flex; align-items:baseline; gap:9px; }.blog-editor-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); min-height:550px; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:var(--shell); }.blog-editor-grid.single-pane { grid-template-columns:minmax(0,1fr); }.blog-source { display:flex; min-width:0; }.blog-source textarea { flex:1; min-height:548px; resize:vertical; padding:16px; border:0; border-radius:0; font:13px/1.62 ui-monospace,"Cascadia Mono",Consolas,monospace; }.blog-preview { min-width:0; padding:14px 18px 20px; border-left:1px solid var(--line); overflow:auto; }.blog-editor-grid.single-pane .blog-preview { display:none; }.preview-label { margin-bottom:8px; color:var(--text-soft); font-size:12px; font-weight:700; }.blog-preview .markdown-preview { min-height:510px; line-height:1.7; }.blog-preview .markdown-preview>:first-child { margin-top:0; }.blog-local-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:14px; }.blog-publish-button { width:100%; min-height:42px; justify-content:center; }.blog-cover-preview { width:100%; max-height:190px; object-fit:cover; border:1px solid var(--line); border-radius:7px; }.blog-api { padding-top:15px; border-top:1px solid var(--line); }.blog-api summary { cursor:pointer; font-weight:700; }.blog-api .field { margin-top:12px; }.blog-api p { margin:9px 0 2px; }.sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+@media (max-width:1120px) { .blog-view { padding:24px; }.blog-workbench { grid-template-columns:minmax(0,1fr); }.blog-publish-card { position:static; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }.blog-card-heading,.blog-publish-button,.blog-api { grid-column:1/-1; } }
+@media (max-width:760px) { .blog-view { padding:18px; }.blog-head { align-items:start; flex-direction:column; gap:12px; }.blog-editor-grid { grid-template-columns:minmax(0,1fr); min-height:430px; }.blog-preview { display:none; }.blog-source textarea { min-height:428px; }.blog-publish-card { display:flex; } }
+
+/* The desktop composer deliberately occupies the entire content workspace. */
+.list-drag-handle { min-width:0; display:flex; flex:1; align-items:center; gap:7px; padding:3px 4px; border-radius:5px; }
+.list-drag-handle:active { cursor:grabbing; }
+.board-row.list-drop-target { outline:2px dashed var(--accent); outline-offset:-3px; background:color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+.card.drop-target { border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 42%,transparent),0 8px 22px rgba(0,0,0,.28); transform:translateY(3px); }
+.drag-ghost { position:fixed; z-index:190; max-width:min(300px,48vw); overflow:hidden; padding:9px 12px; color:#fff; text-overflow:ellipsis; white-space:nowrap; pointer-events:none; background:color-mix(in srgb,var(--surface-raised) 92%,var(--accent)); border:1px solid var(--accent); border-radius:8px; box-shadow:0 14px 34px rgba(0,0,0,.42); opacity:.94; transform:rotate(1deg); }
+.lists:has(.card.dragging),.lists:has(.list-drag-handle:active) { cursor:grabbing; user-select:none; }
+
+/* Shared content-header reflow: navigation rails remain present at the app's
+   minimum width, so controls wrap into purposeful rows instead of clipping. */
+@media (max-width:1200px) {
+  .board-header { min-height:0; align-items:flex-start; flex-wrap:wrap; gap:12px 16px; padding:16px 20px; }.board-title-block { flex:1 1 220px; min-width:0; }.board-summary { align-self:center; }.board-actions { order:3; width:100%; margin-left:0; flex-wrap:wrap; }.board-actions>.context-menu { order:1; }.new-list { flex:1 1 300px; width:auto; }.board-action-tools { order:4; padding-top:0; }
+  .cal-head,.ms-head,.rep-head,.notes-head { min-height:0; flex-wrap:wrap; gap:12px 16px; padding:16px 20px; }.cal-head>div:first-child,.ms-head>div:first-child,.rep-head>div:first-child,.notes-head>div:first-child { flex:1 1 220px; min-width:0; }.cal-nav { margin-left:auto; }.ms-head .new-list { flex:1 1 300px; width:auto; }.rep-head .rep-actions { order:2; margin-left:0; }.rep-head>.btn { order:3; }.ws-head { flex-wrap:wrap; padding:18px 20px 8px; }.ws-head>div { flex:1 1 220px; }.ws-head p { flex:1 1 280px; max-width:680px; }.blog-head { gap:16px; }
+}
+@media (max-width:900px) {
+  .board-header,.cal-head,.ms-head,.rep-head,.notes-head { padding:14px 16px; gap:10px; }.board-title-row h2,.cal-head h2,.ms-head h2,.rep-head h2,.notes-head h2 { font-size:22px; }.board-title-block p,.cal-head p,.ms-head p,.rep-head p,.notes-head p { margin-top:4px; line-height:1.35; }.board-summary { width:100%; order:2; }.board-actions { order:3; align-items:stretch; }.new-list { min-width:0; flex-basis:100%; }.new-list input { min-width:0; }.board-action-tools { width:100%; max-width:100%; }.board-action-tools .workflow-settings,.board-export { flex:none; }.cal-nav { margin-left:0; width:100%; justify-content:flex-end; }.ms-head .new-list { width:100%; flex-basis:100%; }.rep-head .rep-actions { width:100%; overflow-x:auto; flex-wrap:nowrap; padding-bottom:2px; }.rep-head>.btn { margin-left:auto; }.notes-head .btn { margin-left:auto; }.ws-head { padding:16px 16px 8px; gap:6px; }.ws-head p { flex-basis:100%; margin:0; }.blog-view { padding:18px; }.blog-head { align-items:flex-start; flex-direction:column; gap:10px; margin-bottom:16px; }.blog-head-meta { width:100%; }
+}
+@media (max-width:840px) {
+  .board-header { display:flex; flex-direction:row; align-items:center; }.board-title-block { flex:1 1 190px; width:auto; }.board-summary { display:none; }.board-actions,.board-action-tools { width:100%; }.board-actions { gap:7px; }.new-list { display:grid; grid-template-columns:minmax(0,1fr) auto; }.board-action-tools { justify-content:flex-start; }.cal-head,.ms-head,.rep-head,.notes-head { align-items:stretch; }.cal-nav,.notes-head .btn { width:auto; align-self:flex-end; }.ms-head .new-list { display:grid; grid-template-columns:minmax(0,1fr) auto; }.rep-head>.btn { align-self:flex-end; }
+}
+
+@media (min-width:1121px) {
+  .blog-view { min-height:0; display:flex; flex-direction:column; overflow:hidden; padding:22px 26px; }
+  .blog-head { flex:0 0 auto; width:100%; max-width:none; margin:0 0 16px; }
+  .blog-workbench { flex:1 1 auto; min-height:0; width:100%; max-width:none; margin:0; grid-template-columns:minmax(0,1fr) minmax(320px,390px); align-items:stretch; gap:16px; }
+  .blog-writing { min-height:0; display:flex; flex-direction:column; padding:18px; }
+  .blog-publish-card { position:static; min-height:0; height:auto; display:flex; flex-direction:column; overflow:auto; }
+  .blog-card-heading { padding-bottom:12px; border-bottom:1px solid var(--line); }
+  .blog-editor-grid { flex:1 1 auto; min-height:0; }
+  .blog-source textarea { min-height:0; height:100%; resize:none; }
+  .blog-preview { min-height:0; }.blog-preview .markdown-preview { min-height:100%; }
+  .blog-local-actions { flex:0 0 auto; margin-top:12px; }.blog-api { margin-top:auto; }
+}
+
+/* Final compact board-header correction. Expanded tools are floating popovers
+   and never participate in header height. */
+.board-header { flex-wrap:wrap; }
+.board-action-tools { flex:0 1 auto; position:relative; align-items:center; overflow:visible; }
+.board-action-tools .workflow-settings { position:relative; width:auto; min-width:0; margin:0; padding:8px 10px; }
+.board-action-tools .workflow-settings[open] { width:auto; }
+.workflow-popover { position:absolute; z-index:55; top:calc(100% + 7px); left:0; width:clamp(320px,calc(100vw - 370px),480px); padding:12px; color:var(--text); background:var(--surface); border:1px solid var(--line-strong); border-radius:9px; box-shadow:0 18px 42px rgba(0,0,0,.48); }
+.workflow-popover .muted { margin:0 0 10px; }.board-export { flex-wrap:nowrap; }
+
+@media (max-width:1200px) {
+  .board-header { min-height:0; flex-direction:row; align-items:center; flex-wrap:wrap; gap:10px 14px; padding:14px 18px; }
+  .board-title-block { flex:1 1 220px; min-width:0; width:auto; }
+  .board-summary { flex:none; width:auto; }
+  .board-actions { order:3; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; width:100%; margin-left:0; gap:8px; }
+  .board-actions>.filter-anchor { order:1; }.board-actions>.new-list { order:2; width:auto; min-width:0; }.board-actions>.board-context { order:3; }
+  .board-action-tools { order:4; flex:0 0 100%; width:100%; justify-content:flex-start; flex-wrap:wrap; overflow:visible; padding:0 0 2px; }
+}
+@media (max-width:1050px) { .board-actions .btn.quiet { display:inline-flex; } }
+
+/* Keep horizontal board motion compositor-friendly while columns outside the
+   viewport remain cheap to paint. */
+.lists { overscroll-behavior-x:contain; will-change:scroll-position; }
+.list { content-visibility:auto; contain-intrinsic-inline-size:286px; contain-intrinsic-block-size:640px; }
+@media (max-width:900px) {
+  .board-header { padding:12px 16px; gap:8px 10px; }.board-title-block { flex:1 1 200px; }.board-summary { display:none; }
+  .board-actions { order:2; grid-template-columns:auto minmax(0,1fr) auto; }.new-list { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:7px; }
+  .board-action-tools { order:3; }
+}
+@media (max-width:840px) {
+  .board-header { display:flex; flex-direction:row; align-items:center; }
+  .board-title-block { flex:1 1 190px; width:auto; }
+  .board-actions,.board-action-tools { width:100%; }
+}

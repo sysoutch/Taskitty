@@ -1,0 +1,1830 @@
+//! Root view, shared reactive state, and board-level flows.
+//!
+//! All transient UI state (draft texts, editor fields, rename targets) lives on
+//! [`AppModel`], a bundle of `Copy` signals. Child views are plain functions
+//! taking an owned copy; they may be rebuilt at any time without losing what
+//! the user has typed, because drafts live in the model too.
+
+use std::collections::{HashMap, HashSet};
+
+use leptos::prelude::*;
+use lucide_leptos::{CalendarDays, ChartNoAxesColumn, Copy, FileText, FolderKanban, House, Maximize, Minus, Pin, PinOff, Settings, Share2, StickyNote, X};
+use taskitty_model::{Board, Member, MilestoneCategory, Note, Task};
+use wasm_bindgen::{closure::Closure, JsCast, JsValue}; // for timers and `.dyn_ref()` downcasts
+
+/// The main area shown right of the sidebar. Mirrors Unity's workspace tabs:
+/// the plan board (kanban), the calendar view (`UR_TkCalendarViewPanel`), the
+/// milestones panel (`UR_TkMilestonesPanel`), the progress report
+/// (`UR_TkProgressReporterViewPanel`) and a workspaces manager for switching
+/// between database files.
+#[derive(Clone, Copy, PartialEq)]
+pub enum MainView {
+    Boards,
+    Calendar,
+    Milestones,
+    MindMap,
+    Flowchart,
+    Report,
+    Outlook,
+    Notes,
+    Blog,
+    Workspaces,
+}
+
+/// Close every native details-based menu/popover. These menus are deliberately
+/// ephemeral: opening them must never trap focus or leave stale controls over
+/// another workspace surface.
+fn close_open_popovers() {
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else { return; };
+    let Ok(popovers) = document.query_selector_all("details.dismiss-on-outside[open]") else { return; };
+    for index in 0..popovers.length() {
+        if let Some(element) = popovers.item(index).and_then(|node| node.dyn_into::<web_sys::Element>().ok()) {
+            let _ = element.remove_attribute("open");
+        }
+    }
+}
+
+fn close_transient_surfaces(m: AppModel) {
+    close_open_popovers();
+    m.settings_open.set(false);
+    m.comments_task_id.set(None);
+    m.comments_pinned.set(false);
+    m.done_note_task.set(None);
+    m.editing.set(None);
+}
+
+/// Desktop pointer-drag state. WebView2 does not consistently begin native
+/// HTML5 drag sessions from an actual mouse gesture, so this is the reliable
+/// interaction path for Taskitty's cards and lists.
+#[derive(Clone, Copy, PartialEq)]
+pub enum PointerDrag {
+    Task(i64),
+    List(i64),
+}
+
+impl Default for MainView {
+    fn default() -> Self {
+        MainView::Boards
+    }
+}
+
+/// Page size for lazy board loads: initial fill per list and scroll-driven pages.
+const LAZY_PAGE_SIZE: i64 = 32;
+/// Hard cap on resident (cached) cards across all lists of the open board.
+const MAX_RESIDENT_TASKS: usize = 192;
+/// Cap for the card-cover cache (most-recent first).
+const COVER_CACHE_CAP: usize = 64;
+/// Seed only the likely initial desktop viewport. Real visibility is updated by
+/// the board scroller as soon as the user moves horizontally.
+pub const INITIAL_VISIBLE_LISTS: usize = 3;
+
+/// Per-list lazy-load state of the open board (`list_id` → entry in
+/// [`AppModel::list_state`]). The board graph holds one dense page window per
+/// list (`start..start + loaded`), so a deep scrollbar jump does not have to
+/// fetch every preceding card.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ListLoadState {
+    /// Authoritative card count for this list (from the backend).
+    pub total: i64,
+    /// Resident cards currently held in the board graph for this list.
+    pub loaded: usize,
+    /// Dense position of the first resident card in the current page window.
+    pub start: usize,
+    /// True while a page fetch for this list is in flight (dedupe guard).
+    pub loading: bool,
+    /// Target offset of an in-flight direct jump. The current bounded page stays
+    /// resident until this replacement arrives, keeping scroll geometry stable.
+    pub pending_start: Option<usize>,
+    /// LRU tick of the last load/refresh; evicted first when memory pressure hits.
+    pub last_used: u32,
+}
+
+/// One cached card cover (data URL); `""` = fetched but no usable image bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CoverEntry {
+    pub task_id: i64,
+    pub url: String,
+}
+
+#[derive(Clone, Copy)]
+pub struct AppModel {
+    /// Sidebar summaries from `list_boards`.
+    pub boards: RwSignal<Vec<Board>>,
+    /// Shared Notes view/sidebar source of truth.
+    pub notes: RwSignal<Vec<Note>>,
+    pub selected_note: RwSignal<Option<i64>>,
+    /// Currently selected board id (0 = none).
+    pub selected: RwSignal<i64>,
+    /// Open board graph, or None while loading / nothing open. Layout metadata is
+    /// always complete; card rows are a bounded resident prefix per list (see
+    /// [`open_board_lazy`]) — never the full board once it grows past the cap.
+    pub board: RwSignal<Option<Board>>,
+    /// Draft "new card" texts per column (`list_id` → text).
+    pub drafts: RwSignal<HashMap<i64, String>>,
+    /// The card currently being dragged, shared by all rendered list columns.
+    pub dragging_task: RwSignal<Option<i64>>,
+    pub pointer_drag: RwSignal<Option<PointerDrag>>,
+    pub pointer_drag_origin: RwSignal<Option<(i32, i32)>>,
+    pub pointer_drag_position: RwSignal<Option<(i32, i32)>>,
+    pub drag_hover_list: RwSignal<Option<i64>>,
+    pub drag_hover_task: RwSignal<Option<i64>>,
+    pub drag_hover_board: RwSignal<Option<i64>>,
+    /// `(pointer_x, scroll_left, maximum_scroll_left)` while grabbing otherwise
+    /// empty board space. Keeping the bounds here avoids a forced layout read on
+    /// every pointer move.
+    pub board_pan: RwSignal<Option<(i32, i32, i32)>>,
+    /// Cached board scroller for grab-to-pan. Looking it up from `document` on
+    /// every pointer move made wide boards visibly hitch.
+    pub board_pan_viewport: RwSignal<Option<web_sys::HtmlElement>>,
+    pub suppress_card_click: RwSignal<bool>,
+    /// Draft text for the "New list" input in the board header.
+    pub new_list_text: RwSignal<String>,
+    /// Inline rename target (board or list id) + current text; None = idle.
+    pub rename_target: RwSignal<Option<i64>>,
+    pub rename_text: RwSignal<String>,
+    /// Task currently open in the editor modal (None = closed).
+    pub editing: RwSignal<Option<Task>>,
+    /// Card whose focused comments surface is open, independent of task details.
+    pub comments_task_id: RwSignal<Option<i64>>,
+    /// A pinned comments surface stays in its compact corner position.
+    pub comments_pinned: RwSignal<bool>,
+    /// Board settings uses the same dismissible/pinnable overlay contract as comments.
+    pub board_settings_id: RwSignal<Option<i64>>,
+    pub board_settings_pinned: RwSignal<bool>,
+    // Editor field state (mirrors `editing` while it is Some):
+    pub edit_title: RwSignal<String>,
+    pub edit_desc: RwSignal<String>,
+    /// Due date as a local `datetime-local` value (`YYYY-MM-DDTHH:mm`); "" = none.
+    pub edit_due: RwSignal<String>,
+    pub edit_done: RwSignal<bool>,
+    /// Newly completed task awaiting an optional completion note.
+    pub done_note_task: RwSignal<Option<i64>>,
+    pub done_note_draft: RwSignal<String>,
+    /// Doing / on-hold workflow flags of the card being edited.
+    pub edit_doing: RwSignal<bool>,
+    pub edit_onhold: RwSignal<bool>,
+    pub edit_released: RwSignal<bool>,
+    pub new_checklist_text: RwSignal<String>,
+    /// Draft text for the "add item" input inside each checklist.
+    pub new_todo_text: RwSignal<String>,
+    /// Transient message line at the bottom of the window.
+    pub status: RwSignal<String>,
+    /// Increments for every toast so an older timeout cannot hide a newer one.
+    pub status_gen: RwSignal<u32>,
+    pub window_maximized: RwSignal<bool>,
+    /// Bumped whenever the board header's content may have changed (data loads, metadata edits — see
+    /// [`refresh_board`]). Drives the parity wrapper in `BoardArea` so the *header* DOM subtree is fully rebuilt instead of diffed in place — tachys keeps "static" children from stale snapshots when an opaque child view is rebuilt with the same erased type. Column scrollers deliberately no longer rebuild from this: they persist for the whole open-board session and read `column_space` reactively, so loads never replace a live scroll/focus target.
+    pub board_gen: RwSignal<u32>,
+
+    /// Shared per-list row space of the open board: `(list id, rows)` where each row is
+    /// `(task id, dense position, content fingerprint, Arc<Task>)`, filtered by the active card filter in exactly one place (the derivation in [`App`]). Column shells and card windows read this instead of deep-cloning `m.board`; a page append then only adds new keys to the keyed window.
+    pub column_space: RwSignal<Vec<(i64, crate::board::ColumnRows)>>,
+    /// Per-list lazy-load state for the open board (`list_id` → resident prefix /
+    /// authoritative total). See [`open_board_lazy`] and [`load_more`].
+    pub list_state: RwSignal<HashMap<i64, ListLoadState>>,
+    /// Bumped on every board-level fetch; in-flight page responses captured under
+    /// an older generation are dropped (a newer open/refresh supersedes them).
+    pub lazy_gen: RwSignal<u32>,
+    /// Shared detail cache: full card rows that are not resident in the board
+    /// graph (evicted or never paged in), keyed by task id. One helper
+    /// ([`ensure_detail`]) fills it for editor/detail opens and detached comments.
+    pub task_details: RwSignal<HashMap<i64, Task>>,
+    /// Task ids whose `task_detail` fetch is currently in flight (dedupe guard).
+    pub detail_loading: RwSignal<Vec<i64>>,
+    /// Bounded card-cover cache, most-recent first; see [`load_card_cover`].
+    pub cover_cache: RwSignal<Vec<CoverEntry>>,
+    /// Columns in or just beside the horizontal board viewport. Their task
+    /// pages and card covers may stay resident; all other columns are parked.
+    pub visible_lists: RwSignal<Vec<i64>>,
+    /// Scroll-settle generation and timer guard. Lazy column eviction/loading is
+    /// intentionally delayed until horizontal motion pauses so it cannot rebuild
+    /// the board DOM in the middle of every scrollbar frame.
+    pub visible_lists_scroll_gen: RwSignal<u32>,
+    pub visible_lists_timer_pending: RwSignal<bool>,
+    /// Last horizontal `.lists` offset per open board (`board_id` -> px). The
+    /// parity wrapper replaces the scroller on every lazy load/unload, so it is
+    /// captured on scroll and restored one frame after each rebuild.
+    pub board_scroll_positions: RwSignal<HashMap<i64, i32>>,
+    /// Last vertical `.cards` offset per list (`list_id` -> px); same capture/restore
+    /// purpose as [`Self::board_scroll_positions`] for the column scrollers the parity
+    /// wrapper replaces on every lazy load/unload. Keyed by id so returning to a board
+    /// remembers each column's scroll position.
+    pub list_scroll_positions: RwSignal<HashMap<i64, f32>>,
+    /// Normalized logical full-list position per list. Unlike physical pixels,
+    /// this survives replacement of estimated slots by measured card heights.
+    pub list_scroll_progress: RwSignal<HashMap<i64, f32>>,
+    /// Incremented only by real vertical list scroll events. Lazy requests
+    /// capture it and discard responses if the user moves again in flight.
+    pub list_scroll_gen: RwSignal<u32>,
+    /// List whose stable Taskitty scrollbar thumb currently owns pointer capture.
+    pub active_list_scroll: RwSignal<Option<i64>>,
+    /// Active vertical thumb drag: `(list_id, pointer_id, last_pointer_y,
+    /// grab_offset_inside_thumb)`. Mapping that pointer position against current
+    /// track geometry avoids stale scroll scales when virtual rows change height.
+    pub list_scroll_drag: RwSignal<Option<(i64, i32, i32, i32)>>,
+    /// Measured outer card height per task (`task_id` -> px, including the column gap).
+    /// Feeds the windowed-render spacer math; unmeasured rows fall back to an estimate.
+    pub card_heights: RwSignal<HashMap<i64, f32>>,
+    /// Mounted-card window per visible list (`list_id` -> half-open index range into that
+    /// list's resident rows). Rows outside the range are spacers, not DOM nodes; see
+    /// `crate::board::schedule_card_window_update`. Cleared when a board is opened.
+    pub card_windows: RwSignal<HashMap<i64, std::ops::Range<usize>>>,
+    /// Scroll-settle generation + guard for vertical window recomputes (per-column scroll
+    /// events are frequent; at most one recompute+measure pass runs per frame).
+    pub card_window_scroll_gen: RwSignal<u32>,
+    pub card_window_timer_pending: RwSignal<bool>,
+    /// Bumped on every editor (re)open; same parity-wrapper purpose for the
+    /// task editor overlay.
+    pub editor_gen: RwSignal<u32>,
+    /// Which main area is visible (board / calendar / milestones / report).
+    pub active_view: RwSignal<MainView>,
+    /// The list currently being dragged to reorder columns (None = idle).
+    pub dragging_list: RwSignal<Option<i64>>,
+    /// All milestone categories with nested milestones (global, not per board —
+    /// Unity's milestones panel spans the whole workspace).
+    pub milestones: RwSignal<Vec<MilestoneCategory>>,
+    /// All members of the database (card editor assignee checkboxes).
+    pub members: RwSignal<Vec<Member>>,
+    /// Active card filters for the open board (Filter panel in the header).
+    pub card_filter: RwSignal<crate::board::CardFilter>,
+    /// Whether the Filter panel is expanded below the board header.
+    pub filter_panel_open: RwSignal<bool>,
+    /// Whether the settings overlay (rail-footer gear button) is open.
+    pub settings_open: RwSignal<bool>,
+    /// Workspaces known to the backend (default first; `active` = open now).
+    pub workspaces: RwSignal<Vec<crate::ipc::WorkspaceEntry>>,
+    /// Display name of the workspace currently open (sidebar header).
+    pub active_workspace_name: RwSignal<String>,
+    /// User-selected visual theme; persisted locally by the browser shell later.
+    pub theme: RwSignal<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Shared helpers & flows (all take `AppModel` by value — it is `Copy`)
+// ---------------------------------------------------------------------------
+
+pub fn set_status(m: AppModel, msg: impl Into<String>) {
+    m.status.set(msg.into());
+    m.status_gen.update(|generation| *generation = generation.wrapping_add(1));
+    let generation = m.status_gen.get_untracked();
+    if let Some(window) = web_sys::window() {
+        let callback = Closure::once_into_js(move || {
+            if m.status_gen.get_untracked() == generation {
+                m.status.set(String::new());
+            }
+        });
+        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+            callback.unchecked_ref(),
+            6_000,
+        );
+    }
+}
+
+/// Reloads the sidebar summaries.
+pub async fn refresh_boards(m: AppModel) -> Result<(), String> {
+    let boards = crate::ipc::list_boards().await?;
+    m.boards.set(boards);
+    Ok(())
+}
+
+/// Reloads the list of known workspaces (and the active workspace's name).
+pub async fn refresh_workspaces(m: AppModel) {
+    match crate::ipc::list_workspaces().await {
+        Ok(list) => {
+            if let Some(active) = list.iter().find(|w| w.active) {
+                m.active_workspace_name.set(active.name.clone());
+            }
+            m.workspaces.set(list);
+        }
+        Err(e) => set_status(m, format!("failed to load workspaces: {e}")),
+    }
+}
+
+/// Reloads everything that belongs to the active workspace (boards, milestones,
+/// members) and re-selects its first board — used after a workspace switch.
+pub async fn reload_workspace_data(m: AppModel) {
+    m.editing.set(None); // a card from another database would be stale
+    m.board.set(None);
+    // Lazy-load state belongs to the previous workspace's boards: drop it and
+    // invalidate any in-flight pages of the old database.
+    m.list_state.set(HashMap::new());
+    m.task_details.set(HashMap::new());
+    m.detail_loading.set(Vec::new());
+    m.cover_cache.set(Vec::new());
+    m.visible_lists.set(Vec::new());
+    m.board_scroll_positions.set(HashMap::new());
+    // Same for the windowed-render caches (a different database means different rows).
+    m.list_scroll_positions.set(HashMap::new());
+    m.card_heights.set(HashMap::new());
+    m.card_windows.set(HashMap::new());
+    m.lazy_gen.update(|g| *g = g.wrapping_add(1));
+    let boards = match crate::ipc::list_boards().await {
+        Ok(boards) => boards,
+        Err(e) => {
+            set_status(m, format!("failed to load boards after switch: {e}"));
+            return;
+        }
+    };
+    m.boards.set(boards.clone());
+    if let Some(first) = boards.first() {
+        select_board(m, first.id);
+    } else {
+        m.selected.set(0);
+    }
+    leptos::task::spawn_local(async move {
+        if let Ok(v) = crate::ipc::list_milestones().await {
+            m.milestones.set(v);
+        }
+    });
+    leptos::task::spawn_local(async move {
+        if let Ok(v) = crate::ipc::list_members().await {
+            m.members.set(v);
+        }
+    });
+}
+
+/// Switches to the workspace at `path` and reloads all app data from it.
+pub async fn switch_to_workspace(m: AppModel, path: String) {
+    match crate::ipc::switch_workspace(path).await {
+        Ok(entry) => {
+            m.active_workspace_name.set(entry.name.clone());
+            set_status(m, format!("now in workspace “{}”", entry.name));
+            refresh_workspaces(m).await;
+            reload_workspace_data(m).await;
+        }
+        Err(e) => set_status(m, format!("cannot open workspace: {e}")),
+    }
+}
+
+/// Creates a new empty workspace and opens it.
+pub async fn create_and_open_workspace(m: AppModel, name: String) {
+    match crate::ipc::create_workspace(name).await {
+        Ok(entry) => switch_to_workspace(m, entry.path).await,
+        Err(e) => set_status(m, format!("cannot create workspace: {e}")),
+    }
+}
+
+/// Registers an existing database file (picked in the browser or a scan).
+pub async fn add_existing_workspace(m: AppModel, path: String) {
+    match crate::ipc::add_workspace(path).await {
+        Ok(entry) => {
+            refresh_workspaces(m).await;
+            set_status(m, format!("added workspace “{}”", entry.name));
+        }
+        Err(e) => set_status(m, format!("cannot add workspace: {e}")),
+    }
+}
+
+/// Removes a workspace from the list (the database file is never deleted).
+pub async fn forget_workspace_flow(m: AppModel, path: String) {
+    match crate::ipc::forget_workspace(path).await {
+        Ok(()) => {
+            refresh_workspaces(m).await;
+            set_status(m, "workspace removed from list");
+        }
+        Err(e) => set_status(m, format!("cannot remove workspace: {e}")),
+    }
+}
+
+/// Confirmation + removal in one step (usable as a single-expression click handler).
+pub fn request_forget_workspace(m: AppModel, name: String, path: String) {
+    let msg = format!(
+        "Remove “{}” from the workspace list? The database file itself is not deleted.",
+        name
+    );
+    if !confirm(&msg) {
+        return;
+    }
+    leptos::task::spawn_local(async move { forget_workspace_flow(m, path).await });
+}
+
+// ---------------------------------------------------------------------------
+// Lazy board loading
+// ---------------------------------------------------------------------------
+// The board graph in [`AppModel::board`] holds only *resident* cards: per list a
+// dense position prefix `0..loaded` (tracked in [`AppModel::list_state`]), with
+// the total resident count capped at ~[`MAX_RESIDENT_TASKS`]. Layout metadata —
+// lists, order, authoritative totals — is always complete, so column layout and
+// counts render immediately; card rows page in on demand ([`load_more`] — triggered by
+// scrolling to the end of a column's loaded cards, see `crate::board`'s windowed rendering).
+// Mutations reconcile through targeted refetches instead of full-board reloads.
+
+/// Structural identity of two board graphs: everything except the resident card
+/// rows (which are intentionally partial under lazy loading).
+fn board_metadata_changed(old: &Board, new: &Board) -> bool {
+    let mut a = old.clone();
+    for l in &mut a.lists { l.tasks.clear(); }
+    let mut b = new.clone();
+    for l in &mut b.lists { l.tasks.clear(); }
+    a != b
+}
+
+/// Replace list `list_id`'s resident page window with a fetched range and
+/// record its offset, authoritative count, and loading state. Page data updates
+/// the stable column row-space directly; it must not bump `board_gen`, because
+/// that header-generation path also schedules scroll restoration.
+fn apply_list_window(m: AppModel, list_id: i64, start: usize, tasks: Vec<Task>, total: i64) {
+    let loaded = tasks.len();
+    let tick = m.card_window_scroll_gen.get_untracked();
+    let changed = m.board.get_untracked().map_or(true, |b| {
+        !b.lists.iter().find(|l| l.id == list_id).is_some_and(|l| l.tasks == tasks && l.task_total == total)
+    });
+    if changed {
+        m.board.update(move |b| {
+            if let Some(b) = b {
+                for l in &mut b.lists {
+                    if l.id == list_id {
+                        l.tasks.clone_from(&tasks);
+                        l.task_total = total;
+                    }
+                }
+            }
+        });
+    }
+    m.list_state.update(move |s| {
+        if let Some(st) = s.get_mut(&list_id) {
+            st.loaded = loaded;
+            st.start = start;
+            st.total = total;
+            st.loading = false;
+            st.pending_start = None;
+            st.last_used = tick;
+        }
+    });
+    crate::board::schedule_list_scroll_restore(m, list_id);
+}
+
+/// Refetch list `list_id`'s resident page window and authoritative
+/// total after a card-level mutation — repairs the affected column without
+/// touching unloaded cards before or after that page.
+pub async fn refresh_one_list(m: AppModel, list_id: i64) {
+    let st = match m.list_state.get_untracked().get(&list_id).cloned() {
+        Some(st) if !st.loading => st,
+        _ => return, // a concurrent fetch for this list is in flight; it reports the same authoritative total.
+    };
+    let gen = m.lazy_gen.get_untracked();
+    let loaded = st.loaded;
+    let start = st.start;
+    m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loading = true; } });
+    match crate::ipc::list_page(list_id, start as i64, loaded as i64).await {
+        Ok(page) => {
+            let current_board = m.board.get_untracked().map(|b| b.id).unwrap_or(0);
+            if current_board != 0 && m.selected.get_untracked() == current_board && m.lazy_gen.get_untracked() == gen {
+                apply_list_window(m, list_id, start, page.tasks, page.task_total);
+            } else {
+                m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loading = false; } });
+            }
+        }
+        Err(e) => {
+            set_status(m, format!("could not refresh list: {e}"));
+            m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loading = false; } });
+        }
+    }
+}
+
+/// Open board `board_id` lazily: layout metadata first (columns + counts appear
+/// immediately), then an initial budget-bounded page per list, stopping early on
+/// error or when the resident cap is reached. Supersedes any in-flight pages of
+/// a previous board state via [`AppModel::lazy_gen`].
+pub async fn open_board_lazy(m: AppModel, board_id: i64) {
+    m.lazy_gen.update(|g| *g = g.wrapping_add(1));
+    let gen = m.lazy_gen.get_untracked();
+
+    let meta = match crate::ipc::board_lists(board_id).await {
+        Ok(b) => b,
+        Err(e) => { set_status(m, format!("failed to open board: {e}")); return; }
+    };
+    if m.selected.get_untracked() != board_id || m.lazy_gen.get_untracked() != gen {
+        return; // superseded while fetching metadata.
+    }
+
+    let changed = m.board.get_untracked().as_ref().map_or(true, |old| board_metadata_changed(old, &meta));
+    m.board.set(Some(meta.clone()));
+    let mut state: HashMap<i64, ListLoadState> = HashMap::new();
+    for l in &meta.lists {
+        state.insert(l.id, ListLoadState { total: l.task_total, loaded: 0, start: 0, loading: false, pending_start: None, last_used: gen });
+    }
+    m.list_state.set(state);
+    let initial_visible: Vec<i64> = meta.lists.iter().take(INITIAL_VISIBLE_LISTS).map(|l| l.id).collect();
+    m.visible_lists.set(initial_visible.clone());
+    // The detail + cover caches belong to the previous board.
+    m.task_details.set(HashMap::new());
+    m.detail_loading.set(Vec::new());
+    m.cover_cache.set(Vec::new());
+    // Windowed-render state indexes the previous board's snapshots; drop it. Column scroll
+    // offsets and measured heights are keyed by id, so returning to a column keeps them.
+    m.card_windows.set(HashMap::new());
+    m.card_heights.set(HashMap::new());
+    if changed {
+        m.board_gen.update(|g| *g = g.wrapping_add(1));
+    }
+
+    // Initial fill: only the likely first viewport. The board scroll handler
+    // brings further columns in on demand; preloading every list made a wide
+    // board expensive before the user had seen it.
+    let mut budget: i64 = MAX_RESIDENT_TASKS as i64;
+    let plan: Vec<(i64, i64)> = meta.lists.iter()
+        .filter(|l| initial_visible.contains(&l.id) && l.task_total > 0)
+        .map(|l| (l.id, l.task_total)).collect();
+    for (lid, total) in plan {
+        if budget <= 0 { break; } // resident cap reached.
+        if m.selected.get_untracked() != board_id || m.lazy_gen.get_untracked() != gen {
+            return; // superseded mid-fill.
+        }
+        let want = LAZY_PAGE_SIZE.min(total).min(budget);
+        match crate::ipc::list_page(lid, 0, want).await {
+            Ok(page) if m.selected.get_untracked() == board_id && m.lazy_gen.get_untracked() == gen => {
+                budget -= page.tasks.len() as i64;
+                apply_list_window(m, lid, 0, page.tasks, page.task_total);
+            }
+            Ok(_) => return, // superseded mid-fill.
+            Err(e) => { set_status(m, format!("could not load board: {e}")); return; }
+        }
+    }
+}
+
+/// Refetches the open board's layout metadata (lists + authoritative totals),
+/// keeps resident cards in place, then refetches each list's resident prefix.
+/// This is the "reload" path after structural mutations (add/remove/rename/
+/// move list, bulk ops). Bounded: it never loads unloaded tails.
+pub async fn refresh_board(m: AppModel) {
+    let board_id = m.selected.get_untracked();
+    if board_id == 0 {
+        return;
+    }
+    // Supersede in-flight lazy pages from this board's previous state; the
+    // prefixes we need are refetched below.
+    m.lazy_gen.update(|g| *g = g.wrapping_add(1));
+    let gen = m.lazy_gen.get_untracked();
+
+    match crate::ipc::board_lists(board_id).await {
+        Ok(mut meta) if m.selected.get_untracked() == board_id && m.lazy_gen.get_untracked() == gen => {
+            let prev = m.list_state.get_untracked();
+            // Lists that currently hold resident cards (their prefixes refetch below).
+            let resident: Vec<i64> = prev.iter()
+                .filter(|(id, st)| st.loaded > 0 && meta.lists.iter().any(|l| l.id == **id))
+                .map(|(id, _)| *id)
+                .collect();
+
+            let changed = m.board.get_untracked().as_ref().map_or(true, |old| board_metadata_changed(old, &meta));
+            // Graft resident cards onto the fresh metadata so columns keep
+            // rendering while their prefixes refetch.
+            if let Some(old) = m.board.get_untracked() {
+                for l in &mut meta.lists {
+                    if let Some(ol) = old.lists.iter().find(|x| x.id == l.id) {
+                        l.tasks.clone_from(&ol.tasks);
+                    }
+                }
+            }
+            let mut state: HashMap<i64, ListLoadState> = HashMap::new();
+            for l in &meta.lists {
+                if let Some(st) = prev.get(&l.id) {
+                    // Keep the resident prefix (clamped to the fresh total); it refetches below.
+                    state.insert(l.id, ListLoadState { total: l.task_total, loaded: (st.loaded as i64).min(l.task_total) as usize, start: st.start.min(l.task_total as usize), loading: false, pending_start: None, last_used: st.last_used.max(gen) });
+                } else {
+                    state.insert(l.id, ListLoadState { total: l.task_total, loaded: 0, start: 0, loading: false, pending_start: None, last_used: gen });
+                }
+            }
+            // Store data before changing the key. Reversing this order rebuilds
+            // the keyed view from the old graph and then leaves it stale.
+            m.board.set(Some(meta));
+            m.list_state.set(state);
+            if changed {
+                m.board_gen.update(|g| *g = g.wrapping_add(1));
+            }
+            for id in resident {
+                refresh_one_list(m, id).await;
+                if m.selected.get_untracked() != board_id || m.lazy_gen.get_untracked() != gen { return; }
+            }
+        }
+        Ok(_) => {} // superseded — the newer open/refresh owns the UI now.
+        Err(e) => set_status(m, format!("failed to open board: {e}")),
+    }
+}
+
+pub fn select_board(m: AppModel, id: i64) {
+    let same = m.selected.get_untracked() == id;
+    if same {
+        if m.board.get_untracked().is_none() {
+            leptos::task::spawn_local(async move { open_board_lazy(m, id).await });
+        }
+        return;
+    }
+    m.selected.set(id);
+    // Filters persist per board in browser storage; they never leak ids into a
+    // different board and do not mutate the Unity-compatible SQLite schema.
+    m.card_filter.set(crate::board::load_saved_filter(id));
+    m.filter_panel_open.set(false);
+    // Leave the existing board rendered during loading. Apart from avoiding a
+    // distracting blank state, this prevents a transient failed/stale refresh
+    // from stranding the UI on "No board selected"; its in-flight lazy pages are
+    // superseded by [`open_board_lazy`]'s generation bump.
+    leptos::task::spawn_local(async move { open_board_lazy(m, id).await });
+}
+
+pub async fn create_new_board(m: AppModel, name: String) {
+    crate::ipc::dbg_log(&format!("create_board start name={name:?}")).await;
+    match crate::ipc::create_board(name, None).await {
+        Ok(new_id) => {
+            // Open the board directly. Selecting only after refreshing the
+            // sidebar made a successful DB write look like a failed creation
+            // whenever the follow-up list request was delayed or failed.
+            m.selected.set(new_id);
+            // New boards have no saved filter yet.
+            m.card_filter.set(crate::board::CardFilter::default());
+            m.filter_panel_open.set(false);
+            open_board_lazy(m, new_id).await;
+            set_status(m, "Board created");
+            crate::ipc::dbg_log(&format!("create_board applied id={new_id}")).await;
+            if let Err(e) = refresh_boards(m).await {
+                set_status(m, format!("board created; sidebar refresh failed: {e}"));
+            }
+        }
+        Err(e) => set_status(m, format!("could not create board: {e}")),
+    }
+}
+
+pub async fn remove_board_flow(m: AppModel, id: i64) {
+    crate::ipc::dbg_log(&format!("remove_board start id={id}")).await;
+    match crate::ipc::remove_board(id).await {
+        Ok(()) => {
+            if let Err(e) = refresh_boards(m).await {
+                set_status(m, e);
+                return;
+            }
+            if m.selected.get() == id {
+                m.selected.set(0);
+                m.board.set(None);
+            }
+            set_status(m, "Board deleted");
+            crate::ipc::dbg_log(&format!("remove_board applied id={id}")).await;
+        }
+        Err(e) => set_status(m, format!("could not delete board: {e}")),
+    }
+}
+
+/// Number of resident cards currently held in the open board graph.
+fn resident_count(m: AppModel) -> usize {
+    m.board.get_untracked().map(|b| b.lists.iter().map(|l| l.tasks.len()).sum::<usize>()).unwrap_or(0)
+}
+
+/// Free up resident budget by clearing the coldest list's cards (other than
+/// `exclude`). Layout metadata and authoritative totals are kept, so columns
+/// stay laid out and their prefixes refetch on demand. Returns whether anything
+/// was evicted.
+fn evict_oldest_list_tasks(m: AppModel, exclude: Option<i64>) -> bool {
+    let mut best: Option<(u32, i64)> = None;
+    for (id, st) in m.list_state.get_untracked().iter() {
+        if st.loaded == 0 || st.loading || Some(*id) == exclude
+            || m.visible_lists.get_untracked().contains(id) { continue; }
+        match best {
+            None => best = Some((st.last_used, *id)),
+            Some((bu, _)) if st.last_used < bu => best = Some((st.last_used, *id)),
+            _ => {}
+        }
+    }
+    let Some((_, id)) = best else { return false };
+    m.board.update(|b| {
+        if let Some(b) = b {
+            for l in &mut b.lists { if l.id == id { l.tasks.clear(); } }
+        }
+    });
+    m.list_state.update(|s| { if let Some(st) = s.get_mut(&id) { st.loaded = 0; st.start = 0; } });
+    true
+}
+
+/// Updates the set of columns in/near the horizontal viewport. List pages and
+/// cover data for columns outside that window are deliberately released. The
+/// small overscan set is supplied by the DOM scroll handler, so moving one
+/// column does not constantly unload/reload its immediate neighbour.
+pub fn set_visible_lists(m: AppModel, mut ids: Vec<i64>) {
+    ids.sort_unstable();
+    ids.dedup();
+    if m.visible_lists.get_untracked() == ids { return; }
+    m.visible_lists.set(ids.clone());
+    let visible: HashSet<i64> = ids.iter().copied().collect();
+
+    // Never discard a drag source mid-gesture; the next scroll settles the
+    // cache after the drop/cancel. Editors own a separate Task snapshot.
+    if m.dragging_task.get_untracked().is_none() && m.dragging_list.get_untracked().is_none() {
+        let mut released_tasks = Vec::new();
+        m.board.update(|board| {
+            let Some(board) = board else { return };
+            for list in &mut board.lists {
+                if !visible.contains(&list.id) && !list.tasks.is_empty() {
+                    released_tasks.extend(list.tasks.iter().map(|task| task.id));
+                    list.tasks.clear();
+                }
+            }
+        });
+        if !released_tasks.is_empty() {
+            m.list_state.update(|states| {
+                for (id, state) in states.iter_mut() {
+                    if !visible.contains(id) { state.loaded = 0; state.start = 0; }
+                }
+            });
+            m.cover_cache.update(|covers| covers.retain(|cover| !released_tasks.contains(&cover.task_id)));
+        }
+    }
+
+    // First arrival in a column automatically restores its first bounded page.
+    // Calls are deduped by `load_more`'s per-list loading flag.
+    for list_id in ids {
+        if m.list_state.get_untracked().get(&list_id)
+            .is_some_and(|state| state.loaded == 0 && state.total > 0 && !state.loading) {
+            leptos::task::spawn_local(async move { load_more(m, list_id).await });
+        }
+    }
+}
+
+/// Loads the next page of list `list_id` (scrolling to the end of a column's loaded cards, or a first arrival in a column).
+/// Deduped via [`ListLoadState::loading`], bounded by
+/// [`MAX_RESIDENT_TASKS`] (evicting another coldest list first — never the one
+/// being loaded, to avoid thrash), and stops at list exhaustion. A page is only
+/// applied if nothing else changed that list's resident prefix in flight; a
+/// stale page would corrupt dense ordering, so it is dropped instead (the user
+/// can re-trigger).
+pub async fn load_more(m: AppModel, list_id: i64) {
+    let board_id = m.board.get_untracked().map(|b| b.id).unwrap_or(0);
+    if board_id == 0 || board_id != m.selected.get_untracked() { return; }
+
+    let st = match m.list_state.get_untracked().get(&list_id).cloned() {
+        Some(st) if !st.loading && ((st.start + st.loaded) as i64) < st.total => st,
+        _ => return, // in flight or exhausted.
+    };
+    let gen = m.lazy_gen.get_untracked();
+    let expected_loaded = st.loaded;
+
+    let expected_offset = st.start + st.loaded;
+    let mut limit = LAZY_PAGE_SIZE.min(st.total - expected_offset as i64);
+    if resident_count(m) + limit as usize > MAX_RESIDENT_TASKS {
+        evict_oldest_list_tasks(m, Some(list_id));
+        let room = (MAX_RESIDENT_TASKS as i64).saturating_sub(resident_count(m) as i64);
+        if room <= 0 { set_status(m, "memory cap reached — load other lists' cards first"); return; }
+        limit = limit.min(room);
+    }
+
+    let tick = m.card_window_scroll_gen.get_untracked();
+    let scroll_gen = m.list_scroll_gen.get_untracked();
+    m.list_state.update(|s| {
+        if let Some(st) = s.get_mut(&list_id) { st.loading = true; st.pending_start = None; st.last_used = tick; }
+    });
+    match crate::ipc::list_page(list_id, expected_offset as i64, limit).await {
+        Ok(page) => {
+            let apply = m.lazy_gen.get_untracked() == gen && m.selected.get_untracked() == board_id
+                && m.list_scroll_gen.get_untracked() == scroll_gen
+                && m.board.get_untracked().is_some_and(|b| b.id == board_id
+                    && b.lists.iter().find(|l| l.id == list_id).is_some_and(|l| l.tasks.len() == expected_loaded));
+            if !apply {
+                m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loading = false; } });
+                crate::board::schedule_card_window_update(m);
+                return; // a concurrent mutation touched this list's prefix; drop the stale page.
+            }
+            let (n, total) = (page.tasks.len(), page.task_total);
+            m.board.update(move |b| {
+                if let Some(b) = b {
+                    for l in &mut b.lists {
+                        if l.id == list_id { l.tasks.extend(page.tasks.iter().cloned()); }
+                    }
+                }
+            });
+            m.list_state.update(|s| {
+                if let Some(st) = s.get_mut(&list_id) {
+                    st.loaded = expected_loaded + n;
+                    st.total = total;
+                    st.loading = false;
+                    st.last_used = tick;
+                }
+            });
+            crate::board::schedule_list_scroll_restore(m, list_id);
+        }
+        Err(e) => {
+            set_status(m, format!("could not load more cards: {e}"));
+            m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loading = false; } });
+        }
+    }
+}
+
+/// Replaces a list's bounded resident page with the cards around `start`.
+/// This is used for scrollbar jumps: fetching one page at a deep offset is both
+/// faster and safer than walking every earlier page into memory.
+pub async fn jump_to_list_window(m: AppModel, list_id: i64, start: usize) {
+    let board_id = m.board.get_untracked().map(|board| board.id).unwrap_or(0);
+    if board_id == 0 || board_id != m.selected.get_untracked() { return; }
+    let st = match m.list_state.get_untracked().get(&list_id).cloned() {
+        Some(st) if !st.loading && st.total > 0 => st,
+        _ => return,
+    };
+    let start = start.min(st.total.saturating_sub(1) as usize);
+    if start >= st.start && start < st.start.saturating_add(st.loaded) { return; }
+    let gen = m.lazy_gen.get_untracked();
+    let limit = LAZY_PAGE_SIZE.min(st.total - start as i64);
+    // Keep the current bounded page resident until its replacement arrives.
+    // Removing it first changes scrollHeight during the held gesture; the
+    // viewport-level skeleton overlay communicates this pending jump without
+    // contributing any new flow geometry or resident task memory.
+    m.list_state.update(|states| {
+        if let Some(state) = states.get_mut(&list_id) {
+            state.loading = true;
+            state.pending_start = Some(start);
+        }
+    });
+    crate::board::schedule_list_scroll_restore(m, list_id);
+    let scroll_gen = m.list_scroll_gen.get_untracked();
+    match crate::ipc::list_page(list_id, start as i64, limit).await {
+        Ok(page) if m.lazy_gen.get_untracked() == gen
+            && m.selected.get_untracked() == board_id
+            && m.list_scroll_gen.get_untracked() == scroll_gen => {
+            apply_list_window(m, list_id, start, page.tasks, page.task_total);
+        }
+        Ok(_) => {
+            m.list_state.update(|states| {
+                if let Some(state) = states.get_mut(&list_id) { state.loading = false; state.pending_start = None; }
+            });
+            crate::board::schedule_card_window_update(m);
+        }
+        Err(error) => {
+            set_status(m, format!("could not jump to visible cards: {error}"));
+            m.list_state.update(|states| {
+                if let Some(state) = states.get_mut(&list_id) { state.loading = false; state.pending_start = None; }
+            });
+        }
+    }
+}
+
+/// Patches the resident graph in place with one authoritative card row: it is
+/// replaced wherever it lives and moved to its dense position within its list —
+/// but only while that position stays inside the resident window (a row from an
+/// evicted tail must not be grafted into a prefix). Bumps
+/// [`AppModel::board_gen`] only when content actually changed, so the parity
+/// wrapper rebuilds columns on real changes only.
+pub fn sync_task_local(m: AppModel, t: Task) {
+    let before = m.board.get_untracked(); // bounded clone (≤ MAX_RESIDENT_TASKS cards).
+    let in_window = m.list_state.get_untracked().get(&t.list_id)
+        .map(|st| {
+            let position = t.position as usize;
+            position >= st.start && position < st.start.saturating_add(st.loaded)
+        })
+        .unwrap_or(false);
+    m.board.update(move |b| {
+        if let Some(b) = b {
+            for l in &mut b.lists {
+                if let Some(p) = l.tasks.iter().position(|x| x.id == t.id) { l.tasks.remove(p); }
+            }
+            // The card is only re-inserted when it belongs to a resident window;
+            // otherwise its authoritative row lives solely in the detail cache.
+            if in_window {
+                if let Some(l) = b.lists.iter_mut().find(|l| l.id == t.list_id) {
+                    let start = m.list_state.get_untracked().get(&t.list_id).map(|state| state.start).unwrap_or(0);
+                    let idx = (t.position as usize).saturating_sub(start).min(l.tasks.len());
+                    l.tasks.insert(idx, t);
+                }
+            } else {
+                // `t` was moved into the closure — drop it explicitly.
+                drop(t);
+            }
+        }
+    });
+    if m.board.get_untracked() != before {
+        m.board_gen.update(|g| *g = g.wrapping_add(1));
+    }
+}
+
+/// Removes one card from the resident graph and shared detail cache (after a delete).
+pub fn remove_task_local(m: AppModel, task_id: i64) {
+    let before = m.board.get_untracked();
+    m.board.update(|b| {
+        if let Some(b) = b {
+            for l in &mut b.lists {
+                while let Some(p) = l.tasks.iter().position(|x| x.id == task_id) { l.tasks.remove(p); }
+            }
+        }
+    });
+    m.task_details.update(|d| { d.remove(&task_id); });
+    if m.board.get_untracked() != before {
+        m.board_gen.update(|g| *g = g.wrapping_add(1));
+    }
+}
+
+/// Reconciles a card-level mutation that may move the card (workflow routing:
+/// done/doing/on-hold toggles, moves): refetches the authoritative row + detail
+/// cache entry, patches the resident graph, then refetches only the affected
+/// lists' prefixes (source and destination). Bounded — never loads unloaded tails.
+pub async fn reconcile_task(m: AppModel, task_id: i64) {
+    // Where the card currently sits in the resident graph (may be evicted → None).
+    let old_list = m.board.get_untracked().and_then(|b| b.lists.iter().find_map(
+        |l| l.tasks.iter().find(|t| t.id == task_id).map(|_| l.id)));
+    match crate::ipc::task_detail(task_id).await {
+        Ok(t) => {
+            let new_list = t.list_id;
+            m.task_details.update(|d| { d.insert(task_id, t.clone()); });
+            // If the card now sits exactly at dense index `loaded` (e.g. an append to a fully resident list), grow that window by one so the prefix refetch below includes it. Deeper tails stay on disk until paged in.
+            if let Some(st) = m.list_state.get_untracked().get(&new_list).cloned() {
+                if (st.start + st.loaded) as i64 == t.position && !st.loading {
+                    m.list_state.update(|s| {
+                        if let Some(st) = s.get_mut(&new_list) {
+                            st.loaded = (st.loaded + 1).min(st.total as usize);
+                        }
+                    });
+                }
+            }
+            sync_task_local(m, t);
+            // Refresh the affected lists' prefixes exactly once each (a card that
+            // stays in its list affects only that one).
+            let affected = if old_list == Some(new_list) {
+                vec![new_list]
+            } else {
+                [old_list, Some(new_list)].into_iter().flatten().collect()
+            };
+            for id in affected { refresh_one_list(m, id).await; }
+        }
+        Err(e) => set_status(m, format!("could not reconcile card: {e}")),
+    }
+}
+
+/// Shared detail-attachment path for non-structural mutations (scalar saves,
+/// comments, checklists, tags, attachments, covers): refetches the one
+/// authoritative row and patches resident graph + shared cache in place. Does
+/// not touch list prefixes or totals — use [`reconcile_task`] for mutations
+/// that may move cards across lists.
+pub async fn refresh_task_details(m: AppModel, task_id: i64) {
+    match crate::ipc::task_detail(task_id).await {
+        Ok(t) => {
+            m.task_details.update(|d| { d.insert(task_id, t.clone()); });
+            sync_task_local(m, t);
+        }
+        Err(e) => set_status(m, format!("could not refresh card: {e}")),
+    }
+}
+
+/// Looks up a card row by id: resident board graph first, then the shared
+/// detail cache.
+pub fn find_resident_or_cached(m: AppModel, task_id: i64) -> Option<Task> {
+    let from_board = m.board.get_untracked().and_then(|b| b.lists.iter().find_map(
+        |l| l.tasks.iter().find(|t| t.id == task_id).cloned()));
+    from_board.or_else(|| m.task_details.get_untracked().get(&task_id).cloned())
+}
+
+/// Ensures a full row for `task_id` exists (fetching into the shared detail
+/// cache when absent/evicted) — the single path used by editor/detail opens and
+/// the detached comments surface. Concurrent fetches for the same id are deduped
+/// via [`AppModel::detail_loading`]; reactive surfaces re-read the cache once
+/// the in-flight write lands.
+pub async fn ensure_detail(m: AppModel, task_id: i64) {
+    if find_resident_or_cached(m, task_id).is_some() { return; } // resident or cached.
+    if m.detail_loading.get_untracked().contains(&task_id) { return; } // a concurrent fetch will republish via the cache.
+    m.detail_loading.update(|v| v.push(task_id));
+    match crate::ipc::task_detail(task_id).await {
+        Ok(t) => m.task_details.update(|d| { d.insert(task_id, t); }),
+        Err(e) => set_status(m, format!("could not load card details: {e}")),
+    }
+    m.detail_loading.update(|v| v.retain(|x| *x != task_id));
+}
+
+/// Drop any cached cover for a task (after its cover or attachments change) so the next render refetches it.
+pub fn invalidate_cover(m: AppModel, task_id: i64) {
+    m.cover_cache.update(|c| c.retain(|e| e.task_id != task_id));
+}
+
+/// Returns a cached cover data URL for `task_id` if present (`Some("")` = fetched, no usable image).
+pub fn cover_cached(m: AppModel, task_id: i64) -> Option<String> {
+    m.cover_cache.get_untracked().iter().find(|e| e.task_id == task_id).map(|e| e.url.clone())
+}
+
+/// Fetches a card's cover (when not already cached — including the "no image"
+/// sentinel) into the bounded most-recent cache. Covers stay separate lazy
+/// assets, never embedded in card rows.
+pub async fn load_card_cover(m: AppModel, task_id: i64) {
+    if m.cover_cache.get_untracked().iter().any(|e| e.task_id == task_id) { return; } // cached (possibly the no-image sentinel).
+    match crate::ipc::card_cover(task_id).await {
+        Ok(Some(attachment)) => {
+            let url = attachment.file.as_deref().and_then(crate::board::cover_image_data_url).unwrap_or_default();
+            store_cover(m, task_id, url);
+        }
+        Ok(None) => store_cover(m, task_id, String::new()), // sentinel: fetched but no usable image.
+        Err(e) => set_status(m, format!("could not load card cover: {e}")),
+    }
+}
+
+fn store_cover(m: AppModel, task_id: i64, url: String) {
+    m.cover_cache.update(|c| {
+        c.retain(|e| e.task_id != task_id);
+        c.insert(0, CoverEntry { task_id, url }); // most recent first.
+        if c.len() > COVER_CACHE_CAP { c.truncate(COVER_CACHE_CAP); }
+    });
+    // A cover image changes the card's rendered height; re-measure so windowed spacers stay true.
+    crate::board::schedule_card_window_update(m);
+}
+
+pub async fn commit_rename_board(m: AppModel, id: i64) {
+    let name = m.rename_text.get().trim().to_string();
+    m.rename_target.set(None);
+    let unchanged = m
+        .boards
+        .get()
+        .iter()
+        .find(|b| b.id == id)
+        .map(|b| b.name.clone())
+        == Some(name.clone());
+    if name.is_empty() || unchanged {
+        return;
+    }
+    match crate::ipc::rename_board(id, name).await {
+        Ok(()) => {
+            let _ = refresh_boards(m).await;
+        }
+        Err(e) => set_status(m, format!("could not rename board: {e}")),
+    }
+}
+
+/// Opens the editor modal for `task`, initialising the field signals.
+pub fn open_editor(m: AppModel, t: Task) {
+    m.edit_title.set(t.name.clone());
+    m.edit_desc.set(t.description.clone().unwrap_or_default());
+    m.edit_due.set(due_to_local_input(&t));
+    m.edit_done.set(t.done);
+    m.edit_doing.set(t.doing);
+    m.edit_onhold.set(t.on_hold);
+    m.edit_released.set(t.released);
+    m.new_checklist_text.set(String::new());
+    m.new_todo_text.set(String::new());
+    m.editing.set(Some(t));
+    // Change the key only after storing the fresh snapshot.
+    m.editor_gen.update(|g| *g = g.wrapping_add(1));
+}
+
+/// Re-syncs the modal with a fresh row for task `id` after mutations — from the
+/// resident graph or shared detail cache; if the card is not resident at all
+/// (evicted tail) it is fetched first so field edits never clobber concurrent saves.
+pub async fn reopen_editor(m: AppModel, id: i64) {
+    let t = match find_resident_or_cached(m, id) {
+        Some(t) => t,
+        None => {
+            ensure_detail(m, id).await;
+            match find_resident_or_cached(m, id) {
+                Some(t) => t,
+                None => { set_status(m, "could not refresh this card".to_string()); return; }
+            }
+        },
+    };
+    open_editor(m, t);
+}
+
+// ---------------------------------------------------------------------------
+// DOM helpers
+// ---------------------------------------------------------------------------
+
+/// Stops event propagation on any DOM event (`ev` is a `web_sys` event object;
+/// every web event downcasts to the base [`web_sys::Event`]).
+pub fn stop_propagation<T>(ev: &T)
+where
+    T: wasm_bindgen::JsCast,
+{
+    ev.unchecked_ref::<web_sys::Event>().stop_propagation();
+}
+
+/// Native confirm dialog (works in the Tauri webview).
+pub fn confirm(msg: &str) -> bool {
+    match web_sys::window() {
+        Some(w) => w.confirm_with_message(msg).unwrap_or(false),
+        None => false,
+    }
+}
+
+/// Reads `.value` from an `<input>` or `<textarea>` event target as a `String`.
+pub fn event_target_value<T>(ev: &T) -> String
+where
+    T: wasm_bindgen::JsCast,
+{
+    let ev = ev.unchecked_ref::<web_sys::Event>();
+    let Some(target) = ev.target() else {
+        return String::new();
+    };
+    if let Some(input) = target.dyn_ref::<web_sys::HtmlInputElement>() {
+        return input.value();
+    }
+    if let Some(select) = target.dyn_ref::<web_sys::HtmlSelectElement>() {
+        return select.value();
+    }
+    target
+        .dyn_ref::<web_sys::HtmlTextAreaElement>()
+        .map(|ta| ta.value())
+        .unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------
+// Due-date conversion: local `datetime-local` ⇄ Taskitty UTC ISO-8601
+// ---------------------------------------------------------------------------
+
+fn pad2(n: u32) -> String {
+    format!("{n:02}")
+}
+
+/// [`Task::due_datetime`] → value for `<input type="datetime-local">` ("").
+pub fn due_to_local_input(t: &Task) -> String {
+    let Some(iso) = t.due_datetime.clone() else {
+        return String::new();
+    };
+    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_str(&iso));
+    if f64::is_nan(d.get_time()) {
+        return String::new();
+    }
+    format!(
+        "{:04}-{}-{}T{}-{}",
+        d.get_full_year(),
+        pad2(d.get_month() as u32 + 1),
+        pad2(d.get_date()),
+        pad2(d.get_hours()),
+        pad2(d.get_minutes())
+    )
+}
+
+/// `datetime-local` value → Taskitty UTC ISO string (None when empty).
+pub fn local_input_to_due(s: &str) -> Option<String> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_str(s));
+    if date.get_time().is_nan() {
+        return None;
+    }
+    Some(date.to_iso_string().into())
+}
+
+/// Current time as a Taskitty-format UTC ISO string (for overdue checks).
+pub fn now_utc() -> String {
+    // `Date::new(&JsValue::UNDEFINED)` maps to `new Date(undefined)`, which is
+    // an Invalid Date and makes `toISOString()` throw. `new_0()` maps to the
+    // actual zero-argument `new Date()` constructor.
+    js_sys::Date::new_0().to_iso_string().into()
+}
+
+// ---------------------------------------------------------------------------
+// Brand assets
+// ---------------------------------------------------------------------------
+
+/// The Taskitty cat logo (`res/svgs/taskitty-cat-logo.svg`) as a data URL for
+/// an `<img>` element.
+///
+/// Embedded with `include_bytes!` at compile time so the mark needs no static
+/// asset pipeline (Trunk public dir / Tauri asset protocol) to display — it
+/// works identically under `trunk serve` and in the embedded dist bundle.
+fn cat_logo_src() -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let bytes = include_bytes!("../res/svgs/taskitty-cat-logo.svg");
+    format!("data:image/svg+xml;base64,{}", STANDARD.encode(bytes))
+}
+
+// ---------------------------------------------------------------------------
+// Root component
+// ---------------------------------------------------------------------------
+
+pub fn App() -> impl IntoView {
+    // Theme is browser-shell state: do not put it in the Unity-compatible
+    // workspace database. Applying it on `<html>` also makes the selection
+    // reliable when a view is rebuilt and lets browser-native controls inherit
+    // the palette.
+    let saved_theme = web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item("taskitty.theme").ok().flatten())
+        .filter(|theme| matches!(theme.as_str(), "midnight" | "ocean" | "forest" | "paper"))
+        .unwrap_or_else(|| "midnight".to_string());
+    let m = AppModel {
+        boards: RwSignal::new(Vec::new()),
+        notes: RwSignal::new(Vec::new()),
+        selected_note: RwSignal::new(None),
+        selected: RwSignal::new(0),
+        board: RwSignal::new(None),
+        drafts: RwSignal::new(HashMap::new()),
+        dragging_task: RwSignal::new(None),
+        pointer_drag: RwSignal::new(None),
+        pointer_drag_origin: RwSignal::new(None),
+        pointer_drag_position: RwSignal::new(None),
+        drag_hover_list: RwSignal::new(None),
+        drag_hover_task: RwSignal::new(None),
+        drag_hover_board: RwSignal::new(None),
+        board_pan: RwSignal::new(None),
+        board_pan_viewport: RwSignal::new(None),
+        suppress_card_click: RwSignal::new(false),
+        new_list_text: RwSignal::new(String::new()),
+        rename_target: RwSignal::new(None),
+        rename_text: RwSignal::new(String::new()),
+        editing: RwSignal::new(None),
+        comments_task_id: RwSignal::new(None),
+        comments_pinned: RwSignal::new(false),
+        board_settings_id: RwSignal::new(None),
+        board_settings_pinned: RwSignal::new(false),
+        edit_title: RwSignal::new(String::new()),
+        edit_desc: RwSignal::new(String::new()),
+        edit_due: RwSignal::new(String::new()),
+        edit_done: RwSignal::new(false),
+        done_note_task: RwSignal::new(None),
+        done_note_draft: RwSignal::new(String::new()),
+        edit_doing: RwSignal::new(false),
+        edit_onhold: RwSignal::new(false),
+        edit_released: RwSignal::new(false),
+        new_checklist_text: RwSignal::new(String::new()),
+        new_todo_text: RwSignal::new(String::new()),
+        status: RwSignal::new(String::new()),
+        status_gen: RwSignal::new(0),
+        window_maximized: RwSignal::new(false),
+        board_gen: RwSignal::new(0),
+        list_state: RwSignal::new(HashMap::new()),
+        lazy_gen: RwSignal::new(0),
+        task_details: RwSignal::new(HashMap::new()),
+        detail_loading: RwSignal::new(Vec::new()),
+        cover_cache: RwSignal::new(Vec::new()),
+        visible_lists: RwSignal::new(Vec::new()),
+        visible_lists_scroll_gen: RwSignal::new(0),
+        visible_lists_timer_pending: RwSignal::new(false),
+        board_scroll_positions: RwSignal::new(HashMap::new()),
+        list_scroll_positions: RwSignal::new(HashMap::new()),
+        list_scroll_progress: RwSignal::new(HashMap::new()),
+        list_scroll_gen: RwSignal::new(0),
+        active_list_scroll: RwSignal::new(None),
+        list_scroll_drag: RwSignal::new(None),
+        card_heights: RwSignal::new(HashMap::new()),
+        card_windows: RwSignal::new(HashMap::new()),
+        card_window_scroll_gen: RwSignal::new(0),
+        card_window_timer_pending: RwSignal::new(false),
+        editor_gen: RwSignal::new(0),
+        active_view: RwSignal::new(MainView::Boards),
+        dragging_list: RwSignal::new(None),
+        milestones: RwSignal::new(Vec::new()),
+        members: RwSignal::new(Vec::new()),
+        card_filter: RwSignal::new(crate::board::CardFilter::default()),
+        filter_panel_open: RwSignal::new(false),
+        settings_open: RwSignal::new(false),
+        workspaces: RwSignal::new(Vec::new()),
+        active_workspace_name: RwSignal::new("My workspace".to_string()),
+        theme: RwSignal::new(saved_theme),
+        column_space: RwSignal::new(Vec::new()),
+    };
+
+    // One shared derivation over the board graph + active card filter feeds every column shell and window below. The space is small (ids, positions, fingerprints + Arc'd rows) so keyed windows and spacers never deep-clone the full board per consumer — page appends only add new keys instead of replacing scrollers.
+    Effect::new(move |_| {
+        let space: Vec<(i64, crate::board::ColumnRows)> = match m.board.get() {
+            Some(board) => {
+                let f = m.card_filter.get();
+                let now_iso = now_utc();
+                board.lists.iter().map(|l| {
+                    let rows = l.tasks.iter()
+                        .filter(|t| f.matches(t, &now_iso))
+                        .map(|t| (t.id, t.position, crate::board::card_fingerprint(t, t.position), std::sync::Arc::new(t.clone())))
+                        .collect();
+                    let top_color = if l.has_color { format!("border-top-color:{};", l.color.clone().unwrap_or_default()) } else { String::new() };
+                    (l.id, crate::board::ColumnRows { name: l.name.clone(), hidden: l.hidden, task_total: l.task_total, top_color, rows })
+                }).collect()
+            }
+            None => Vec::new(),
+        };
+        m.column_space.set(space);
+    });
+
+    Effect::new(move |_| {
+        let theme = m.theme.get();
+        if let Some(window) = web_sys::window() {
+            if let Some(document) = window.document() {
+                if let Some(root) = document.document_element() {
+                    let _ = root.set_attribute("data-theme", &theme);
+                }
+            }
+            if let Ok(Some(storage)) = window.local_storage() {
+                let _ = storage.set_item("taskitty.theme", &theme);
+            }
+        }
+    });
+
+    // Windows snap/maximize and restore can happen outside our buttons. A
+    // WebView resize is the reliable cross-platform signal for those changes,
+    // so keep the title-bar glyph synchronized with Tauri's real window state.
+    if let Some(window) = web_sys::window() {
+        let resize_model = m;
+        let resize_listener = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            // A resized/maximized window changes which columns are on screen
+            // without any scroll event, so parked columns must re-evaluate too.
+            crate::board::schedule_board_viewport_recompute(resize_model);
+            leptos::task::spawn_local(async move {
+                if let Ok(maximized) = crate::ipc::window_is_maximized().await {
+                    resize_model.window_maximized.set(maximized);
+                }
+            });
+        }) as Box<dyn FnMut(_)>);
+        let _ = window.add_event_listener_with_callback("resize", resize_listener.as_ref().unchecked_ref());
+        resize_listener.forget();
+
+        // Pointer capture normally routes the release through the app root. Keep a
+        // window fallback for cancellation outside the document/WebView boundary.
+        let pointer_model = m;
+        let pointer_listener = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            if pointer_model.active_list_scroll.get_untracked().is_some()
+                || pointer_model.list_scroll_drag.get_untracked().is_some() {
+                pointer_model.active_list_scroll.set(None);
+                pointer_model.list_scroll_drag.set(None);
+                crate::board::schedule_card_window_update(pointer_model);
+            }
+        }) as Box<dyn FnMut(_)>);
+        let _ = window.add_event_listener_with_callback("pointerup", pointer_listener.as_ref().unchecked_ref());
+        let _ = window.add_event_listener_with_callback("pointercancel", pointer_listener.as_ref().unchecked_ref());
+        pointer_listener.forget();
+    }
+
+    let detached_comments = detached_comments_context();
+    // Initial load: sidebar + auto-open the requested board for a detached
+    // comments window, otherwise the most recently listed board.
+    leptos::task::spawn_local(async move {
+        match crate::ipc::list_boards().await {
+            Ok(boards) => {
+                m.boards.set(boards.clone());
+                if let Some((_, board_id)) = detached_comments {
+                    select_board(m, board_id);
+                } else if let Some(first) = boards.first() {
+                    select_board(m, first.id);
+                }
+            }
+            Err(e) => set_status(m, format!("failed to load boards: {e}")),
+        }
+    });
+
+    if crate::ipc::is_tauri() {
+        // Workspace-wide data (Unity loads milestones/members for the whole app).
+        leptos::task::spawn_local(async move {
+            match crate::ipc::list_milestones().await {
+                Ok(v) => m.milestones.set(v),
+                Err(e) => set_status(m, format!("failed to load milestones: {e}")),
+            }
+        });
+        leptos::task::spawn_local(async move {
+            match crate::ipc::list_members().await {
+                Ok(v) => m.members.set(v),
+                Err(e) => set_status(m, format!("failed to load members: {e}")),
+            }
+        });
+
+        // Known workspaces (drives the Workspaces view and the sidebar header).
+        leptos::task::spawn_local(async move { refresh_workspaces(m).await });
+        leptos::task::spawn_local(async move { if let Ok(maximized) = crate::ipc::window_is_maximized().await { m.window_maximized.set(maximized); } });
+    } else {
+        //set_status(m, "Browser mode: board reads plus creating boards, lists, and tasks are available.");
+    }
+
+    view! {
+        <div
+            class="app"
+            data-theme=move || m.theme.get()
+            on:click=move |ev| {
+                let is_inside_open_popover = ev.target()
+                    .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+        .and_then(|element| element.closest("details.dismiss-on-outside[open]").ok().flatten())
+                    .is_some();
+                if !is_inside_open_popover { close_open_popovers(); }
+            }
+            on:keydown=move |ev| {
+                if ev.key() == "Escape" {
+                    ev.prevent_default();
+                    close_transient_surfaces(m);
+                }
+            }
+            on:pointermove=move |ev| crate::board::pointer_drag_move(m, ev.client_x(), ev.client_y())
+            on:pointerup=move |ev| crate::board::pointer_drag_finish(m, ev.client_x(), ev.client_y())
+            on:pointercancel=move |_| crate::board::pointer_drag_cancel(m)
+        >
+            {crate::board::DragGhost(m)}
+            { if let Some((task_id, _)) = detached_comments {
+                m.comments_task_id.set(Some(task_id));
+                view! { <div class="detached-comments">{crate::comments::CommentsSurface(m, true)}</div> }.into_any()
+            } else {
+                view! {
+                    {WindowChrome(m)}
+                    { AppRail(m.clone()) }
+                    { Sidebar(m.clone()) }
+                    { move || match m.active_view.get() {
+                        MainView::Boards => crate::board::BoardArea(m.clone()).into_any(),
+                        MainView::Calendar => crate::calendar::CalendarArea(m.clone()).into_any(),
+                        MainView::Milestones => crate::milestones::MilestonesArea(m.clone()).into_any(),
+                        MainView::MindMap => crate::mindmap::MindMapArea(m.clone()).into_any(),
+                        MainView::Flowchart => crate::flowchart::FlowchartArea(m.clone()).into_any(),
+                        MainView::Report => crate::report::ReportArea(m.clone()).into_any(),
+                        MainView::Outlook => crate::outlook::OutlookArea(m.clone()).into_any(),
+                        MainView::Notes => crate::notes::NotesArea(m.clone()).into_any(),
+                        MainView::Blog => crate::blog::BlogArea(m.clone()).into_any(),
+                        MainView::Workspaces => crate::workspace::WorkspaceArea(m.clone()).into_any(),
+                    }}
+                    { crate::editor::TaskEditorOverlay(m.clone()) }
+                    { DoneNoteOverlay(m.clone()) }
+                    { crate::comments::CommentsSurface(m, false) }
+                    { BoardSettingsOverlay(m.clone()) }
+                    { move || if m.settings_open.get() { SettingsOverlay(m).into_any() } else { view! {}.into_any() } }
+                }.into_any()
+            }}
+            { move || if m.status.get().is_empty() {
+                view! {}.into_any()
+            } else {
+                view! {
+                    <div class="status" role="status">
+                        <span>{m.status.get()}</span>
+                        <button class="status-close" type="button" title="Dismiss notification" aria-label="Dismiss notification" on:click=move |_| m.status.set(String::new())>{"×"}</button>
+                    </div>
+                }.into_any()
+            }}
+        </div>
+    }
+}
+
+fn DoneNoteOverlay(m: AppModel) -> AnyView {
+    view! { {move || m.done_note_task.get().map(|task_id| { view! {
+        <div class="modal-backdrop" on:click=move |_| m.done_note_task.set(None)>
+            <section class="done-note-overlay" on:click=move |ev| ev.stop_propagation()>
+                <span class="eyebrow">{"Completed"}</span><h3>{"What did you finish?"}</h3>
+                <p class="muted">{"Add a concise completion note. It is saved as a task comment and can be used by Progress Report."}</p>
+                <textarea autofocus placeholder="Implemented…, fixed…, verified…" prop:value=move || m.done_note_draft.get() on:input=move |ev| m.done_note_draft.set(event_target_value(&ev))></textarea>
+                <div class="row"><button class="btn quiet" type="button" on:click=move |_| m.done_note_task.set(None)>{"Skip"}</button><button class="btn primary" type="button" on:click=move |_| { let note=m.done_note_draft.get().trim().to_string(); m.done_note_task.set(None); m.done_note_draft.set(String::new()); if !note.is_empty() { let m2=m; leptos::task::spawn_local(async move { match crate::ipc::add_comment(task_id, note).await { Ok(_) => refresh_task_details(m2, task_id).await, Err(e) => set_status(m2, format!("could not save completion note: {e}")), } }); } }>{"Save note"}</button></div>
+            </section>
+        </div>
+    }.into_any() }).unwrap_or_else(|| view! {}.into_any())} }.into_any()
+}
+
+/// Reusable overlay behavior: click-away dismissal, pinning, close control,
+/// and a compact pinned position. New entity settings surfaces use this shell.
+fn BoardSettingsOverlay(m: AppModel) -> AnyView {
+    view! { {move || m.board_settings_id.get().and_then(|id| m.boards.get().into_iter().find(|board| board.id == id)).map(|board| {
+        let id = board.id; let title = RwSignal::new(board.name);
+        let shell = if m.board_settings_pinned.get() { "entity-overlay pinned" } else { "entity-overlay" };
+        view! { <div class=shell on:click=move |_| if !m.board_settings_pinned.get() { m.board_settings_id.set(None) }><section class="entity-overlay-content" on:click=move |ev| ev.stop_propagation()><header><div><span class="eyebrow">{"Board settings"}</span><h3>{move || title.get()}</h3></div><div class="row"><button class="icon-btn" title=move || if m.board_settings_pinned.get(){"Unpin"}else{"Pin"} on:click=move |_| m.board_settings_pinned.update(|value|*value=!*value)>{move || if m.board_settings_pinned.get(){view!{<PinOff size=16/>}.into_any()}else{view!{<Pin size=16/>}.into_any()}}</button><button class="modal-close" title="Close" on:click=move |_| {m.board_settings_id.set(None);m.board_settings_pinned.set(false)}><X size=18/></button></div></header><label class="field"><span>{"Board name"}</span><input prop:value=move || title.get() on:input=move |ev| title.set(event_target_value(&ev))/></label><div class="row overlay-actions"><button class="btn primary" on:click=move |_| {let name=title.get().trim().to_string();if name.is_empty(){return}let m2=m;leptos::task::spawn_local(async move{match crate::ipc::rename_board(id,name).await{Ok(_)=>{let _=refresh_boards(m2).await;refresh_board(m2).await;},Err(e)=>set_status(m2,format!("could not save board: {e}")),}})}>{"Save"}</button></div></section></div> }.into_any()
+    }).unwrap_or_else(|| view! {}.into_any())} }.into_any()
+}
+
+/// A Tauri-created comment window uses this query to load the same workspace
+/// and render only the focused comments surface.
+fn detached_comments_context() -> Option<(i64, i64)> {
+    // Tauri app assets do not consistently preserve query strings for child
+    // WebViews. The native builder injects this payload before the WASM bundle
+    // starts (the same durable popout contract used by the desktop shell).
+    let window = web_sys::window()?;
+    let popout = js_sys::Reflect::get(
+        window.as_ref(),
+        &JsValue::from_str("__TASKITTY_COMMENTS_POPOUT"),
+    ).ok()?;
+    if !popout.is_null() && !popout.is_undefined() {
+        let task_id = js_sys::Reflect::get(&popout, &JsValue::from_str("taskId"))
+            .ok()?.as_f64()? as i64;
+        let board_id = js_sys::Reflect::get(&popout, &JsValue::from_str("boardId"))
+            .ok()?.as_f64()? as i64;
+        return Some((task_id, board_id));
+    }
+
+    // Compatibility with older already-open child windows and external links.
+    let query = window.location().search().ok()?;
+    let mut task_id = None;
+    let mut board_id = None;
+    for pair in query.trim_start_matches('?').split('&') {
+        let (key, value) = pair.split_once('=')?;
+        match key {
+            "commentsTask" => task_id = value.parse().ok(),
+            "boardId" => board_id = value.parse().ok(),
+            _ => {}
+        }
+    }
+    Some((task_id?, board_id?))
+}
+
+/// Settings overlay opened from the gear button in the rail footer. Currently
+/// hosts controls for the local automation API server (status, start/stop and
+/// token copy) plus multi-line usage info; future app settings will land here
+/// too. It is mounted only while open, so its load tasks run with fresh state
+/// on every open.
+fn SettingsOverlay(m: AppModel) -> impl IntoView {
+    let active_tab = RwSignal::new("general");
+    let status = RwSignal::new(crate::ipc::ApiStatus { running: false, url: String::new(), pid: None });
+    let busy = RwSignal::new(false);
+    let token = RwSignal::new(String::new());
+    let token_visible = RwSignal::new(false);
+
+    // Load the current server state and token when the overlay opens.
+    leptos::task::spawn_local(async move {
+        match crate::ipc::api_status().await {
+            Ok(s) => status.set(s),
+            Err(e) => set_status(m, format!("could not check the API server: {e}")),
+        }
+    });
+    leptos::task::spawn_local(async move {
+        match crate::ipc::api_token().await {
+            Ok(t) => token.set(t),
+            Err(e) => set_status(m, format!("could not load the API token: {e}")),
+        }
+    });
+
+    let start_action = move || {
+        busy.set(true);
+        leptos::task::spawn_local(async move {
+            match crate::ipc::api_start().await {
+                Ok(s) => status.set(s),
+                Err(e) => set_status(m, format!("could not start the API server: {e}")),
+            }
+            busy.set(false);
+        });
+    };
+
+    let stop_action = move || {
+        busy.set(true);
+        leptos::task::spawn_local(async move {
+            match crate::ipc::api_stop().await {
+                Ok(s) => status.set(s),
+                Err(e) => set_status(m, format!("could not stop the API server: {e}")),
+            }
+            busy.set(false);
+        });
+    };
+
+    let copy_action = move |_| {
+        let text = token.get();
+        leptos::task::spawn_local(async move {
+            match crate::ipc::copy_to_clipboard(&text).await {
+                Ok(()) => set_status(m, "API token copied to clipboard"),
+                Err(e) => set_status(m, format!("could not copy the API token: {e}")),
+            }
+        });
+    };
+
+    let close = move |_| m.settings_open.set(false);
+
+    view! {
+        <div class="settings-backdrop" on:click=close>
+            <section class="settings-panel" aria-label="Settings" on:click=move |ev| ev.stop_propagation()>
+                <aside class="settings-nav">
+                    <div class="settings-brand"><span class="settings-brand-mark"><Settings size=19 /></span><div><strong>"Preferences"</strong><small>{move || m.active_workspace_name.get()}</small></div></div>
+                    <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+                        <span>"APPLICATION"</span>
+                        <button type="button" role="tab" aria-selected=move || active_tab.get() == "general" class:active=move || active_tab.get() == "general" on:click=move |_| active_tab.set("general")><span class="settings-tab-icon">"Aa"</span>"Appearance"</button>
+                        <span>"INTEGRATIONS"</span>
+                        <button type="button" role="tab" aria-selected=move || active_tab.get() == "automation" class:active=move || active_tab.get() == "automation" on:click=move |_| active_tab.set("automation")><span class="settings-tab-icon">"<>"</span>"Automation API"</button>
+                    </div>
+                    <p class="settings-nav-note">"Preferences apply immediately and stay on this device."</p>
+                </aside>
+
+                <div class="settings-main">
+                    <header class="settings-head">
+                        <div><span class="eyebrow">"APPLICATION SETTINGS"</span><h2>{move || if active_tab.get() == "general" { "Appearance" } else { "Automation API" }}</h2></div>
+                        <button class="icon-btn settings-close" type="button" title="Close settings" aria-label="Close settings" on:click=close><X size=19 /></button>
+                    </header>
+
+                    <div class="settings-content">
+                        <div class:hidden=move || active_tab.get() != "general">
+                            <section class="settings-section settings-appearance">
+                                <header><div><h3>"Theme"</h3><p class="muted">"Choose the palette used across every Taskitty workspace."</p></div><span class="settings-live-badge">"Live preview"</span></header>
+                                <div class="theme-card-grid">
+                                    {[("midnight", "Midnight"), ("ocean", "Ocean"), ("forest", "Forest"), ("paper", "Paper")].into_iter().map(|(key, label)| {
+                                        let selected_key = key.to_string();
+                                        let click_key = selected_key.clone();
+                                        view! {
+                                            <button class="theme-card" class:active=move || m.theme.get() == selected_key type="button" on:click=move |_| m.theme.set(click_key.clone())>
+                                                <span class=format!("theme-preview {key}")><i></i><b></b><em></em></span>
+                                                <strong>{label}</strong>
+                                                <small>{if key == "paper" { "Bright and crisp" } else { "Low-light focused" }}</small>
+                                            </button>
+                                        }
+                                    }).collect_view()}
+                                </div>
+                            </section>
+                            <section class="settings-section settings-context">
+                                <header><div><h3>"Current workspace"</h3><p class="muted">"Visual preferences apply without changing workspace data."</p></div></header>
+                                <div class="settings-context-row"><span class="settings-context-icon"><FolderKanban size=20 /></span><div><strong>{move || m.active_workspace_name.get()}</strong><small>"Active Taskitty database"</small></div><span class="settings-safe">"Data untouched"</span></div>
+                            </section>
+                        </div>
+
+                        <div class="settings-api-grid" class:hidden=move || active_tab.get() != "automation">
+                            <section class="settings-section settings-server-card">
+                                <header><div><h3>"Local server"</h3><p class="muted">{move || format!("Loopback-only connection at {}", status.get().url)}</p></div><div class="api-status" role="status"><span class=move || if status.get().running { "api-dot on" } else { "api-dot off" } aria-hidden="true"></span><strong>{move || if status.get().running { "Connected" } else { "Stopped" }}</strong></div></header>
+                                <div class="settings-server-detail"><div><span>"STATUS"</span><strong>{move || match (status.get().running, status.get().pid) { (true, Some(pid)) => format!("Running · PID {pid}"), (true, None) => "Running".to_string(), _ => "Not running".to_string() }}</strong></div><button class="btn api-toggle" type="button" disabled=move || busy.get() on:click=move |_| if status.get().running { stop_action() } else { start_action() }>{move || if busy.get() { "Working…" } else if status.get().running { "Stop server" } else { "Start server" }}</button></div>
+                            </section>
+
+                            <section class="settings-section settings-token-card">
+                                <header><div><h3>"API token"</h3><p class="muted">"Stored locally. Keep this credential private."</p></div><span class="settings-private">"Private"</span></header>
+                                <div class="token-row">
+                                    <input class="text api-token" type=move || if token_visible.get() { "text" } else { "password" } readonly prop:value=move || token.get() aria-label="API token" />
+                                    <button class="btn" type="button" on:click=move |_| token_visible.update(|shown| *shown = !*shown)>{move || if token_visible.get() { "Hide" } else { "Show" }}</button>
+                                    <button class="btn primary" type="button" title="Copy token to clipboard" on:click=copy_action>{"Copy"}</button>
+                                </div>
+                            </section>
+
+                            <section class="settings-section settings-about-card">
+                                <header><div><h3>"Connection guide"</h3><p class="muted">"Use the local /v1 endpoints from scripts and development tools."</p></div></header>
+                                <div class="api-info">
+                                    <p>{"The server only binds to 127.0.0.1 and never leaves this machine. Every write requires the token above."}</p>
+                                    <code class="api-info-cmd">{move || format!("curl -H \"Authorization: Bearer <token>\" {}/v1/health", status.get().url)}</code>
+                                    <p>{"Server state and logs live in Taskitty's local data folder. The service may continue running after this window closes."}</p>
+                                </div>
+                            </section>
+                        </div>
+                    </div>
+                    <footer class="settings-footer"><span>"Changes save automatically"</span><button class="btn primary" type="button" on:click=close>"Done"</button></footer>
+                </div>
+            </section>
+        </div>
+    }
+}
+
+fn WindowChrome(m: AppModel) -> impl IntoView {
+    let toggle = move |_| { let m2 = m; leptos::task::spawn_local(async move { match crate::ipc::toggle_window_maximized().await { Ok(value) => m2.window_maximized.set(value), Err(e) => set_status(m2, format!("could not change window size: {e}")) } }); };
+    let start_drag = move |event: web_sys::MouseEvent| {
+        // `detail == 2` is the second physical press of a double-click. Do
+        // not start a native drag for it, otherwise Windows consumes the
+        // double-click before the maximize/restore handler sees it.
+        if event.detail() >= 2 {
+            toggle(event);
+            return;
+        }
+        leptos::task::spawn_local(async move { let _ = crate::ipc::start_window_drag().await; });
+    };
+    view! { <header class="window-chrome" on:mousedown=start_drag on:dblclick=toggle>
+        <div class="window-title"><span class="window-mark">"T"</span><span>"Taskitty"</span></div>
+        <div class="window-controls" on:mousedown=move |ev| ev.stop_propagation()>
+            <select class="theme-select" title="Theme" aria-label="Theme" prop:value=move || m.theme.get() on:input=move |ev| { let theme = event_target_value(&ev); if matches!(theme.as_str(), "midnight" | "ocean" | "forest" | "paper") { m.theme.set(theme); } } on:change=move |ev| { let theme = event_target_value(&ev); if matches!(theme.as_str(), "midnight" | "ocean" | "forest" | "paper") { m.theme.set(theme); } }><option value="midnight">Midnight</option><option value="ocean">Ocean</option><option value="forest">Forest</option><option value="paper">Paper</option></select>
+            <button class="window-control" type="button" title="Minimize" aria-label="Minimize" on:click=move |_| { leptos::task::spawn_local(async move { let _ = crate::ipc::minimize_window().await; }); }><Minus size=15 /></button>
+            <button class="window-control" type="button" title=move || if m.window_maximized.get() { "Restore" } else { "Maximize" } aria-label=move || if m.window_maximized.get() { "Restore" } else { "Maximize" } on:click=toggle>{move || if m.window_maximized.get() { view! { <Copy size=14 /> }.into_any() } else { view! { <Maximize size=14 /> }.into_any() }}</button>
+            <button class="window-control close" type="button" title="Close" aria-label="Close" on:click=move |_| { leptos::task::spawn_local(async move { let _ = crate::ipc::close_window().await; }); }><X size=17 /></button>
+        </div>
+    </header> }
+}
+
+/// One nav button in the rail: active state tracks `m.active_view`.
+fn rail_button(m: AppModel, label: &'static str, icon: AnyView, target: MainView) -> impl IntoView {
+    let label_owned = label.to_string();
+    view! {
+        <button
+            class=move || if m.active_view.get() == target { "rail-btn active" } else { "rail-btn" }
+            title=label_owned.clone()
+            aria-label=label_owned.clone()
+            on:click=move |_| m.active_view.set(target)
+        >{icon}</button>
+    }
+}
+
+/// Compact global navigation rail from the generated desktop design.
+/// between the workspace areas (Unity's plan / calendar / milestones /
+/// progress report tabs); board navigation stays in the workspace sidebar.
+fn AppRail(m: AppModel) -> impl IntoView {
+    view! {
+        <nav class="app-rail" aria-label="Application">
+            <div class="brand-mark" aria-label="Taskitty"><img src={cat_logo_src()} alt="" /></div>
+            <div class="rail-nav">
+                { rail_button(m, "Boards", view! { <House size=20 /> }.into_any(), MainView::Boards) }
+                { rail_button(m, "Calendar", view! { <CalendarDays size=20 /> }.into_any(), MainView::Calendar) }
+                { rail_button(m, "Milestones", view! { <ChartNoAxesColumn size=20 /> }.into_any(), MainView::Milestones) }
+                { rail_button(m, "Mind map", view! { <Share2 size=20 /> }.into_any(), MainView::MindMap) }
+                { rail_button(m, "Flow Chart", view! { <Share2 size=20 /> }.into_any(), MainView::Flowchart) }
+                { rail_button(m, "Progress report", view! { <FileText size=20 /> }.into_any(), MainView::Report) }
+                { rail_button(m, "Project Outlook", view! { <ChartNoAxesColumn size=20 /> }.into_any(), MainView::Outlook) }
+                { rail_button(m, "Notes", view! { <StickyNote size=20 /> }.into_any(), MainView::Notes) }
+                { rail_button(m, "Blog posts", view! { <FileText size=20 /> }.into_any(), MainView::Blog) }
+                { rail_button(m, "Workspaces", view! { <FolderKanban size=20 /> }.into_any(), MainView::Workspaces) }
+            </div>
+            <div class="rail-footer">
+                <button class="rail-btn" title="Settings" aria-label="Settings" on:click=move |_| m.settings_open.set(true)><Settings size=20 /></button>
+                <div class="user-avatar">R</div>
+            </div>
+        </nav>
+    }
+}
+
+/// Left column: board list + "new board" input.
+fn Sidebar(m: AppModel) -> impl IntoView {
+    let new_name = RwSignal::new(String::new());
+    view! {
+        <aside class="sidebar">
+            <div class="sidebar-brand"><span class="brand-mini"><img src={cat_logo_src()} alt="" /></span><h1>Taskitty</h1></div>
+            <label class="board-search">
+                <span aria-hidden="true">{ "⌕" }</span>
+                <input type="search" placeholder="Search boards…" />
+            </label>
+            <div class="workspace-head">
+                <div><span class="eyebrow">Workspace</span><strong>{move || m.active_workspace_name.get()}</strong></div>
+                <button class="icon-btn" title="Manage workspaces" on:click=move |_| m.active_view.set(MainView::Workspaces)>{ "•••" }</button>
+            </div>
+            <div class="boards-only" hidden=move || m.active_view.get() != MainView::Boards>
+            <div class="sidebar-section-title"><span>Boards</span><span>{move || m.boards.get().len()}</span></div>
+            <div class="boards">
+                { move || m.boards.get().into_iter().map(|b| board_row(m.clone(), b)).collect::<Vec<_>>() }
+            </div>
+            <div class="new-board">
+                <input class="text"
+                    placeholder="New board name…"
+                    prop:value=move || new_name.get()
+                    on:input=move |ev| new_name.set(event_target_value(&ev))
+                    on:keydown=move |ev| {
+                        if ev.key() == "Enter" {
+                            let n = new_name.get().trim().to_string();
+                            if !n.is_empty() {
+                                new_name.set(String::new());
+                                let m2 = m.clone();
+                                leptos::task::spawn_local(async move { create_new_board(m2, n).await });
+                            }
+                        }
+                    }
+                />
+                <button class="btn primary new-board-btn" type="button" on:click=move |_| {
+                        let m2 = m.clone();
+                        let n = new_name.get().trim().to_string();
+                        if n.is_empty() {
+                            return;
+                        }
+                        new_name.set(String::new());
+                        leptos::task::spawn_local(async move { create_new_board(m2, n).await });
+                    }
+                ><span>+</span> New board</button>
+            </div>
+            </div>
+            <div class="notes-only" hidden=move || m.active_view.get() != MainView::Notes>
+                <div class="sidebar-section-title"><span>{"Notes"}</span><span>{move || m.notes.get().len()}</span></div>
+                <div class="boards">{move || m.notes.get().into_iter().map(|note| { let id=note.id; let title=if note.title.is_empty(){"Untitled note".to_string()}else{note.title}; view!{<button class="note-item" class:active=move || m.selected_note.get()==Some(id) on:click=move |_| m.selected_note.set(Some(id))>{title}</button>} }).collect_view()}</div>
+            </div>
+        </aside>
+    }
+}
+
+fn board_row(m: AppModel, b: Board) -> impl IntoView {
+    let bid = b.id;
+    let swatch = if b.has_background_color {
+        format!("background:{};", b.background_color.clone().unwrap_or_default())
+    } else {
+        String::new()
+    };
+    // Owned by the reactive block below (used via .clone() per render).
+    let name_display = b.name.clone();
+    // `classes!` is gone in this Leptos version — compute static classes instead.
+    let row_class: &'static str = if m.selected.get() == bid { "board-row selected" } else { "board-row" };
+    view! {
+        <div
+            class=row_class
+            data-board-id=bid.to_string()
+            class:list-drop-target=move || m.drag_hover_board.get() == Some(bid)
+            on:click=move |_| select_board(m.clone(), bid)
+            on:dragover=move |ev| {
+                if m.dragging_list.get_untracked().is_some() {
+                    ev.prevent_default();
+                    if let Some(data) = ev.data_transfer() { data.set_drop_effect("move"); }
+                }
+            }
+            on:drop=move |ev| {
+                let Some(list_id) = m.dragging_list.get_untracked() else { return };
+                ev.prevent_default();
+                ev.stop_propagation();
+                let m2 = m.clone();
+                leptos::task::spawn_local(async move {
+                    m2.dragging_list.set(None);
+                    match crate::ipc::move_list_to_board(list_id, bid).await {
+                        Ok(()) => {
+                            let _ = refresh_boards(m2).await;
+                            refresh_board(m2).await;
+                            set_status(m2, "List moved to board");
+                        }
+                        Err(error) => set_status(m2, format!("could not move list to board: {error}")),
+                    }
+                });
+            }
+        >
+            { if swatch.is_empty() {
+                view! {}.into_any()
+            } else {
+                view! { <span class="dot" style=swatch /> }.into_any()
+            }}
+            { move || if m.rename_target.get() == Some(bid) {
+                let m2 = m.clone();
+                view! {
+                    <input
+                        class="rename"
+                        prop:value=move || m2.rename_text.get()
+                        on:input=move |ev| m2.rename_text.set(event_target_value(&ev))
+                        on:click=move |ev| stop_propagation(&ev)
+                        on:blur={move |_| leptos::task::spawn_local(async move { commit_rename_board(m2, bid).await })}
+                    />
+                }.into_any()
+            } else {
+                view! { <span class="row-name">{name_display.clone()}</span> }.into_any()
+            }}
+            { move || if m.rename_target.get() != Some(bid) {
+                let m2 = m.clone();
+                view! {
+                    <button class="icon-btn" title="Rename board" on:click=move |ev| {
+                        stop_propagation(&ev);
+                        // Prefill from the live sidebar summary (Copy-only captures).
+                        if let Some(name) = m.boards.get().into_iter().find(|x| x.id == bid).map(|x| x.name) {
+                            m.rename_text.set(name);
+                        }
+                        m.rename_target.set(Some(bid));
+                    }>{ "\u{270E}".to_string() }</button>
+                    <button class="icon-btn danger" title="Delete board" on:click=move |ev| {
+                        stop_propagation(&ev);
+                        if confirm("Delete this board and all its lists and cards?") {
+                            leptos::task::spawn_local(async move { remove_board_flow(m2, bid).await });
+                        }
+                    }>{ "\u{1F5D1}".to_string() }</button>
+                }.into_any()
+            } else {
+                view! {}.into_any()
+            }}
+            <button class="icon-btn board-settings-btn" title="Board settings" on:click=move |ev| { stop_propagation(&ev); m.board_settings_pinned.set(false); m.board_settings_id.set(Some(bid)); }><Settings size=14 /></button>
+        </div>
+    }
+}

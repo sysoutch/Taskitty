@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Taskitty</title>
+    <!-- Every generated stylesheet stays in style/: Tailwind utilities first,
+         then the Taskitty SCSS theme overrides. -->
+    <link rel="stylesheet" href="./style/tailwind.min.css" />
+    <link rel="stylesheet" href="./style/main.min.css" />
+    <link rel="stylesheet" href="./style/runtime-overrides.css" />
+    <!-- Favicon; copied into dist/ by scripts/copy-dist-css.js because Trunk
+         re-writes dist/ and would drop any committed file there. -->
+    <link rel="icon" type="image/png" href="./favicon.png" />
+  </head>
+  <body>
+    <script type="module" src="./src/main.rs"></script>
+  </body>
+</html>

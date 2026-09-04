@@ -1,0 +1,21 @@
+[package]
+name = "server"
+version = "0.1.0"
+edition = "2024"
+
+# Native axum dev server that serves the Trunk-built site from `frontend/dist`
+# in a plain browser (layout work only; IPC needs the Tauri webview). Not
+# compiled into any release — the Tauri app embeds the same directory.
+
+[dependencies]
+axum = { workspace = true }
+log = { workspace = true }
+simple_logger = { workspace = true }
+tokio = { workspace = true }
+tower = { workspace = true }
+tower-http = { workspace = true }
+taskitty_lib = { package = "taskitty", path = "../src-tauri" }
+taskitty-model = { workspace = true }
+serde_json = { workspace = true }
+serde = { workspace = true }
+rusqlite = { workspace = true }

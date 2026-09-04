@@ -1,0 +1,382 @@
+//! Workspaces manager: switch between Taskitty database files, create new ones
+//! and register existing `.sqlite` / `.taskitty` databases through an in-app
+//! folder browser (`list_dir` — the backend exposes no native dialogs).
+
+use leptos::prelude::*;
+use lucide_leptos::{Folder, X};
+
+use crate::app::{self, AppModel};
+use crate::ipc;
+
+/// Loads one folder for the "add existing" browser (clears any selection). A
+/// stale response (the user navigated meanwhile) is dropped.
+async fn load_folder(
+    m: AppModel,
+    browse_path: RwSignal<String>,
+    listing: RwSignal<Option<ipc::DirListing>>,
+    picked: RwSignal<String>,
+) {
+    let dir = browse_path.get_untracked();
+    match ipc::list_dir(dir.clone()).await {
+        Ok(l) if browse_path.get_untracked() == dir => {
+            picked.set(String::new());
+            listing.set(Some(l));
+        }
+        Ok(_) => {} // stale response — the user navigated in the meantime
+        Err(e) => app::set_status(m, format!("cannot open folder: {e}")),
+    }
+}
+
+/// Navigates the browser to `dir`, leaving any recursive-scan results view.
+async fn navigate(
+    m: AppModel,
+    dir: String,
+    browse_path: RwSignal<String>,
+    listing: RwSignal<Option<ipc::DirListing>>,
+    scan_mode: RwSignal<bool>,
+    picked: RwSignal<String>,
+) {
+    browse_path.set(dir);
+    scan_mode.set(false);
+    load_folder(m, browse_path, listing, picked).await;
+}
+
+/// Runs the optional recursive scan for `.sqlite` / `.taskitty` files.
+async fn run_scan(
+    m: AppModel,
+    dir: String,
+    scan_mode: RwSignal<bool>,
+    scan_results: RwSignal<Vec<String>>,
+) {
+    match ipc::scan_dir_for_dbs(dir).await {
+        Ok(found) => {
+            scan_mode.set(true);
+            scan_results.set(found);
+        }
+        Err(e) => app::set_status(m, format!("cannot scan folder: {e}")),
+    }
+}
+
+/// Goes up one folder from wherever the browser currently is.
+async fn go_up(
+    m: AppModel,
+    browse_path: RwSignal<String>,
+    listing: RwSignal<Option<ipc::DirListing>>,
+    scan_mode: RwSignal<bool>,
+    picked: RwSignal<String>,
+) {
+    if let Some(parent) = listing.get().and_then(|l| l.parent) {
+        navigate(m, parent, browse_path, listing, scan_mode, picked).await;
+    }
+}
+
+/// Reloads the folder currently shown in the browser (exits scan view first).
+async fn reload_current(
+    m: AppModel,
+    browse_path: RwSignal<String>,
+    listing: RwSignal<Option<ipc::DirListing>>,
+    scan_mode: RwSignal<bool>,
+    picked: RwSignal<String>,
+) {
+    scan_mode.set(false);
+    load_folder(m, browse_path, listing, picked).await;
+}
+
+/// Validates and submits the "new workspace" name input.
+async fn submit_new(m: AppModel, name_input: RwSignal<String>) {
+    let n = name_input.get().trim().to_string();
+    if n.is_empty() {
+        return;
+    }
+    name_input.set(String::new());
+    app::create_and_open_workspace(m, n).await;
+}
+
+/// Writes a project-local automation config only after an explicit overwrite
+/// confirmation. The active registered workspace is the source of truth; the
+/// folder comes from the same user-navigated browser used for database import, and `board` becomes the recorded default board.
+async fn write_project_config_flow(m: AppModel, dir: String, board: Option<(i64, String)>) {
+    let Some(workspace) = m.workspaces.get_untracked().into_iter().find(|entry| entry.active) else {
+        app::set_status(m, "choose a workspace before creating project config");
+        return;
+    };
+    let target = format!("{}{}taskitty.json", dir.trim_end_matches(['/', '\\']), std::path::MAIN_SEPARATOR);
+    let board_note = match &board { Some((_, name)) => format!(" (default board “{name}”)"), None => String::new() };
+
+    let confirmed = web_sys::window()
+        .and_then(|window| window.confirm_with_message(&format!("Create or replace {target}? It will point this project at workspace “{}”{board_note}.", workspace.name)).ok())
+        .unwrap_or(false);
+    if !confirmed { return; }
+    let (board_id, board_name) = match &board { Some((id, name)) => (Some(*id), Some(name.clone())), None => (None, None) };
+    match ipc::write_project_config(dir, workspace.path, true, board_id, board_name).await {
+        Ok(path) => app::set_status(m, format!("project config saved: {path}")),
+        Err(error) => app::set_status(m, format!("cannot save project config: {error}")),
+    }
+}
+
+/// File-name part of a (possibly Windows-style) path.
+fn base_name(p: &str) -> String {
+    p.rsplit(['/', '\\']).next().unwrap_or_default().to_string()
+}
+
+/// True for the database extensions the backend treats as workspaces.
+fn is_db_file(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower.ends_with(".sqlite") || lower.ends_with(".taskitty")
+}
+
+/// One row of the known-workspaces list. The parent rebuilds rows whenever
+/// `m.workspaces` changes, so plain (non-reactive) data from `w` is enough.
+fn ws_row(m: AppModel, w: ipc::WorkspaceEntry) -> impl IntoView {
+    let row_class = if w.active { "ws-row active" } else { "ws-row" };
+    let name = w.name.clone();
+    let path_label = w.path.clone();
+    let open_title = format!("Open {}", w.path);
+    let open_path = w.path.clone(); // captured by the open handler
+    // Trailing cell: the default workspace is locked, others get a remove button.
+    let trailing = if w.default {
+        view! { <span class="muted small">default</span> }.into_any()
+    } else {
+        remove_button(m, w.name.clone(), w.path.clone()).into_any()
+    };
+    view! {
+        <div class=row_class>
+            <span class="ws-card-mark"><Folder size=20 /></span>
+            <div class="ws-card-copy">
+                <button class="ws-name" title=open_title on:click=move |_| {
+                    let p = open_path.clone();
+                    leptos::task::spawn_local(async move { app::switch_to_workspace(m, p).await });
+                }>{name}</button>
+                <span class="ws-path">{path_label}</span>
+            </div>
+            {trailing}
+        </div>
+    }
+}
+
+/// The "×" action of a removable workspace row (the file itself is never deleted).
+fn remove_button(m: AppModel, name: String, path: String) -> impl IntoView {
+    view! {
+        <button class="icon-btn" title="Remove from list" on:click=move |_| {
+            let name = name.clone();
+            let path = path.clone();
+            app::request_forget_workspace(m, name, path);
+        }><X size=17 /></button>
+    }
+}
+
+/// One row of the folder browser (folder, database file or other file).
+fn entry_row(
+    m: AppModel,
+    browse_path: RwSignal<String>,
+    listing: RwSignal<Option<ipc::DirListing>>,
+    scan_mode: RwSignal<bool>,
+    picked: RwSignal<String>,
+    e: ipc::DirEntry,
+    selected: bool,
+) -> impl IntoView {
+    let label = e.name.clone();
+    if e.is_dir {
+        let dir_path = e.path;
+        view! {
+            <button class="ws-entry" on:click=move |_| {
+                let p = dir_path.clone();
+                leptos::task::spawn_local(async move { navigate(m, p, browse_path, listing, scan_mode, picked).await });
+            }><Folder size=17 /><span class="ws-entry-label">{label}</span></button>
+        }.into_any()
+    } else if is_db_file(&e.name) {
+        let row_class = if selected { "ws-entry selected" } else { "ws-entry" };
+        let file_path = e.path;
+        view! {
+            <button class=row_class on:click=move |_| {
+                let v = file_path.clone();
+                picked.set(v);
+            }>
+                <span class="ws-entry-label">{label}</span>
+            </button>
+        }.into_any()
+    } else {
+        view! {
+            <div class="ws-entry other"><span class="ws-entry-label">{label}</span></div>
+        }.into_any()
+    }
+}
+
+/// One row of recursive-scan results; "Add" registers the database on the spot.
+fn scan_row(m: AppModel, p: String) -> impl IntoView {
+    let title = p.clone();
+    let name_label = base_name(&p);
+    view! {
+        <div class="ws-entry" title=title>
+            <span class="ws-entry-label">{name_label}</span>
+            <button class="btn" type="button" on:click=move |_| {
+                let p2 = p.clone();
+                leptos::task::spawn_local(async move { app::add_existing_workspace(m, p2).await });
+            }>{ "Add" }</button>
+        </div>
+    }.into_any()
+}
+
+/// The confirmation bar shown after picking a database file in the browser.
+fn picked_bar(m: AppModel, path: String) -> impl IntoView {
+    view! {
+        <div class="row ws-picked">
+            <span class="muted small">Selected:</span>
+            <span class="ws-path">{path.clone()}</span>
+            <button class="btn primary" type="button" on:click=move |_| {
+                let p2 = path.clone();
+                leptos::task::spawn_local(async move { app::add_existing_workspace(m, p2).await });
+            }>{ "Add workspace" }</button>
+        </div>
+    }
+}
+
+/// The "Workspaces" main area: known workspaces with the active marker, a
+/// create-new flow and an add-existing folder browser (plain listing plus an
+/// optional recursive scan).
+pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
+    // Local UI state for the "add existing" browser.
+    let new_name = RwSignal::new(String::new());
+    // Folder currently shown in the browser ("" = current working directory).
+    let browse_path = RwSignal::new(String::new());
+    let listing: RwSignal<Option<ipc::DirListing>> = RwSignal::new(None);
+    // True while recursive-scan results replace the folder listing.
+    let scan_mode = RwSignal::new(false);
+    let scan_results: RwSignal<Vec<String>> = RwSignal::new(Vec::new());
+    // Database file picked in the browser ("" = nothing selected).
+    let picked = RwSignal::new(String::new());
+    // Board recorded as boardId when generating taskitty.json (None = first available).
+    let link_board_id: RwSignal<Option<i64>> = RwSignal::new(None);
+
+    // Entering the manager refreshes both lists; the browser starts at cwd.
+    leptos::task::spawn_local(async move {
+        app::refresh_workspaces(m).await;
+        load_folder(m, browse_path, listing, picked).await;
+    });
+
+    view! {
+        <div class="ws-view">
+            <header class="ws-head">
+                <div><span class="eyebrow">Data</span><h3>Workspaces</h3></div>
+                <p>A workspace is one Taskitty database file. Switching it changes every board, milestone and member you see.</p>
+            </header>
+
+            <section class="ws-overview">
+                <article><span>"REGISTERED"</span><strong>{move || m.workspaces.get().len()}</strong><small>"workspace databases"</small></article>
+                <article class="active"><span>"CURRENT WORKSPACE"</span><strong>{move || m.active_workspace_name.get()}</strong><small>"Boards and reports read from here"</small></article>
+                <article><span>"STORAGE"</span><strong>"Local"</strong><small>"Unity-compatible SQLite files"</small></article>
+            </section>
+
+            // --- known workspaces -------------------------------------------------
+            <section class="ws-section ws-known-section">
+                <h4 class="ws-section-title"><span>Known workspaces</span><span>{move || m.workspaces.get().len()}</span></h4>
+                <div class="ws-known-grid">{ move || {
+                        let list = m.workspaces.get();
+                        if list.is_empty() {
+                            view! { <p class="muted small">{ "Loading…" }</p> }.into_any()
+                        } else {
+                            list.into_iter().map(|w| ws_row(m, w)).collect::<Vec<_>>().into_any()
+                        }
+                    }}</div>
+            </section>
+
+            // --- create new ---------------------------------------------------------
+            <section class="ws-section">
+                <h4 class="ws-section-title"><span>New workspace</span></h4>
+                <div class="row ws-new-row">
+                    <input class="text" placeholder="Workspace name…"
+                        prop:value=move || new_name.get()
+                        on:input=move |ev| new_name.set(app::event_target_value(&ev))
+                        on:keydown=move |ev| {
+                            if ev.key() == "Enter" {
+                                let n = new_name.get().trim().to_string();
+                                if !n.is_empty() {
+                                    new_name.set(String::new());
+                                    leptos::task::spawn_local(async move { app::create_and_open_workspace(m, n).await });
+                                }
+                            }
+                        }
+                    />
+                    <button class="btn primary" type="button" on:click=move |_| leptos::task::spawn_local(async move { submit_new(m, new_name).await })>{ "Create" }</button>
+                </div>
+            </section>
+
+            {move || if ipc::is_tauri() {
+                let board_options = move || {
+                    let boards = m.boards.get();
+                    let entries = if boards.is_empty() {
+                        vec![(0i64, String::from("No boards in this workspace yet"))]
+                    } else {
+                        boards.iter().map(|b| (b.id, b.name.clone())).collect::<Vec<_>>()
+                    };
+                    entries.into_iter().map(|(id, name)| view! { <option value=id.to_string()>{name}</option> }).collect::<Vec<_>>()
+                };
+
+
+
+                view! {
+                    <section class="ws-section">
+                        <h4 class="ws-section-title"><span>Link this project</span></h4>
+                        <p class="muted small">{"Create taskitty.json in the folder currently shown below. It links that project to the active workspace and records the selected board as its default for Taskitty scripts."}</p>
+                            <label class="field" title="Recorded as boardId/boardName; scripts use it as this project's documentation board">
+                                <span>{"Default board"}</span>
+                                <select prop:value=move || { let boards = m.boards.get(); link_board_id.get().unwrap_or_else(|| boards.first().map(|b| b.id).unwrap_or(0)).to_string() } on:change=move |ev| { let raw = app::event_target_value(&ev); link_board_id.set(raw.parse::<i64>().ok()); }>{board_options}</select>
+                            </label>
+                        <button class="btn" type="button" on:click=move |_| {
+                            let dir = listing.get_untracked().map(|folder| folder.current).unwrap_or_else(|| browse_path.get_untracked());
+                            if dir.is_empty() { app::set_status(m, "wait for the folder browser to load"); return; }
+                                let chosen = link_board_id.get();
+                                let boards = m.boards.get();
+                                let board = chosen.or_else(|| boards.first().map(|b| b.id)).and_then(|id| boards.iter().find(|b| b.id == id).map(|b| (b.id, b.name.clone())));
+                            leptos::task::spawn_local(async move { write_project_config_flow(m, dir, board).await });
+                        }>{ "Create taskitty.json here" }</button>
+                    </section>
+                }.into_any()
+            } else { view! {}.into_any() }}
+
+            // --- add existing --------------------------------------------------------
+            <section class="ws-section">
+                <h4 class="ws-section-title"><span>Add an existing database</span></h4>
+                <div class="row ws-pathbar">
+                    <button class="btn" type="button" title="Up one folder" on:click=move |_| leptos::task::spawn_local(async move { go_up(m, browse_path, listing, scan_mode, picked).await })>{ "↑" }</button>
+                    <span class="ws-path current">{move || if browse_path.get().is_empty() { "(current directory)".to_string() } else { browse_path.get() }}</span>
+                    <span class="spacer"></span>
+                    <button class="btn" type="button" title="Reload this folder" on:click=move |_| leptos::task::spawn_local(async move { reload_current(m, browse_path, listing, scan_mode, picked).await })>{ "Refresh" }</button>
+                    <button class="btn" type="button" title="Recursively search this folder for databases" on:click=move |_| leptos::task::spawn_local(async move { run_scan(m, browse_path.get(), scan_mode, scan_results).await })>{ "Scan…" }</button>
+                </div>
+
+                <div class="ws-browse-list">
+                    { move || {
+                        let mut items: Vec<AnyView> = vec![];
+                        if scan_mode.get() {
+                            let results = scan_results.get();
+                            for p in results.iter().cloned() {
+                                items.push(scan_row(m, p).into_any());
+                            }
+                            if results.is_empty() {
+                                items.push(view! { <p class="muted small">No Taskitty databases found under this folder.</p> }.into_any());
+                            }
+                        } else if let Some(l) = listing.get() {
+                            for e in l.entries.iter() {
+                                let selected = picked.get() == e.path;
+                                items.push(entry_row(m, browse_path, listing, scan_mode, picked, e.clone(), selected).into_any());
+                            }
+                        } else {
+                            items.push(view! { <p class="muted small">{ "Loading…" }</p> }.into_any());
+                        }
+                        items
+                    }}
+
+                    { move || {
+                        let mut items: Vec<AnyView> = vec![];
+                        if !picked.get().is_empty() {
+                            items.push(picked_bar(m, picked.get()).into_any());
+                        }
+                        items
+                    }}
+                </div>
+            </section>
+        </div>
+    }
+}
+

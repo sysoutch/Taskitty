@@ -1,0 +1,50 @@
+/* Compact, predictable headers from the 800px window minimum upward. */
+
+@media (min-width:1280px) {
+  .board-header, .cal-head, .ms-head, .rep-head, .notes-head { padding-left:30px; padding-right:30px; }
+}
+
+@media (max-width:1200px) {
+  .board-header { min-height:0; align-items:center; flex-wrap:wrap; gap:10px 14px; padding:14px 18px; }
+  .board-title-block { flex:1 1 220px; min-width:0; }
+  .board-summary { flex:none; }
+  .board-actions { order:3; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; width:100%; margin-left:0; gap:8px; }
+  .board-actions > .filter-anchor { order:1; }
+  .board-actions > .new-list { order:2; width:auto; min-width:0; }
+  .board-actions > .board-context { order:3; }
+  .board-action-tools { order:4; flex:0 0 100%; width:100%; overflow:visible; justify-content:flex-start; padding:0 0 2px; }
+
+  .cal-head, .ms-head, .rep-head, .notes-head { min-height:0; flex-wrap:wrap; gap:10px 14px; padding:14px 18px; }
+  .cal-head > div:first-child, .ms-head > div:first-child, .rep-head > div:first-child, .notes-head > div:first-child { flex:1 1 220px; min-width:0; }
+  .ms-head .new-list { flex:1 1 300px; width:auto; }
+  .rep-head .rep-actions { order:2; margin-left:0; }
+  .rep-head > .btn { order:3; }
+  .ws-head { flex-wrap:wrap; padding:16px 18px 8px; }
+  .ws-head > div { flex:1 1 220px; }.ws-head p { flex:1 1 280px; max-width:680px; }
+}
+
+@media (max-width:900px) {
+  .board-header, .cal-head, .ms-head, .rep-head, .notes-head { padding:12px 16px; gap:8px 10px; }
+  .board-title-row h2, .cal-head h2, .ms-head h2, .rep-head h2, .notes-head h2 { font-size:22px; }
+  .board-title-block { flex:1 1 200px; }
+  .board-title-block p, .cal-head p, .ms-head p, .rep-head p, .notes-head p { margin-top:4px; line-height:1.35; }
+  .board-actions { grid-template-columns:auto minmax(0,1fr) auto; }
+  .new-list { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:7px; }
+  .board-action-tools { flex-wrap:wrap; }
+
+  .cal-nav { margin-left:0; }.ms-head .new-list { width:100%; flex-basis:100%; }
+  .rep-head .rep-actions { width:100%; overflow-x:auto; flex-wrap:nowrap; padding-bottom:2px; }
+  .rep-head > .btn, .notes-head > .btn { margin-left:auto; }
+  .ws-head { padding:14px 16px 8px; gap:5px; }.ws-head p { flex-basis:100%; margin:0; }
+  .blog-view { padding:18px; }.blog-head { align-items:flex-start; flex-direction:column; gap:8px; margin-bottom:14px; }.blog-head-meta { width:100%; }
+}
+
+@media (max-width:840px) {
+  /* Do not turn the header into a vertical flex column: a flex-basis then
+     becomes height and creates the giant blank block seen in narrow windows. */
+  .board-title-block { flex:1 1 190px; }
+  .board-summary { display:none; }
+  .board-actions { order:2; }
+  .board-action-tools { order:3; }
+  .cal-nav { margin-left:auto; }
+}

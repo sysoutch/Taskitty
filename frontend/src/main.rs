@@ -1,0 +1,28 @@
+//! Taskitty frontend entry point (Leptos, client-side only).
+//!
+//! Trunk compiles this crate to wasm; `mount_to_body` renders [`app::App`]
+//! into the page once the bundle loads. All data comes from the Tauri backend
+//! through [`ipc`] — there is no other source of truth.
+
+mod app;
+mod blog;
+mod board;
+mod calendar;
+mod comments;
+mod editor;
+mod milestones;
+mod mindmap;
+mod flowchart;
+mod markdown;
+mod notes;
+mod outlook;
+mod report;
+mod workspace;
+pub mod ipc;
+
+use leptos::prelude::*;
+
+fn main() {
+    console_error_panic_hook::set_once();
+    mount_to_body(|| view! { <app::App /> });
+}

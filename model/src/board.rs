@@ -1,0 +1,51 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{List, Tag};
+
+/// A Taskitty board (`board` table). Mirrors `UR_TkBoard`.
+///
+/// The nested `lists` / `tags` vectors are transient: they are populated when a
+/// full board is loaded from the database and ignored on save.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Board {
+    pub id: i64,
+
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+
+    // --- Trello sync (not ported to the Rust app yet) ----------------------
+    /// C# `syncWithTrello`
+    pub sync_with_trello: bool,
+    /// C# `trelloBoardId`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trello_board_id: Option<String>,
+    /// C# `lastTrelloBoardChangeCheckDateTime`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_trello_board_change_check_date_time: Option<String>,
+
+    // --- Appearance ---------------------------------------------------------
+    /// C# `hasBackgroundColor` + `backgroundColor` (hex, e.g. `"#B2BEB5"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<String>,
+    pub has_background_color: bool,
+
+    // --- Auto-move rules when a task changes state ---------------------------
+    /// C# `moveCardOnMarkDone` / `MoveCardOnMarkDoneToListId`.
+    pub move_card_on_mark_done: bool,
+    pub move_card_on_mark_done_to_list_id: i64,
+    /// C# `moveCardOnMarkDoing` / `MoveCardOnMarkDoingToListId`.
+    pub move_card_on_mark_doing: bool,
+    pub move_card_on_mark_doing_to_list_id: i64,
+    /// C# `moveCardOnMarkOnHold` / `MoveCardOnMarkOnHoldToListId`.
+    pub move_card_on_mark_on_hold: bool,
+    pub move_card_on_mark_on_hold_to_list_id: i64,
+
+    // --- Transient (not a column) ------------------------------------------
+    /// Lists of this board in display order. Empty for the sidebar summary.
+    pub lists: Vec<List>,
+    /// Tags defined on this board.
+    pub tags: Vec<Tag>,
+}

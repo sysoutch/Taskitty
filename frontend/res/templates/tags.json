@@ -1,0 +1,149 @@
+[
+  {
+    "Name": "Ultra short task",
+    "Color": { "r": 152, "g": 251, "b": 152, "a": 255 },
+    "UseEstimatedCompletionDuration": true,
+    "MinEstimatedCompletionTime": 0.008333334,
+    "MinEstimatedCompletionTimeUnit": "hour",
+    "MaxEstimatedCompletionTime": 0.08333334,
+    "MaxEstimatedCompletionTimeUnit": "hour"
+  },
+  {
+    "Name": "Very short task",
+    "Color": { "r": 189, "g": 252, "b": 201, "a": 255 },
+    "UseEstimatedCompletionDuration": true,
+    "MinEstimatedCompletionTime": 0.08333334,
+    "MinEstimatedCompletionTimeUnit": "hour",
+    "MaxEstimatedCompletionTime": 0.25,
+    "MaxEstimatedCompletionTimeUnit": "hour"
+  },
+  {
+    "Name": "Short task",
+    "Color": { "r": 153, "g": 255, "b": 153, "a": 255 },
+    "UseEstimatedCompletionDuration": true,
+    "MinEstimatedCompletionTime": 0.25,
+    "MinEstimatedCompletionTimeUnit": "hour",
+    "MaxEstimatedCompletionTime": 1,
+    "MaxEstimatedCompletionTimeUnit": "hour"
+  },
+  {
+    "Name": "Medium task",
+    "Color": { "r": 255, "g": 255, "b": 102, "a": 255 },
+    "UseEstimatedCompletionDuration": true,
+    "MinEstimatedCompletionTime": 1,
+    "MinEstimatedCompletionTimeUnit": "hour",
+    "MaxEstimatedCompletionTime": 4,
+    "MaxEstimatedCompletionTimeUnit": "hour"
+  },
+  {
+    "Name": "Long task",
+    "Color": { "r": 255, "g": 153, "b": 51, "a": 255 },
+    "UseEstimatedCompletionDuration": true,
+    "MinEstimatedCompletionTime": 4,
+    "MinEstimatedCompletionTimeUnit": "hour",
+    "MaxEstimatedCompletionTime": 8,
+    "MaxEstimatedCompletionTimeUnit": "hour"
+  },
+  {
+    "Name": "Very long task",
+    "Color": { "r": 255, "g": 69, "b": 0, "a": 255 },
+    "UseEstimatedCompletionDuration": true,
+    "MinEstimatedCompletionTime": 8,
+    "MinEstimatedCompletionTimeUnit": "hour",
+    "MaxEstimatedCompletionTime": 16,
+    "MaxEstimatedCompletionTimeUnit": "hour"
+  },
+  {
+    "Name": "Ultra long task",
+    "Color": { "r": 139, "g": 0, "b": 0, "a": 255 },
+    "UseEstimatedCompletionDuration": true,
+    "MinEstimatedCompletionTime": 16,
+    "MinEstimatedCompletionTimeUnit": "hour",
+    "MaxEstimatedCompletionTime": 32,
+    "MaxEstimatedCompletionTimeUnit": "hour"
+  },
+  {
+    "Name": "Feature",
+    "Color": { "r": 255, "g": 153, "b": 51, "a": 255 }
+  },
+  {
+    "Name": "Improvement",
+    "Color": { "r": 102, "g": 255, "b": 102, "a": 255 }
+  },
+  {
+    "Name": "Bug",
+    "Color": { "r": 192, "g": 192, "b": 192, "a": 255 }
+  },
+  {
+    "Name": "Serious Bug",
+    "Color": { "r": 255, "g": 0, "b": 0, "a": 255 }
+  },
+  {
+    "Name": "Visual",
+    "Color": { "r": 204, "g": 153, "b": 255, "a": 255 }
+  },
+  {
+    "Name": "Animation",
+    "Color": { "r": 204, "g": 102, "b": 255, "a": 255 }
+  },
+  {
+    "Name": "Post-Processing",
+    "Color": { "r": 153, "g": 204, "b": 255, "a": 255 }
+  },
+  {
+    "Name": "Sound FX",
+    "Color": { "r": 255, "g": 204, "b": 153, "a": 255 }
+  },
+  {
+    "Name": "Music",
+    "Color": { "r": 204, "g": 255, "b": 204, "a": 255 }
+  },
+  {
+    "Name": "Camera",
+    "Color": { "r": 255, "g": 204, "b": 255, "a": 255 }
+  },
+  {
+    "Name": "Player",
+    "Color": { "r": 153, "g": 204, "b": 255, "a": 255 }
+  },
+  {
+    "Name": "Unspecified",
+    "Color": { "r": 204, "g": 204, "b": 204, "a": 255 }
+  },
+  {
+    "Name": "Optimization",
+    "Color": { "r": 255, "g": 255, "b": 102, "a": 255 }
+  },
+  {
+    "Name": "Testing",
+    "Color": { "r": 102, "g": 204, "b": 255, "a": 255 }
+  },
+  {
+    "Name": "Localization",
+    "Color": { "r": 255, "g": 153, "b": 153, "a": 255 }
+  },
+  {
+    "Name": "Refactor",
+    "Color": { "r": 153, "g": 102, "b": 255, "a": 255 }
+  },
+  {
+    "Name": "Level Design",
+    "Color": { "r": 102, "g": 255, "b": 204, "a": 255 }
+  },
+  {
+    "Name": "UI",
+    "Color": { "r": 255, "g": 204, "b": 51, "a": 255 }
+  },
+  {
+    "Name": "UX",
+    "Color": { "r": 255, "g": 153, "b": 51, "a": 255 }
+  },
+  {
+    "Name": "Networking",
+    "Color": { "r": 153, "g": 255, "b": 255, "a": 255 }
+  },
+  {
+    "Name": "Documentation",
+    "Color": { "r": 255, "g": 204, "b": 204, "a": 255 }
+  }
+]

@@ -1,0 +1,47 @@
+/* Taskitty UI system — implemented from docs/taskitty-ui-reference.png. */
+:root {
+    --shell: #0d1014;
+    --rail: #07090c;
+    --sidebar: #15191e;
+    --surface: #181d23;
+    --surface-raised: #1d232a;
+    --surface-hover: #242b34;
+    --line: #2b323b;
+    --line-strong: #39424d;
+    --text: #f4f5f7;
+    --text-soft: #c2c7d0;
+    --muted: #858d99;
+    --accent: #8470ff;
+    --accent-hover: #9584ff;
+    --accent-gradient-start: #aa8dff;
+    --accent-gradient-end: #6256de;
+    --danger: #ff6678;
+    --success: #7ed957;
+    --radius: 10px;
+}
+:root[data-theme="ocean"], .app[data-theme="ocean"] { --shell:#07131e; --rail:#040b12; --sidebar:#102432; --surface:#112b3b; --surface-raised:#17394d; --surface-hover:#1d465d; --line:#2a5268; --line-strong:#386b85; --text:#edf8ff; --text-soft:#c1dce9; --muted:#82a8ba; --accent:#41a7e8; --accent-hover:#6dc0f4; --accent-gradient-start:#78cef8; --accent-gradient-end:#277ab9; --success:#70d6a2; }
+:root[data-theme="forest"], .app[data-theme="forest"] { --shell:#0b1510; --rail:#060b08; --sidebar:#14231a; --surface:#1b2c20; --surface-raised:#233827; --surface-hover:#2d4633; --line:#35543d; --line-strong:#4d7356; --text:#f1f8ef; --text-soft:#cde0cd; --muted:#93ae96; --accent:#9bcf55; --accent-hover:#b4e674; --accent-gradient-start:#c4e878; --accent-gradient-end:#5f9c45; --success:#84da84; }
+:root[data-theme="paper"], .app[data-theme="paper"] { --shell:#edf0f3; --rail:#dfe5e9; --sidebar:#f6f8fa; --surface:#fff; --surface-raised:#fff; --surface-hover:#edf1f4; --line:#c8d0d8; --line-strong:#aeb9c4; --text:#1f2933; --text-soft:#354452; --muted:#687786; --accent:#6055c9; --accent-hover:#4a42a8; --accent-gradient-start:#8d82ef; --accent-gradient-end:#4d45aa; --danger:#c7374b; --success:#26834a; }
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+    min-width: 820px;
+    overflow: hidden;
+    color: var(--text);
+    background: var(--shell);
+    font: 14px/1.45 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+}
+button, input, textarea, select { font: inherit; }
+/* Keep native scrolling legible in the neutral Taskitty theme. */
+* { scrollbar-color: #66707f #11161b; scrollbar-width: thin; }
+::-webkit-scrollbar { width: 11px; height: 11px; }
+::-webkit-scrollbar-track { background: #11161b; border-radius: 99px; }
+::-webkit-scrollbar-thumb { background: #53606e; border: 3px solid #11161b; border-radius: 99px; }
+::-webkit-scrollbar-thumb:hover { background: #748092; }
+::-webkit-scrollbar-corner { background: #11161b; }
+button { color: inherit; }
+.app { display: flex; height: 100vh; background: var(--shell); }
+.window-chrome { position: fixed; z-index: 70; top: 0; left: 0; right: 0; height: 34px; display: flex; align-items: center; justify-content: space-between; color: var(--text-soft); background: #0b0e12; border-bottom: 1px solid #20252c; user-select: none; }.window-title { display: flex; align-items: center; gap: 8px; padding-left: 12px; font-size: 12px; font-weight: 650; }.window-mark { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 5px; color: white; background: var(--accent); font-size: 10px; }.window-controls { display: flex; align-self: stretch; }.window-control { width: 46px; display: grid; place-items: center; border: 0; color: var(--text-soft); background: transparent; cursor: pointer; }.window-control:hover { background: #29313a; color: white; }.window-control.close:hover { background: #d74353; }.app { padding-top: 34px; }
+.theme-select { width:86px; margin:auto 5px; color:var(--text-soft); border:1px solid var(--line); border-radius:5px; background:var(--surface); font-size:11px; }

@@ -1,0 +1,1686 @@
+//! Taskitty for Tauri: a Rust re-implementation of the Unity kanban app that
+//! reads and writes the exact same SQLite files (`taskitty.sqlite` /
+//! `*.taskitty`). The DDL is preserved verbatim in [`schema`]; all IPC
+//! commands operate on the real database, so boards created here open in the
+//! original app (and vice versa).
+
+pub mod api;
+pub mod db;
+pub mod mutate;
+pub mod query;
+pub mod schema;
+pub mod workspace;
+
+use rusqlite::Connection;
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use taskitty_model::{Attachment, Board, CalendarTask, List, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Task};
+
+use crate::db::AppDb;
+
+/// Shared application state: one SQLite database per app instance. The handle
+/// sits behind a mutex because `switch_workspace` replaces it at runtime.
+pub struct AppState {
+    db: std::sync::Mutex<AppDb>,
+}
+
+/// A database supplied by Windows Explorer's "Open in Taskitty" command.
+/// Only recognised workspace files are considered, and they must pass the
+/// normal schema validation before becoming the active workspace.
+fn launch_workspace() -> Option<std::path::PathBuf> {
+    let path = std::env::args_os().nth(1).map(std::path::PathBuf::from)?;
+    let name = path.file_name()?.to_string_lossy();
+    if !path.is_file() || !workspace::is_workspace_file(&name) {
+        eprintln!("[taskitty] ignoring unsupported launch argument: {}", path.display());
+        return None;
+    }
+    match workspace::validate_taskitty_db(&path) {
+        Ok(()) => Some(path),
+        Err(error) => {
+            eprintln!("[taskitty] cannot open requested workspace {}: {error}", path.display());
+            None
+        }
+    }
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        let dir = workspace::data_dir();
+        std::fs::create_dir_all(&dir).expect("failed to create taskitty data dir");
+        // A launched desktop executable is the most reliable discovery source
+        // for the optional Explorer context-menu installer. Persisting it is
+        // necessary because a child app cannot set its caller's environment.
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::fs::write(dir.join("taskitty-exe-path"), format!("{}\n", exe.display()));
+        }
+        // Seed the registry so template databases (Documentation.sqlite
+        // in the project root when running from a dev checkout) show up on first
+        // launch; the active selection survives restarts via workspaces.json.
+        let reg_file = workspace::registry_file();
+        let mut reg = workspace::Registry::load(&reg_file);
+        let mut scan_dirs = vec![dir.clone()];
+        if let Some(cwd) = std::env::current_dir().ok() {
+            scan_dirs.push(cwd);
+        }
+        workspace::seed(&mut reg, &scan_dirs);
+
+        // Open the previously active workspace when it still exists; otherwise
+        // fall back to the default (a corrupt stored file must not brick startup).
+        let default_path = workspace::default_db_path();
+        let active_path = launch_workspace().unwrap_or_else(|| reg
+            .active
+            .as_deref()
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| default_path.clone()));
+        if !reg.workspaces.iter().any(|p| workspace::same_path_str(p, &active_path.to_string_lossy())) {
+            reg.workspaces.push(active_path.to_string_lossy().into_owned());
+        }
+        reg.active = Some(active_path.to_string_lossy().into_owned());
+        let _ = reg.save(&reg_file); // best effort: a read-only profile must not block startup
+
+        // `open` runs the DDL on first use, so an empty file becomes a valid
+        // Taskitty database. A corrupt active file falls back to the default.
+        let db = match AppDb::open(&active_path) {
+            Ok(db) => db,
+            Err(e) => {
+                if workspace::same_path_str(&active_path.to_string_lossy(), &default_path.to_string_lossy()) {
+                    panic!("failed to open taskitty database: {e}");
+                }
+                eprintln!(
+                    "[taskitty] cannot open {} ({e}); falling back to {}",
+                    active_path.display(),
+                    default_path.display()
+                );
+                AppDb::open(&default_path).expect("failed to open taskitty database")
+            }
+        };
+        Self { db: std::sync::Mutex::new(db) }
+    }
+}
+
+/// Runs `f` with the single database connection (serializing all access).
+fn with_db<R>(state: &State<'_, AppState>, f: impl FnOnce(&mut Connection) -> Result<R, rusqlite::Error>) -> Result<R, String> {
+    state.db.lock().unwrap_or_else(|e| e.into_inner()).with_conn(f).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Boards & lists (Unity: UR_TkWorkspace.AddBoard / RemoveBoard / ...)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn list_boards(state: State<'_, AppState>) -> Result<Vec<Board>, String> {
+    with_db(&state, |conn| query::list_boards(conn)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_board(board_id: i64, state: State<'_, AppState>) -> Result<Board, String> {
+    eprintln!("[debug ipc] open_board board_id={board_id}");
+    let res = with_db(&state, |conn| query::load_board(conn, board_id))
+        .map_err(|e| e);
+    if let Ok(b) = &res {
+        for l in &b.lists {
+            eprintln!(
+                "[debug ipc]   list id={} '{}' -> {} tasks: {:?}",
+                l.id,
+                l.name,
+                l.tasks.len(),
+                l.tasks.iter().map(|t| t.id).collect::<Vec<_>>()
+            );
+        }
+    } else {
+        eprintln!("[debug ipc]   ERR: {:?}", res);
+    }
+    res
+}
+
+#[tauri::command]
+fn create_board(name: String, description: Option<String>, state: State<'_, AppState>) -> Result<i64, String> {
+    with_db(&state, |conn| mutate::create_board(conn, &name, description.as_deref())).map_err(|e| e.to_string())
+}
+
+/// Board layout metadata (lists + authoritative counts, no tasks) — the first
+/// fetch of a lazy board open. Small even for boards with thousands of cards.
+#[tauri::command]
+fn board_lists(board_id: i64, state: State<'_, AppState>) -> Result<Board, String> {
+    with_db(&state, |conn| query::board_lists(conn, board_id)).map_err(|e| e.to_string())
+}
+
+/// One page of a list's tasks (dense positions `offset..offset+limit`), fully
+/// detailed. The returned list carries the authoritative `task_total`.
+#[tauri::command]
+fn list_page(list_id: i64, offset: i64, limit: i64, state: State<'_, AppState>) -> Result<List, String> {
+    with_db(&state, |conn| query::list_page(conn, list_id, offset, limit)).map_err(|e| e.to_string())
+}
+
+/// A single card with all nested data attached (shared detail path for paged
+/// cards and editor/detail opens).
+#[tauri::command]
+fn task_detail(task_id: i64, state: State<'_, AppState>) -> Result<Task, String> {
+    with_db(&state, |conn| query::task_detail(conn, task_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rename_board(board_id: i64, name: String, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::rename_board(conn, board_id, &name)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_board_workflow_rules(board_id: i64, move_done: bool, done_list_id: i64, move_doing: bool, doing_list_id: i64, move_on_hold: bool, on_hold_list_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::save_board_workflow_rules(conn, board_id, move_done, done_list_id, move_doing, doing_list_id, move_on_hold, on_hold_list_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_board(board_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::remove_board(conn, board_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_notes(state: State<'_, AppState>) -> Result<Vec<Note>, String> {
+    with_db(&state, |conn| query::list_notes(conn)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_note(title: String, content: Option<String>, state: State<'_, AppState>) -> Result<i64, String> {
+    with_db(&state, |conn| mutate::create_note(conn, &title, content.as_deref())).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_note(note_id: i64, title: String, content: Option<String>, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::save_note(conn, note_id, &title, content.as_deref())).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_note(note_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::remove_note(conn, note_id)).map_err(|e| e.to_string())
+}
+
+// --- Lists -------------------------------------------------------------------
+
+#[tauri::command]
+fn add_list(board_id: i64, name: String, state: State<'_, AppState>) -> Result<i64, String> {
+    with_db(&state, |conn| mutate::add_list(conn, board_id, &name)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rename_list(list_id: i64, name: String, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::rename_list(conn, list_id, &name)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_list(list_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::remove_list(conn, list_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_list_hidden(list_id: i64, hidden: bool, state: State<'_, AppState>) -> Result<(), String> { with_db(&state, |conn| mutate::set_list_hidden(conn, list_id, hidden)).map_err(|e| e.to_string()) }
+
+#[tauri::command]
+fn move_all_tasks(from_list_id: i64, to_list_id: i64, state: State<'_, AppState>) -> Result<usize, String> { with_db(&state, |conn| mutate::move_all_tasks(conn, from_list_id, to_list_id)).map_err(|e| e.to_string()) }
+
+/// TEMP diagnostic: prints a frontend message to this process's stderr so it
+/// can be read from the terminal that launched the app.
+#[tauri::command]
+fn dbg_log(msg: String) {
+    eprintln!("[debug js] {msg}");
+}
+
+// --- Tasks ---------------------------------------------------------------------
+
+#[tauri::command]
+fn minimize_window(window: tauri::WebviewWindow) -> Result<(), String> { window.minimize().map_err(|e| e.to_string()) }
+
+#[tauri::command]
+fn start_window_drag(window: tauri::WebviewWindow) -> Result<(), String> { window.start_dragging().map_err(|e| e.to_string()) }
+
+#[tauri::command]
+fn toggle_window_maximized(window: tauri::WebviewWindow) -> Result<bool, String> {
+    if window.is_maximized().map_err(|e| e.to_string())? { window.unmaximize().map_err(|e| e.to_string())?; } else { window.maximize().map_err(|e| e.to_string())?; }
+    window.is_maximized().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn window_is_maximized(window: tauri::WebviewWindow) -> Result<bool, String> { window.is_maximized().map_err(|e| e.to_string()) }
+
+#[tauri::command]
+fn close_window(window: tauri::WebviewWindow) -> Result<(), String> { window.close().map_err(|e| e.to_string()) }
+
+#[tauri::command]
+fn add_task(list_id: i64, name: String, state: State<'_, AppState>) -> Result<i64, String> {
+    eprintln!("[debug ipc] add_task list_id={list_id} name={name:?}");
+    let res = with_db(&state, |conn| mutate::add_task(conn, list_id, &name)).map_err(|e| e.to_string());
+    eprintln!("[debug ipc]   -> {:?}", res);
+    res
+}
+
+/// Persists scalar task edits (see `mutate::save_task`). Nested join data sent
+/// by the frontend is ignored.
+#[tauri::command]
+fn save_task(task: Task, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::save_task(conn, &task)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_task(task_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::delete_task(conn, task_id)).map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn copy_task(task_id: i64, state: State<'_, AppState>) -> Result<i64, String> { with_db(&state, |conn| mutate::copy_task(conn, task_id)).map_err(|e| e.to_string()) }
+#[tauri::command]
+fn remove_all_checklists(task_id: i64, state: State<'_, AppState>) -> Result<usize, String> { with_db(&state, |conn| mutate::remove_all_checklists(conn, task_id)).map_err(|e| e.to_string()) }
+#[tauri::command]
+fn remove_all_tags_from_card(task_id: i64, state: State<'_, AppState>) -> Result<usize, String> { with_db(&state, |conn| mutate::remove_all_tags_from_card(conn, task_id)).map_err(|e| e.to_string()) }
+
+#[tauri::command]
+fn set_task_hidden(task_id: i64, hidden: bool, state: State<'_, AppState>) -> Result<(), String> { with_db(&state, |conn| mutate::set_task_hidden(conn, task_id, hidden)).map_err(|e| e.to_string()) }
+
+/// Toggles `done` (stamps `done_datetime`). Returns the new state.
+#[tauri::command]
+fn toggle_done(task_id: i64, state: State<'_, AppState>) -> Result<bool, String> {
+    with_db(&state, |conn| mutate::toggle_done(conn, task_id)).map_err(|e| e.to_string())
+}
+
+/// Toggles the card's "doing" flag (board auto-move rules apply). Returns new state.
+#[tauri::command]
+fn toggle_doing(task_id: i64, state: State<'_, AppState>) -> Result<bool, String> {
+    with_db(&state, |conn| mutate::toggle_card_flag(conn, task_id, mutate::CardFlag::Doing)).map_err(|e| e.to_string())
+}
+
+/// Toggles the card's "on hold" flag (board auto-move rules apply). Returns new state.
+#[tauri::command]
+fn toggle_on_hold(task_id: i64, state: State<'_, AppState>) -> Result<bool, String> {
+    with_db(&state, |conn| mutate::toggle_card_flag(conn, task_id, mutate::CardFlag::OnHold)).map_err(|e| e.to_string())
+}
+
+/// Toggles the card's released state and stamps `released_datetime`.
+#[tauri::command]
+fn toggle_released(task_id: i64, state: State<'_, AppState>) -> Result<bool, String> {
+    with_db(&state, |conn| mutate::toggle_released(conn, task_id)).map_err(|e| e.to_string())
+}
+
+/// Moves a card to `to_list_id` at dense index `position` (None => end).
+#[tauri::command]
+fn move_task(task_id: i64, to_list_id: i64, position: Option<i64>, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::move_task(conn, task_id, to_list_id, position)).map_err(|e| e.to_string())
+}
+
+// --- Attachments -----------------------------------------------------------------
+
+/// All attachments linked to the card, with file bytes for previews.
+#[tauri::command]
+fn card_attachments(task_id: i64, state: State<'_, AppState>) -> Result<Vec<Attachment>, String> {
+    with_db(&state, |conn| query::card_attachments(conn, task_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn card_cover(task_id: i64, state: State<'_, AppState>) -> Result<Option<Attachment>, String> { with_db(&state, |conn| query::card_cover(conn, task_id)).map_err(|e| e.to_string()) }
+
+/// Stores `data_b64` (base64 payload of a FileReader data URL) as the card's
+/// attachment, replacing any previous one. Returns the new attachment id.
+#[tauri::command]
+fn add_attachment(card_id: i64, name: String, data_b64: String, state: State<'_, AppState>) -> Result<i64, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let data = STANDARD.decode(data_b64.trim()).map_err(|e| format!("invalid attachment payload: {e}"))?;
+    with_db(&state, |conn| mutate::add_attachment(conn, card_id, &name, &data)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_attachment(attachment_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::remove_attachment(conn, attachment_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_attachment_metadata(attachment: Attachment, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::save_attachment_metadata(conn, &attachment)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_card_cover(task_id: i64, attachment_id: Option<i64>, state: State<'_, AppState>) -> Result<(), String> { with_db(&state, |conn| mutate::set_card_cover(conn, task_id, attachment_id)).map_err(|e| e.to_string()) }
+
+// --- Checklists / todos ----------------------------------------------------------
+
+#[tauri::command]
+fn add_checklist(card_id: i64, name: String, state: State<'_, AppState>) -> Result<i64, String> {
+    with_db(&state, |conn| mutate::add_checklist(conn, card_id, &name)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rename_checklist(checklist_id: i64, name: String, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::rename_checklist(conn, checklist_id, &name)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_checklist(checklist_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::remove_checklist(conn, checklist_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_todo(checklist_id: i64, name: String, state: State<'_, AppState>) -> Result<i64, String> {
+    with_db(&state, |conn| mutate::add_todo(conn, checklist_id, &name)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn toggle_todo(todo_id: i64, state: State<'_, AppState>) -> Result<bool, String> {
+    with_db(&state, |conn| mutate::toggle_todo(conn, todo_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_todo(todo_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::remove_todo(conn, todo_id)).map_err(|e| e.to_string())
+}
+
+// --- Comments ---------------------------------------------------------------------
+
+#[tauri::command]
+fn add_comment(card_id: i64, message: String, state: State<'_, AppState>) -> Result<i64, String> {
+    with_db(&state, |conn| mutate::add_comment(conn, card_id, &message)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_comment(comment_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::delete_comment(conn, comment_id))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn edit_comment(comment_id: i64, message: String, state: State<'_, AppState>) -> Result<(), String> {
+    let message = message.trim();
+    if message.is_empty() { return Err("Comment cannot be empty".into()); }
+    with_db(&state, |conn| mutate::edit_comment(conn, comment_id, message))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Opens a focused, independent WebView for a card's comments. The URL only
+/// carries the app entrypoint; ids arrive through an initialization script so
+/// Tauri never has to resolve `index.html?…` as an application asset.
+#[tauri::command]
+fn open_comments_window(app: AppHandle, card_id: i64, board_id: i64) -> Result<(), String> {
+    let label = format!("comments-card-{card_id}");
+    if let Some(window) = app.get_webview_window(&label) {
+        window.set_focus().map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    let payload = serde_json::json!({ "taskId": card_id, "boardId": board_id });
+    let init_script = format!(
+        "window.__TASKITTY_COMMENTS_POPOUT = {};",
+        serde_json::to_string(&payload).map_err(|error| error.to_string())?,
+    );
+    WebviewWindowBuilder::new(&app, label, WebviewUrl::App("index.html".into()))
+        .title("Taskitty comments")
+        .inner_size(500.0, 680.0)
+        .min_inner_size(360.0, 360.0)
+        .resizable(true)
+        .closable(true)
+        .visible(true)
+        .center()
+        .initialization_script(&init_script)
+        .build()
+        .map(|window| {
+            let _ = window.show();
+            let _ = window.set_focus();
+        })
+        .map_err(|e| e.to_string())
+}
+
+// --- Tags ----------------------------------------------------------------------------
+
+#[tauri::command]
+fn create_tag(board_id: i64, name: String, color: Option<String>, state: State<'_, AppState>) -> Result<i64, String> {
+    with_db(&state, |conn| mutate::create_tag(conn, board_id, &name, color.as_deref())).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_tag(tag: taskitty_model::Tag, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::save_tag(conn, &tag)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_tag(tag_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::remove_tag(conn, tag_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_tag_to_card(card_id: i64, tag_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::add_tag_to_card(conn, card_id, tag_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_tag_from_card(card_id: i64, tag_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::remove_tag_from_card(conn, card_id, tag_id)).map_err(|e| e.to_string())
+}
+
+// --- Members -----------------------------------------------------------------------
+
+#[tauri::command]
+fn list_members(state: State<'_, AppState>) -> Result<Vec<Member>, String> {
+    with_db(&state, |conn| mutate::list_members(conn)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_member(name: String, description: Option<String>, state: State<'_, AppState>) -> Result<i64, String> {
+    with_db(&state, |conn| mutate::create_member(conn, &name, description.as_deref())).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_member(id: i64, name: String, description: Option<String>, state: State<'_, AppState>) -> Result<usize, String> {
+    with_db(&state, |conn| mutate::save_member(conn, id, &name, description.as_deref())).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_member(id: i64, state: State<'_, AppState>) -> Result<usize, String> {
+    with_db(&state, |conn| mutate::remove_member(conn, id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_member_avatar(id: i64, avatar: Option<Vec<u8>>, state: State<'_, AppState>) -> Result<usize, String> {
+    with_db(&state, |conn| mutate::save_member_avatar(conn, id, avatar.as_deref())).map_err(|e| e.to_string())
+}
+
+// --- Card ↔ member links -------------------------------------------------------
+
+#[tauri::command]
+fn add_member_to_card(card_id: i64, member_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::add_member_to_card(conn, card_id, member_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_member_from_card(card_id: i64, member_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::remove_member_from_card(conn, card_id, member_id)).map_err(|e| e.to_string())
+}
+
+// --- List ordering (Unity: MoveListPanel / list drag & drop) ---------------------
+
+#[tauri::command]
+fn move_list(list_id: i64, before_list_id: Option<i64>, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::move_list(conn, list_id, before_list_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn move_list_to_board(list_id: i64, board_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::move_list_to_board(conn, list_id, board_id)).map_err(|e| e.to_string())
+}
+
+// --- Milestones (Unity: UR_TkMilestonesPanel) ------------------------------------
+
+#[tauri::command]
+fn list_milestones(state: State<'_, AppState>) -> Result<Vec<MilestoneCategory>, String> {
+    with_db(&state, |conn| query::load_milestones(conn)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_milestone_category(name: String, state: State<'_, AppState>) -> Result<i64, String> {
+    with_db(&state, |conn| mutate::add_milestone_category(conn, &name)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rename_milestone_category(category_id: i64, name: String, color: Option<String>, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::update_milestone_category(conn, category_id, &name, color.as_deref())).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_milestone_category(category_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::remove_milestone_category(conn, category_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_milestone(category_id: i64, name: String, state: State<'_, AppState>) -> Result<i64, String> {
+    with_db(&state, |conn| mutate::add_milestone(conn, category_id, &name)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_milestone(milestone: Milestone, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::save_milestone(conn, &milestone)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn toggle_milestone_done(milestone_id: i64, state: State<'_, AppState>) -> Result<bool, String> {
+    with_db(&state, |conn| mutate::toggle_milestone_done(conn, milestone_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_milestone(milestone_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::remove_milestone(conn, milestone_id)).map_err(|e| e.to_string())
+}
+
+// --- Card ↔ milestone links --------------------------------------------------------
+
+#[tauri::command]
+fn link_card_to_milestone(card_id: i64, milestone_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::link_card_to_milestone(conn, card_id, milestone_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn unlink_card_from_milestone(card_id: i64, milestone_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::unlink_card_from_milestone(conn, card_id, milestone_id)).map_err(|e| e.to_string())
+}
+
+// --- Calendar & report data ----------------------------------------------------------
+// (Unity: UR_TkCalendarViewPanel / UR_TkProgressReporterViewPanel)
+
+#[tauri::command]
+fn calendar_tasks(from: String, to: String, state: State<'_, AppState>) -> Result<Vec<CalendarTask>, String> {
+    with_db(&state, |conn| query::calendar_tasks(conn, &from, &to)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_report_tasks(state: State<'_, AppState>) -> Result<Vec<ReportTask>, String> {
+    with_db(&state, |conn| query::get_report_tasks(conn)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_outlook_tasks(state: State<'_, AppState>) -> Result<Vec<OutlookTask>, String> {
+    with_db(&state, |conn| query::get_outlook_tasks(conn)).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Workspaces (each workspace is one Taskitty SQLite database file)
+// ---------------------------------------------------------------------------
+
+/// All known workspaces; the default database is always first, `active` marks
+/// the one currently open in this app instance.
+#[tauri::command]
+fn list_workspaces(state: State<'_, AppState>) -> Vec<workspace::WorkspaceEntry> {
+    let reg_file = workspace::registry_file();
+    let reg = workspace::Registry::load(&reg_file);
+    let db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    reg.workspaces.iter().map(|p| workspace::entry_for(p, &db_guard.path)).collect()
+}
+
+/// Recursively collects `.sqlite` / `.taskitty` files under `dir_path`.
+#[tauri::command]
+fn scan_dir_for_dbs(dir_path: String) -> Result<Vec<String>, String> {
+    let dir = std::path::PathBuf::from(dir_path.trim());
+    workspace::scan_dir_for_dbs(&dir).map(|v| v.into_iter().map(|p| p.to_string_lossy().into_owned()).collect())
+}
+
+/// Lists one folder for the workspace browser (empty path = current directory).
+#[tauri::command]
+fn list_dir(dir_path: String) -> Result<workspace::DirListing, String> {
+    workspace::list_dir(&dir_path)
+}
+
+/// Registers an existing Taskitty database without switching to it. The file
+/// must already carry the core Taskitty tables (see `validate_taskitty_db`).
+#[tauri::command]
+fn add_workspace(path: String, state: State<'_, AppState>) -> Result<workspace::WorkspaceEntry, String> {
+    // Holding the handle serializes registry edits between concurrent commands.
+    let db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let p = std::path::PathBuf::from(path.trim());
+    workspace::validate_taskitty_db(&p)?;
+    let reg_file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&reg_file);
+    let path_str = p.to_string_lossy().into_owned();
+    if !reg.workspaces.iter().any(|x| workspace::same_path_str(x, &path_str)) {
+        reg.workspaces.push(path_str.clone());
+    }
+    reg.save(&reg_file)?;
+    Ok(workspace::entry_for(&path_str, &db_guard.path))
+}
+
+/// Creates a new empty workspace database in the data directory and registers it.
+#[tauri::command]
+fn create_workspace(name: String, state: State<'_, AppState>) -> Result<workspace::WorkspaceEntry, String> {
+    let db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let safe_name = workspace::sanitize_workspace_name(&name);
+    let path = workspace::data_dir().join(format!("{safe_name}.sqlite"));
+    if !path.exists() {
+        // `AppDb::open` applies the Unity DDL, so a fresh file becomes a valid workspace.
+        AppDb::open(&path).map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+    } else {
+        // File already there: only adopt it when it really is a Taskitty database.
+        workspace::validate_taskitty_db(&path)?;
+    }
+    let reg_file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&reg_file);
+    let path_str = path.to_string_lossy().into_owned();
+    if !reg.workspaces.iter().any(|x| workspace::same_path_str(x, &path_str)) {
+        reg.workspaces.push(path_str.clone());
+    }
+    reg.save(&reg_file)?;
+    Ok(workspace::entry_for(&path_str, &db_guard.path))
+}
+
+/// Opens `path` as the active workspace (registering it first when needed).
+/// The whole board graph, milestones and members then come from that database.
+#[tauri::command]
+fn switch_workspace(path: String, state: State<'_, AppState>) -> Result<workspace::WorkspaceEntry, String> {
+    let p = std::path::PathBuf::from(path.trim());
+    // Validate before touching the live connection so a bad file can never leave
+    // the app without an open database.
+    workspace::validate_taskitty_db(&p)?;
+
+    let mut db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    if workspace::same_path_str(&db_guard.path.to_string_lossy(), &p.to_string_lossy()) {
+        // Already active: just report it, no registry churn.
+        return Ok(workspace::entry_for(p.to_string_lossy().as_ref(), &db_guard.path));
+    }
+    let new_db = AppDb::open(&p).map_err(|e| format!("cannot open {}: {e}", p.display()))?;
+    *db_guard = new_db;
+
+    let reg_file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&reg_file);
+    let path_str = p.to_string_lossy().into_owned();
+    if !reg.workspaces.iter().any(|x| workspace::same_path_str(x, &path_str)) {
+        reg.workspaces.push(path_str.clone());
+    }
+    reg.active = Some(path_str.clone());
+    reg.save(&reg_file)?;
+    Ok(workspace::entry_for(p.to_string_lossy().as_ref(), &db_guard.path))
+}
+
+/// Removes a workspace from the list (the file itself is never deleted). The
+/// default database cannot be removed; removing the active one falls back to it.
+#[tauri::command]
+fn forget_workspace(path: String, state: State<'_, AppState>) -> Result<(), String> {
+    let path_str = path.trim().to_string();
+    let default_path = workspace::default_db_path();
+    if workspace::same_path_str(&path_str, &default_path.to_string_lossy()) {
+        return Err("the default workspace cannot be removed".into());
+    }
+
+    let mut db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    // If it is the active database, switch back to the default first.
+    if workspace::same_path_str(&db_guard.path.to_string_lossy(), &path_str) {
+        *db_guard = AppDb::open(&default_path).map_err(|e| format!("cannot open {}: {e}", default_path.display()))?;
+    }
+
+    let reg_file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&reg_file);
+    reg.workspaces.retain(|x| !workspace::same_path_str(x, &path_str));
+    if reg.active.as_deref().map(|a| workspace::same_path_str(a, &path_str)) == Some(true) {
+        reg.active = Some(default_path.to_string_lossy().into_owned());
+    }
+    reg.save(&reg_file)?;
+    Ok(())
+}
+
+/// Writes an opt-in project-local configuration for one registered workspace.
+/// When `board_id` is supplied (with the board's name) it is recorded as this
+/// project's default documentation board, so scripts know where to list and tag.
+#[tauri::command]
+fn write_project_config(
+    dir_path: String,
+    workspace_path: String,
+    replace: bool,
+    board_id: Option<i64>,
+    board_name: Option<String>,
+) -> Result<String, String> {
+    workspace::write_project_config(
+        &dir_path,
+        &workspace_path,
+        replace,
+        board_id,
+        board_name.as_deref(),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Local automation API management (settings overlay)
+//
+// Released users have no terminal, so the app itself manages the standalone
+// `taskitty-api` server: it locates the binary beside its own executable (dev
+// builds and portable folders ship both side by side; installers use Tauri's
+// externalBin), spawns it detached so the server survives app exit, and tracks
+// liveness through the loopback port. PID/log files live in `workspace::data_dir()` —
+// the same paths scripts/taskitty/taskitty-launcher.cjs uses, so both management surfaces
+// interoperate (a server started by either is visible to the other).
+// ---------------------------------------------------------------------------
+
+/// Snapshot of the local API server for the settings UI.
+#[derive(Clone, serde::Serialize)]
+pub struct ApiStatus {
+    pub running: bool,
+    /// `http://127.0.0.1:<port>` at which the app starts/queries the server.
+    pub url: String,
+    /// PID from our pid file; None when unknown (e.g., started externally).
+    pub pid: Option<u32>,
+}
+
+fn api_port_open(port: u16) -> bool {
+    let addr = std::net::SocketAddr::new(std::net::IpAddr::from([127, 0, 0, 1]), port);
+    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(400)).is_ok()
+}
+
+fn api_read_pid_file(path: &std::path::Path) -> Option<u32> {
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+/// Port state is the source of truth; a pid file with no listener is stale and
+/// gets cleaned up (this also recovers from externally started servers dying).
+fn api_process_status(port: u16, pid_file: &std::path::Path) -> ApiStatus {
+    let running = api_port_open(port);
+    let pid = if running {
+        api_read_pid_file(pid_file)
+    } else {
+        let _ = std::fs::remove_file(pid_file); // best-effort stale cleanup
+        None
+    };
+    ApiStatus { running, url: format!("http://127.0.0.1:{port}"), pid }
+}
+
+/// Best-effort kill of a PID we started; a "no such process" outcome is fine —
+/// callers re-check the port and escalate (Unix) if it is still listening. A
+/// recycled PID would be killed too: the same accepted assumption as
+/// scripts/taskitty/taskitty-launcher.cjs makes with its pid file.
+#[cfg(windows)]
+fn api_kill_pid(pid: u32) {
+    let _ = std::process::Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdin(std::process::Stdio::null())
+        .status();
+}
+
+#[cfg(not(windows))]
+fn api_kill_pid(pid: u32, force: bool) {
+    let signal = if force { "-9" } else { "-TERM" };
+    let _ = std::process::Command::new("kill")
+        .args([signal, &pid.to_string()])
+        .stdin(std::process::Stdio::null())
+        .status();
+}
+
+/// Spawns the server detached (no console window on Windows) and waits until
+/// its port accepts connections. Idempotent: an already-listening port — even
+/// one owned by a server started outside Taskitty — is returned as-is.
+fn api_process_start(exe: &std::path::Path, port: u16, pid_file: &std::path::Path, log_file: &std::path::Path) -> Result<ApiStatus, String> {
+    if api_port_open(port) {
+        return Ok(api_process_status(port, pid_file));
+    }
+
+    for dir in [pid_file.parent(), log_file.parent()]
+        .into_iter()
+        .flatten()
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
+    let log = std::fs::OpenOptions::new().create(true).append(true).open(log_file)
+        .map_err(|e| format!("cannot open API server log {}: {e}", log_file.display()))?;
+
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg("--port").arg(port.to_string()).stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const DETACHED_PROCESS: u32 = 0x0000_0008; // survives app exit, own process group
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000; // no console flash for console-subsystem builds
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
+    }
+
+    let stdout_log = log.try_clone().map_err(|e| format!("cannot open API server log: {e}"))?;
+    let child = cmd.stdout(stdout_log).stderr(log).spawn()
+        .map_err(|e| format!("failed to start {}: {e}", exe.display()))?;
+    let _ = std::fs::write(pid_file, child.id().to_string()); // best effort: status still works through the port
+
+    // The server binds in milliseconds (no build step at runtime); the budget is for slow disks.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !api_port_open(port) {
+        if std::time::Instant::now() > deadline {
+            let _ = std::fs::remove_file(pid_file);
+            return Err(format!(
+                "the API server did not open port {port} within 30s — check {} for the reason",
+                log_file.display()
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    Ok(api_process_status(port, pid_file))
+}
+
+/// Stops a server Taskitty started itself. A running port with no usable pid
+/// file means it was started elsewhere (launcher / cargo run) — say so instead
+/// of guessing at PIDs we do not own.
+fn api_process_stop(port: u16, pid_file: &std::path::Path) -> Result<ApiStatus, String> {
+    if !api_port_open(port) {
+        return Ok(api_process_status(port, pid_file)); // status() also clears the stale file
+    }
+
+    let Some(pid) = api_read_pid_file(pid_file) else {
+        return Err(format!(
+            "the API is running on port {port}, but Taskitty does not hold its PID — it was started outside the app (for example via `npm run taskitty:start-api`). Stop it with that tool or by ending the process."
+        ));
+    };
+
+    #[cfg(windows)]
+    {
+        api_kill_pid(pid); // immediate: /T kills the whole tree with /F
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        while api_port_open(port) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        api_kill_pid(pid, false); // SIGTERM first: graceful shutdown
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        while api_port_open(port) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        if api_port_open(port) {
+            api_kill_pid(pid, true); // escalate to SIGKILL
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+            while api_port_open(port) && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+        }
+    }
+
+    if api_port_open(port) {
+        return Err(format!("could not stop the API server (PID {pid}); it is still listening on port {port}"));
+    }
+    let _ = std::fs::remove_file(pid_file);
+    Ok(api_process_status(port, pid_file))
+}
+
+/// Locates `taskitty-api` for spawning, in order of preference: beside the app
+/// executable (dev builds and portable folders ship both side by side), then one
+/// level up from there — cargo copies build artifacts into `target/<profile>/deps`,
+/// so an app launched from that folder still finds the sidecar in the real output
+/// dir — and finally the Tauri bundle resource dir (externalBin installers).
+fn api_exe_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    const NAME: &str = if cfg!(windows) { "taskitty-api.exe" } else { "taskitty-api" };
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join(NAME));
+            if let Some(up) = dir.parent() {
+                let up_candidate = up.join(NAME);
+                if !candidates.contains(&up_candidate) {
+                    candidates.push(up_candidate);
+                }
+            }
+        }
+    }
+    if let Ok(res) = app.path().resource_dir() {
+        let res_candidate = res.join(NAME);
+        if !candidates.contains(&res_candidate) {
+            candidates.push(res_candidate);
+        }
+    }
+    for candidate in &candidates {
+        if candidate.is_file() {
+            return Ok(candidate.clone());
+        }
+    }
+    Err(format!(
+        "could not find the taskitty-api executable (looked at: {}). It ships next to the app binary — build with `npm run build` and start target/release/taskitty.exe; an app launched from cargo's deps folder should be started from its parent directory instead.",
+        candidates.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" | ")
+    ))
+}
+
+/// Current state of the local API server for the settings overlay.
+#[tauri::command]
+fn api_status() -> ApiStatus {
+    let pid_file = workspace::data_dir().join("api.pid");
+    api_process_status(crate::api::default_port(), &pid_file)
+}
+
+/// Starts the bundled server (idempotent — an already-running server is left
+/// untouched). Returns the resulting status.
+#[tauri::command]
+fn api_start(app: AppHandle) -> Result<ApiStatus, String> {
+    let port = crate::api::default_port();
+    if api_port_open(port) {
+        return Ok(api_process_status(port, &workspace::data_dir().join("api.pid")));
+    }
+    let exe = api_exe_path(&app)?;
+    let data = workspace::data_dir();
+    // Make the release sidecar discoverable to the shipped npm/PowerShell
+    // helpers after the desktop app has found it. A child process cannot set a
+    // persistent environment variable for the user's shell, so this per-user
+    // file is the durable equivalent of TASKITTY_API_EXE.
+    std::fs::write(data.join("api-server-path"), format!("{}\n", exe.display()))
+        .map_err(|error| format!("could not record Taskitty API executable path: {error}"))?;
+    api_process_start(&exe, port, &data.join("api.pid"), &data.join("api-server.log"))
+}
+
+/// Stops the server Taskitty started itself (see `api_process_stop`).
+#[tauri::command]
+fn api_stop() -> Result<ApiStatus, String> {
+    api_process_stop(crate::api::default_port(), &workspace::data_dir().join("api.pid"))
+}
+
+/// The persisted bearer token (generated on first use) for the settings UI.
+#[tauri::command]
+fn api_token() -> Result<String, String> {
+    crate::api::managed_token()
+}
+
+// ---------------------------------------------------------------------------
+// Application entry
+// ---------------------------------------------------------------------------
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            dbg_log,
+            list_boards, open_board, board_lists, list_page, task_detail, create_board, rename_board, save_board_workflow_rules, remove_board,
+            list_notes, create_note, save_note, remove_note,
+            add_list, rename_list, remove_list, set_list_hidden, move_all_tasks, minimize_window, start_window_drag, toggle_window_maximized, window_is_maximized, close_window,
+            add_task, save_task, delete_task, copy_task, remove_all_checklists, remove_all_tags_from_card, set_task_hidden, toggle_done, toggle_doing, toggle_on_hold, toggle_released, move_task,
+            card_attachments, card_cover, add_attachment, remove_attachment, save_attachment_metadata, set_card_cover,
+            add_checklist, rename_checklist, remove_checklist,
+            add_todo, toggle_todo, remove_todo,
+            add_comment, delete_comment, edit_comment, open_comments_window,
+            create_tag, save_tag, remove_tag, add_tag_to_card, remove_tag_from_card,
+            list_members, create_member, save_member, remove_member, save_member_avatar,
+            add_member_to_card, remove_member_from_card,
+            move_list, move_list_to_board,
+            list_milestones, add_milestone_category, rename_milestone_category,
+            remove_milestone_category, add_milestone, save_milestone,
+            toggle_milestone_done, remove_milestone,
+            link_card_to_milestone, unlink_card_from_milestone,
+            calendar_tasks, get_report_tasks, get_outlook_tasks,
+            list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config,
+            api_status, api_start, api_stop, api_token,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
+
+// ---------------------------------------------------------------------------
+// Compatibility tests
+//
+// Drive the same code paths as the Tauri IPC commands against a fresh SQLite
+// file created from the preserved Unity DDL (`schema::SCHEMA`), so schema,
+// query and mutation layers are verified end to end without launching the app.
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod compatibility_tests {
+    use super::{db, mutate, query};
+    use rusqlite::params;
+    use taskitty_model::{Board, Note};
+
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    /// Opens a throwaway database (fresh file per test run).
+    fn open_test_db() -> db::AppDb {
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("taskitty-test-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test.sqlite");
+        let _ = std::fs::remove_file(&path); // start clean on every run
+        db::AppDb::open(&path).expect("Unity DDL must apply cleanly")
+    }
+
+    fn load(dbh: &db::AppDb, board_id: i64) -> Board {
+        dbh.with_conn(|c| query::load_board(c, board_id)).unwrap()
+    }
+
+    /// Raw row count for a table (FK cascade checks).
+    fn count(dbh: &db::AppDb, table: &str) -> i64 {
+        let sql = format!("SELECT COUNT(*) FROM {table}");
+        dbh.with_conn(move |c| c.query_row(&sql, [], |r| r.get(0))).unwrap()
+    }
+
+    #[test]
+    fn schema_keeps_unity_tables_and_column_names() {
+        let dbh = open_test_db();
+
+        let tables: Vec<String> = dbh
+            .with_conn(|c| {
+                let mut st = c.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?;
+                let rows = st.query_map([], |r| -> Result<String, rusqlite::Error> { r.get(0) })?;
+                rows.collect::<Result<Vec<_>, _>>()
+            })
+            .unwrap();
+        for expected in [
+            "board", "list", "card", "checklist", "todo", "comment", "tag", "member",
+            "milestone", "milestonecategory", "attachment", "note", "card_tag",
+            "card_milestone", "card_member", "card_attachment", "importedTask",
+        ] {
+            assert!(tables.iter().any(|t| t == expected), "missing table `{expected}`");
+        }
+
+        let cols: Vec<String> = dbh
+            .with_conn(|c| {
+                let mut st = c.prepare("PRAGMA table_info(card)")?;
+                let rows = st.query_map([], |r| -> Result<String, rusqlite::Error> { r.get(1) })?;
+                rows.collect::<Result<Vec<_>, _>>()
+            })
+            .unwrap();
+        for expected in [
+            "trelloCardId", "list_id", "position", "hasColor", "repeat_unit",
+            "repeat_endDateTime", "hasDueDate", "due_datetime", "deleted",
+        ] {
+            assert!(cols.iter().any(|c| c == expected), "missing card.{expected}");
+        }
+    }
+
+    #[test]
+    fn boards_and_lists_lifecycle() {
+        let dbh = open_test_db();
+
+        // Create (Unity gives the board a default list).
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Work", Some("desc"))).unwrap();
+        assert_eq!(dbh.with_conn(|c| query::list_boards(c)).unwrap().len(), 1);
+
+        // Default "To Do" list is present.
+        let board = load(&dbh, bid);
+        assert_eq!(board.lists.len(), 1);
+        assert_eq!(board.lists[0].name, "To Do");
+        assert_eq!(board.lists[0].position, 0);
+
+        // Add / rename a second list; positions stay dense.
+        let l2: i64 = dbh.with_conn(|c| mutate::add_list(c, bid, "Doing")).unwrap();
+        dbh.with_conn(|c| mutate::rename_list(c, l2, "In Progress")).unwrap();
+        dbh.with_conn(|c| mutate::rename_board(c, bid, "Work 2")).unwrap();
+
+        let board = load(&dbh, bid);
+        assert_eq!(board.name, "Work 2");
+        assert_eq!(board.lists.len(), 2);
+        assert_eq!(board.lists[0].position, 0);
+        assert_eq!(board.lists[1].name, "In Progress");
+        assert_eq!(board.lists[1].position, 1);
+
+        // Removing a board cascades its lists.
+        dbh.with_conn(|c| mutate::remove_board(c, bid)).unwrap();
+        assert_eq!(dbh.with_conn(|c| query::list_boards(c)).unwrap().len(), 0);
+        assert_eq!(count(&dbh, "list"), 0);
+    }
+
+    #[test]
+    fn board_workflow_routing_requires_a_list_from_the_same_board() {
+        let dbh = open_test_db();
+        let board_a = dbh.with_conn(|c| mutate::create_board(c, "A", None)).unwrap();
+        let board_b = dbh.with_conn(|c| mutate::create_board(c, "B", None)).unwrap();
+        let list_a = load(&dbh, board_a).lists[0].id;
+        let list_b = load(&dbh, board_b).lists[0].id;
+
+        dbh.with_conn(|c| mutate::save_board_workflow_rules(c, board_a, true, list_a, false, list_a, false, list_a)).unwrap();
+        let board = load(&dbh, board_a);
+        assert!(board.move_card_on_mark_done);
+        assert_eq!(board.move_card_on_mark_done_to_list_id, list_a);
+
+        assert!(dbh.with_conn(|c| mutate::save_board_workflow_rules(c, board_a, true, list_b, false, list_a, false, list_a)).is_err());
+    }
+
+    #[test]
+    fn bulk_moves_keep_order_and_visibility_is_persisted() {
+        let dbh = open_test_db();
+        let board = dbh.with_conn(|c| mutate::create_board(c, "Bulk", None)).unwrap();
+        let source = load(&dbh, board).lists[0].id;
+        let target = dbh.with_conn(|c| mutate::add_list(c, board, "Target")).unwrap();
+        let first = dbh.with_conn(|c| mutate::add_task(c, source, "First")).unwrap();
+        let second = dbh.with_conn(|c| mutate::add_task(c, source, "Second")).unwrap();
+        dbh.with_conn(|c| mutate::add_task(c, target, "Existing")).unwrap();
+        assert_eq!(dbh.with_conn(|c| mutate::move_all_tasks(c, source, target)).unwrap(), 2);
+        let board_data = load(&dbh, board);
+        let target_list = board_data.lists.iter().find(|list| list.id == target).unwrap();
+        assert_eq!(target_list.tasks.iter().map(|task| task.name.as_str()).collect::<Vec<_>>(), vec!["Existing", "First", "Second"]);
+        dbh.with_conn(|c| mutate::set_list_hidden(c, target, true)).unwrap();
+        dbh.with_conn(|c| mutate::set_task_hidden(c, first, true)).unwrap();
+        let board_data = load(&dbh, board);
+        let target_list = board_data.lists.iter().find(|list| list.id == target).unwrap();
+        assert!(target_list.hidden);
+        assert!(target_list.tasks.iter().find(|task| task.id == first).unwrap().hidden);
+        assert!(!target_list.tasks.iter().find(|task| task.id == second).unwrap().hidden);
+    }
+
+    #[test]
+    fn lazy_board_queries_metadata_pages_and_detail() {
+        let dbh = open_test_db();
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Lazy", None)).unwrap();
+        let l1: i64 = load(&dbh, bid).lists[0].id; // default list
+        let mut ids = Vec::new();
+        for n in 0..7 {
+            ids.push(dbh.with_conn(|c| mutate::add_task(c, l1, &format!("task-{n}"))).unwrap());
+        }
+
+        // Metadata: lists carry authoritative counts but no tasks; tags come along.
+        let meta = dbh.with_conn(|c| query::board_lists(c, bid)).unwrap();
+        assert_eq!(meta.id, bid);
+        assert_eq!(meta.lists.len(), 1);
+        assert_eq!(meta.lists[0].id, l1);
+        assert_eq!(meta.lists[0].task_total, 7);
+        assert!(meta.lists[0].tasks.is_empty());
+        dbh.with_conn(|c| mutate::create_tag(c, bid, "urgent", Some("#ff5555"))).unwrap();
+        let meta = dbh.with_conn(|c| query::board_lists(c, bid)).unwrap();
+        assert_eq!(meta.tags.len(), 1);
+
+        // Pages: dense-position windows in stable order, with details attached.
+        let first = dbh.with_conn(|c| query::list_page(c, l1, 0, 3)).unwrap();
+        assert_eq!(first.task_total, 7);
+        assert_eq!(first.tasks.len(), 3);
+        assert_eq!(first.tasks.iter().map(|t| t.name.clone()).collect::<Vec<_>>(), vec!["task-0", "task-1", "task-2"]);
+        let second = dbh.with_conn(|c| query::list_page(c, l1, 3, 5)).unwrap(); // clamped to remaining 4
+        assert_eq!(second.tasks.iter().map(|t| t.name.clone()).collect::<Vec<_>>(), vec!["task-3", "task-4", "task-5", "task-6"]);
+        let beyond = dbh.with_conn(|c| query::list_page(c, l1, 70, 10)).unwrap(); // past the end → empty page
+        assert!(beyond.tasks.is_empty());
+
+        // Detail: one card with nested data attached through the same path.
+        dbh.with_conn(|c| mutate::add_checklist(c, ids[4], "check")).unwrap();
+        let detail = dbh.with_conn(|c| query::task_detail(c, ids[4])).unwrap();
+        assert_eq!(detail.id, ids[4]);
+        assert_eq!(detail.checklists.len(), 1);
+        assert!(dbh.with_conn(|c| query::task_detail(c, 9_999_999)).is_err());
+
+        // The full load stamps the same authoritative counts.
+        let full = dbh.with_conn(|c| query::load_board(c, bid)).unwrap();
+        assert_eq!(full.lists[0].task_total, 7);
+    }
+
+    #[test]
+    fn tasks_add_move_save_toggle_delete() {
+        let dbh = open_test_db();
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Work", None)).unwrap();
+        let l1: i64 = load(&dbh, bid).lists[0].id; // default list
+        let l2: i64 = dbh.with_conn(|c| mutate::add_list(c, bid, "Doing")).unwrap();
+
+        dbh.with_conn(|c| mutate::add_task(c, l1, "a")).unwrap(); // first card in list 1
+        let t2: i64 = dbh.with_conn(|c| mutate::add_task(c, l1, "b")).unwrap();
+        let t3: i64 = dbh.with_conn(|c| mutate::add_task(c, l2, "c")).unwrap();
+
+        // Positions are dense per list after creation.
+        let board = load(&dbh, bid);
+        let names = |l: &taskitty_model::List| {
+            l.tasks.iter().map(|t| t.name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&board.lists[0]), vec!["a", "b"]);
+        assert_eq!(names(&board.lists[1]), vec!["c"]);
+
+        // Move b to the front of list 2; both lists must renumber densely.
+        dbh.with_conn(|c| mutate::move_task(c, t2, l2, Some(0))).unwrap();
+        let board = load(&dbh, bid);
+        assert_eq!(names(&board.lists[0]), vec!["a"]);
+        assert_eq!(names(&board.lists[1]), vec!["b", "c"]);
+        for (pos, t) in board.lists[1].tasks.iter().enumerate() {
+            assert_eq!(t.position, pos as i64);
+        }
+
+        // Move c to the end of list 1.
+        dbh.with_conn(|c| mutate::move_task(c, t3, l1, None)).unwrap();
+        let board = load(&dbh, bid);
+        assert_eq!(names(&board.lists[0]), vec!["a", "c"]);
+
+        // Scalar edit round-trip (Unity's SaveChanges equivalent).
+        let mut task = board.lists[0].tasks[0].clone();
+        task.name = "edited".into();
+        task.description = Some("desc".into());
+        task.repeat = true;
+        task.repeat_interval = 2;
+        task.repeat_unit = Some("day".into());
+        task.repeat_day_of_week = 4;
+        task.repeat_ordinal_in_month = 2;
+        task.repeat_month_of_year = 8;
+        task.repeat_end_date_time = Some("2026-12-31T12:00:00.000Z".into());
+        dbh.with_conn(|c| mutate::save_task(c, &task)).unwrap();
+        let board = load(&dbh, bid);
+        let t = &board.lists[0].tasks[0];
+        assert_eq!(t.name, "edited");
+        assert_eq!(t.description.as_deref(), Some("desc"));
+        assert!(t.repeat && t.repeat_interval == 2 && t.repeat_unit.as_deref() == Some("day"));
+        assert_eq!(t.repeat_day_of_week, 4);
+        assert_eq!(t.repeat_ordinal_in_month, 2);
+        assert_eq!(t.repeat_month_of_year, 8);
+        assert_eq!(t.repeat_end_date_time.as_deref(), Some("2026-12-31T12:00:00.000Z"));
+
+        // Toggle done stamps the datetime; un-done clears it.
+        let now_done: bool = dbh.with_conn(|c| mutate::toggle_done(c, task.id)).unwrap();
+        assert!(now_done);
+        let board = load(&dbh, bid);
+        assert!(board.lists[0].tasks[0].done);
+        assert!(board.lists[0].tasks[0].done_datetime.is_some());
+        let now_done: bool = dbh.with_conn(|c| mutate::toggle_done(c, task.id)).unwrap();
+        assert!(!now_done);
+        let board = load(&dbh, bid);
+        assert!(!board.lists[0].tasks[0].done);
+        assert!(board.lists[0].tasks[0].done_datetime.is_none());
+
+        // Deleting a card removes it from the board graph.
+        dbh.with_conn(|c| mutate::delete_task(c, task.id)).unwrap();
+        let board = load(&dbh, bid);
+        assert_eq!(names(&board.lists[0]), vec!["c"]);
+    }
+
+    #[test]
+    fn checklists_todos_comments_tags_members() {
+        let dbh = open_test_db();
+        let member_id: i64 = dbh.with_conn(|c| mutate::create_member(c, "Rainer", None)).unwrap();
+        assert_eq!(dbh.with_conn(|c| mutate::list_members(c)).unwrap().len(), 1);
+
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Work", None)).unwrap();
+        let l1: i64 = load(&dbh, bid).lists[0].id;
+        let t1: i64 = dbh.with_conn(|c| mutate::add_task(c, l1, "task")).unwrap();
+
+        // Checklists + todos (FK cascade on checklist removal).
+        let ck: i64 = dbh.with_conn(|c| mutate::add_checklist(c, t1, "AC")).unwrap();
+        let td1: i64 = dbh.with_conn(|c| mutate::add_todo(c, ck, "one")).unwrap();
+        let td2: i64 = dbh.with_conn(|c| mutate::add_todo(c, ck, "two")).unwrap();
+        assert!(dbh.with_conn(|c| mutate::toggle_todo(c, td1)).unwrap());
+        dbh.with_conn(|c| mutate::rename_checklist(c, ck, "AC renamed")).unwrap();
+
+        let mut board = load(&dbh, bid);
+        let task = &mut board.lists[0].tasks[0];
+        assert_eq!(task.checklists.len(), 1);
+        assert_eq!(task.checklists[0].name, "AC renamed");
+        assert_eq!(task.checklists[0].todos.len(), 2);
+        assert!(task.checklists[0].todos[0].done);
+
+        dbh.with_conn(|c| mutate::remove_todo(c, td2)).unwrap();
+        dbh.with_conn(|c| mutate::remove_checklist(c, ck)).unwrap();
+        let board = load(&dbh, bid);
+        assert!(board.lists[0].tasks[0].checklists.is_empty());
+        assert_eq!(count(&dbh, "todo"), 0); // cascaded
+
+        // Comments (authored by the first member; timestamps stamped).
+        let cid: i64 = dbh.with_conn(|c| mutate::add_comment(c, t1, "hello")).unwrap();
+        let board = load(&dbh, bid);
+        let comment = &board.lists[0].tasks[0].comments[0];
+        assert_eq!(comment.id, cid);
+        assert_eq!(comment.message, "hello");
+        assert_eq!(comment.author_id, Some(member_id));
+        assert!(!comment.added_datetime.is_empty());
+        // Edit rewrites the message and stamps edited_datetime; unknown ids report 0 rows.
+        assert_eq!(dbh.with_conn(|c| mutate::edit_comment(c, cid, "edited")).unwrap(), 1);
+        let board = load(&dbh, bid);
+        let comment = &board.lists[0].tasks[0].comments[0];
+        assert_eq!(comment.message, "edited");
+        assert!(!comment.edited_datetime.is_empty());
+        assert_eq!(dbh.with_conn(|c| mutate::edit_comment(c, 99_999, "nope")).unwrap(), 0);
+
+        assert_eq!(dbh.with_conn(|c| mutate::delete_comment(c, cid)).unwrap(), 1);
+        let board = load(&dbh, bid);
+        assert!(board.lists[0].tasks[0].comments.is_empty());
+
+        // Members can be assigned, edited, and removed without leaving stale
+        // card_member rows behind (the Unity DDL owns that cascade).
+        dbh.with_conn(|c| mutate::add_member_to_card(c, t1, member_id)).unwrap();
+        dbh.with_conn(|c| mutate::add_member_to_card(c, t1, member_id)).unwrap(); // idempotent
+        assert_eq!(load(&dbh, bid).lists[0].tasks[0].members.len(), 1);
+        assert_eq!(dbh.with_conn(|c| mutate::save_member(c, member_id, "Rainer K.", Some("Owner"))).unwrap(), 1);
+        assert_eq!(dbh.with_conn(|c| mutate::save_member_avatar(c, member_id, Some(&[0x89, b'P', b'N', b'G']))).unwrap(), 1);
+        assert_eq!(dbh.with_conn(|c| mutate::list_members(c)).unwrap()[0].avatar.as_deref(), Some(&[0x89, b'P', b'N', b'G'][..]));
+        let board = load(&dbh, bid);
+        assert_eq!(board.lists[0].tasks[0].members[0].name, "Rainer K.");
+        assert_eq!(board.lists[0].tasks[0].members[0].description.as_deref(), Some("Owner"));
+        assert_eq!(dbh.with_conn(|c| mutate::remove_member(c, member_id)).unwrap(), 1);
+        assert_eq!(dbh.with_conn(|c| mutate::remove_member(c, member_id)).unwrap(), 0);
+        assert!(load(&dbh, bid).lists[0].tasks[0].members.is_empty());
+
+        // Board tags + card links (link is idempotent).
+        let tag_id: i64 = dbh.with_conn(|c| mutate::create_tag(c, bid, "bug", Some("#ff0000"))).unwrap();
+        dbh.with_conn(|c| mutate::add_tag_to_card(c, t1, tag_id)).unwrap();
+        dbh.with_conn(|c| mutate::add_tag_to_card(c, t1, tag_id)).unwrap(); // no duplicate
+        let board = load(&dbh, bid);
+        assert_eq!(board.tags.len(), 1);
+        assert_eq!(board.tags[0].name, "bug");
+        assert_eq!(board.lists[0].tasks[0].tags.len(), 1);
+
+        let mut estimated = board.tags[0].clone();
+        estimated.use_estimated_completion_duration = true;
+        estimated.min_estimated_completion_time_unit = Some("hours".into());
+        estimated.min_estimated_completion_time = 2.0;
+        estimated.max_estimated_completion_time_unit = Some("hours".into());
+        estimated.max_estimated_completion_time = 5.0;
+        dbh.with_conn(|c| mutate::save_tag(c, &estimated)).unwrap();
+        let board = load(&dbh, bid);
+        let saved = &board.tags[0];
+        assert!(saved.use_estimated_completion_duration);
+        assert_eq!(saved.min_estimated_completion_time, 2.0);
+        assert_eq!(saved.max_estimated_completion_time, 5.0);
+
+        dbh.with_conn(|c| mutate::remove_tag_from_card(c, t1, tag_id)).unwrap();
+        dbh.with_conn(|c| mutate::remove_tag(c, tag_id)).unwrap();
+        let board = load(&dbh, bid);
+        assert!(board.tags.is_empty());
+        assert!(board.lists[0].tasks[0].tags.is_empty());
+    }
+
+    #[test]
+    fn data_survives_reopen_and_removes_cascade() {
+        // Create content, drop the handle, reopen: DDL is idempotent and the
+        // data (written with Unity column names) must still load.
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("taskitty-test-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("reopen.sqlite");
+        let _ = std::fs::remove_file(&path);
+
+        {
+            let dbh = db::AppDb::open(&path).unwrap();
+            let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Persist", None)).unwrap();
+            let l1: i64 = load(&dbh, bid).lists[0].id;
+            let t1: i64 = dbh.with_conn(|c| mutate::add_task(c, l1, "kept")).unwrap();
+            assert!(load(&dbh, bid)
+                .lists[0]
+                .tasks
+                .iter()
+                .any(|t| t.id == t1));
+        }
+
+        let dbh = db::AppDb::open(&path).expect("re-open must not fail on existing DDL");
+        let boards = dbh.with_conn(|c| query::list_boards(c)).unwrap();
+        assert_eq!(boards.len(), 1);
+        let board_id = boards[0].id;
+        let board = load(&dbh, board_id);
+        assert_eq!(board.lists[0].tasks[0].name, "kept");
+
+        // Removing a list cascades its tasks.
+        let l2: i64 = dbh.with_conn(|c| mutate::add_list(c, board_id, "More")).unwrap();
+        let t2: i64 = dbh.with_conn(|c| mutate::add_task(c, l2, "doomed")).unwrap();
+        assert_eq!(count(&dbh, "card"), 2);
+        dbh.with_conn(|c| mutate::remove_list(c, l2)).unwrap();
+        let _ = t2;
+        assert_eq!(count(&dbh, "card"), 1);
+    }
+
+    #[test]
+    fn move_list_renumbers_positions_densely() {
+        let dbh = open_test_db();
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Moves", None)).unwrap();
+        let l1 = load(&dbh, bid).lists[0].id; // default "To Do"
+        let l2: i64 = dbh.with_conn(|c| mutate::add_list(c, bid, "Second")).unwrap();
+        let l3: i64 = dbh.with_conn(|c| mutate::add_list(c, bid, "Third")).unwrap();
+        let order = |dbh: &db::AppDb| -> Vec<i64> {
+            load(dbh, bid).lists.iter().map(|l| l.id).collect()
+        };
+
+        assert_eq!(order(&dbh), vec![l1, l2, l3]);
+
+        // Insert before the third list.
+        dbh.with_conn(|c| mutate::move_list(c, l1, Some(l3))).unwrap();
+        let board = load(&dbh, bid);
+        assert_eq!(board.lists.iter().map(|l| l.id).collect::<Vec<_>>(), vec![l2, l1, l3]);
+        assert_eq!(board.lists.iter().map(|l| l.position).collect::<Vec<_>>(), vec![0, 1, 2]);
+
+        // Dropped on itself: no-op.
+        dbh.with_conn(|c| mutate::move_list(c, l2, Some(l2))).unwrap();
+        assert_eq!(order(&dbh), vec![l2, l1, l3]);
+
+        // Back to the front.
+        dbh.with_conn(|c| mutate::move_list(c, l1, Some(l2))).unwrap();
+        assert_eq!(order(&dbh), vec![l1, l2, l3]);
+
+        // To the end (None).
+        dbh.with_conn(|c| mutate::move_list(c, l1, None)).unwrap();
+        assert_eq!(order(&dbh), vec![l2, l3, l1]);
+    }
+
+    #[test]
+    fn move_list_to_another_board_keeps_cards_and_reindexes_source() {
+        let dbh = open_test_db();
+        let source: i64 = dbh.with_conn(|c| mutate::create_board(c, "Source", None)).unwrap();
+        let target: i64 = dbh.with_conn(|c| mutate::create_board(c, "Target", None)).unwrap();
+        let source_first = load(&dbh, source).lists[0].id;
+        let moved: i64 = dbh.with_conn(|c| mutate::add_list(c, source, "Move me")).unwrap();
+        let card: i64 = dbh.with_conn(|c| mutate::add_task(c, moved, "Travels with list")).unwrap();
+
+        dbh.with_conn(|c| mutate::move_list_to_board(c, moved, target)).unwrap();
+
+        let source_board = load(&dbh, source);
+        assert_eq!(source_board.lists.iter().map(|list| list.id).collect::<Vec<_>>(), vec![source_first]);
+        assert_eq!(source_board.lists[0].position, 0);
+        let target_board = load(&dbh, target);
+        let moved_list = target_board.lists.iter().find(|list| list.id == moved).unwrap();
+        assert!(moved_list.tasks.iter().any(|task| task.id == card));
+    }
+
+    #[test]
+    fn milestones_crud_counts_and_card_links_cascade() {
+        let dbh = open_test_db();
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Mile", None)).unwrap();
+        let lid = load(&dbh, bid).lists[0].id;
+        let t1: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "ship it")).unwrap();
+        dbh.with_conn(|c| mutate::toggle_done(c, t1)).unwrap(); // done card counts as done
+
+        // Category lifecycle (Unity defaults: "New Milestone Category" / "New Milestone").
+        let cat: i64 = dbh.with_conn(|c| mutate::add_milestone_category(c, "Release")).unwrap();
+        dbh.with_conn(|c| mutate::update_milestone_category(c, cat, "Shipments", Some("#ff8000"))).unwrap();
+        let ms1: i64 = dbh.with_conn(|c| mutate::add_milestone(c, cat, "Alpha")).unwrap();
+        let ms2: i64 = dbh.with_conn(|c| mutate::add_milestone(c, cat, "Beta")).unwrap();
+
+        // Links are idempotent; a done card counts as done for the milestone.
+        dbh.with_conn(|c| mutate::link_card_to_milestone(c, t1, ms1)).unwrap();
+        dbh.with_conn(|c| mutate::link_card_to_milestone(c, t1, ms1)).unwrap();
+
+        let cats = dbh.with_conn(|c| query::load_milestones(c)).unwrap();
+        assert_eq!(cats.len(), 1);
+        assert_eq!(cats[0].name, "Shipments");
+        assert_eq!(cats[0].color.as_deref(), Some("#ff8000"));
+        let ms_alpha = cats[0].milestones.iter().find(|m| m.id == ms1).unwrap();
+        assert_eq!((ms_alpha.task_count, ms_alpha.done_task_count), (1, 1));
+        assert!(cats[0].milestones.iter().any(|m| m.id == ms2 && !m.done));
+
+        // Toggle + save round-trip (reload first: save writes every column).
+        let done = dbh.with_conn(|c| mutate::toggle_milestone_done(c, ms1)).unwrap();
+        assert_eq!(done, true);
+        let reloaded = dbh.with_conn(|c| query::load_milestones(c)).unwrap();
+        let mut updated: taskitty_model::Milestone = reloaded[0].milestones.iter().find(|m| m.id == ms1).unwrap().clone();
+        assert!(updated.done); // toggle persisted before the save below
+        updated.description = Some("first drop".to_string());
+        dbh.with_conn(|c| mutate::save_milestone(c, &updated)).unwrap();
+        let again = dbh.with_conn(|c| query::load_milestones(c)).unwrap();
+        assert!(again[0].milestones.iter().find(|m| m.id == ms1).unwrap().done);
+        assert_eq!(
+            again[0].milestones.iter().find(|m| m.id == ms1).unwrap().description.as_deref(),
+            Some("first drop")
+        );
+
+        // Removing a milestone cascades its card links.
+        dbh.with_conn(|c| mutate::remove_milestone(c, ms2)).unwrap();
+        assert_eq!(count(&dbh, "milestone"), 1);
+
+        // Unlink, then remove the category (cascade).
+        dbh.with_conn(|c| mutate::unlink_card_from_milestone(c, t1, ms1)).unwrap();
+        let links: i64 = dbh
+            .with_conn(|c| c.query_row("SELECT COUNT(*) FROM card_milestone", [], |r| r.get(0)))
+            .unwrap();
+        assert_eq!(links, 0);
+        dbh.with_conn(|c| mutate::remove_milestone_category(c, cat)).unwrap();
+        assert_eq!(count(&dbh, "milestone"), 0);
+        assert_eq!(count(&dbh, "milestonecategory"), 0);
+    }
+
+    #[test]
+    fn calendar_and_report_queries_filter_correctly() {
+        use taskitty_model::Task;
+        let dbh = open_test_db();
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Calendar", None)).unwrap();
+        let lid = load(&dbh, bid).lists[0].id;
+
+        // t1: due date inside August 2026. t2: start date in July (outside window).
+        let t1: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "due-in-aug")).unwrap();
+        let t2: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "starts-in-july")).unwrap();
+        let mut due = Task { id: t1, list_id: lid, name: "due-in-aug".into(), has_due_date: true, ..Default::default() };
+        due.due_datetime = Some("2026-08-15T10:30:00.000Z".to_string());
+        dbh.with_conn(|c| mutate::save_task(c, &due)).unwrap();
+        let mut start = Task { id: t2, list_id: lid, name: "starts-in-july".into(), has_start_date: true, ..Default::default() };
+        start.start_datetime = Some("2026-07-31T08:00:00.000Z".to_string());
+        dbh.with_conn(|c| mutate::save_task(c, &start)).unwrap();
+
+        let in_aug = dbh
+            .with_conn(|c| query::calendar_tasks(c, "2026-08-01T00:00:00.000Z", "2026-09-01T00:00:00.000Z"))
+            .unwrap();
+        assert_eq!(in_aug.len(), 1);
+        assert_eq!(in_aug[0].id, t1);
+        assert_eq!(in_aug[0].board_name, "Calendar");
+
+        let in_july = dbh
+            .with_conn(|c| query::calendar_tasks(c, "2026-07-01T00:00:00.000Z", "2026-08-01T00:00:00.000Z"))
+            .unwrap();
+        assert_eq!(in_july.len(), 1);
+        assert_eq!(in_july[0].id, t2);
+
+        // Report rows carry versions + tags for the frontend generator.
+        let mut versioned = Task { id: t1, list_id: lid, name: "due-in-aug".into(), done: true, ..Default::default() };
+        versioned.done_in_version = Some("v0.2".to_string());
+        dbh.with_conn(|c| mutate::save_task(c, &versioned)).unwrap();
+        let tag_id: i64 = dbh.with_conn(|c| mutate::create_tag(c, bid, "bug", None)).unwrap();
+        dbh.with_conn(|c| mutate::add_tag_to_card(c, t1, tag_id)).unwrap();
+
+        let report = dbh.with_conn(|c| query::get_report_tasks(c)).unwrap();
+        assert_eq!(report.len(), 2);
+        let row = report.iter().find(|r| r.id == t1).unwrap();
+        assert_eq!(row.done_in_version.as_deref(), Some("v0.2"));
+        assert_eq!(row.tags.len(), 1);
+        assert_eq!(row.tags[0].name, "bug");
+        assert!(!row.released);
+    }
+
+    #[test]
+    fn attachments_store_replace_and_remove() {
+        let dbh = open_test_db();
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Attach", None)).unwrap();
+        let lid = load(&dbh, bid).lists[0].id;
+        let tid: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "with file")).unwrap();
+
+        // Upload stores the bytes and links them to the card.
+        let png = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+        let a1: i64 = dbh.with_conn(|c| mutate::add_attachment(c, tid, "pic.png", &png)).unwrap();
+        let list = dbh.with_conn(|c| query::card_attachments(c, tid)).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, a1);
+        assert_eq!(list[0].name, "pic.png");
+        assert_eq!(list[0].file.as_deref(), Some(png.as_slice()));
+        let mut details = list[0].clone();
+        details.description = Some("Preview image".into());
+        details.file_path = "Assets/Preview.png".into();
+        details.is_absolute_path = false;
+        details.asset_guid = "guid-preview".into();
+        details.link = Some("https://example.invalid/preview".into());
+        dbh.with_conn(|c| mutate::save_attachment_metadata(c, &details)).unwrap();
+        let saved = dbh.with_conn(|c| query::card_attachments(c, tid)).unwrap().remove(0);
+        assert_eq!(saved.description.as_deref(), Some("Preview image"));
+        assert_eq!(saved.file_path, "Assets/Preview.png");
+        assert!(!saved.is_absolute_path);
+        assert_eq!(saved.asset_guid, "guid-preview");
+        assert_eq!(saved.link.as_deref(), Some("https://example.invalid/preview"));
+        dbh.with_conn(|c| mutate::set_card_cover(c, tid, Some(a1))).unwrap();
+        assert_eq!(dbh.with_conn(|c| query::card_cover(c, tid)).unwrap().map(|cover| cover.id), Some(a1));
+
+        // The DDL allows one link per card: a second upload replaces the first
+        // (ids may be reused — no AUTOINCREMENT in the Unity DDL).
+        let pdf = vec![0x25, 0x50, 0x44, 0x46, 0x2D];
+        let _a2: i64 = dbh.with_conn(|c| mutate::add_attachment(c, tid, "doc.pdf", &pdf)).unwrap();
+        let list = dbh.with_conn(|c| query::card_attachments(c, tid)).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "doc.pdf");
+        assert!(dbh.with_conn(|c| query::card_cover(c, tid)).unwrap().is_none());
+        // The replaced row was dropped (nothing else referenced it).
+        assert_eq!(count(&dbh, "attachment"), 1);
+
+        let current_id = list[0].id;
+        dbh.with_conn(|c| mutate::remove_attachment(c, current_id)).unwrap();
+        let list = dbh.with_conn(|c| query::card_attachments(c, tid)).unwrap();
+        assert!(list.is_empty());
+        assert_eq!(count(&dbh, "attachment"), 0);
+
+        // Attaching to a missing card is rejected.
+        assert!(dbh.with_conn(|c| mutate::add_attachment(c, 9999, "x", &[1])).is_err());
+    }
+
+    #[test]
+    fn workflow_flags_toggle_and_auto_move() {
+        let dbh = open_test_db();
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Flow", None)).unwrap();
+        let target: i64 = dbh.with_conn(|c| mutate::add_list(c, bid, "In progress")).unwrap();
+        let lid = load(&dbh, bid).lists[0].id;
+
+        // Enable the board's auto-move rule for "doing".
+        dbh.with_conn(|c| {
+            c.execute(
+                "UPDATE board SET moveCardOnMarkDoing = 1, moveCardOnMarkDoingToListId = ? WHERE id = ?",
+                params![target, bid],
+            )
+        }).unwrap();
+
+        let tid: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "flip me")).unwrap();
+
+        // Doing on -> card moves to the end of the target list.
+        assert!(dbh.with_conn(|c| mutate::toggle_card_flag(c, tid, mutate::CardFlag::Doing)).unwrap());
+        let in_progress = load(&dbh, bid).lists.into_iter().find(|l| l.id == target).unwrap();
+        assert_eq!(in_progress.tasks.len(), 1);
+        assert_eq!(in_progress.tasks[0].id, tid);
+
+        // Doing off -> stays (rules only fire when a flag turns on).
+        assert!(!dbh.with_conn(|c| mutate::toggle_card_flag(c, tid, mutate::CardFlag::Doing)).unwrap());
+        let in_progress = load(&dbh, bid).lists.into_iter().find(|l| l.id == target).unwrap();
+        assert_eq!(in_progress.tasks.len(), 1);
+
+        // On-hold rule is not enabled -> no move.
+        assert!(dbh.with_conn(|c| mutate::toggle_card_flag(c, tid, mutate::CardFlag::OnHold)).unwrap());
+        let in_progress = load(&dbh, bid).lists.into_iter().find(|l| l.id == target).unwrap();
+        assert_eq!(in_progress.tasks.len(), 1);
+
+        // Done keeps stamping done_datetime through the shared path.
+        assert!(dbh.with_conn(|c| mutate::toggle_done(c, tid)).unwrap());
+
+        // Released is a separate workflow state with its own timestamp.
+        assert!(dbh.with_conn(|c| mutate::toggle_released(c, tid)).unwrap());
+        let released_task = load(&dbh, bid).lists.into_iter().flat_map(|l| l.tasks).find(|t| t.id == tid).unwrap();
+        assert!(released_task.released);
+        assert!(released_task.released_datetime.is_some());
+        assert!(!dbh.with_conn(|c| mutate::toggle_released(c, tid)).unwrap());
+    }
+
+    #[test]
+    fn notes_create_update_list_and_remove() {
+        let dbh = open_test_db();
+        let id = dbh.with_conn(|c| mutate::create_note(c, "Idea", Some("First draft"))).unwrap();
+        let notes = dbh.with_conn(|c| query::list_notes(c)).unwrap();
+        assert_eq!(notes, vec![Note { id, title: "Idea".into(), content: Some("First draft".into()) }]);
+        dbh.with_conn(|c| mutate::save_note(c, id, "Refined idea", None)).unwrap();
+        let notes = dbh.with_conn(|c| query::list_notes(c)).unwrap();
+        assert_eq!(notes[0].title, "Refined idea");
+        assert_eq!(notes[0].content, None);
+        dbh.with_conn(|c| mutate::remove_note(c, id)).unwrap();
+        assert!(dbh.with_conn(|c| query::list_notes(c)).unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod api_process_tests {
+    //! Lifecycle coverage for the settings-overlay server management: spawn,
+    //! idempotent start and stop — against a real `taskitty-api` binary on an
+    //! ephemeral port so it never touches the user's 38473 server or pid file.
+
+    use super::*;
+
+    fn find_api_binary() -> Option<std::path::PathBuf> {
+        let name = if cfg!(windows) { "taskitty-api.exe" } else { "taskitty-api" };
+        let candidate = std::env::current_exe().ok()?.parent()?.join(name);
+        (candidate.is_file()).then_some(candidate)
+    }
+
+    fn free_port() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind an ephemeral port");
+        listener.local_addr().unwrap().port()
+    }
+
+    #[test]
+    fn start_stop_lifecycle_on_free_port() {
+        let Some(exe) = find_api_binary() else {
+            eprintln!("skipping api lifecycle test: taskitty-api binary not built next to the test exe");
+            return;
+        };
+        let port = free_port();
+        let dir = std::env::temp_dir().join(format!("taskitty-api-test-{}-{port}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (pid_file, log_file) = (dir.join("api.pid"), dir.join("server.log"));
+
+        // Fresh start: running with a recorded pid and the expected URL.
+        let started = api_process_start(&exe, port, &pid_file, &log_file).expect("start server");
+        assert!(started.running);
+        assert!(started.pid.is_some());
+        assert_eq!(started.url, format!("http://127.0.0.1:{port}"));
+
+        // Idempotent start: same state, no second process.
+        let again = api_process_start(&exe, port, &pid_file, &log_file).expect("idempotent start");
+        assert!(again.running);
+        assert_eq!(again.pid, started.pid);
+
+        // Stop: port freed and pid file cleaned up; stopping again is a no-op.
+        let stopped = api_process_stop(port, &pid_file).expect("stop server");
+        assert!(!stopped.running);
+        assert!(!pid_file.exists());
+        assert!(!api_process_stop(port, &pid_file).unwrap().running);
+
+        // Status on the now-dead port reports not running (and clears nothing new).
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

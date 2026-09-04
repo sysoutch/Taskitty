@@ -1,0 +1,2621 @@
+//! Kanban area: board header, list columns, task cards.
+//!
+//! Reactivity model: [`BoardArea`] has exactly one reactive block on
+//! `m.board`; whenever the backend graph is reloaded everything below it is
+//! rebuilt from fresh snapshots. Per-column typing drafts live in
+//! `AppModel::drafts`, so rebuilding never wipes user input. The lists
+//! container additionally carries one reactive block on `m.card_filter` /
+//! `m.filter_panel_open`: a filter change rebuilds the columns (and panel)
+//! from fresh snapshots, and [`ListView`] applies the active filter at build
+//! time — cards keep their original positions so DnD targets stay valid.
+
+use either_of::Either;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use leptos::prelude::*;
+use lucide_leptos::{Check, Copy, EllipsisVertical, Eye, FileText, ListX, MessageSquare, Pause, Play, Star, Tags, Trash2};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use taskitty_model::{Board, Tag, Task};
+use wasm_bindgen::{closure::Closure, JsCast, JsValue};
+
+use crate::app::{confirm, event_target_value, refresh_board, refresh_boards, set_status, stop_propagation, AppModel, PointerDrag};
+
+/// Opens the element's existing contextual `<details>` menu on a native
+/// right-click, preserving the same menu for pointer and keyboard users.
+fn open_context_menu(ev: &web_sys::MouseEvent, selector: &str) {
+    ev.prevent_default();
+    // Native details menus are transient. Closing peers before opening this
+    // one guarantees a single visible context surface across board/list/card.
+    if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+        if let Ok(open) = document.query_selector_all("details.dismiss-on-outside[open]") {
+            for index in 0..open.length() { if let Some(el) = open.item(index).and_then(|node| node.dyn_into::<web_sys::Element>().ok()) { let _ = el.remove_attribute("open"); } }
+        }
+    }
+    if let Some(target) = ev.current_target() {
+        if let Some(element) = target.dyn_ref::<web_sys::Element>() {
+            if let Ok(Some(menu)) = element.query_selector(selector) {
+                let _ = menu.set_attribute("open", "");
+                let _ = menu.set_attribute("style", &format!("--context-x:{}px;--context-y:{}px", ev.client_x(), ev.client_y()));
+            }
+        }
+    }
+}
+
+/// Summary clicks use the browser's native `<details>` toggle after the click
+/// handler runs. Close all peers first so that default toggle opens only this
+/// menu; right-click uses the same peer-clearing rule above.
+fn close_context_menu_peers() {
+    if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+        if let Ok(open) = document.query_selector_all("details.context-menu[open]") {
+            for index in 0..open.length() { if let Some(element) = open.item(index).and_then(|node| node.dyn_into::<web_sys::Element>().ok()) { let _ = element.remove_attribute("open"); } }
+        }
+    }
+}
+
+const TASK_DRAG_TYPE: &str = "application/x-taskitty-task";
+const LIST_DRAG_TYPE: &str = "application/x-taskitty-list";
+
+/// Browser drag state is the durable source during a native drag.  Signals make
+/// the UI reactive, but WebView can rebuild a source node while a drag is in
+/// flight, so every drop also reads the `DataTransfer` payload.
+fn drag_id(ev: &web_sys::DragEvent, mime: &str) -> Option<i64> {
+    ev.data_transfer()?
+        .get_data(mime)
+        .ok()?
+        .trim()
+        .parse::<i64>()
+        .ok()
+}
+
+fn dragged_task_id(ev: &web_sys::DragEvent, m: AppModel) -> Option<i64> {
+    drag_id(ev, TASK_DRAG_TYPE).or_else(|| m.dragging_task.get_untracked())
+}
+
+fn dragged_list_id(ev: &web_sys::DragEvent, m: AppModel) -> Option<i64> {
+    drag_id(ev, LIST_DRAG_TYPE).or_else(|| m.dragging_list.get_untracked())
+}
+
+fn has_task_or_list_drag(ev: &web_sys::DragEvent, m: AppModel) -> bool {
+    dragged_task_id(ev, m).is_some() || dragged_list_id(ev, m).is_some()
+}
+
+fn element_id(element: &web_sys::Element, selector: &str, attr: &str) -> Option<i64> {
+    element.closest(selector).ok().flatten()?
+        .get_attribute(attr)?.parse().ok()
+}
+
+fn pointer_target(x: i32, y: i32) -> Option<web_sys::Element> {
+    web_sys::window()?.document()?.element_from_point(x as f32, y as f32)
+}
+
+/// Promotes a held pointer to a drag after a small threshold and scrolls the
+/// board while it is near an edge. This replaces unreliable physical HTML5 DnD
+/// initiation in WebView2 while retaining the same move flows on release.
+pub fn pointer_drag_move(m: AppModel, x: i32, y: i32) {
+    if let Some((list_id, pointer_id, _last_y, grab_offset)) = m.list_scroll_drag.get_untracked() {
+        m.list_scroll_drag.set(Some((list_id, pointer_id, y, grab_offset)));
+        set_list_scroll_from_pointer(m, list_id, y, grab_offset, true);
+        schedule_card_window_update(m);
+        return;
+    }
+    if let Some((start_x, start_scroll_left, max_left)) = m.board_pan.get_untracked() {
+        if let Some(viewport) = m.board_pan_viewport.get_untracked() {
+            viewport.set_scroll_left((start_scroll_left - (x - start_x)).clamp(0, max_left));
+        }
+        return;
+    }
+    let Some((start_x, start_y)) = m.pointer_drag_origin.get_untracked() else { return };
+    let Some(kind) = m.pointer_drag.get_untracked() else { return };
+    if m.dragging_task.get_untracked().is_none() && m.dragging_list.get_untracked().is_none()
+        && (x - start_x).abs() + (y - start_y).abs() >= 8
+    {
+        match kind {
+            PointerDrag::Task(id) => m.dragging_task.set(Some(id)),
+            PointerDrag::List(id) => m.dragging_list.set(Some(id)),
+        }
+    }
+    if m.dragging_task.get_untracked().is_none() && m.dragging_list.get_untracked().is_none() { return; }
+    m.pointer_drag_position.set(Some((x, y)));
+    if let Some(target) = pointer_target(x, y) {
+        m.drag_hover_task.set(element_id(&target, ".card", "data-task-id"));
+        m.drag_hover_list.set(element_id(&target, ".list", "data-list-id"));
+        m.drag_hover_board.set(element_id(&target, ".board-row", "data-board-id"));
+    }
+    let Some(viewport) = current_lists_viewport() else { return };
+    let rect = viewport.get_bounding_client_rect();
+    let edge = 96.0;
+    if (x as f64) < rect.left() + edge {
+        viewport.set_scroll_left((viewport.scroll_left() - 28).max(0));
+    } else if (x as f64) > rect.right() - edge {
+        let max_left = (viewport.scroll_width() - viewport.client_width()).max(0);
+        viewport.set_scroll_left((viewport.scroll_left() + 28).min(max_left));
+    }
+}
+
+pub fn pointer_drag_cancel(m: AppModel) {
+    m.list_scroll_drag.set(None);
+    m.active_list_scroll.set(None);
+    m.pointer_drag.set(None);
+    m.pointer_drag_origin.set(None);
+    m.dragging_task.set(None);
+    m.dragging_list.set(None);
+    m.pointer_drag_position.set(None);
+    m.drag_hover_task.set(None);
+    m.drag_hover_list.set(None);
+    m.drag_hover_board.set(None);
+    m.board_pan.set(None);
+    m.board_pan_viewport.set(None);
+}
+
+/// Start grab-to-pan only from empty board canvas. Card/list controls retain
+/// their own pointer gestures and never accidentally pan the whole board.
+fn begin_board_pan(m: AppModel, ev: &web_sys::PointerEvent) {
+    if ev.button() != 0 { return; }
+    let Some(target) = ev.target().and_then(|node| node.dyn_into::<web_sys::Element>().ok()) else { return };
+    if target.closest(".card, .list-drag-handle, .cards-scrollbar, input, button, summary, .context-menu").ok().flatten().is_some() { return; }
+    let Some(viewport) = ev.current_target().and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok()) else { return };
+    let max_left = (viewport.scroll_width() - viewport.client_width()).max(0);
+    m.board_pan_viewport.set(Some(viewport.clone()));
+    m.board_pan.set(Some((ev.client_x(), viewport.scroll_left(), max_left)));
+}
+
+/// A pointer-following label makes the operation legible before persistence
+/// returns, rather than leaving the source card/list to fade in place.
+pub fn DragGhost(m: AppModel) -> impl IntoView {
+    move || {
+        let Some((x, y)) = m.pointer_drag_position.get() else { return view! {}.into_any() };
+        let label = if let Some(id) = m.dragging_task.get() {
+            m.board.get().and_then(|board| board.lists.into_iter().flat_map(|list| list.tasks).find(|task| task.id == id).map(|task| task.name))
+                .unwrap_or_else(|| "Moving task".to_string())
+        } else if let Some(id) = m.dragging_list.get() {
+            m.board.get().and_then(|board| board.lists.into_iter().find(|list| list.id == id).map(|list| list.name))
+                .unwrap_or_else(|| "Moving list".to_string())
+        } else { return view! {}.into_any() };
+        let style = format!("left:{}px;top:{}px", x + 14, y + 14);
+        view! { <div class="drag-ghost" style=style>{label}</div> }.into_any()
+    }
+}
+
+pub fn pointer_drag_finish(m: AppModel, x: i32, y: i32) {
+    if m.list_scroll_drag.get_untracked().is_some() {
+        pointer_drag_cancel(m);
+        schedule_card_window_update(m);
+        return;
+    }
+    let kind = m.pointer_drag.get_untracked();
+    let moved = m.dragging_task.get_untracked().is_some() || m.dragging_list.get_untracked().is_some();
+    pointer_drag_cancel(m);
+    if moved { m.suppress_card_click.set(true); }
+    // A plain click (release under the 8px drag threshold) never became a drag:
+    // skip the move flows entirely so it doesn't fire a no-op "move" that flashes
+    // "Card moved"/"List moved". The card's own on:click then opens the editor.
+    if !moved { return; }
+    let (Some(kind), Some(target)) = (kind, pointer_target(x, y)) else { return };
+    match kind {
+        PointerDrag::Task(task_id) => {
+            let Some(list_id) = element_id(&target, ".list", "data-list-id") else { return };
+            let before = element_id(&target, ".card", "data-task-position");
+            let m2 = m;
+            leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, before).await });
+        }
+        PointerDrag::List(list_id) => {
+            if let Some(board_id) = element_id(&target, ".board-row", "data-board-id") {
+                let m2 = m;
+                leptos::task::spawn_local(async move {
+                    match crate::ipc::move_list_to_board(list_id, board_id).await {
+                        Ok(()) => { let _ = refresh_boards(m2).await; refresh_board(m2).await; set_status(m2, "List moved to board"); }
+                        Err(error) => set_status(m2, format!("could not move list to board: {error}")),
+                    }
+                });
+            } else if let Some(before_list_id) = element_id(&target, ".list", "data-list-id") {
+                let m2 = m;
+                leptos::task::spawn_local(async move { move_list_flow(m2, list_id, Some(before_list_id)).await });
+            } else if target.closest(".lists").ok().flatten().is_some() {
+                let m2 = m;
+                leptos::task::spawn_local(async move { move_list_flow(m2, list_id, None).await });
+            }
+        }
+    }
+}
+
+/// The live `.lists` scroller of the open board, if one is rendered right now.
+fn current_lists_viewport() -> Option<web_sys::HtmlElement> {
+    web_sys::window().and_then(|w| w.document())
+        .and_then(|d| d.query_selector(".lists").ok().flatten())
+        .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
+}
+
+/// Recompute columns intersecting the board scroller plus one-column-like
+/// overscan on each side. This is intentionally scroll-event based instead of
+/// one observer per card: it keeps only a tiny amount of wasm/DOM state while
+/// also letting the app release the actual cached task rows.
+fn update_visible_lists(m: AppModel, viewport: &web_sys::HtmlElement) {
+    // A lazy-load rebuild can replace the scroller between when this settle was
+    // scheduled and now. Detached geometry reads as all zeros and would mark
+    // every column visible (loading the whole board), so re-resolve against the
+    // live document before measuring anything.
+    let live = if viewport.is_connected() { Some(viewport.clone()) } else { current_lists_viewport() };
+    let Some(viewport) = live else { return };
+    let viewport_rect = viewport.get_bounding_client_rect();
+    let left = viewport_rect.left() - 260.0;
+    let right = viewport_rect.right() + 260.0;
+    let mut ids = Vec::new();
+    if let Ok(nodes) = viewport.query_selector_all(".list") {
+        for index in 0..nodes.length() {
+            let Some(node) = nodes.item(index) else { continue };
+            let Ok(element) = node.dyn_into::<web_sys::Element>() else { continue };
+            let rect = element.get_bounding_client_rect();
+            if rect.right() >= left && rect.left() <= right {
+                if let Some(id) = element.get_attribute("data-list-id").and_then(|id| id.parse().ok()) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+    // A transient DOM rebuild can briefly leave the scroller without children.
+    // Keep the current cache in that frame instead of falsely treating every
+    // column as off-screen.
+    if ids.is_empty() { return; }
+    crate::app::set_visible_lists(m, ids);
+}
+
+/// Debounce the expensive lazy-column transition until horizontal scrolling
+/// settles. `set_visible_lists` can evict task vectors, rebuild the board DOM,
+/// and start page requests; doing that synchronously inside `scroll` made wide
+/// boards hitch once per crossed column.
+fn schedule_visible_lists_update(m: AppModel, viewport: web_sys::HtmlElement) {
+    m.visible_lists_scroll_gen.update(|generation| *generation = generation.wrapping_add(1));
+    if m.visible_lists_timer_pending.get_untracked() { return; }
+    m.visible_lists_timer_pending.set(true);
+    schedule_visible_lists_settle(m, viewport, m.visible_lists_scroll_gen.get_untracked());
+}
+
+fn schedule_visible_lists_settle(m: AppModel, viewport: web_sys::HtmlElement, generation: u32) {
+    let Some(window) = web_sys::window() else {
+        m.visible_lists_timer_pending.set(false);
+        update_visible_lists(m, &viewport);
+        return;
+    };
+    let callback_viewport = viewport.clone();
+    let callback = Closure::once_into_js(move || {
+        let current_generation = m.visible_lists_scroll_gen.get_untracked();
+        if current_generation == generation {
+            m.visible_lists_timer_pending.set(false);
+            update_visible_lists(m, &callback_viewport);
+        } else {
+            schedule_visible_lists_settle(m, callback_viewport, current_generation);
+        }
+    });
+    if window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 110).is_err() {
+        m.visible_lists_timer_pending.set(false);
+        update_visible_lists(m, &viewport);
+    }
+}
+
+/// Re-runs the parked-column visibility check after something other than
+/// horizontal scrolling changed what is on screen: a window resize / maximize /
+/// snap / restore, or any lazy-load rebuild of `.lists`.
+///
+/// Runs one frame later against the live scroller (an element handle captured
+/// during a Leptos re-render may be replaced before it could be measured) and
+/// restores the board's last horizontal offset, which the parity wrapper drops
+/// every time it swaps in a fresh `.lists`. The existing settle debounce keeps
+/// rapid triggers from rebuilding mid-motion.
+pub fn schedule_board_viewport_recompute(m: AppModel) {
+    let Some(window) = web_sys::window() else { return };
+    let callback = Closure::once_into_js(move || {
+        let Some(viewport) = current_lists_viewport() else { return };
+        if let Some(board_id) = m.board.get_untracked().map(|b| b.id) {
+            if let Some(saved) = m.board_scroll_positions.get_untracked().get(&board_id).copied() {
+                let max_left = viewport.scroll_width().saturating_sub(viewport.client_width());
+                let target = saved.clamp(0, max_left);
+                if viewport.scroll_left() != target {
+                    viewport.set_scroll_left(target);
+                }
+            }
+        }
+        // Each column's scroller was replaced too: restore its vertical offset (clamped to the
+        // new content), then let the windowed-card pass recompute mounted ranges against it.
+        for (list_id, top) in m.list_scroll_positions.get_untracked().iter() {
+            if let Some(scroller) = current_cards_scroller(*list_id).filter(|s| s.is_connected()) {
+                let max_top = scroller.scroll_height().saturating_sub(scroller.client_height());
+                let target = (*top as i32).clamp(0, max_top);
+                if scroller.scroll_top() != target {
+                    scroller.set_scroll_top(target);
+                }
+            }
+        }
+        schedule_visible_lists_update(m, viewport.clone());
+        schedule_card_window_update(m);
+    });
+    let _ = window.request_animation_frame(callback.unchecked_ref());
+}
+
+/// Restores one stable list scroller after its resident data window changes.
+/// The element itself is keyed and remains mounted; setting only `scrollTop`
+/// on the next frame preserves the user's logical position without moving DOM
+/// focus or fighting an active pointer event with a full-board restore.
+pub fn schedule_list_scroll_restore(m: AppModel, list_id: i64) {
+    // Capture now, before reactive row replacement can produce a geometry-
+    // generated scroll event and mutate the remembered position.
+    let saved = m.list_scroll_positions.get_untracked().get(&list_id).copied();
+    let Some(window) = web_sys::window() else { return };
+    let callback = Closure::once_into_js(move || {
+        let Some(scroller) = current_cards_scroller(list_id).filter(|element| element.is_connected()) else { return };
+        if let Some((drag_list, _pointer_id, pointer_y, grab_offset)) = m.list_scroll_drag.get_untracked()
+            .filter(|(drag_list, _, _, _)| *drag_list == list_id) {
+            set_list_scroll_from_pointer(m, drag_list, pointer_y, grab_offset, false);
+        } else if let Some(progress) = m.list_scroll_progress.get_untracked().get(&list_id).copied() {
+            set_list_scroll_from_progress(m, list_id, progress, false);
+        } else if let Some(saved) = saved {
+            let max_top = scroller.scroll_height().saturating_sub(scroller.client_height());
+            let target = (saved as i32).clamp(0, max_top);
+            if scroller.scroll_top() != target { scroller.set_scroll_top(target); }
+        }
+        schedule_card_window_update(m);
+    });
+    let _ = window.request_animation_frame(callback.unchecked_ref());
+}
+
+// ---------------------------------------------------------------------------
+// Windowed card rendering (per-column virtual scroll)
+//
+// A column's *data* stays resident in RAM once paged in; its *DOM* does not. Each visible
+// `.cards` scroller mounts only the rows near its viewport and replaces everything else with
+// spacer divs sized from measured (or estimated) card heights, so the scrollbar always spans
+// what the full list would occupy — including unloaded regions, whose space is kept by
+// an estimate. A deep scrollbar jump replaces the bounded resident page directly instead of
+// walking every preceding page; nearby scrolling appends one adjacent page.
+// Rows far from every viewport are still released from RAM by the existing list-level eviction.
+// ---------------------------------------------------------------------------
+
+/// Fallback outer card height in px (including the column gap) until a row is measured.
+/// Default card footprint before measurement: the standard compact task card
+/// is ~126px tall plus the column's 8px gap. The old 64px estimate was roughly
+/// half the real geometry and displaced deep pages by hundreds of pixels.
+const CARD_EST_HEIGHT: f32 = 134.0;
+/// Vertical overscan around the `.cards` viewport when deciding which rows to mount (px).
+const CARD_WINDOW_OVERSCAN: f32 = 360.0;
+/// Start fetching the next database page while this much content still remains
+/// below the viewport. This deliberately exceeds one screen so a normal wheel
+/// or thumb drag never has to wait for the final rendered card to disappear.
+const CARD_PREFETCH_AHEAD: f32 = CARD_WINDOW_OVERSCAN * 2.0;
+/// The unloaded tail stays virtual, but this many card-shaped previews may be
+/// mounted around the live viewport. Keeping this bounded is important for
+/// very large lists: the visual affordance must not recreate the memory issue
+/// virtualization solved.
+const CARD_TAIL_PREVIEW_MAX_ROWS: usize = 12;
+/// `.cards { gap }` in px — folded into measured outer heights so spacer sums stay exact.
+const CARD_GAP_PX: f32 = 8.0;
+
+/// Pure window math: the half-open index range over *visible* resident rows whose estimated offset
+/// band intersects `[scroll_top - overscan, scroll_top + view_h + overscan]`. Rows hidden by the
+/// active filter occupy no space at all and are excluded upstream (`heights` holds visible rows
+/// only); unmounted rows become spacers. Empty when nothing intersects.
+fn compute_card_window(heights: &[f32], scroll_top: f32, view_h: f32) -> std::ops::Range<usize> {
+    let top = (scroll_top - CARD_WINDOW_OVERSCAN).max(0.0);
+    let bottom = scroll_top + view_h + CARD_WINDOW_OVERSCAN;
+    let mut offset = 0.0f32;
+    let mut start: Option<usize> = None;
+    let mut end = 0usize;
+    for (i, h) in heights.iter().enumerate() {
+        let row_end = offset + *h;
+        if start.is_none() && row_end > top { start = Some(i); }
+        if offset < bottom { end = i + 1; }
+        offset = row_end;
+    }
+    start.unwrap_or(0)..end
+}
+
+/// The live `.cards` scroller of list `list_id`, if one is rendered right now (re-resolved
+/// against the document — a lazy-load rebuild can replace it between scheduling and run).
+fn current_cards_scroller(list_id: i64) -> Option<web_sys::HtmlElement> {
+    web_sys::window().and_then(|w| w.document())
+        .and_then(|d| d.query_selector(&format!(".list[data-list-id=\"{list_id}\"] > .cards")).ok()).flatten()
+        .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
+}
+
+/// Whether the next adjacent page should already be requested. A generous
+/// look-ahead keeps cards continuous during normal scrolling without changing
+/// the bounded resident-page policy.
+fn should_prefetch_next_page(scroll_top: f32, view_h: f32, resident_end: f32) -> bool {
+    scroll_top + view_h + CARD_PREFETCH_AHEAD >= resident_end
+}
+
+/// Bounded card-preview window inside an unloaded tail. The returned values
+/// are `(leading spacer, preview row count, trailing spacer)` and always sum
+/// to `tail_height`, preserving the scroll geometry while making the currently
+/// visible unknown rows look like cards instead of blank space.
+fn tail_preview_window(
+    tail_start: f32,
+    tail_height: f32,
+    scroll_top: f32,
+    view_h: f32,
+) -> (f32, usize, f32) {
+    if tail_height <= 1.5 { return (0.0, 0, 0.0); }
+    let tail_end = tail_start + tail_height;
+    let preview_start = (scroll_top - CARD_WINDOW_OVERSCAN).clamp(tail_start, tail_end);
+    let first_slot = ((preview_start - tail_start) / CARD_EST_HEIGHT).floor().max(0.0) as usize;
+    let available = (tail_height / CARD_EST_HEIGHT).ceil().max(0.0) as usize;
+    let remaining_slots = available.saturating_sub(first_slot);
+    let coverage = (scroll_top + view_h + CARD_WINDOW_OVERSCAN - (tail_start + first_slot as f32 * CARD_EST_HEIGHT))
+        .max(CARD_EST_HEIGHT);
+    let preview_rows = (coverage / CARD_EST_HEIGHT).ceil() as usize;
+    let preview_rows = preview_rows.clamp(1, CARD_TAIL_PREVIEW_MAX_ROWS).min(remaining_slots);
+    let leading = first_slot as f32 * CARD_EST_HEIGHT;
+    let consumed = leading + preview_rows as f32 * CARD_EST_HEIGHT;
+    (leading, preview_rows, (tail_height - consumed).max(0.0))
+}
+
+fn current_cards_scrollbar(list_id: i64) -> Option<web_sys::HtmlElement> {
+    web_sys::window().and_then(|w| w.document())
+        .and_then(|d| d.query_selector(&format!(".list[data-list-id=\"{list_id}\"] > .cards-scrollbar")).ok()).flatten()
+        .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
+}
+
+fn scroll_progress_for_pointer(
+    pointer_y: f64,
+    track_top: f64,
+    grab_offset: f64,
+    track_height: i32,
+    thumb_height: i32,
+) -> f32 {
+    let travel = (track_height - thumb_height).max(1);
+    let thumb_top = (pointer_y - track_top - grab_offset).clamp(0.0, travel as f64);
+    (thumb_top / travel as f64) as f32
+}
+
+#[cfg(test)]
+fn scroll_target_for_pointer(
+    pointer_y: f64,
+    track_top: f64,
+    grab_offset: f64,
+    track_height: i32,
+    thumb_height: i32,
+    max_scroll: i32,
+) -> i32 {
+    (scroll_progress_for_pointer(
+        pointer_y,
+        track_top,
+        grab_offset,
+        track_height,
+        thumb_height,
+    ) * max_scroll.max(0) as f32).round() as i32
+}
+
+fn logical_to_actual_scroll(logical_y: f32, page_start: usize, heights: &[f32]) -> f32 {
+    let page_top = page_start as f32 * CARD_EST_HEIGHT;
+    if logical_y <= page_top || heights.is_empty() { return logical_y; }
+    let page_logical_height = heights.len() as f32 * CARD_EST_HEIGHT;
+    if logical_y >= page_top + page_logical_height {
+        let measured_delta = heights.iter().sum::<f32>() - page_logical_height;
+        return logical_y + measured_delta;
+    }
+
+    let local = logical_y - page_top;
+    let index = (local / CARD_EST_HEIGHT).floor() as usize;
+    let fraction = (local / CARD_EST_HEIGHT) - index as f32;
+    page_top + heights[..index].iter().sum::<f32>() + heights[index] * fraction
+}
+
+/// Inverse of [`logical_to_actual_scroll`]. Physical DOM pixels inside the
+/// resident page are mapped back to a stable full-list coordinate whose slots
+/// all use [`CARD_EST_HEIGHT`]. This is the anchor retained across page swaps.
+fn actual_to_logical_scroll(actual_y: f32, page_start: usize, heights: &[f32]) -> f32 {
+    let page_top = page_start as f32 * CARD_EST_HEIGHT;
+    if actual_y <= page_top || heights.is_empty() { return actual_y; }
+    let measured_height = heights.iter().sum::<f32>();
+    let page_logical_height = heights.len() as f32 * CARD_EST_HEIGHT;
+    if actual_y >= page_top + measured_height {
+        return actual_y - (measured_height - page_logical_height);
+    }
+
+    let local = actual_y - page_top;
+    let mut measured_top = 0.0;
+    for (index, height) in heights.iter().enumerate() {
+        if local < measured_top + *height {
+            let fraction = ((local - measured_top) / height.max(1.0)).clamp(0.0, 1.0);
+            return page_top + index as f32 * CARD_EST_HEIGHT + fraction * CARD_EST_HEIGHT;
+        }
+        measured_top += *height;
+    }
+    page_top + page_logical_height
+}
+
+fn resident_page_heights(m: AppModel, list_id: i64) -> Vec<f32> {
+    m.board.with_untracked(|board| {
+        m.card_heights.with_untracked(|heights_map| {
+            board.as_ref()
+                .and_then(|board| board.lists.iter().find(|list| list.id == list_id))
+                .map(|list| list.tasks.iter()
+                    .map(|task| *heights_map.get(&task.id).unwrap_or(&CARD_EST_HEIGHT))
+                    .collect())
+                .unwrap_or_default()
+        })
+    })
+}
+
+fn logical_progress_from_actual(
+    m: AppModel,
+    list_id: i64,
+    scroller: &web_sys::HtmlElement,
+    actual_y: f32,
+) -> f32 {
+    let actual_max = (scroller.scroll_height() - scroller.client_height()).max(0) as f32;
+    if m.card_filter.get_untracked().active_count() != 0 {
+        return (actual_y / actual_max.max(1.0)).clamp(0.0, 1.0);
+    }
+    let Some(state) = m.list_state.get_untracked().get(&list_id).cloned() else {
+        return (actual_y / actual_max.max(1.0)).clamp(0.0, 1.0);
+    };
+    let logical_max = (state.total as f32 * CARD_EST_HEIGHT
+        - scroller.client_height() as f32).max(0.0);
+    let logical_y = actual_to_logical_scroll(actual_y, state.start, &resident_page_heights(m, list_id));
+    (logical_y / logical_max.max(1.0)).clamp(0.0, 1.0)
+}
+
+fn set_list_scroll_from_progress(
+    m: AppModel,
+    list_id: i64,
+    progress: f32,
+    user_movement: bool,
+) {
+    let Some(scroller) = current_cards_scroller(list_id) else { return };
+    let progress = progress.clamp(0.0, 1.0);
+    let actual_max = (scroller.scroll_height() - scroller.client_height()).max(0);
+    let next = if m.card_filter.get_untracked().active_count() == 0 {
+        m.list_state.get_untracked().get(&list_id).map(|state| {
+            let logical_max = (state.total as f32 * CARD_EST_HEIGHT
+                - scroller.client_height() as f32).max(0.0);
+            logical_to_actual_scroll(
+                progress * logical_max,
+                state.start,
+                &resident_page_heights(m, list_id),
+            ).round() as i32
+        }).unwrap_or_else(|| (progress * actual_max as f32).round() as i32)
+    } else {
+        (progress * actual_max as f32).round() as i32
+    }.clamp(0, actual_max);
+    let moved = m.list_scroll_positions.get_untracked().get(&list_id)
+        .map_or(true, |previous| (*previous - next as f32).abs() > 1.0);
+    m.list_scroll_progress.update(|positions| { positions.insert(list_id, progress); });
+    m.list_scroll_positions.update(|positions| { positions.insert(list_id, next as f32); });
+    if user_movement && moved {
+        m.list_scroll_gen.update(|generation| *generation = generation.wrapping_add(1));
+    }
+    if scroller.scroll_top() != next { scroller.set_scroll_top(next); }
+}
+
+/// Convert a captured pointer position to normalized track progress using the
+/// *current* DOM geometry. Virtual page replacement can change scrollHeight;
+/// recomputing here keeps the held thumb and content aligned instead of using a
+/// stale pixels-per-scroll ratio captured at mouse-down.
+fn set_list_scroll_from_pointer(
+    m: AppModel,
+    list_id: i64,
+    pointer_y: i32,
+    grab_offset: i32,
+    user_movement: bool,
+) {
+    let Some(track) = current_cards_scrollbar(list_id) else { return };
+    let thumb_height = track.query_selector(".cards-scrollbar-thumb").ok().flatten()
+        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+        .map(|thumb| thumb.client_height()).unwrap_or(28);
+    let progress_target = scroll_progress_for_pointer(
+        pointer_y as f64,
+        track.get_bounding_client_rect().top(),
+        grab_offset as f64,
+        track.client_height(),
+        thumb_height,
+    );
+    set_list_scroll_from_progress(m, list_id, progress_target, user_movement);
+}
+
+/// Start a vertical list scroll on a stable thumb that is not a child of the
+/// virtualized card rows. Explicit pointer capture lets the user pause and
+/// resume the same held gesture even when a lazy database page is applied.
+fn begin_list_scroll_drag(m: AppModel, list_id: i64, ev: &web_sys::PointerEvent) {
+    if ev.button() != 0 { return; }
+    let Some(thumb) = ev.current_target()
+        .and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok()) else { return };
+    let Some(scroller) = current_cards_scroller(list_id) else { return };
+    let max_scroll = (scroller.scroll_height() - scroller.client_height()).max(0);
+    if max_scroll == 0 { return; }
+
+    let _ = thumb.set_pointer_capture(ev.pointer_id());
+    let _ = scroller.focus();
+    let start_top = scroller.scroll_top();
+    let grab_offset = (ev.client_y() as f64 - thumb.get_bounding_client_rect().top())
+        .round().clamp(0.0, thumb.client_height() as f64) as i32;
+    m.list_scroll_positions.update(|positions| { positions.insert(list_id, start_top as f32); });
+    let progress = logical_progress_from_actual(m, list_id, &scroller, start_top as f32);
+    m.list_scroll_progress.update(|positions| { positions.insert(list_id, progress); });
+    m.list_scroll_drag.set(Some((
+        list_id,
+        ev.pointer_id(),
+        ev.client_y(),
+        grab_offset,
+    )));
+    m.active_list_scroll.set(Some(list_id));
+    ev.prevent_default();
+    ev.stop_propagation();
+}
+
+/// Clicking the track repositions the thumb under the pointer and immediately
+/// turns into the same captured drag, matching familiar native scrollbar UX.
+fn begin_list_scroll_track_drag(m: AppModel, list_id: i64, ev: &web_sys::PointerEvent) {
+    if ev.button() != 0 { return; }
+    let Some(track) = ev.current_target()
+        .and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok()) else { return };
+    let Some(scroller) = current_cards_scroller(list_id) else { return };
+    let thumb_height = track.query_selector(".cards-scrollbar-thumb").ok().flatten()
+        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+        .map(|thumb| thumb.client_height()).unwrap_or(28);
+    let max_scroll = (scroller.scroll_height() - scroller.client_height()).max(0);
+    if max_scroll == 0 { return; }
+
+    let grab_offset = thumb_height / 2;
+    let _ = track.set_pointer_capture(ev.pointer_id());
+    let _ = scroller.focus();
+    m.list_scroll_drag.set(Some((
+        list_id,
+        ev.pointer_id(),
+        ev.client_y(),
+        grab_offset,
+    )));
+    m.active_list_scroll.set(Some(list_id));
+    set_list_scroll_from_pointer(m, list_id, ev.client_y(), grab_offset, true);
+    schedule_card_window_update(m);
+    ev.prevent_default();
+    ev.stop_propagation();
+}
+
+/// Geometry for the stable vertical thumb. Signal reads intentionally make
+/// this rerun after scrolling and after a lazy window changes the row space.
+fn list_scrollbar_thumb_style(m: AppModel, list_id: i64) -> String {
+    let _ = m.list_scroll_positions.get();
+    let progress_by_list = m.list_scroll_progress.get();
+    let _ = m.column_space.get();
+    let _ = m.list_state.get();
+    let drag = m.list_scroll_drag.get();
+    let Some(scroller) = current_cards_scroller(list_id) else { return "display:none".into() };
+    let Some(track_element) = current_cards_scrollbar(list_id) else { return "display:none".into() };
+    let viewport = scroller.client_height().max(1) as f32;
+    let actual_content = scroller.scroll_height().max(1) as f32;
+    let content = if m.card_filter.get_untracked().active_count() == 0 {
+        m.list_state.get_untracked().get(&list_id)
+            .map(|state| (state.total as f32 * CARD_EST_HEIGHT).max(viewport))
+            .unwrap_or(actual_content)
+    } else { actual_content };
+    if content <= viewport + 1.0 { return "display:none".into(); }
+    let track = track_element.client_height().max(1) as f32;
+    // A freshly mounted or collapsed list can report a 1px scrollbar track.
+    // Keep the minimum thumb size within that track; `f32::clamp(28, 1)`
+    // panics because its lower bound exceeds its upper bound.
+    let thumb = (viewport / content * track).clamp(28.0_f32.min(track), track);
+    let top = if let Some((_list, _pointer_id, pointer_y, grab_offset)) = drag
+        .filter(|(drag_list, _, _, _)| *drag_list == list_id) {
+        (pointer_y as f64 - track_element.get_bounding_client_rect().top() - grab_offset as f64)
+            .clamp(0.0, (track - thumb) as f64) as f32
+    } else {
+        let progress = progress_by_list.get(&list_id).copied().unwrap_or_else(|| {
+            (scroller.scroll_top() as f32 / (actual_content - viewport).max(1.0)).clamp(0.0, 1.0)
+        });
+        progress * (track - thumb)
+    };
+    format!("height:{thumb:.1}px;top:{top:.1}px")
+}
+
+fn keyboard_scroll_target(key: &str, current: i32, viewport: i32, max_scroll: i32) -> Option<i32> {
+    let page = (viewport as f32 * 0.9).round() as i32;
+    Some(match key {
+        "PageDown" => current.saturating_add(page),
+        "PageUp" => current.saturating_sub(page),
+        "Home" => 0,
+        "End" => max_scroll,
+        _ => return None,
+    }.clamp(0, max_scroll.max(0)))
+}
+
+fn list_keyboard_scroll(m: AppModel, list_id: i64, ev: &web_sys::KeyboardEvent) {
+    let direct_target = ev.target().and_then(|target| target.dyn_into::<web_sys::Node>().ok());
+    let current_target = ev.current_target().and_then(|target| target.dyn_into::<web_sys::Node>().ok());
+    if !direct_target.zip(current_target)
+        .is_some_and(|(target, current)| target.is_same_node(Some(&current))) { return; }
+    let Some(scroller) = current_cards_scroller(list_id) else { return };
+    let max_scroll = (scroller.scroll_height() - scroller.client_height()).max(0);
+    let Some(target) = keyboard_scroll_target(
+        &ev.key(), scroller.scroll_top(), scroller.client_height(), max_scroll,
+    ) else { return };
+    ev.prevent_default();
+    ev.stop_propagation();
+    let progress = logical_progress_from_actual(m, list_id, &scroller, target as f32);
+    set_list_scroll_from_progress(m, list_id, progress, true);
+    schedule_card_window_update(m);
+}
+
+/// Coalesce vertical window recomputes to at most one pass per frame. Per-column scroll events,
+/// post-rebuild frames and cover arrivals all funnel through here (same settle pattern as the
+/// horizontal column visibility); a superseded pass re-arms on the latest generation.
+pub fn schedule_card_window_update(m: AppModel) {
+    m.card_window_scroll_gen.update(|generation| *generation = generation.wrapping_add(1));
+    if m.card_window_timer_pending.get_untracked() { return; } // an in-flight pass picks up the newer generation.
+    m.card_window_timer_pending.set(true);
+    card_window_pass(m, m.card_window_scroll_gen.get_untracked());
+}
+
+fn card_window_pass(m: AppModel, generation: u32) {
+    let Some(window) = web_sys::window() else {
+        m.card_window_timer_pending.set(false);
+        recompute_card_windows(m);
+        return;
+    };
+    let callback = Closure::once_into_js(move || {
+        if m.card_window_scroll_gen.get_untracked() == generation {
+            m.card_window_timer_pending.set(false);
+            recompute_card_windows(m);
+            // One frame later: measure the (possibly newly mounted) rows so spacer sums use exact heights.
+            let Some(next) = web_sys::window() else { return };
+            let callback2 = Closure::once_into_js(move || {
+                if measure_card_heights(m) { schedule_card_window_update(m); } // material change → one settle pass with exact sizes.
+            });
+            let _ = next.request_animation_frame(callback2.unchecked_ref());
+        } else {
+            card_window_pass(m, m.card_window_scroll_gen.get_untracked()); // superseded — chain to the latest generation.
+        }
+    });
+    let _ = window.request_animation_frame(callback.unchecked_ref());
+}
+
+#[derive(Clone, Copy)]
+enum DeferredListLoad {
+    Jump(usize),
+    More,
+}
+
+/// Starts database paging after a short pause in real vertical scroll events.
+/// The stable custom thumb retains pointer capture while rows change, so a held
+/// gesture may pause for loading and then continue without requiring release.
+fn schedule_list_load_after_scroll(m: AppModel, list_id: i64, action: DeferredListLoad) {
+    let observed = m.list_scroll_gen.get_untracked();
+    let Some(window) = web_sys::window() else { return };
+    let callback = Closure::once_into_js(move || {
+        if m.list_scroll_gen.get_untracked() != observed {
+            return; // the newest scroll recompute schedules the right page.
+        }
+        leptos::task::spawn_local(async move {
+            match action {
+                DeferredListLoad::Jump(start) => crate::app::jump_to_list_window(m, list_id, start).await,
+                DeferredListLoad::More => crate::app::load_more(m, list_id).await,
+            }
+        });
+    });
+    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 220);
+}
+
+/// Recompute every visible column's mounted-card window from live scroller geometry and cached/
+/// measured heights, then either jump directly to a far-away page or append one page when the
+/// viewport is close to the resident window's end.
+/// Deliberately cheap — it runs on every scroll frame.
+fn recompute_card_windows(m: AppModel) {
+    let Some(board) = m.board.get_untracked() else { return };
+    let visible = m.visible_lists.get_untracked();
+    if visible.is_empty() { return; } // nothing to window yet (open_board_lazy seeds this).
+    let filter = m.card_filter.get_untracked();
+    let now_iso = crate::app::now_utc();
+    let heights_map = m.card_heights.get_untracked();
+    let list_states = m.list_state.get_untracked();
+    let mut next = m.card_windows.get_untracked(); // keep recent ranges for lists this pass skips.
+    for list in &board.lists {
+        if !visible.contains(&list.id) { continue; }
+        let Some(scroller) = current_cards_scroller(list.id).filter(|s| s.is_connected()) else { continue };
+        let scroll_top = scroller.scroll_top() as f32;
+        let view_h = scroller.client_height().max(1) as f32;
+        let list_id = list.id;
+        if list.tasks.is_empty() {
+            if let Some(state) = list_states.get(&list_id) {
+                if !state.loading && state.total > 0 && filter.active_count() == 0 {
+                    let target = (actual_to_logical_scroll(scroll_top, state.start, &[])
+                        / CARD_EST_HEIGHT).floor().max(0.0) as usize;
+                    schedule_list_load_after_scroll(m, list_id, DeferredListLoad::Jump(target.saturating_sub(8)));
+                }
+            }
+            continue;
+        }
+        // Heights of the *visible* resident rows only, in dense order — exactly the row space the keyed card
+        // window and spacers index into (filtered-out rows occupy no space at all).
+        let mut heights: Vec<f32> = Vec::with_capacity(list.tasks.len());
+        for t in &list.tasks {
+            if filter.matches(t, &now_iso) {
+                heights.push(*heights_map.get(&t.id).unwrap_or(&CARD_EST_HEIGHT));
+            }
+        }
+        let content_h: f32 = heights.iter().sum();
+        if let Some(st) = list_states.get(&list_id) {
+            // Global unloaded slots use a stable height. Recalculating them from
+            // whichever real page just arrived changes thousands of spacer
+            // pixels at once and makes the scrollbar visibly jump.
+            let resident_start = st.start as f32 * CARD_EST_HEIGHT;
+            let resident_end = resident_start + content_h;
+            let local_scroll_top = (scroll_top - resident_start).max(0.0);
+            next.insert(list_id, compute_card_window(&heights, local_scroll_top, view_h));
+
+            // The scrollbar includes estimated space for unloaded rows. If its viewport has
+            // moved beyond this resident page, fetch the page around the actual visible index
+            // rather than sequentially loading everything before it.
+            if !st.loading && filter.active_count() == 0
+                && (scroll_top + view_h < resident_start || scroll_top > resident_end) {
+                let logical_scroll = actual_to_logical_scroll(scroll_top, st.start, &heights);
+                let target = (logical_scroll / CARD_EST_HEIGHT).floor().max(0.0) as usize;
+                let start = target.saturating_sub(8);
+                schedule_list_load_after_scroll(m, list_id, DeferredListLoad::Jump(start));
+                continue;
+            }
+
+            // Fetch well before the resident page ends. Under an active filter we only keep
+            // auto-loading while some visible row exists, so a strict filter does not chew
+            // through every page hunting for matches the user cannot see.
+            let worth_loading = content_h > 0.0 || filter.active_count() == 0;
+            if ((st.start + st.loaded) as i64) < st.total && !st.loading && worth_loading
+                && should_prefetch_next_page(scroll_top, view_h, resident_end) {
+                schedule_list_load_after_scroll(m, list_id, DeferredListLoad::More);
+            }
+        } else {
+            next.insert(list_id, compute_card_window(&heights, scroll_top, view_h));
+        }
+    }
+    if m.card_windows.get_untracked() != next { m.card_windows.set(next); }
+}
+
+/// Measure every rendered card's outer height (content + border + column gap) into
+/// [`AppModel::card_heights`] — only mounted rows exist in the DOM, so unmounted ones keep their
+/// estimate until they mount. Returns true when any height moved by more than a pixel; the caller
+/// then runs one more window pass so ranges and spacers settle on exact sizes.
+fn measure_card_heights(m: AppModel) -> bool {
+    let Some(board) = m.board.get_untracked() else { return false };
+    let visible = m.visible_lists.get_untracked();
+    if visible.is_empty() { return false; }
+    let mut material = false;
+    let mut changed_lists = Vec::new();
+    for list in &board.lists {
+        if list.tasks.is_empty() || !visible.contains(&list.id) { continue; }
+        let Some(scroller) = current_cards_scroller(list.id).filter(|s| s.is_connected()) else { continue };
+        let Ok(nodes) = scroller.query_selector_all(".card") else { continue };
+        for i in 0..nodes.length() {
+            let Some(node) = nodes.item(i) else { continue };
+            // Cards are plain `<div>`s; HtmlElement carries the geometry accessors we need.
+            let Ok(el) = node.dyn_into::<web_sys::HtmlElement>() else { continue };
+            // Skeleton cards match `.card` but carry no task id — skip them.
+            let Some(task_id) = el.get_attribute("data-task-id").and_then(|id| id.parse().ok()) else { continue };
+            let outer = el.offset_height() as f32 + CARD_GAP_PX;
+            if m.card_heights.get_untracked().get(&task_id).is_some_and(|prev| (prev - outer).abs() <= 1.0) { continue; }
+            material = true;
+            if !changed_lists.contains(&list.id) { changed_lists.push(list.id); }
+            m.card_heights.update(|map| { map.insert(task_id, outer); });
+        }
+    }
+    // Every scroller retains a logical full-list coordinate, not a raw pixel.
+    // Reapply it after estimates become real row heights, including after the
+    // user has released the thumb and a direct-jump page finishes rendering.
+    for list_id in changed_lists { schedule_list_scroll_restore(m, list_id); }
+    material
+}
+
+// ---------------------------------------------------------------------------
+// Card filters ("Filter" button in the board header)
+//
+// v1 of Unity's six filter popups (board / date-time / member / milestone /
+// tag / version), condensed into one panel with a section each for due date,
+// tags, members, milestones and versions plus a hidden-cards toggle.
+// ---------------------------------------------------------------------------
+
+/// Due-date quick filter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum DueMode {
+    /// No due-date restriction (default).
+    #[default]
+    Any,
+    /// Only cards with a due date in the past.
+    Overdue,
+    /// Only cards whose due date falls on today's UTC day.
+    Today,
+}
+
+/// Which id-list section of a [`CardFilter`] an option belongs to.
+#[derive(Clone, Copy)]
+pub enum FilterSection {
+    Tag,
+    Member,
+    Milestone,
+}
+
+/// Active card filters for the open board. A card is visible when it passes
+/// *every* enabled section; each id-list section uses "any-of" semantics and
+/// an empty selection disables that section (Trello-style filtering).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CardFilter {
+    /// Tag ids the card must carry at least one of (empty = off).
+    pub tags: Vec<i64>,
+    /// Member ids assigned to the card (any-of; empty = off).
+    pub members: Vec<i64>,
+    /// Milestone ids linked to the card (any-of; empty = off).
+    pub milestones: Vec<i64>,
+    /// Any card version (added, done or released) to include (empty = off).
+    pub versions: Vec<String>,
+    /// Due-date quick filter.
+    pub due: DueMode,
+    /// Also hide cards and lists flagged `hidden` in the database.
+    pub hide_hidden: bool,
+}
+
+impl CardFilter {
+    fn vec_for(&mut self, section: FilterSection) -> &mut Vec<i64> {
+        match section {
+            FilterSection::Tag => &mut self.tags,
+            FilterSection::Member => &mut self.members,
+            FilterSection::Milestone => &mut self.milestones,
+        }
+    }
+
+    fn ids_of(&self, section: FilterSection) -> &[i64] {
+        match section {
+            FilterSection::Tag => &self.tags,
+            FilterSection::Member => &self.members,
+            FilterSection::Milestone => &self.milestones,
+        }
+    }
+
+    /// Toggles `id` in the given section.
+    pub fn toggle_id(&mut self, section: FilterSection, id: i64) {
+        let ids = self.vec_for(section);
+        if let Some(pos) = ids.iter().position(|x| *x == id) {
+            ids.remove(pos);
+        } else {
+            ids.push(id);
+        }
+    }
+
+    /// How many sections are active (drives the badge on the Filter button).
+    pub fn active_count(&self) -> usize {
+        let mut n = 0;
+        if !self.tags.is_empty() {
+            n += 1;
+        }
+        if !self.members.is_empty() {
+            n += 1;
+        }
+        if !self.milestones.is_empty() {
+            n += 1;
+        }
+        if !self.versions.is_empty() {
+            n += 1;
+        }
+        if self.due != DueMode::Any {
+            n += 1;
+        }
+        if self.hide_hidden {
+            n += 1;
+        }
+        n
+    }
+
+    /// Whether `t` is visible under this filter.
+    ///
+    /// `now_iso` is a UTC ISO-8601 timestamp ([`crate::app::now_utc`]); the due
+    /// checks compare strings, which is safe because ISO-8601 sorts
+    /// chronologically.
+    pub fn matches(&self, t: &Task, now_iso: &str) -> bool {
+        if self.hide_hidden && t.hidden {
+            return false;
+        }
+        if !self.tags.is_empty() && !t.tags.iter().any(|tag| self.tags.contains(&tag.id)) {
+            return false;
+        }
+        if !self.members.is_empty() && !t.members.iter().any(|mem| self.members.contains(&mem.id)) {
+            return false;
+        }
+        if !self.milestones.is_empty() && !t.milestones.iter().any(|ms| self.milestones.contains(&ms.id)) {
+            return false;
+        }
+        if !self.versions.is_empty()
+            && ![t.added_in_version.as_ref(), t.done_in_version.as_ref(), t.released_in_version.as_ref()]
+                .into_iter().flatten().any(|version| self.versions.contains(version)) {
+            return false;
+        }
+        match self.due {
+            DueMode::Any => {}
+            DueMode::Overdue => {
+                let Some(due) = t.due_datetime.as_deref() else {
+                    return false;
+                };
+                if !t.has_due_date || due >= now_iso {
+                    return false;
+                }
+            }
+            DueMode::Today => {
+                let Some(due) = t.due_datetime.as_deref() else {
+                    return false;
+                };
+                if !t.has_due_date || day_prefix(due) != day_prefix(now_iso) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+fn filter_storage_key(board_id: i64) -> String { format!("taskitty.board-filter.{board_id}") }
+
+/// Per-board filter persistence is browser-local so it does not alter the
+/// Unity-compatible SQLite schema.
+pub fn load_saved_filter(board_id: i64) -> CardFilter {
+    web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item(&filter_storage_key(board_id)).ok().flatten())
+        .and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+}
+
+pub fn save_filter(board_id: i64, filter: &CardFilter) {
+    if let (Some(window), Ok(json)) = (web_sys::window(), serde_json::to_string(filter)) {
+        if let Ok(Some(storage)) = window.local_storage() { let _ = storage.set_item(&filter_storage_key(board_id), &json); }
+    }
+}
+
+pub fn clear_saved_filter(board_id: i64) {
+    if let Some(window) = web_sys::window() { if let Ok(Some(storage)) = window.local_storage() { let _ = storage.remove_item(&filter_storage_key(board_id)); } }
+}
+
+/// First 10 chars of an ISO-8601 timestamp (`YYYY-MM-DD`).
+fn day_prefix(iso: &str) -> String {
+    iso.chars().take(10).collect()
+}
+
+/// Main area to the right of the sidebar.
+pub fn BoardArea(m: AppModel) -> impl IntoView {
+    view! {
+        <main class="board">
+            // Header slot. The parity wrapper (div/section flip per `board_gen`) forces a fresh header DOM on
+            // every data change — tachys keeps "static" children from stale snapshots when an opaque child is
+            // rebuilt with the same erased type. Only the *header* lives here: it contains no scroller, so tearing
+            // it down never interrupts an active drag/scroll gesture or steals the webview's focus target.
+            {move || {
+                let board = m.board.get();
+                let generation = m.board_gen.get();
+                // One frame after any render/rebuild: restore offsets (a list add/remove replaces column
+                // scrollers) and re-run the parked-column visibility check. No-op while no board is open.
+                if board.is_some() {
+                    schedule_board_viewport_recompute(m);
+                }
+                match board {
+                    None => Either::Left(view! {
+                        <div class="empty empty-recovery">
+                            <p>{move || {
+                                let selected = m.selected.get();
+                                if selected == 0 {
+                                    "No board selected.".to_string()
+                                } else if m.status.get().starts_with("failed to open board:") {
+                                    m.status.get()
+                                } else {
+                                    format!("Board {selected} is loading.")
+                                }
+                            }}</p>
+                            <button
+                                class="btn primary"
+                                class:hidden=move || m.selected.get() == 0
+                                type="button"
+                                on:click=move |_| {
+                                    let m2 = m.clone();
+                                    leptos::task::spawn_local(async move { refresh_board(m2).await });
+                                }
+                            >Retry loading</button>
+                        </div>
+                    }),
+                    Some(board) if generation % 2 == 0 => Either::Right(Either::Left(view! {
+                        <div class="board-snapshot">{board_header(m.clone(), board)}</div>
+                    })),
+                    Some(board) => Either::Right(Either::Right(view! {
+                        <section class="board-snapshot">{board_header(m.clone(), board)}</section>
+                    })),
+                }
+            }}
+            // Column scroller slot. One stable `.lists` element per open board: re-renders diff it in place (same
+            // concrete node type), so page appends, renames and evictions never replace this scroller — the webview
+            // keeps its scroll/focus target through every load and an active scrollbar drag is not interrupted.
+            {move || if m.board.get().is_some() {
+                view! {
+                    <div
+                        class="lists"
+                        on:contextmenu=move |ev| open_context_menu(&ev, ".board-context")
+                        on:pointerdown=move |ev| begin_board_pan(m, &ev)
+                        on:scroll=move |ev| {
+                            if let Some(target) = ev.current_target() {
+                                if let Some(viewport) = target.dyn_ref::<web_sys::HtmlElement>() {
+                                    // Remember the offset per board; switching boards keeps this same element, so
+                                    // `schedule_board_viewport_recompute` restores each board's own offset later.
+                                    if let Some(board_id) = m.board.get_untracked().map(|b| b.id) {
+                                        m.board_scroll_positions.update(|positions| { positions.insert(board_id, viewport.scroll_left()); });
+                                    }
+                                    schedule_visible_lists_update(m, viewport.clone());
+                                }
+                            }
+                        }
+                        on:dragover=move |ev| {
+                            if has_task_or_list_drag(&ev, m) {
+                                ev.prevent_default();
+                                // Native drag events do not scroll an overflow container. Scroll the board
+                                // viewport itself so moving across empty space reveals columns on either side.
+                                if let Some(target) = ev.current_target() {
+                                    if let Some(viewport) = target.dyn_ref::<web_sys::HtmlElement>() {
+                                        let edge = 96.0;
+                                        let step = 28;
+                                        let rect = viewport.get_bounding_client_rect();
+                                        let left = rect.left();
+                                        let right = rect.right();
+                                        if (ev.client_x() as f64) < left + edge {
+                                            viewport.set_scroll_left((viewport.scroll_left() - step).max(0));
+                                        } else if (ev.client_x() as f64) > right - edge {
+                                            let max_left = (viewport.scroll_width() - viewport.client_width()).max(0);
+                                            viewport.set_scroll_left((viewport.scroll_left() + step).min(max_left));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        on:drop=move |ev| {
+                            if let Some(src_id) = dragged_list_id(&ev, m) {
+                                ev.prevent_default();
+                                let m2 = m.clone();
+                                leptos::task::spawn_local(async move { move_list_flow(m2, src_id, None).await });
+                            }
+                        }
+                    >
+                        {move || if m.board.get().is_some_and(|board| board.lists.is_empty()) {
+                            EmptyBoardPreset(m, m.selected.get()).into_any()
+                        } else { view! {}.into_any() }}
+                        // One frame after any row-space change (page append, filter toggle, park/unpark): recompute
+                        // mounted windows against the live scrollers and measure freshly mounted rows.
+                        {move || { let _f = m.card_filter.get(); let _v = m.visible_lists.get(); let _s = m.column_space.get(); schedule_card_window_update(m); view! {} }}
+                        <For each=move || column_list_keys(m.clone()) key=|id: &i64| *id children=move |lid: i64| ListView(m.clone(), lid) />
+                    </div>
+                }.into_any()
+            } else {
+                view! {}.into_any()
+            }}
+        </main>
+    }
+}
+
+/// The board header (title, summary, action rows) — the parity-wrapped snapshot content of [`BoardArea`]. Rebuilt on
+/// every `board_gen` bump; safe to rebuild freely because it contains no scroller.
+fn board_header(m: AppModel, b: Board) -> impl IntoView {
+    let bid = b.id;
+    let description = b.description.clone().filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "Plan, prioritise, and ship the work that matters.".to_string());
+    // Authoritative counts from per-list totals; resident cards may be only a prefix under lazy loading.
+    let task_total: i64 = b.lists.iter().map(|list| list.task_total).sum();
+    // Owned snapshots for the 'static reactive closures below (the `b` borrow
+    // cannot escape into them); each closure moves its own copy.
+    let panel_board = b.clone();
+    view! {
+        <header class="board-header" on:contextmenu=move |ev| open_context_menu(&ev, ".board-context")>
+            <div class="board-title-block">
+                <div class="board-title-row"><h2>{b.name.clone()}</h2><button class="star-btn" title="Favourite board" aria-label="Favourite board"><Star size=18 /></button></div>
+                <p>{description}</p>
+            </div>
+            <div class="board-summary"><span>{b.lists.len()} lists</span><span>{task_total} tasks</span></div>
+            <div class="board-actions">
+                <details class="context-menu dismiss-on-outside board-context" on:contextmenu=move |ev| { ev.prevent_default(); if let Some(target) = ev.current_target() { if let Some(element) = target.dyn_ref::<web_sys::Element>() { let _ = element.set_attribute("open", ""); } } }>
+                    <summary title="Board options"><EllipsisVertical size=18 /></summary>
+                    <div class="context-popover">
+                        <button type="button" on:click=move |_| m.filter_panel_open.update(|open| *open = !*open)><Star size=14 />"Filter cards"</button>
+                        <button type="button" on:click=move |_| set_status(m, "Use Workflow routing below the board header")><Play size=14 />"Workflow routing"</button>
+                        <button type="button" on:click=move |_| set_status(m, "Use Bulk list operations below the board header")><Copy size=14 />"Bulk list operations"</button>
+                    </div>
+                </details>
+                <div class="filter-anchor">
+                    <button
+                        class="btn quiet"
+                        title="Card filters"
+                        type="button"
+                        on:click=move |_| m.filter_panel_open.update(|open| *open = !*open)
+                    >{ "Filter".to_string() }{move || {
+                        let n = m.card_filter.get().active_count();
+                        if n == 0 { String::new() } else { format!("\u{B7} {n}") }
+                    }}</button>
+                    // Overlay popover: a transparent full-window backdrop closes on
+                    // click, the panel itself floats above the lists (z-index below
+                    // the editor overlay).
+                    {move || {
+                        if m.filter_panel_open.get() {
+                            let panel = FilterPanel(m, panel_board.clone());
+                            view! {
+                                <div class="filter-backdrop" on:click=move |_| m.filter_panel_open.set(false) />
+                                {panel}
+                            }
+                            .into_any()
+                        } else {
+                            view! {}.into_any()
+                        }
+                    }}
+                </div>
+                <div class="new-list">
+                    <input
+                        class="text"
+                        placeholder="List name…"
+                        prop:value=move || m.new_list_text.get()
+                        on:input=move |ev| m.new_list_text.set(event_target_value(&ev))
+                    />
+                    <button class="btn primary" type="button" on:click=move |_| {
+                        let m2 = m.clone();
+                        let name = m.new_list_text.get().trim().to_string();
+                        if name.is_empty() {
+                            return;
+                        }
+                        m.new_list_text.set(String::new());
+                        leptos::task::spawn_local(async move { add_list_flow(m2, bid, name).await });
+                    }><span>+</span> Add list</button>
+                </div>
+                {if b.tags.is_empty() { TagPreset(m, bid).into_any() } else { view! {}.into_any() }}
+            </div>
+            <div class="board-action-tools">
+                {WorkflowRules(m, b.clone())}
+                {BulkOperations(m, b.clone())}
+                {ExportBoard(m, b.clone())}
+            </div>
+        </header>
+    }
+}
+
+/// Board-local settings for the existing Unity auto-move rule columns.
+fn WorkflowRules(m: AppModel, b: Board) -> impl IntoView {
+    let done_enabled = RwSignal::new(b.move_card_on_mark_done);
+    let doing_enabled = RwSignal::new(b.move_card_on_mark_doing);
+    let hold_enabled = RwSignal::new(b.move_card_on_mark_on_hold);
+    let fallback = b.lists.first().map(|list| list.id).unwrap_or_default();
+    let done_target = RwSignal::new(if b.move_card_on_mark_done_to_list_id == 0 { fallback } else { b.move_card_on_mark_done_to_list_id });
+    let doing_target = RwSignal::new(if b.move_card_on_mark_doing_to_list_id == 0 { fallback } else { b.move_card_on_mark_doing_to_list_id });
+    let hold_target = RwSignal::new(if b.move_card_on_mark_on_hold_to_list_id == 0 { fallback } else { b.move_card_on_mark_on_hold_to_list_id });
+    let choices = b.lists.clone();
+    let board_id = b.id;
+    view! {
+        <details class="workflow-settings">
+            <summary>"Workflow routing"</summary>
+            <div class="workflow-popover">
+                <p class="muted">"Move a card into a selected list when its state is marked."</p>
+                <div class="workflow-rule"><label><input type="checkbox" prop:checked=move || done_enabled.get() on:change=move |_| done_enabled.update(|value| *value = !*value) />"Done"</label><select prop:value=move || done_target.get().to_string() on:change=move |ev| done_target.set(event_target_value(&ev).parse().unwrap_or(fallback))>{choices.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
+                <div class="workflow-rule"><label><input type="checkbox" prop:checked=move || doing_enabled.get() on:change=move |_| doing_enabled.update(|value| *value = !*value) />"Doing"</label><select prop:value=move || doing_target.get().to_string() on:change=move |ev| doing_target.set(event_target_value(&ev).parse().unwrap_or(fallback))>{choices.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
+                <div class="workflow-rule"><label><input type="checkbox" prop:checked=move || hold_enabled.get() on:change=move |_| hold_enabled.update(|value| *value = !*value) />"On hold"</label><select prop:value=move || hold_target.get().to_string() on:change=move |ev| hold_target.set(event_target_value(&ev).parse().unwrap_or(fallback))>{choices.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
+                <button class="btn quiet" type="button" on:click=move |_| {
+                    let m2 = m.clone();
+                    leptos::task::spawn_local(async move {
+                        match crate::ipc::save_board_workflow_rules(board_id, done_enabled.get(), done_target.get(), doing_enabled.get(), doing_target.get(), hold_enabled.get(), hold_target.get()).await {
+                            Ok(()) => { set_status(m2.clone(), "Workflow routing saved"); refresh_board(m2).await; }
+                            Err(e) => set_status(m2, format!("could not save workflow routing: {e}")),
+                        }
+                    });
+                }>"Save routing"</button>
+            </div>
+        </details>
+    }
+}
+
+fn BulkOperations(m: AppModel, b: Board) -> impl IntoView {
+    let lists = b.lists.clone();
+    let source = RwSignal::new(lists.first().map(|list| list.id).unwrap_or_default());
+    let destination = RwSignal::new(lists.get(1).or_else(|| lists.first()).map(|list| list.id).unwrap_or_default());
+    view! {
+        <details class="workflow-settings bulk-operations">
+            <summary>"Bulk list operations"</summary>
+            <div class="workflow-popover">
+                <p class="muted">"Move every card from one list to another, or change a list’s visibility."</p>
+                <div class="workflow-rule"><label>"Source list"</label><select prop:value=move || source.get().to_string() on:change=move |ev| source.set(event_target_value(&ev).parse().unwrap_or_default())>{lists.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
+                <div class="workflow-rule"><label>"Destination"</label><select prop:value=move || destination.get().to_string() on:change=move |ev| destination.set(event_target_value(&ev).parse().unwrap_or_default())>{lists.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
+                <div class="row"><button class="btn quiet" type="button" on:click=move |_| { if !confirm("Move every card from the selected list to the destination?") { return; } let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::move_all_tasks(source.get(), destination.get()).await { Ok(count) => { set_status(m2.clone(), format!("Moved {count} cards")); refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not move cards: {e}")) } }); }>"Move all cards"</button><button class="btn quiet" type="button" on:click=move |_| { let m2 = m.clone(); let source_id = source.get(); let currently_hidden = b.lists.iter().find(|list| list.id == source_id).is_some_and(|list| list.hidden); leptos::task::spawn_local(async move { match crate::ipc::set_list_hidden(source_id, !currently_hidden).await { Ok(()) => { set_status(m2.clone(), if currently_hidden { "List shown" } else { "List hidden" }); refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not update list visibility: {e}")) } }); }>"Show / hide selected"</button></div>
+            </div>
+        </details>
+    }
+}
+
+fn ExportBoard(m: AppModel, b: Board) -> impl IntoView {
+    let text_board = b.clone();
+    let html_board = b.clone();
+    view! { <details class="board-export dismiss-on-outside"><summary class="btn quiet">"Export"</summary><div class="context-popover"><button type="button" on:click=move |_| match download_board_export(&text_board, false) { Ok(()) => set_status(m, "Text export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) }>"Export text"</button><button type="button" on:click=move |_| match download_board_export(&html_board, true) { Ok(()) => set_status(m, "HTML export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) }>"Export HTML"</button></div></details> }
+}
+
+/// Downloads through a real, connected anchor. Chromium/WebView2 can discard a
+/// click on a detached element; it also needs the object URL alive through the
+/// click dispatch, rather than revoking it before the browser consumes it.
+fn download_board_export(board: &Board, html: bool) -> Result<(), String> {
+    let content = if html { board_html(board) } else { board_text(board) };
+    let parts = js_sys::Array::new(); parts.push(&JsValue::from_str(&content));
+    let blob = web_sys::Blob::new_with_str_sequence(&parts).map_err(|_| "could not create export file")?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(|_| "could not create export URL")?;
+    let document = web_sys::window().and_then(|window| window.document()).ok_or("document unavailable")?;
+    let anchor = document.create_element("a").map_err(|_| "could not create download link")?.dyn_into::<web_sys::HtmlAnchorElement>().map_err(|_| "could not prepare download link")?;
+    anchor.set_href(&url);
+    anchor.set_download(if html { "taskitty-board.html" } else { "taskitty-board.md" });
+    anchor.set_attribute("style", "display:none").map_err(|_| "could not prepare download link")?;
+    let body = document.body().ok_or("document body unavailable")?;
+    body.append_child(&anchor).map_err(|_| "could not attach download link")?;
+    anchor.click();
+    let _ = body.remove_child(&anchor);
+    let _ = web_sys::Url::revoke_object_url(&url);
+    Ok(())
+}
+
+fn board_text(board: &Board) -> String {
+    let mut out = format!("# {}\n\n", board.name);
+    if let Some(description) = &board.description { if !description.trim().is_empty() { out.push_str(description); out.push_str("\n\n"); } }
+    for list in &board.lists { out.push_str(&format!("## {}\n", list.name)); for task in &list.tasks { out.push_str(&format!("- [{}] {}\n", if task.done { "x" } else { " " }, task.name)); if let Some(description) = &task.description { if !description.trim().is_empty() { out.push_str(&format!("  {}\n", description.replace('\n', "\n  "))); } } } out.push('\n'); }
+    out
+}
+
+fn html_escape(value: &str) -> String { value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;") }
+fn board_html(board: &Board) -> String {
+    let mut out = format!("<!doctype html><meta charset=\"utf-8\"><title>{}</title><style>body{{font:16px system-ui;max-width:900px;margin:40px auto;padding:0 20px}}section{{margin:24px 0}}li{{margin:8px 0}}.done{{text-decoration:line-through;color:#667}}</style><h1>{}</h1>", html_escape(&board.name), html_escape(&board.name));
+    if let Some(description) = &board.description { out.push_str(&format!("<p>{}</p>", html_escape(description))); }
+    for list in &board.lists { out.push_str(&format!("<section><h2>{}</h2><ul>", html_escape(&list.name))); for task in &list.tasks { let class = if task.done { " class=\"done\"" } else { "" }; out.push_str(&format!("<li{class}>{}", html_escape(&task.name))); if let Some(description) = &task.description { if !description.trim().is_empty() { out.push_str(&format!("<br><small>{}</small>", html_escape(description))); } } out.push_str("</li>"); } out.push_str("</ul></section>"); }
+    out
+}
+
+async fn add_list_flow(m: AppModel, board_id: i64, name: String) {
+    crate::ipc::dbg_log(&format!("add_list start board={board_id} name={name:?}")).await;
+    match crate::ipc::add_list(board_id, name).await {
+        Ok(_) => {
+            set_status(m, "List added");
+            refresh_board(m).await;
+            crate::ipc::dbg_log(&format!("add_list applied board={board_id}")).await;
+        }
+        Err(e) => set_status(m, format!("could not add list: {e}")),
+    }
+}
+
+/// One kanban column shell — keyed by list id in [`BoardArea`] and kept alive for the whole open-board session so a
+/// page append or rename never replaces its scroller element mid-scroll (the webview would lose its scroll/focus
+/// target). Everything that can change while the shell is alive reads live row-space state (`column_space` +
+/// `visible_lists`) through reactive slots below; nothing here deep-clones the board graph. Rows stay resident in RAM
+/// whether or not they are mounted (see [`card_window_for`] and the spacers).
+fn ListView(m: AppModel, lid: i64) -> AnyView {
+    // Column color is never mutated by any API — one-shot read from the shared row-space derivation at shell build.
+    let top_color = m.column_space.get_untracked().iter().find(|(id, _)| *id == lid)
+        .map(|(_, cs)| cs.top_color.clone())
+        .unwrap_or_default();
+    view! {
+        <section
+class="list"
+data-list-id=lid.to_string()
+class:list-parked=move || !column_render(&m, lid)
+// Four compact cards normally fit in the board viewport. Only a list that can
+// genuinely overflow needs the fixed-height virtual scroller; short lists
+// should end after their content instead of forming empty dark columns.
+class:list-needs-scroll=move || m.list_state.get().get(&lid).is_some_and(|state| state.total > 4)
+class:list-scroll-candidate=move || m.list_state.get().get(&lid).is_some_and(|state| state.total == 4)
+on:contextmenu=move |ev| open_context_menu(&ev, ".list-context")
+class:list-drop-target=move || m.drag_hover_list.get() == Some(lid)
+style=top_color
+on:dragover=move |ev| {
+if has_task_or_list_drag(&ev, m) {
+ev.prevent_default();
+if let Some(data) = ev.data_transfer() { data.set_drop_effect("move"); }
+}
+}
+on:drop=move |ev| {
+let dragged_list = dragged_list_id(&ev, m);
+if let Some(src_id) = dragged_list {
+if src_id != lid {
+ev.prevent_default();
+let m2 = m.clone();
+leptos::task::spawn_local(async move { move_list_flow(m2, src_id, Some(lid)).await });
+}
+return;
+}
+if let Some(tid) = dragged_task_id(&ev, m) {
+ev.prevent_default();
+let m2 = m.clone();
+leptos::task::spawn_local(async move { move_task_flow(m2, tid, lid, None).await });
+}
+}
+>
+            <header class="list-head">
+                { move || if m.rename_target.get() == Some(lid) {
+                    let m2 = m.clone();
+                    view! {
+                        <input
+                            class="rename"
+                            prop:value=move || m2.rename_text.get()
+                            on:input=move |ev| m2.rename_text.set(event_target_value(&ev))
+                            on:click=move |ev| stop_propagation(&ev)
+                            on:blur={move |_| leptos::task::spawn_local(async move { commit_rename_list(m2, lid).await })}
+                        />
+                    }.into_any()
+                } else {
+                    view! {
+                        <span
+class="list-drag-handle drag-handle"
+title="Drag to move list"
+on:pointerdown=move |ev| {
+if ev.button() == 0 {
+m.pointer_drag.set(Some(PointerDrag::List(lid)));
+m.pointer_drag_origin.set(Some((ev.client_x(), ev.client_y())));
+}
+}
+on:dragstart=move |ev| {
+if let Some(dt) = ev.data_transfer() {
+let _ = dt.set_data(LIST_DRAG_TYPE, &lid.to_string());
+let _ = dt.set_data("text/plain", &format!("taskitty-list:{lid}"));
+dt.set_effect_allowed("move");
+}
+m.dragging_list.set(Some(lid));
+}
+on:dragend=move |_| m.dragging_list.set(None)
+><span class="list-title-dot"></span><span class="row-name">{move || column_name_now(&m, lid)}</span><span class="count">{move || column_badge_now(&m, lid)}</span></span>
+                    }.into_any()
+                }}
+                { move || if m.rename_target.get() != Some(lid) {
+                    let m2 = m.clone();
+                    view! {
+                        <button class="icon-btn" title="Rename list" on:click=move |ev| {
+                            stop_propagation(&ev);
+                            // Prefill from the live board graph (Copy-only captures).
+                            if let Some(name) = m.board.get().and_then(|b2| b2.lists.into_iter().find(|x| x.id == lid)).map(|x2| x2.name) {
+                                m.rename_text.set(name);
+                            }
+                            m.rename_target.set(Some(lid));
+                        }>{ "\u{270E}".to_string() }</button>
+                        <button class="icon-btn danger" title="Delete list" on:click=move |ev| {
+                            stop_propagation(&ev);
+                            if confirm("Delete this list and all its cards?") {
+                                leptos::task::spawn_local(async move { remove_list_flow(m2, lid).await });
+                            }
+                        }>{ "\u{1F5D1}".to_string() }</button>
+                        <details class="context-menu dismiss-on-outside list-context" on:click=move |ev| { close_context_menu_peers(); stop_propagation(&ev) } on:contextmenu=move |ev| open_context_menu(&ev, ".list-context")>
+                            <summary title="List options"><EllipsisVertical size=17 /></summary>
+                            <div class="context-popover">
+                                <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { add_task_flow(m2, lid, "New Task".to_string()).await; }); }><Play size=14 />{"New task"}</button>
+                                <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::set_list_hidden(lid, !column_is_hidden(&m2, lid)).await { Ok(()) => { refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not update list: {e}")) } }); }><Eye size=14 />{move || if column_is_hidden(&m, lid) { "Show list" } else { "Hide list" }}</button>
+                                <button class="danger" type="button" on:click=move |_| { if confirm("Delete this list and all its cards?") { let m2 = m.clone(); leptos::task::spawn_local(async move { remove_list_flow(m2, lid).await; }); } }><Trash2 size=14 />{"Remove list"}</button>
+                            </div>
+                        </details>
+                    }.into_any()
+                } else {
+                    view! {}.into_any()
+                }}
+            </header>
+            <div
+                class="cards"
+                data-list-id=lid.to_string()
+                tabindex="0"
+                aria-label=move || format!("Cards in {}", column_name_now(&m, lid))
+                on:keydown=move |ev| list_keyboard_scroll(m, lid, &ev)
+                on:scroll=move |ev| {
+                    let held = m.active_list_scroll.get_untracked() == Some(lid);
+                    if let Some(target) = ev.current_target() {
+                        if let Some(scroller) = target.dyn_ref::<web_sys::HtmlElement>() {
+                            // Remember the offset per list; a list add/remove can replace this column's scroller and
+                            // would otherwise drop it back to 0.
+                            // Pointer-driven movement updates the logical offset
+                            // and generation before setting scrollTop. Ignore all
+                            // resulting native events while held, including
+                            // layout clamps and restoration events.
+                            if !held {
+                                let actual = scroller.scroll_top() as f32;
+                                let progress = logical_progress_from_actual(m, lid, scroller, actual);
+                                m.list_scroll_positions.update(|positions| { positions.insert(lid, actual); });
+                                m.list_scroll_progress.update(|positions| { positions.insert(lid, progress); });
+                                m.list_scroll_gen.update(|generation| *generation = generation.wrapping_add(1));
+                            }
+                        }
+                    }
+                    if !held { schedule_card_window_update(m); }
+                }
+            >
+                {move || card_window_top_spacer(m.clone(), lid)}
+                {card_window_for(m.clone(), lid)}
+                {move || card_window_bottom(m.clone(), lid)}
+            </div>
+            {move || list_jump_loading_overlay(m, lid)}
+            {move || (m.list_state.get().get(&lid).is_some_and(|state| state.total >= 4)).then(|| view! {
+                <div
+                    class="cards-scrollbar"
+                    aria-hidden="true"
+                    on:pointerdown=move |ev| begin_list_scroll_track_drag(m, lid, &ev)
+                >
+                    <div
+                        class="cards-scrollbar-thumb"
+                        class:dragging=move || m.active_list_scroll.get() == Some(lid)
+                        style=move || list_scrollbar_thumb_style(m, lid)
+                        on:pointerdown=move |ev| begin_list_scroll_drag(m, lid, &ev)
+                    ></div>
+                </div>
+            })}
+            // No "Load more" button: the bottom spacer spans the unloaded tail and its bounded
+            // skeleton preview keeps every list visually populated without retaining task rows.
+            <footer class="add-task">
+                <input
+                    class="text"
+                    placeholder="+ Add a card…"
+                    prop:value=move || m.drafts.get().get(&lid).cloned().unwrap_or_default()
+                    on:input=move |ev| {
+                        let v = event_target_value(&ev);
+                        m.drafts.update(|d| {
+                            let _ = d.insert(lid, v);
+                        });
+                    }
+                    on:keydown=move |ev| {
+                        if ev.key() == "Enter" {
+                            let m2 = m.clone();
+                            let name = m.drafts.get().get(&lid).cloned().unwrap_or_default();
+                            if !name.trim().is_empty() {
+                                m.drafts.update(|d| {
+                                    let _ = d.remove(&lid);
+                                });
+                                leptos::task::spawn_local(async move { add_task_flow(m2, lid, name).await });
+                            }
+                        }
+                    }
+                />
+                <button class="btn add-card-btn" type="button" title="Add card" on:click=move |_| {
+                    let name = m.drafts.get().get(&lid).cloned().unwrap_or_default();
+                    if !name.trim().is_empty() {
+                        m.drafts.update(|d| { let _ = d.remove(&lid); });
+                        let m2 = m.clone();
+                        leptos::task::spawn_local(async move { add_task_flow(m2, lid, name).await });
+                    }
+                }>+</button>
+            </footer>
+        </section>
+    }
+    .into_any()
+}
+
+async fn add_task_flow(m: AppModel, list_id: i64, name: String) {
+    crate::ipc::dbg_log(&format!("add_task start list={list_id} name={name:?}")).await;
+    match crate::ipc::add_task(list_id, name.clone()).await {
+        Ok(task_id) => {
+            // Reflect the successful write immediately — but only when the card belongs to a resident window (a fully resident list gets exactly its next dense slot). Cards in an unloaded tail stay on disk until paged in; metadata refresh reflects their count.
+            let fully_resident = m.list_state.get_untracked().get(&list_id)
+                .is_some_and(|st| st.start == 0 && st.loaded as i64 >= st.total);
+            if fully_resident {
+                m.board.update(|current| {
+                    let Some(board) = current else { return };
+                    let Some(list) = board.lists.iter_mut().find(|list| list.id == list_id) else { return };
+                    let position = list.tasks.len() as i64;
+                    list.tasks.push(taskitty_model::Task {
+                        id: task_id,
+                        list_id,
+                        position,
+                        name: name.clone(),
+                        ..Default::default()
+                    });
+                });
+                m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loaded += 1; st.total += 1; } });
+                m.board_gen.update(|g| *g = g.wrapping_add(1));
+            }
+            set_status(m, "Card added");
+            crate::ipc::dbg_log(&format!("add_task optimistic id={task_id} list={list_id}")).await;
+            refresh_board(m).await;
+        }
+        Err(e) => set_status(m, format!("could not add card: {e}")),
+    }
+}
+
+async fn commit_rename_list(m: AppModel, id: i64) {
+    let name = m.rename_text.get().trim().to_string();
+    m.rename_target.set(None);
+    let unchanged = m
+        .board
+        .get()
+        .and_then(|b| b.lists.into_iter().find(|x| x.id == id))
+        .map(|l| l.name.clone())
+        == Some(name.clone());
+    if name.is_empty() || unchanged {
+        return;
+    }
+    match crate::ipc::rename_list(id, name).await {
+        Ok(()) => {}
+        Err(e) => set_status(m, format!("could not rename list: {e}")),
+    }
+    let _ = refresh_board(m).await;
+}
+
+async fn remove_list_flow(m: AppModel, id: i64) {
+    crate::ipc::dbg_log(&format!("remove_list start id={id}")).await;
+    match crate::ipc::remove_list(id).await {
+        Ok(()) => {
+            set_status(m, "List deleted");
+            crate::ipc::dbg_log(&format!("remove_list applied id={id}")).await;
+        }
+        Err(e) => set_status(m, format!("could not delete list: {e}")),
+    }
+    let _ = refresh_board(m).await;
+}
+
+/// How many visible rows to mount before the first rAF pass has measured live geometry (~one screenful at
+/// estimated row height); [`recompute_card_windows`] takes over from there.
+const CARD_WINDOW_INITIAL_ROWS: usize = 16;
+
+/// One list's contribution to the shared row space ([`AppModel::column_space`]): header metadata (name, hidden flag,
+/// authoritative total, top-border style) plus `rows` — the list's resident cards matching the active filter in dense order as
+/// `(task id, dense DB position, content fingerprint, task)`. This is the single row space a column's keyed card window and both
+/// spacers index; filtered-out rows occupy no spacer height. Tasks are `Arc`-shared so windowing consumers never deep-clone the
+/// board graph — page appends only add new keys.
+#[derive(Clone, PartialEq)]
+pub struct ColumnRows {
+    pub name: String,
+    pub hidden: bool,
+    pub task_total: i64,
+    /// Precomputed `border-top-color` style for the column (empty when the list has no color).
+    pub top_color: String,
+    pub rows: Vec<(i64, i64, u32, Arc<Task>)>,
+}
+
+/// Cheap fingerprint over everything [`TaskCard`] renders (title, state flags, due badge, checklist progress, first three tags, cover)
+/// plus the row's dense position. Keying card windows by `(task id, fingerprint)` means a data change replaces only that one card's DOM
+/// node — page appends add new keys and never touch mounted neighbours or their scroller.
+pub fn card_fingerprint(t: &Task, position: i64) -> u32 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    t.name.hash(&mut h);
+    (t.done, t.doing, t.on_hold, t.released, t.hidden).hash(&mut h);
+    (t.has_due_date, &t.due_datetime).hash(&mut h);
+    let (done_todos, total_todos) = t.checklists.iter().fold((0usize, 0usize), |(d, tt), c| (d + c.todos.iter().filter(|x| x.done).count(), tt + c.todos.len()));
+    (total_todos, done_todos).hash(&mut h);
+    for tag in t.tags.iter().take(3) { (tag.id, &tag.name, &tag.color).hash(&mut h); }
+    t.cover_attachment_id.hash(&mut h);
+    position.hash(&mut h);
+    h.finish() as u32
+}
+
+/// This list's live row space from the shared derivation — cheap to clone (`Arc` refcounts) and never deep-clones the board.
+fn column_rows(m: &AppModel, lid: i64) -> Vec<(i64, i64, u32, Arc<Task>)> {
+    m.column_space.get().iter().find(|(id, _)| *id == lid).map(|(_, cs)| cs.rows.clone()).unwrap_or_default()
+}
+
+/// Column shells always retain their scroll track and a bounded skeleton preview. Horizontal
+/// residency still releases real task rows in [`set_visible_lists`]; it must never turn a
+/// column into a blank, differently-sized surface or remove the scrollbar users rely on to
+/// navigate a long unloaded list.
+fn column_render(m: &AppModel, lid: i64) -> bool {
+    let _ = (m, lid);
+    true
+}
+
+fn TagPreset(m: AppModel, board_id: i64) -> impl IntoView {
+    let importing = RwSignal::new(false);
+    view! { <button class="btn quiet preset-tags" type="button" disabled=move || importing.get() on:click=move |_| {
+        importing.set(true); let m2 = m.clone(); leptos::task::spawn_local(async move { import_default_tags(m2, board_id).await; importing.set(false); });
+    }>{move || if importing.get() { "Importing tags…" } else { "Import default tags" }}</button> }
+}
+
+async fn import_default_tags(m: AppModel, board_id: i64) {
+    // tag-template names, colours and duration bands (hours).
+    const TAGS: &[(&str, &str, Option<(f64, f64)>)] = &[
+        ("Ultra short task", "#98fb98", Some((0.008333334, 0.08333334))), ("Very short task", "#bdfcc9", Some((0.08333334, 0.25))),
+        ("Short task", "#99ff99", Some((0.25, 1.0))), ("Medium task", "#ffff66", Some((1.0, 4.0))),
+        ("Long task", "#ff9933", Some((4.0, 8.0))), ("Very long task", "#ff4500", Some((8.0, 16.0))), ("Ultra long task", "#8b0000", Some((16.0, 32.0))),
+        ("Feature", "#ff9933", None), ("Improvement", "#66ff66", None), ("Bug", "#c0c0c0", None), ("Serious Bug", "#ff0000", None),
+        ("Visual", "#cc99ff", None), ("Animation", "#cc66ff", None), ("Post-Processing", "#99ccff", None), ("Sound FX", "#ffcc99", None),
+        ("Music", "#ccffcc", None), ("Camera", "#ffccff", None), ("Player", "#99ccff", None), ("Unspecified", "#cccccc", None),
+        ("Optimization", "#ffff66", None), ("Testing", "#66ccff", None), ("Localization", "#ff9999", None), ("Refactor", "#9966ff", None),
+        ("Level Design", "#66ffcc", None), ("UI", "#ffcc33", None), ("UX", "#ff9933", None), ("Networking", "#99ffff", None), ("Documentation", "#ffcccc", None),
+    ];
+    if !crate::ipc::is_tauri() { set_status(m, "Default tags are currently a desktop-only board preset"); return; }
+    for (name, color, estimate) in TAGS {
+        let id = match crate::ipc::create_tag(board_id, (*name).into(), Some((*color).into())).await { Ok(id) => id, Err(e) => { set_status(m.clone(), format!("could not import default tags: {e}")); refresh_board(m).await; return; } };
+        if let Some((min, max)) = estimate {
+            let tag = Tag { id, board_id, name: (*name).into(), color: Some((*color).into()), has_color: true, use_estimated_completion_duration: true, min_estimated_completion_time_unit: Some("hour".into()), min_estimated_completion_time: *min, max_estimated_completion_time_unit: Some("hour".into()), max_estimated_completion_time: *max, ..Default::default() };
+            if let Err(e) = crate::ipc::save_tag(&tag).await { set_status(m.clone(), format!("tags imported, but duration settings failed: {e}")); refresh_board(m).await; return; }
+        }
+    }
+    set_status(m.clone(), "Default tags imported"); refresh_board(m).await;
+}
+
+/// The list ids (in board order) that should have a column shell right now — the `For` keys of [`BoardArea`]. A new id mounts a fresh
+/// shell; existing ids keep their DOM across data changes. Hidden lists drop out only while "hide hidden" is on.
+fn column_list_keys(m: AppModel) -> Vec<i64> {
+    let f = m.card_filter.get();
+    m.column_space.get().into_iter()
+        .filter(|(_, cs)| !(f.hide_hidden && cs.hidden))
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// The column header's name from the live row space (the shell outlives data changes like renames).
+fn column_name_now(m: &AppModel, lid: i64) -> String {
+    m.column_space.get().iter().find(|(id, _)| *id == lid).map(|(_, cs)| cs.name.clone()).unwrap_or_default()
+}
+
+/// The badge count: the authoritative total without an active filter (resident cards may be a prefix only), matched resident rows with one.
+fn column_badge_now(m: &AppModel, lid: i64) -> String {
+    let f = m.card_filter.get();
+    match m.column_space.get().iter().find(|(id, _)| *id == lid) {
+        Some((_, cs)) if f.active_count() == 0 => cs.task_total.to_string(),
+        Some((_, cs)) => cs.rows.len().to_string(),
+        None => String::new(),
+    }
+}
+
+/// `lid`'s hidden flag from the live row space (menu label + toggle handler read it at event time).
+fn column_is_hidden(m: &AppModel, lid: i64) -> bool {
+    m.column_space.get().iter().any(|(id, cs)| *id == lid && cs.hidden)
+}
+
+/// True while a card resident in this column's row space is being dragged (the window expands to the full column so drops keep targets).
+fn dragging_from(m: &AppModel, rows: &[(i64, i64, u32, Arc<Task>)]) -> bool {
+    m.dragging_task.get().is_some_and(|dragged| rows.iter().any(|(id, _, _, _)| *id == dragged))
+}
+
+/// The keyed card window for one column — the heart of per-column virtualization. [`card_window_items`] runs inside `For::each`, so as
+/// the stored window slides only entering/leaving rows mount/unmount and every key that stays keeps its DOM node, cover state and
+/// internal signals intact (no remount churn). The key is `(task id, content fingerprint)`: a data change replaces just that card's node,
+/// while page appends add new keys without touching mounted neighbours — the `.cards` scroller (and the webview's scroll/focus target)
+/// survives every load. Everything else is represented by [`card_window_top_spacer`] / [`card_window_bottom`], so the scrollbar always
+/// spans what the full list would occupy — including the not-yet-loaded tail. Rows stay resident in RAM whether or not they are mounted;
+/// reaching the end of loaded content triggers `load_more` (see [`recompute_card_windows`]) and skeleton cards mark an in-flight page.
+fn card_window_for(m: AppModel, lid: i64) -> AnyView {
+    view! {
+        <For
+            // The rows currently inside this column's window (re-runs reactively as the range changes).
+            each=move || card_window_items(m.clone(), lid)
+            // Stable identity per row: task id + content fingerprint, so edits replace one node and appends never disturb neighbours.
+            key=|item: &(i64, i64, u32, Arc<Task>)| (item.0, item.2)
+            // Build each mounted card from the shared derivation's row — `position` is its dense DB slot (drops target that, not a UI slot).
+            children=move |item: (i64, i64, u32, Arc<Task>)| TaskCard(m.clone(), item.3.as_ref(), lid, item.1)
+        />
+    }.into_any()
+}
+
+/// The `(id, pos, fingerprint, task)` rows the [`leptos::For`] above should mount right now: the live row space clamped to the stored
+/// window (computed by [`recompute_card_windows`]) — or, while a task from this column is dragged, the whole set.
+fn card_window_items(m: AppModel, lid: i64) -> Vec<(i64, i64, u32, Arc<Task>)> {
+    let rows = column_rows(&m, lid);
+    if !column_render(&m, lid) || rows.is_empty() { return Vec::new(); } // parked column — the note below its scroller explains why it's empty.
+    let n = rows.len();
+    let window: std::ops::Range<usize> = if dragging_from(&m, &rows) { 0..n } else {
+        // Until the first rAF pass has measured live geometry (e.g. right after a fresh shell), mount ~one screenful from the top.
+        m.card_windows.get().get(&lid).cloned().unwrap_or(0..CARD_WINDOW_INITIAL_ROWS.min(n))
+    };
+    let start = window.start.min(n);
+    let end = window.end.clamp(start, n);
+    rows[start..end].to_vec()
+}
+
+/// The spacer above the mounted card window: the measured/estimated height of the visible resident rows above it.
+/// Recomputed as the window slides and as measure passes land exact sizes — this is what keeps "fake space" above
+/// the cards so scroll position and scrollbar length stay correct while off-screen rows are unmounted.
+fn card_window_top_spacer(m: AppModel, lid: i64) -> AnyView {
+    let rows = column_rows(&m, lid);
+    if !column_render(&m, lid) || rows.is_empty() { return view! {}.into_any(); }
+    let n = rows.len();
+    // Full column while dragging from this column (kept in sync with [`card_window_items`]) → nothing above.
+    if !dragging_from(&m, &rows) {
+        // Reactive to the measure pass: spacer sums re-size as rows get exact heights.
+        let heights_map = m.card_heights.get();
+        // A deep page window has `start` unloaded cards before it. Reserve their
+        // fixed estimated height so loading a differently-sized page cannot
+        // resize the entire prefix and move the user's scroll position.
+        let page_start = m.list_state.get().get(&lid).map(|state| state.start).unwrap_or(0);
+        let start: usize = m.card_windows.get().get(&lid).cloned().map(|w| w.start.min(n)).unwrap_or(0);
+        let top_h: f32 = page_start as f32 * CARD_EST_HEIGHT
+            + (0..start).map(|i| *heights_map.get(&rows[i].0).unwrap_or(&CARD_EST_HEIGHT)).sum::<f32>();
+        if top_h > 1.5 { return view! { <div class="card-spacer" style=format!("height:{top_h:.2}px;") /> }.into_any(); }
+    }
+    view! {}.into_any()
+}
+
+/// Below the mounted window: a spacer over resident rows below it, plus a bounded
+/// preview window in the not-yet-loaded tail. The rest of that tail remains a
+/// spacer, so it preserves total scroll height without materializing the list.
+fn card_window_bottom(m: AppModel, lid: i64) -> Vec<AnyView> {
+    let mut out: Vec<AnyView> = Vec::new();
+    if !column_render(&m, lid) { return out; } // parked column — the note below its scroller explains why it's empty.
+    let rows = column_rows(&m, lid);
+    // Reactive to page loads/evictions: `loaded` bounds what this snapshot may show, `loading` drives skeletons.
+    let list_total = m.column_space.get().iter().find(|(id, _)| *id == lid).map(|(_, cs)| cs.task_total).unwrap_or_default();
+    let (start, loaded, loading) = m.list_state.get().get(&lid)
+        .map(|st| (st.start as i64, st.loaded as i64, st.loading))
+        .unwrap_or((0, rows.len() as i64, false));
+
+    // While a direct jump is in flight, the old page is deliberately released.
+    // Fill the target viewport with card-shaped placeholders instead of a blank
+    // estimated spacer, while keeping the full-list scroll geometry intact.
+    if rows.is_empty() && loading {
+        if start > 0 {
+            out.push(view! { <div class="card-spacer" style=format!("height:{:.2}px;", start as f32 * CARD_EST_HEIGHT) /> }.into_any());
+        }
+        let placeholder_count = (list_total - start).clamp(0, 12) as usize;
+        for _ in 0..placeholder_count {
+            out.push(view! { <div class="card card-skeleton" aria-hidden="true"><div class="sk-line" /><div class="sk-line" /><div class="sk-line sk-short" /></div> }.into_any());
+        }
+        let remaining = list_total.saturating_sub(start + placeholder_count as i64);
+        if remaining > 0 {
+            out.push(view! { <div class="card-spacer" style=format!("height:{:.2}px;", remaining as f32 * CARD_EST_HEIGHT) /> }.into_any());
+        }
+        return out;
+    }
+
+    // Reactive to the measure pass: resident-row spacer sums use exact heights.
+    let heights_map = m.card_heights.get();
+
+    let n = rows.len();
+    // Same window range the keyed [`leptos::For`] uses — full column while dragging from this one, or initial screenful until first recompute.
+    let end: usize = if dragging_from(&m, &rows) { n } else {
+        m.card_windows.get().get(&lid).cloned().map(|w| w.end.clamp(0, n)).unwrap_or(CARD_WINDOW_INITIAL_ROWS.min(n))
+    };
+
+    let below_h: f32 = (end..n).map(|i| *heights_map.get(&rows[i].0).unwrap_or(&CARD_EST_HEIGHT)).sum();
+    if below_h > 1.5 { out.push(view! { <div class="card-spacer" style=format!("height:{below_h:.2}px;") /> }.into_any()); }
+
+    let remaining = list_total.saturating_sub(start + loaded);
+    let tail_est = if m.card_filter.get().active_count() == 0 { remaining as f32 * CARD_EST_HEIGHT } else { 0.0 };
+    if tail_est > 1.5 {
+        // `list_scroll_positions` changes for wheel, keyboard and custom-thumb
+        // scrolling. Reading it here makes the bounded skeleton window follow
+        // the viewport even when the real card window remains at the same edge.
+        let scroll_top = m.list_scroll_positions.get().get(&lid).copied()
+            .or_else(|| current_cards_scroller(lid).map(|scroller| scroller.scroll_top() as f32))
+            .unwrap_or(0.0);
+        let view_h = current_cards_scroller(lid)
+            .map(|scroller| scroller.client_height().max(1) as f32)
+            .unwrap_or(CARD_EST_HEIGHT * 4.0);
+        let tail_start = start as f32 * CARD_EST_HEIGHT
+            + rows.iter().map(|row| *heights_map.get(&row.0).unwrap_or(&CARD_EST_HEIGHT)).sum::<f32>();
+        let (leading, preview_rows, trailing) = tail_preview_window(tail_start, tail_est, scroll_top, view_h);
+        if leading > 1.5 {
+            out.push(view! { <div class="card-spacer" style=format!("height:{leading:.2}px;") /> }.into_any());
+        }
+        for _ in 0..preview_rows {
+            out.push(view! {
+                <div class="card card-skeleton card-tail-preview" aria-hidden="true">
+                    <div class="sk-line" />
+                    <div class="sk-line" />
+                    <div class="sk-line sk-short" />
+                </div>
+            }.into_any());
+        }
+        if trailing > 1.5 {
+            out.push(view! { <div class="card-spacer" style=format!("height:{trailing:.2}px;") /> }.into_any());
+        }
+    }
+
+    out
+}
+
+/// Unity's empty-board workflow preset.  Keeping the action on an empty board
+/// prevents an accidental duplicate workflow; users can still add individual
+/// columns through the normal header control once a board has any list.
+fn EmptyBoardPreset(m: AppModel, board_id: i64) -> impl IntoView {
+    let importing = RwSignal::new(false);
+    view! {
+        <section class="empty-board-preset" aria-label="Default list presets">
+            <span class="eyebrow">"Start with a workflow"</span>
+            <h3>"Import default lists"</h3>
+            <p>"Create Taskitty’s default planning flow: Done, Doing, priority lanes, Ideas + Nice to have, and On Hold."</p>
+            <button class="btn primary" type="button" disabled=move || importing.get() on:click=move |_| {
+                importing.set(true);
+                let m2 = m.clone();
+                leptos::task::spawn_local(async move {
+                    import_default_list_preset(m2, board_id).await;
+                    importing.set(false);
+                });
+            }>{move || if importing.get() { "Importing lists…" } else { "Import lists from preset" }}</button>
+        </section>
+    }
+}
+
+async fn import_default_list_preset(m: AppModel, board_id: i64) {
+    // Matches the Unity empty-board preset order.  The desktop additionally
+    // wires its three state targets; browser mode still creates the same
+    // portable columns through its deliberately limited create-list bridge.
+    const PRESET: [&str; 7] = ["Done", "Doing", "High Priority", "Normal Priority", "Low Priority", "Ideas + Nice to have", "On Hold"];
+    if !m.board.get_untracked().is_some_and(|board| board.id == board_id && board.lists.is_empty()) {
+        set_status(m, "Lists were added before the preset could be imported");
+        return;
+    }
+    let mut ids = Vec::with_capacity(PRESET.len());
+    for name in PRESET {
+        match crate::ipc::add_list(board_id, name.to_string()).await {
+            Ok(id) => ids.push(id),
+            Err(e) => {
+                set_status(m.clone(), format!("could not import default lists: {e}"));
+                refresh_board(m).await;
+                return;
+            }
+        }
+    }
+    if crate::ipc::is_tauri() {
+        if let Err(e) = crate::ipc::save_board_workflow_rules(board_id, true, ids[0], true, ids[1], true, ids[6]).await {
+            set_status(m.clone(), format!("Lists imported, but workflow routing was not saved: {e}"));
+            refresh_board(m).await;
+            return;
+        }
+    }
+    set_status(m.clone(), "Default list preset imported");
+    refresh_board(m).await;
+}
+
+// Retained as a small policy test: if an availability note is ever reintroduced,
+// it must not claim cards will load for an empty or filter-hidden column.
+#[cfg(test)]
+fn should_show_parked_cards_note(is_parked: bool, task_total: i64, filter_active: bool) -> bool {
+    is_parked && task_total > 0 && !filter_active
+}
+
+/// A direct page jump keeps the previous bounded page in flow until the new
+/// page arrives. Show placeholders in a viewport overlay so loading remains
+/// visible without mutating scrollHeight or pulling another task page into RAM.
+fn list_jump_loading_overlay(m: AppModel, lid: i64) -> AnyView {
+    let jumping = m.list_state.get().get(&lid)
+        .is_some_and(|state| state.loading && state.pending_start.is_some());
+    if !jumping { return view! {}.into_any(); }
+    view! {
+        <div class="card-loading-overlay" aria-hidden="true">
+            {(0..7).map(|_| view! {
+                <div class="card card-skeleton">
+                    <div class="sk-line" />
+                    <div class="sk-line" />
+                    <div class="sk-line sk-short" />
+                </div>
+            }).collect_view()}
+        </div>
+    }.into_any()
+}
+
+/// A single card. Clicking opens the editor modal.
+fn TaskCard(m: AppModel, t: &taskitty_model::Task, list_id: i64, position: i64) -> AnyView {
+    let (done_todos, total_todos): (usize, usize) = t
+        .checklists
+        .iter()
+        .fold((0usize, 0usize), |(d, tt), c| {
+            (d + c.todos.iter().filter(|x| x.done).count(), tt + c.todos.len())
+        });
+    // Pre-copy everything the 'static closures below will need.
+    let done = t.done;
+    let has_due_date = t.has_due_date;
+    let due_iso = t.due_datetime.clone().unwrap_or_default();
+    let due_label: String = due_iso.chars().take(10).collect();
+    let overdue_now = crate::app::now_utc();
+    let snapshot = t.clone();
+    let details_task = snapshot.clone();
+    // Board graph rows intentionally omit avatar BLOBs for scroll performance.
+    // The workspace member cache has them already, so cards can show assignees
+    // without changing the paged board query or fetching one image per card.
+    let member_profiles = m.members.get_untracked();
+    let assignees = t.members.iter().map(|member| {
+        let profile = member_profiles.iter().find(|profile| profile.id == member.id);
+        let name = profile.map(|profile| profile.name.clone()).unwrap_or_else(|| member.name.clone());
+        let avatar = profile.and_then(|profile| profile.avatar.as_deref()).and_then(cover_image_data_url);
+        let initial = name.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
+        (name, initial, avatar)
+    }).collect::<Vec<_>>();
+    let hidden_assignee_count = assignees.len().saturating_sub(3);
+    // Completion note (latest comment at/after done_datetime) — mirrors the Progress Report convention.
+    let done_note_text: Option<String> = t.completion_note().map(|c| c.message.clone());
+    // Covers are separate lazy assets: a bounded most-recent cache in [`crate::app`], never embedded in card rows. `Some("")` is the "fetched but no image" sentinel.
+    let cover_src = RwSignal::new(crate::app::cover_cached(m.clone(), snapshot.id));
+    if snapshot.cover_attachment_id.is_some() && cover_src.get().is_none() {
+        let m2 = m.clone();
+        let task_id = snapshot.id;
+        leptos::task::spawn_local(async move { crate::app::load_card_cover(m2, task_id).await });
+    }
+    // `classes!` is gone in this Leptos version — compute static classes instead.
+    let card_class: &'static str = if done { "card done" } else { "card" };
+    let due_class: String = if has_due_date && due_iso < overdue_now { "badge due overdue".to_string() } else { "badge due".to_string() };
+    view! {
+        <div
+class=card_class
+data-task-id=snapshot.id.to_string()
+data-task-position=position.to_string()
+on:contextmenu=move |ev| { ev.stop_propagation(); open_context_menu(&ev, ".task-context"); }
+class:dragging=move || m.dragging_task.get_untracked() == Some(snapshot.id)
+class:drop-target=move || m.drag_hover_task.get() == Some(snapshot.id) && m.dragging_task.get() != Some(snapshot.id)
+on:pointerdown=move |ev| {
+if ev.button() == 0 {
+m.pointer_drag.set(Some(PointerDrag::Task(snapshot.id)));
+m.pointer_drag_origin.set(Some((ev.client_x(), ev.client_y())));
+}
+}
+            on:dragstart=move |ev| {
+if let Some(dt) = ev.data_transfer() {
+let _ = dt.set_data(TASK_DRAG_TYPE, &snapshot.id.to_string());
+let _ = dt.set_data("text/plain", &format!("taskitty-task:{}", snapshot.id));
+dt.set_effect_allowed("move");
+}
+m.dragging_task.set(Some(snapshot.id));
+}
+            on:dragend=move |_| m.dragging_task.set(None)
+            on:dragover=move |ev| { if dragged_task_id(&ev, m).is_some() { ev.prevent_default(); if let Some(data) = ev.data_transfer() { data.set_drop_effect("move"); } } }
+            on:drop=move |ev| {
+if let Some(task_id) = dragged_task_id(&ev, m) {
+ev.prevent_default();
+ev.stop_propagation();
+let m2 = m.clone();
+leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some(position)).await });
+}
+}
+            on:click=move |_| {
+                if m.suppress_card_click.get_untracked() {
+                    m.suppress_card_click.set(false);
+                } else {
+                    crate::app::open_editor(m.clone(), snapshot.clone());
+                }
+            }
+        >
+            {move || cover_src.get().map(|src| view! { <img class="card-cover" src=src alt="" /> }.into_any()).unwrap_or_else(|| view! {}.into_any())}
+            <div class="card-top"><div class="card-title">{t.name.to_string()}</div><span class="drag-grip">{ "⠿" }</span>
+                <details class="context-menu dismiss-on-outside task-context" on:click=move |ev| { close_context_menu_peers(); stop_propagation(&ev) } on:contextmenu=move |ev| open_context_menu(&ev, ".task-context")>
+                    <summary title="Task options"><EllipsisVertical size=17 /></summary>
+                    <div class="context-popover">
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); let id = snapshot.id; let hidden = snapshot.hidden; leptos::task::spawn_local(async move { match crate::ipc::set_task_hidden(id, !hidden).await { Ok(()) => crate::app::refresh_task_details(m2, id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Eye size=14 />{if snapshot.hidden { "Show task" } else { "Hide task" }}</button>
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::toggle_done(id).await { Ok(done) => { crate::app::reconcile_task(m2, id).await; if done { m2.done_note_draft.set(String::new()); m2.done_note_task.set(Some(id)); } }, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Check size=14 />{if snapshot.done { "Unmark as done" } else { "Mark as done" }}</button>
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::toggle_doing(id).await { Ok(_) => crate::app::reconcile_task(m2, id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Play size=14 />{if snapshot.doing { "Unmark as doing" } else { "Mark as doing" }}</button>
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::toggle_on_hold(id).await { Ok(_) => crate::app::reconcile_task(m2, id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Pause size=14 />{if snapshot.on_hold { "Unmark as on hold" } else { "Mark as on hold" }}</button>
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::copy_task(id).await { Ok(_) => { set_status(m2, "Task copied"); refresh_board(m2).await }, Err(e) => set_status(m2, format!("could not copy card: {e}")) } }); }><Copy size=14 />{"Copy task"}</button>
+                        <button class="danger" type="button" on:click=move |_| { if confirm("Remove every checklist from this task?") { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::remove_all_checklists(id).await { Ok(_) => crate::app::refresh_task_details(m2, id).await, Err(e) => set_status(m2, format!("could not remove checklists: {e}")) } }); } }><ListX size=14 />{"Remove all checklists"}</button>
+                        <button class="danger" type="button" on:click=move |_| { if confirm("Remove every tag from this task?") { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::remove_all_tags_from_card(id).await { Ok(_) => crate::app::refresh_task_details(m2, id).await, Err(e) => set_status(m2, format!("could not remove tags: {e}")) } }); } }><Tags size=14 />{"Remove all tags"}</button>
+                        <button class="danger" type="button" on:click=move |_| { if confirm("Delete this task?") { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::delete_task(id).await { Ok(()) => { // The row is resident (we just clicked it) — drop it locally, then refetch only its column's window.
+let lid = m2.board.get_untracked().and_then(|b| b.lists.iter().find_map(|l| l.tasks.iter().find(|t| t.id == id)).map(|l| l.id));
+crate::app::remove_task_local(m2.clone(), id); if let Some(l) = lid { crate::app::refresh_one_list(m2, l).await; } }, Err(e) => set_status(m2, format!("could not delete card: {e}")) } }); } }><Trash2 size=14 />{"Remove task"}</button>
+                    </div>
+                </details>
+            </div>
+            { if !t.tags.is_empty() {
+                view! {
+                    <div class="task-tags">
+                        {t.tags.iter().take(3).map(|tag| {
+                            let palette = ["#3478c7", "#9b4dca", "#be5c31", "#2f8a65", "#b17b24", "#b94c68"];
+                            let color = tag.color.clone().filter(|value| value.starts_with('#') && value.len() >= 4)
+                                .unwrap_or_else(|| palette[(tag.id.unsigned_abs() as usize) % palette.len()].to_string());
+                            let style = format!("--tag-color:{color};background-color:{color};border-color:{color}");
+                            view! { <span class="task-tag" style=style>{tag.name.clone()}</span> }
+                        }).collect::<Vec<_>>()}
+                    </div>
+                }.into_any()
+            } else {
+                view! {}.into_any()
+            }}
+            {if let Some(note_text) = &done_note_text {
+                view! { <div class="card-done-note" title=note_text.clone()><span class="done-note-badge">{"Completion note"}</span><span>{note_text.clone()}</span></div> }.into_any()
+            } else {
+                view! {}.into_any()
+            }}
+            { if has_due_date || total_todos > 0 || done || !assignees.is_empty() {
+                view! {
+                    <div class="card-meta">
+                        {if assignees.is_empty() { view! {}.into_any() } else { view! { <div class="card-members" aria-label="Assigned members">{assignees.into_iter().take(3).map(|(name, initial, avatar)| match avatar { Some(src) => view! { <img class="card-avatar" src=src alt=name.clone() title=name /> }.into_any(), None => view! { <span class="card-avatar card-avatar-initial" title=name>{initial}</span> }.into_any() }).collect::<Vec<_>>()} {if hidden_assignee_count > 0 { view! { <span class="card-avatar card-avatar-more" title=format!("{hidden_assignee_count} more assigned member(s)")>{format!("+{hidden_assignee_count}")}</span> }.into_any() } else { view! {}.into_any() }}</div> }.into_any() }}
+                        <span class="meta-spacer"></span>
+                        { if total_todos > 0 {
+                            view! { <span class="meta-item">{format!("☑ {done_todos}/{total_todos}")}</span> }.into_any()
+                        } else {
+                            view! {}.into_any()
+                        }}
+                        { if has_due_date {
+                            view! { <span class=due_class>{format!("□ {due_label}")}</span> }.into_any()
+                        } else {
+                            view! {}.into_any()
+                        }}
+                        { if done {
+                            view! { <span class="done-mark">{ "✓" }</span> }.into_any()
+                        } else {
+                            view! {}.into_any()
+                        }}
+                    </div>
+                }.into_any()
+            } else {
+                view! {}.into_any()
+            }}
+            <div class="card-quick-actions" on:click=move |ev| stop_propagation(&ev)>
+                <button type="button" title="Task details and comments" on:click=move |_| crate::app::open_editor(m.clone(), details_task.clone())><FileText size=15 /></button>
+                <button type="button" title="Open comments" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { crate::app::ensure_detail(m2, snapshot.id).await }); m.comments_task_id.set(Some(snapshot.id)); m.comments_pinned.set(false); }><MessageSquare size=15 /></button>
+                <button class:active=snapshot.done type="button" title={if snapshot.done { "Unmark as done" } else { "Mark as done" }} on:click=move |_| { let m2=m.clone(); let id=snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::toggle_done(id).await { Ok(done) => { crate::app::reconcile_task(m2, id).await; if done { m2.done_note_draft.set(String::new()); m2.done_note_task.set(Some(id)); } }, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Check size=15 /></button>
+                <button class:active=snapshot.doing type="button" title={if snapshot.doing { "Unmark as doing" } else { "Mark as doing" }} on:click=move |_| { let m2=m.clone(); let id=snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::toggle_doing(id).await { Ok(_) => crate::app::reconcile_task(m2, id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Play size=15 /></button>
+                <button class:active=snapshot.on_hold type="button" title={if snapshot.on_hold { "Unmark as on hold" } else { "Mark as on hold" }} on:click=move |_| { let m2=m.clone(); let id=snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::toggle_on_hold(id).await { Ok(_) => crate::app::reconcile_task(m2, id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Pause size=15 /></button>
+            </div>
+        </div>
+    }
+    .into_any()
+}
+
+pub(crate) fn cover_image_data_url(bytes: &[u8]) -> Option<String> {
+    let mime = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) { Some("image/png") }
+        else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) { Some("image/jpeg") }
+        else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") { Some("image/gif") }
+        else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" { Some("image/webp") }
+        else { None };
+    mime.map(|mime| format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
+fn optimistic_move_task(m: AppModel, task_id: i64, to_list_id: i64, position: Option<i64>) {
+    m.board.update(|board| {
+        let Some(board) = board else { return };
+        let mut task = None;
+        let mut source_id = None;
+        for list in &mut board.lists {
+            if let Some(index) = list.tasks.iter().position(|item| item.id == task_id) {
+                task = Some(list.tasks.remove(index));
+                source_id = Some(list.id);
+                if list.id != to_list_id && list.task_total > 0 { list.task_total -= 1; }
+                break;
+            }
+        }
+        let Some(task) = task else { return };
+        let Some(destination) = board.lists.iter_mut().find(|list| list.id == to_list_id) else { return };
+        let insert_at = position.unwrap_or(destination.tasks.len() as i64).max(0) as usize;
+        destination.tasks.insert(insert_at.min(destination.tasks.len()), task);
+        if source_id != Some(to_list_id) { destination.task_total += 1; }
+    });
+}
+
+fn optimistic_move_list(m: AppModel, list_id: i64, before_list_id: Option<i64>) {
+    m.board.update(|board| {
+        let Some(board) = board else { return };
+        let Some(from) = board.lists.iter().position(|list| list.id == list_id) else { return };
+        let list = board.lists.remove(from);
+        let to = before_list_id.and_then(|id| board.lists.iter().position(|item| item.id == id)).unwrap_or(board.lists.len());
+        board.lists.insert(to, list);
+        for (position, list) in board.lists.iter_mut().enumerate() { list.position = position as i64; }
+    });
+}
+
+async fn move_task_flow(m: AppModel, task_id: i64, list_id: i64, position: Option<i64>) {
+    crate::ipc::dbg_log(&format!("move_task start id={task_id} to_list={list_id} position={position:?}")).await;
+    optimistic_move_task(m, task_id, list_id, position);
+    m.dragging_task.set(None);
+    match crate::ipc::move_task(task_id, list_id, position).await {
+        Ok(()) => {
+            set_status(m, "Card moved");
+            // The card now sits at its dense DB position (possibly an unloaded tail) — reconcile the row + affected lists' windows instead of a full board refetch.
+            crate::app::reconcile_task(m, task_id).await;
+            crate::ipc::dbg_log(&format!("move_task applied id={task_id} to_list={list_id}")).await;
+        }
+        Err(e) => {
+            crate::ipc::dbg_log(&format!("move_task error id={task_id}: {e}")).await;
+            set_status(m, format!("could not move card: {e}"));
+            refresh_board(m).await;
+        }
+    }
+}
+
+async fn move_list_flow(m: AppModel, list_id: i64, before_list_id: Option<i64>) {
+crate::ipc::dbg_log(&format!("move_list start id={list_id} before={before_list_id:?}")).await;
+optimistic_move_list(m, list_id, before_list_id);
+m.dragging_list.set(None);
+match crate::ipc::move_list(list_id, before_list_id).await {
+Ok(()) => {
+set_status(m, "List moved");
+refresh_board(m).await;
+}
+Err(e) => {
+crate::ipc::dbg_log(&format!("move_list error id={list_id}: {e}")).await;
+set_status(m, format!("could not move list: {e}"));
+refresh_board(m).await;
+}
+}
+}
+
+
+// ---------------------------------------------------------------------------
+// Filter panel ("Filter" button in the board header)
+// ---------------------------------------------------------------------------
+
+/// Pop-up filter panel rendered between the board header and the lists.
+/// `b` is an owned snapshot of the open board.
+fn FilterPanel(m: AppModel, b: Board) -> AnyView {
+    let board_id = b.id;
+    // Options come from this board: tags are defined on it; members/milestones
+    // are whatever actually appears on its cards (deduped, first-seen order).
+    let tag_opts: Vec<(i64, String, Option<String>)> = b
+        .tags
+        .iter()
+        .map(|t| (t.id, t.name.clone(), t.color.clone()))
+        .collect();
+    let mut member_opts: Vec<(i64, String)> = Vec::new();
+    let mut milestone_opts: Vec<(i64, String)> = Vec::new();
+    for list in &b.lists {
+        for t in &list.tasks {
+            for mem in &t.members {
+                if !member_opts.iter().any(|(id, _)| *id == mem.id) {
+                    let name = if mem.name.trim().is_empty() {
+                        format!("Member {}", mem.id)
+                    } else {
+                        mem.name.clone()
+                    };
+                    member_opts.push((mem.id, name));
+                }
+            }
+            for ms in &t.milestones {
+                if !milestone_opts.iter().any(|(id, _)| *id == ms.id) {
+                    milestone_opts.push((ms.id, ms.name.clone()));
+                }
+            }
+        }
+    }
+    let member_opts = member_opts.into_iter().map(|(id, name)| (id, name, None)).collect::<Vec<_>>();
+    let milestone_opts = milestone_opts.into_iter().map(|(id, name)| (id, name, None)).collect::<Vec<_>>();
+    let mut version_opts: Vec<String> = b.lists.iter().flat_map(|list| list.tasks.iter()).flat_map(|task| {
+        [task.added_in_version.clone(), task.done_in_version.clone(), task.released_in_version.clone()]
+    }).flatten().filter(|version| !version.trim().is_empty()).collect();
+    version_opts.sort();
+    version_opts.dedup();
+
+    view! {
+        <div class="filter-panel">
+            <section class="filter-section">
+                <h4>{"Due date".to_string()}</h4>
+                <div class="chips">
+                    {due_chip(m, DueMode::Any, "All")}
+                    {due_chip(m, DueMode::Overdue, "Overdue")}
+                    {due_chip(m, DueMode::Today, "Due today")}
+                </div>
+            </section>
+            <section class="filter-section">
+                <h4>{"Tags".to_string()}</h4>
+                {id_chips(m, FilterSection::Tag, tag_opts)}
+            </section>
+            <section class="filter-section">
+                <h4>{"Members".to_string()}</h4>
+                {id_chips(m, FilterSection::Member, member_opts)}
+            </section>
+            <section class="filter-section">
+                <h4>{"Milestones".to_string()}</h4>
+                {id_chips(m, FilterSection::Milestone, milestone_opts)}
+            </section>
+            <section class="filter-section">
+                <h4>{"Versions".to_string()}</h4>
+                {version_chips(m, version_opts)}
+            </section>
+            {move || {
+                let hide_hidden = m.card_filter.get().hide_hidden;
+                view! {
+                    <label class="filter-hidden">
+                        <input
+                            type="checkbox"
+                            prop:checked=hide_hidden
+                            on:click=move |_| {
+                                m.card_filter.update(|f| f.hide_hidden = !f.hide_hidden);
+                            }
+                        />
+                        {"Hide hidden cards & lists".to_string()}
+                    </label>
+                }
+                .into_any()
+            }}
+            <button
+                class="btn quiet filter-clear"
+                type="button"
+                on:click=move |_| m.card_filter.set(CardFilter::default())
+            >{"Clear all".to_string()}</button>
+            <div class="row filter-save-actions">
+                <button class="btn quiet" type="button" on:click=move |_| { save_filter(board_id, &m.card_filter.get()); set_status(m, "Filter saved for this board"); }>{"Save filter".to_string()}</button>
+                <button class="btn quiet" type="button" on:click=move |_| { clear_saved_filter(board_id); set_status(m, "Saved board filter removed"); }>{"Forget saved".to_string()}</button>
+            </div>
+        </div>
+    }
+    .into_any()
+}
+
+/// Version values are strings rather than database ids, so they get their own
+/// chip helper. A card matches if any of its added/done/released versions does.
+fn version_chips(m: AppModel, options: Vec<String>) -> AnyView {
+    if options.is_empty() {
+        return view! { <span class="hint">{"No card versions yet.".to_string()}</span> }.into_any();
+    }
+    let chips = options.into_iter().map(|version| {
+        let active_value = version.clone();
+        view! {
+            <button class="chip" class:active=move || m.card_filter.get().versions.contains(&active_value) type="button"
+                on:click=move |_| m.card_filter.update(|filter| {
+                    if let Some(pos) = filter.versions.iter().position(|value| value == &version) { filter.versions.remove(pos); } else { filter.versions.push(version.clone()); }
+                })>{active_value.clone()}</button>
+        }
+    }).collect::<Vec<_>>();
+    view! { <div class="chips">{chips}</div> }.into_any()
+}
+
+/// One chip per option; clicking toggles that id in the given filter section.
+fn id_chips(m: AppModel, section: FilterSection, options: Vec<(i64, String, Option<String>)>) -> AnyView {
+    if options.is_empty() {
+        return view! { <span class="hint">{"Nothing to filter by yet.".to_string()}</span> }.into_any();
+    }
+    let chips = options.into_iter().map(|(id, name, color)| {
+        let style = color.map(|c| format!("--chip-color:{c}")).unwrap_or_default();
+        view! {
+            <button
+                class="chip"
+                class:active=move || m.card_filter.get().ids_of(section).contains(&id)
+                style=style
+                type="button"
+                on:click=move |_| m.card_filter.update(|f| f.toggle_id(section, id))
+            >{name.to_string()}</button>
+        }
+    }).collect::<Vec<_>>();
+    view! { <div class="chips">{chips}</div> }.into_any()
+}
+
+/// A due-date quick-filter chip.
+fn due_chip(m: AppModel, mode: DueMode, label: &'static str) -> AnyView {
+    view! {
+        <button
+            class="chip"
+            class:active=move || m.card_filter.get().due == mode
+            type="button"
+            on:click=move |_| m.card_filter.update(|f| f.due = mode)
+        >{label.to_string()}</button>
+    }
+    .into_any()
+}
+
+// ---------------------------------------------------------------------------
+// Unit tests (pure logic; run natively via `cargo test --workspace`)
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use taskitty_model::{List, Member, Milestone, Tag};
+
+    const NOW: &str = "2026-08-27T12:00:00Z";
+
+    fn base_task() -> Task {
+        let mut t = Task::default();
+        t.id = 1;
+        t.name = "card".into();
+        t
+    }
+
+    fn tag_with(id: i64) -> Tag {
+        let mut t = Tag::default();
+        t.id = id;
+        t.name = format!("tag{id}");
+        t
+    }
+
+    #[test]
+    fn held_thumb_recomputes_scroll_target_when_content_height_changes() {
+        // Same pointer/grab position stays at 50% of the track. If lazy content
+        // doubles the available scroll range, the logical scrollTop doubles
+        // instead of leaving the thumb to drift upward away from the pointer.
+        let first = scroll_target_for_pointer(260.0, 10.0, 10.0, 500, 20, 10_000);
+        let after_page_swap = scroll_target_for_pointer(260.0, 10.0, 10.0, 500, 20, 20_000);
+        assert_eq!(first, 5_000);
+        assert_eq!(after_page_swap, 10_000);
+    }
+
+    #[test]
+    fn logical_scroll_anchor_translates_measured_resident_rows() {
+        let page_top = 100.0 * CARD_EST_HEIGHT;
+        let heights = [80.0, 80.0];
+        assert_eq!(logical_to_actual_scroll(page_top - 10.0, 100, &heights), page_top - 10.0);
+        assert_eq!(
+            logical_to_actual_scroll(page_top + CARD_EST_HEIGHT / 2.0, 100, &heights),
+            page_top + 40.0,
+        );
+        assert_eq!(
+            logical_to_actual_scroll(page_top + 2.0 * CARD_EST_HEIGHT + 10.0, 100, &heights),
+            page_top + 160.0 + 10.0,
+        );
+    }
+
+    #[test]
+    fn logical_scroll_anchor_round_trips_through_measured_rows() {
+        let page_top = 100.0 * CARD_EST_HEIGHT;
+        let heights = [92.0, 168.0, 126.0];
+        for logical in [
+            page_top - 7.0,
+            page_top + CARD_EST_HEIGHT * 0.35,
+            page_top + CARD_EST_HEIGHT * 1.7,
+            page_top + CARD_EST_HEIGHT * 3.0 + 11.0,
+        ] {
+            let actual = logical_to_actual_scroll(logical, 100, &heights);
+            let restored = actual_to_logical_scroll(actual, 100, &heights);
+            assert!((restored - logical).abs() < 0.01, "{logical} -> {actual} -> {restored}");
+        }
+    }
+
+    #[test]
+    fn list_keyboard_navigation_uses_viewport_sized_pages_and_bounds() {
+        assert_eq!(keyboard_scroll_target("PageDown", 100, 500, 2_000), Some(550));
+        assert_eq!(keyboard_scroll_target("PageUp", 100, 500, 2_000), Some(0));
+        assert_eq!(keyboard_scroll_target("Home", 900, 500, 2_000), Some(0));
+        assert_eq!(keyboard_scroll_target("End", 100, 500, 2_000), Some(2_000));
+        assert_eq!(keyboard_scroll_target("ArrowDown", 100, 500, 2_000), None);
+    }
+
+    #[test]
+    fn next_page_prefetches_before_the_resident_end_leaves_view() {
+        let viewport = 500.0;
+        let resident_end = 4_288.0; // 32 estimated rows.
+        // The old one-viewport trigger would still be false at this point.
+        assert!(should_prefetch_next_page(3_100.0, viewport, resident_end));
+        assert!(!should_prefetch_next_page(2_900.0, viewport, resident_end));
+    }
+
+    #[test]
+    fn unloaded_tail_preview_covers_viewport_without_materializing_the_tail() {
+        let tail_start = 32.0 * CARD_EST_HEIGHT;
+        let tail_height = 3_000.0 * CARD_EST_HEIGHT;
+        let (leading, previews, trailing) = tail_preview_window(
+            tail_start,
+            tail_height,
+            tail_start + 500.0 * CARD_EST_HEIGHT,
+            500.0,
+        );
+        // The preview begins one overscan band above the viewport, not exactly
+        // at its top, so fast continued scrolling remains covered too.
+        assert!(leading >= 497.0 * CARD_EST_HEIGHT);
+        assert!((1..=CARD_TAIL_PREVIEW_MAX_ROWS).contains(&previews));
+        assert!(trailing > 0.0);
+        assert!((leading + previews as f32 * CARD_EST_HEIGHT + trailing - tail_height).abs() < 0.1);
+    }
+
+    #[test]
+    fn parked_list_note_never_claims_hidden_or_empty_cards_will_load() {
+        assert!(should_show_parked_cards_note(true, 1, false));
+        assert!(!should_show_parked_cards_note(false, 1, false));
+        assert!(!should_show_parked_cards_note(true, 0, false));
+        assert!(!should_show_parked_cards_note(true, 4, true));
+    }
+
+    #[test]
+    fn no_filter_shows_everything() {
+        let f = CardFilter::default();
+        assert!(f.matches(&base_task(), NOW));
+        assert_eq!(f.active_count(), 0);
+    }
+
+    #[test]
+    fn tag_filter_is_any_of_and_toggles() {
+        let mut t = base_task();
+        t.tags.push(tag_with(1));
+        t.tags.push(tag_with(2));
+        let bare = base_task();
+
+        let mut f = CardFilter::default();
+        f.toggle_id(FilterSection::Tag, 2);
+        assert!(f.matches(&t, NOW));
+        assert!(!f.matches(&bare, NOW));
+        assert_eq!(f.active_count(), 1);
+
+        // Second selected tag: any-of still matches.
+        f.toggle_id(FilterSection::Tag, 3);
+        assert!(f.matches(&t, NOW));
+        // Toggling the same id again removes it (back to tag[2] only).
+        f.toggle_id(FilterSection::Tag, 2);
+        assert_eq!(f.tags, vec![3]);
+    }
+
+    #[test]
+    fn member_and_milestone_filters() {
+        let mut t = base_task();
+        let mut mem = Member::default();
+        mem.id = 7;
+        mem.name = "Rita".into();
+        t.members.push(mem);
+        let mut ms = Milestone::default();
+        ms.id = 9;
+        ms.name = "v1.0".into();
+        t.milestones.push(ms);
+
+        let by_member = CardFilter { members: vec![7], ..Default::default() };
+        assert!(by_member.matches(&t, NOW));
+        let other_member = CardFilter { members: vec![8], ..Default::default() };
+        assert!(!other_member.matches(&t, NOW));
+
+        let by_ms = CardFilter { milestones: vec![9], ..Default::default() };
+        assert!(by_ms.matches(&t, NOW));
+    }
+
+    #[test]
+    fn overdue_filter_needs_past_due_date() {
+        let mut past = base_task();
+        past.has_due_date = true;
+        past.due_datetime = Some("2026-08-27T11:59:59Z".into());
+        let mut future = base_task();
+        future.has_due_date = true;
+        future.due_datetime = Some("2026-08-27T12:00:01Z".into());
+
+        let f = CardFilter { due: DueMode::Overdue, ..Default::default() };
+        assert!(f.matches(&past, NOW));
+        assert!(!f.matches(&future, NOW));
+        assert!(!f.matches(&base_task(), NOW), "no due date at all");
+    }
+
+    #[test]
+    fn today_filter_uses_utc_day_prefix() {
+        let mut same_day = base_task();
+        same_day.has_due_date = true;
+        same_day.due_datetime = Some("2026-08-27T23:59:59Z".into());
+        let mut other_day = base_task();
+        other_day.has_due_date = true;
+        other_day.due_datetime = Some("2026-08-26T23:59:59Z".into());
+
+        let f = CardFilter { due: DueMode::Today, ..Default::default() };
+        assert!(f.matches(&same_day, NOW));
+        assert!(!f.matches(&other_day, NOW));
+    }
+
+    #[test]
+    fn hide_hidden_only_affects_flagged_cards() {
+        let mut hidden = base_task();
+        hidden.hidden = true;
+        let visible = base_task();
+
+        let on = CardFilter { hide_hidden: true, ..Default::default() };
+        assert!(!on.matches(&hidden, NOW));
+        assert!(on.matches(&visible, NOW));
+        assert_eq!(on.active_count(), 1);
+
+        assert!(CardFilter::default().matches(&hidden, NOW));
+    }
+
+    #[test]
+    fn sections_combine_with_and() {
+        let mut t = base_task();
+        t.tags.push(tag_with(1));
+        t.has_due_date = true;
+        t.due_datetime = Some("2026-08-27T09:00:00Z".into()); // overdue, due today
+
+        let both_ok = CardFilter { tags: vec![1], due: DueMode::Overdue, ..Default::default() };
+        assert!(both_ok.matches(&t, NOW));
+
+        // Tag section fails even though the due section passes.
+        let tag_fails = CardFilter { tags: vec![2], due: DueMode::Overdue, ..Default::default() };
+        assert!(!tag_fails.matches(&t, NOW));
+    }
+
+    #[test]
+    fn board_exports_include_cards_and_escape_html() {
+        let mut board = Board::default();
+        board.name = "<Release & plan>".into();
+        board.description = Some("Board description".into());
+        let mut list = List::default();
+        list.name = "Ready".into();
+        let mut task = base_task();
+        task.name = "<Ship>".into();
+        task.done = true;
+        task.description = Some("Use A & B".into());
+        list.tasks.push(task);
+        board.lists.push(list);
+
+        let text = board_text(&board);
+        assert!(text.contains("# <Release & plan>"));
+        assert!(text.contains("## Ready"));
+        assert!(text.contains("- [x] <Ship>"));
+
+        let html = board_html(&board);
+        assert!(html.contains("&lt;Release &amp; plan&gt;"));
+        assert!(html.contains("&lt;Ship&gt;"));
+        assert!(html.contains("class=\"done\""));
+        assert!(html.contains("Use A &amp; B"));
+    }
+
+    #[test]
+    fn window_covers_viewport_with_overscan() {
+        let heights = vec![64.0f32; 100]; // visible resident row heights (filtered rows are excluded upstream).
+        // Viewport rows ~10..15 (top 640, height 320); with the 360px overscan the band is 280..=1320.
+        let r = compute_card_window(&heights, 640.0, 320.0);
+        assert_eq!(r.start, 4); // first row ending after offset 280 (row 4 ends at 320).
+        assert_eq!(r.end, 21); // last row starting before offset 1320 is row 20 (at 1280).
+    }
+
+    #[test]
+    fn window_is_empty_when_no_visible_rows() {
+        // Every resident row filtered out → no visible rows at all → nothing to mount or spacer.
+        assert_eq!(compute_card_window(&[], 0.0, 400.0), std::ops::Range { start: 0, end: 0 });
+    }
+
+    #[test]
+    fn window_offsets_follow_visible_rows_only() {
+        // A filtered-out row occupies no space: its neighbours' offsets shift up by one full row height, so the band must track visible rows only.
+        let heights = vec![64.0f32; 7]; // eight resident rows with #1 hidden upstream → seven visible.
+        // Band 0..=488 covers all seven visible rows (the last starts at offset 384).
+        assert_eq!(compute_card_window(&heights, 0.0, 128.0), std::ops::Range { start: 0, end: 7 });
+    }
+
+    #[test]
+    fn window_clamps_at_content_end() {
+        let heights = vec![64.0f32; 5]; // content ends at offset 320.
+        // Scrolled to the very bottom (viewport top past most of the content): never runs past the end.
+        assert_eq!(compute_card_window(&heights, 120.0, 200.0).end, heights.len());
+    }
+}

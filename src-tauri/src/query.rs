@@ -1,0 +1,865 @@
+//! Read-side queries that load a whole board graph from SQLite into model
+//! structs. All datetimes come back as stored (ISO-8601 UTC strings).
+
+use rusqlite::{params, Connection, Error, OptionalExtension, Row};
+use std::collections::HashMap;
+use taskitty_model::*;
+
+// ---------------------------------------------------------------------------
+// Small row helpers (columns are guaranteed to exist by the DDL in schema.rs)
+// ---------------------------------------------------------------------------
+
+pub(crate) fn opt_str(row: &Row, i: usize) -> Result<Option<String>, Error> {
+    let v: Option<String> = row.get(i)?;
+    Ok(v.filter(|s| !s.is_empty()))
+}
+
+/// Workspace notes are independent of boards, matching Unity's `note` table.
+pub fn list_notes(conn: &Connection) -> Result<Vec<Note>, Error> {
+    let mut statement = conn.prepare("SELECT id, title, content FROM note ORDER BY rowid DESC")?;
+    let rows = statement.query_map([], |row| Ok(Note { id: row.get(0)?, title: str_(row, 1)?, content: opt_str(row, 2)? }))?;
+    rows.collect()
+}
+
+pub(crate) fn str_(row: &Row, i: usize) -> Result<String, Error> {
+    Ok(opt_str(row, i)?.unwrap_or_default())
+}
+
+fn bool_(row: &Row, i: usize) -> Result<bool, Error> {
+    let v: Option<i64> = row.get(i)?;
+    Ok(v.unwrap_or(0) != 0)
+}
+
+fn int_(row: &Row, i: usize) -> Result<i64, Error> {
+    let v: Option<i64> = row.get(i)?;
+    Ok(v.unwrap_or(0))
+}
+
+fn opt_int(row: &Row, i: usize) -> Result<Option<i64>, Error> {
+    let v: Option<i64> = row.get(i)?;
+    Ok(v.filter(|&x| x != 0))
+}
+
+fn f64_(row: &Row, i: usize) -> Result<f64, Error> {
+    let v: Option<f64> = row.get(i)?;
+    Ok(v.unwrap_or(0.0))
+}
+
+// ---------------------------------------------------------------------------
+// Boards
+// ---------------------------------------------------------------------------
+
+const BOARD_COLS: &str = "id,name,description,syncWithTrello,trelloBoardId,lastTrelloBoardChangeCheckDateTime,hasBackgroundColor,backgroundColor,moveCardOnMarkDone,moveCardOnMarkDoneToListId,moveCardOnMarkDoing,moveCardOnMarkDoingToListId,moveCardOnMarkOnHold,moveCardOnMarkOnHoldToListId";
+
+fn map_board_row(row: &Row) -> Result<Board, Error> {
+    Ok(Board {
+        id: row.get(0)?,
+        name: str_(row, 1)?,
+        description: opt_str(row, 2)?,
+        sync_with_trello: bool_(row, 3)?,
+        trello_board_id: opt_str(row, 4)?,
+        last_trello_board_change_check_date_time: opt_str(row, 5)?,
+        has_background_color: bool_(row, 6)?,
+        background_color: opt_str(row, 7)?,
+        move_card_on_mark_done: bool_(row, 8)?,
+        move_card_on_mark_done_to_list_id: int_(row, 9)?,
+        move_card_on_mark_doing: bool_(row, 10)?,
+        move_card_on_mark_doing_to_list_id: int_(row, 11)?,
+        move_card_on_mark_on_hold: bool_(row, 12)?,
+        move_card_on_mark_on_hold_to_list_id: int_(row, 13)?,
+        ..Default::default()
+    })
+}
+
+/// All non-deleted boards (header only, no lists/tags) for the sidebar.
+pub fn list_boards(conn: &Connection) -> Result<Vec<Board>, Error> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {} FROM board WHERE deleted = 0 ORDER BY rowid", BOARD_COLS
+    ))?;
+    let rows = stmt.query_map([], map_board_row)?;
+    let mut out = Vec::new();
+    for r in rows { out.push(r?); }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Full board load
+// ---------------------------------------------------------------------------
+
+/// Subquery matching every card that belongs to a visible list of the given
+/// board (used so join tables can be filtered by board id alone).
+const CARD_IDS: &str = "SELECT c.id FROM card c JOIN list l ON l.id = c.list_id WHERE l.board_id = ?1 AND l.deleted = 0 AND c.deleted = 0";
+
+const CARD_COLS: &str = "c.id,c.trelloCardId,c.trelloCardURL,c.author_id,c.list_id,c.position,c.name,c.description,c.hasColor,c.color,c.hidden,c.done,c.released,c.doing,c.onhold,c.added_datetime,c.addedInVersion,c.edited_datetime,c.editedInVersion,c.last_activity_datetime,c.repeat,c.repeat_interval,c.repeat_unit,c.repeat_day_of_week,c.repeat_ordinal_in_month,c.repeat_month_of_year,c.repeat_endDateTime,c.hasStartDate,c.start_datetime,c.hasDueDate,c.due_datetime,c.done_datetime,c.released_datetime,c.doneInVersion,c.releasedInVersion,c.coverAttachmentId,c.useEstimatedCompletionDuration,c.minEstimatedCompletionTimeUnit,c.minEstimatedCompletionTime,c.maxEstimatedCompletionTimeUnit,c.maxEstimatedCompletionTime";
+
+/// Maps a row selected with [`CARD_COLS`] (index layout fixed by that list).
+fn map_task_row(row: &Row) -> Result<Task, Error> {
+    Ok(Task {
+        id: row.get(0)?,
+        trello_card_id: opt_str(row, 1)?,
+        trello_card_url: opt_str(row, 2)?,
+        author_id: opt_int(row, 3)?,
+        list_id: int_(row, 4)?,
+        position: int_(row, 5)?,
+        name: str_(row, 6)?,
+        description: opt_str(row, 7)?,
+        has_color: bool_(row, 8)?,
+        color: opt_str(row, 9)?,
+        hidden: bool_(row, 10)?,
+        done: bool_(row, 11)?,
+        released: bool_(row, 12)?,
+        doing: bool_(row, 13)?,
+        on_hold: bool_(row, 14)?,
+        added_datetime: str_(row, 15)?,
+        added_in_version: opt_str(row, 16)?,
+        edited_datetime: str_(row, 17)?,
+        edited_in_version: opt_str(row, 18)?,
+        last_activity_datetime: str_(row, 19)?,
+        repeat: bool_(row, 20)?,
+        repeat_interval: int_(row, 21)?,
+        repeat_unit: opt_str(row, 22)?,
+        repeat_day_of_week: int_(row, 23)?,
+        repeat_ordinal_in_month: int_(row, 24)?,
+        repeat_month_of_year: int_(row, 25)?,
+        repeat_end_date_time: opt_str(row, 26)?,
+        has_start_date: bool_(row, 27)?,
+        start_datetime: opt_str(row, 28)?,
+        has_due_date: bool_(row, 29)?,
+        due_datetime: opt_str(row, 30)?,
+        done_datetime: opt_str(row, 31)?,
+        released_datetime: opt_str(row, 32)?,
+        done_in_version: opt_str(row, 33)?,
+        released_in_version: opt_str(row, 34)?,
+        cover_attachment_id: opt_int(row, 35)?,
+        use_estimated_completion_duration: bool_(row, 36)?,
+        min_estimated_completion_time_unit: opt_str(row, 37)?,
+        min_estimated_completion_time: f64_(row, 38)?,
+        max_estimated_completion_time_unit: opt_str(row, 39)?,
+        max_estimated_completion_time: f64_(row, 40)?,
+        ..Default::default()
+    })
+}
+
+/// Loads a whole board (lists -> tasks -> checklists/todos/comments/tags/
+/// milestones). Returns `Err` if the board does not exist or was deleted.
+pub fn load_board(conn: &Connection, board_id: i64) -> Result<Board, Error> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {} FROM board WHERE id = ? AND deleted = 0", BOARD_COLS
+    ))?;
+    let board = stmt.query_row(params![board_id], map_board_row).optional()?
+        .ok_or_else(|| Error::QueryReturnedNoRows)?;
+
+    // Members (id -> display name) for comment attribution.
+    let mut members: HashMap<i64, String> = HashMap::new();
+    {
+        let mut st = conn.prepare("SELECT id, name FROM member")?;
+        let rows = st.query_map([], |r| -> Result<(i64, String), Error> { Ok((r.get(0)?, r.get(1)?)) })?;
+        for row in rows {
+            let (id, name) = row?;
+            members.insert(id, name);
+        }
+    }
+
+    // Lists -----------------------------------------------------------------
+    let mut lists: Vec<List> = {
+        let mut st = conn.prepare(
+            "SELECT id,trelloListId,board_id,position,name,hasColor,color,hidden \
+             FROM list WHERE board_id = ? AND deleted = 0 ORDER BY position, rowid")?;
+        let rows = st.query_map(params![board_id], |r| {
+            Ok(List {
+                id: r.get(0)?,
+                trello_list_id: opt_str(r, 1)?,
+                board_id: int_(r, 2)?,
+                position: int_(r, 3)?,
+                name: str_(r, 4)?,
+                has_color: bool_(r, 5)?,
+                color: opt_str(r, 6)?,
+                hidden: bool_(r, 7)?,
+                ..Default::default()
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+
+    // Tags --------------------------------------------------------------------
+    let tags: Vec<Tag> = {
+        let mut st = conn.prepare(
+            "SELECT id,trelloTagId,board_id,name,color,useEstimatedCompletionDuration,\
+             minEstimatedCompletionTimeUnit,minEstimatedCompletionTime,maxEstimatedCompletionTimeUnit,maxEstimatedCompletionTime \
+             FROM tag WHERE board_id = ? AND deleted = 0 ORDER BY rowid")?;
+        let rows = st.query_map(params![board_id], |r| {
+            Ok(Tag {
+                id: r.get(0)?,
+                trello_tag_id: opt_str(r, 1)?,
+                board_id: int_(r, 2)?,
+                name: str_(r, 3)?,
+                color: opt_str(r, 4)?,
+                use_estimated_completion_duration: bool_(r, 5)?,
+                min_estimated_completion_time_unit: opt_str(r, 6)?,
+                min_estimated_completion_time: f64_(r, 7)?,
+                max_estimated_completion_time_unit: opt_str(r, 8)?,
+                max_estimated_completion_time: f64_(r, 9)?,
+                ..Default::default()
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+
+    // Tasks (per list, preserving display order) ------------------------------
+    let mut tasks_by_list: HashMap<i64, Vec<Task>> = HashMap::new();
+    {
+        let mut st = conn.prepare(&format!(
+            "SELECT {} FROM card c JOIN list l ON l.id = c.list_id \
+             WHERE l.board_id = ? AND l.deleted = 0 AND c.deleted = 0 ORDER BY c.position, c.rowid",
+            CARD_COLS))?;
+        let rows = st.query_map(params![board_id], map_task_row)?;
+        for row in rows {
+            let t = row?;
+            tasks_by_list.entry(t.list_id).or_default().push(t);
+        }
+    }
+
+    // Checklists + todos -------------------------------------------------------
+    let mut checklists_by_card: HashMap<i64, Vec<Checklist>> = HashMap::new();
+    {
+        let sql = format!(
+            "SELECT id,trelloChecklistId,card_id,position,name FROM checklist \
+             WHERE card_id IN ({}) ORDER BY position, rowid", CARD_IDS);
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(params![board_id], |r| {
+            Ok(Checklist {
+                id: r.get(0)?,
+                trello_checklist_id: opt_str(r, 1)?,
+                card_id: int_(r, 2)?,
+                position: int_(r, 3)?,
+                name: str_(r, 4)?,
+                ..Default::default()
+            })
+        })?;
+        for r in rows {
+            let ck = r?;
+            checklists_by_card.entry(ck.card_id).or_default().push(ck);
+        }
+    }
+
+    let mut todos_by_checklist: HashMap<i64, Vec<Todo>> = HashMap::new();
+    {
+        let sql = format!(
+            "SELECT id,checklist_id,position,name,done FROM todo \
+             WHERE checklist_id IN (SELECT id FROM checklist ck WHERE ck.card_id IN ({})) \
+             ORDER BY position, rowid", CARD_IDS);
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(params![board_id], |r| {
+            Ok(Todo {
+                id: r.get(0)?,
+                checklist_id: int_(r, 1)?,
+                position: int_(r, 2)?,
+                name: str_(r, 3)?,
+                done: bool_(r, 4)?,
+            })
+        })?;
+        for r in rows {
+            let td = r?;
+            todos_by_checklist.entry(td.checklist_id).or_default().push(td);
+        }
+    }
+
+    // Comments -------------------------------------------------------------------
+    let mut comments_by_card: HashMap<i64, Vec<Comment>> = HashMap::new();
+    {
+        let sql = format!(
+            "SELECT id,trelloCommentId,card_id,author_id,message,added_datetime,\
+             addedInVersion,edited_datetime,editedInVersion FROM comment \
+             WHERE card_id IN ({}) ORDER BY rowid", CARD_IDS);
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(params![board_id], |r| {
+            Ok(Comment {
+                id: r.get(0)?,
+                trello_comment_id: opt_str(r, 1)?,
+                card_id: int_(r, 2)?,
+                author_id: opt_int(r, 3)?,
+                message: str_(r, 4)?,
+                added_datetime: str_(r, 5)?,
+                added_in_version: opt_str(r, 6)?,
+                edited_datetime: str_(r, 7)?,
+                edited_in_version: opt_str(r, 8)?,
+                ..Default::default()
+            })
+        })?;
+        for r in rows {
+            let mut c = r?;
+            if let Some(aid) = c.author_id {
+                c.author_name = members.get(&aid).cloned();
+            }
+            comments_by_card.entry(c.card_id).or_default().push(c);
+        }
+    }
+
+    // Tags on cards ------------------------------------------------------------------
+    let mut tags_by_card: HashMap<i64, Vec<Tag>> = HashMap::new();
+    {
+        let sql = format!(
+            "SELECT ct.card_id, t.id, t.trelloTagId, t.name, t.color \
+             FROM card_tag ct JOIN tag t ON t.id = ct.tag_id \
+             WHERE ct.deleted = 0 AND t.board_id = ? AND t.deleted = 0");
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(params![board_id], |r| {
+            Ok((int_(r, 0)?, Tag {
+                id: r.get(1)?,
+                trello_tag_id: opt_str(r, 2)?,
+                name: str_(r, 3)?,
+                color: opt_str(r, 4)?,
+                has_color: true,
+                ..Default::default()
+            }))
+        })?;
+        for r in rows {
+            let (card_id, tag) = r?;
+            tags_by_card.entry(card_id).or_default().push(tag);
+        }
+    }
+
+    // Milestone links -----------------------------------------------------------------
+    let mut milestones_by_card: HashMap<i64, Vec<Milestone>> = HashMap::new();
+    {
+        let sql = format!(
+            "SELECT cm.card_id, m.id, m.category_id, m.name, m.description,\
+             m.hasDueDate,m.due_datetime,m.done \
+             FROM card_milestone cm JOIN milestone m ON m.id = cm.milestone_id \
+             WHERE cm.card_id IN ({}) ORDER BY m.rowid", CARD_IDS);
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(params![board_id], |r| {
+            Ok((int_(r, 0)?, Milestone {
+                id: r.get(1)?,
+                category_id: int_(r, 2)?,
+                name: str_(r, 3)?,
+                description: opt_str(r, 4)?,
+                has_due_date: bool_(r, 5)?,
+                due_datetime: opt_str(r, 6)?,
+                done: bool_(r, 7)?,
+                ..Default::default()
+            }))
+        })?;
+        for r in rows {
+            let (card_id, m) = r?;
+            milestones_by_card.entry(card_id).or_default().push(m);
+        }
+    }
+
+    // Card members -----------------------------------------------------------------------
+    let mut members_by_card: HashMap<i64, Vec<Member>> = HashMap::new();
+    {
+        let sql = format!(
+            "SELECT cm.card_id, mem.id, mem.trelloMemberId, mem.name, mem.description \
+             FROM card_member cm JOIN member mem ON mem.id = cm.member_id \
+             WHERE cm.card_id IN ({}) ORDER BY mem.rowid", CARD_IDS);
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(params![board_id], |r| {
+            Ok((int_(r, 0)?, Member {
+                id: r.get(1)?,
+                trello_member_id: opt_str(r, 2)?,
+                name: str_(r, 3)?,
+                description: opt_str(r, 4)?,
+                ..Default::default()
+            }))
+        })?;
+        for r in rows {
+            let (card_id, mem) = r?;
+            members_by_card.entry(card_id).or_default().push(mem);
+        }
+    }
+
+    // Attach everything to the tasks ---------------------------------------------------
+    for tasks in tasks_by_list.values_mut() {
+        for t in tasks.iter_mut() {
+            t.checklists = checklists_by_card.remove(&t.id).unwrap_or_default();
+            for ck in t.checklists.iter_mut() {
+                ck.todos = todos_by_checklist.remove(&ck.id).unwrap_or_default();
+            }
+            t.comments = comments_by_card.remove(&t.id).unwrap_or_default();
+            t.tags = tags_by_card.remove(&t.id).unwrap_or_default();
+            t.milestones = milestones_by_card.remove(&t.id).unwrap_or_default();
+            t.members = members_by_card.remove(&t.id).unwrap_or_default();
+        }
+    }
+
+    // Attach tasks to their lists, then the board ------------------------------------
+    let mut counts: HashMap<i64, i64> = HashMap::new();
+    {
+        let mut st = conn.prepare(
+            "SELECT list_id, COUNT(*) FROM card WHERE deleted = 0 \
+             AND list_id IN (SELECT id FROM list WHERE board_id = ?1) GROUP BY list_id",
+        )?;
+        let rows = st.query_map(params![board_id], |r| Ok((int_(r, 0)?, int_(r, 1)?)))?;
+        for row in rows { let (list_id, n) = row?; counts.insert(list_id, n); }
+    }
+    let mut board = board;
+    for list in lists.iter_mut() {
+        list.tasks = tasks_by_list.remove(&list.id).unwrap_or_default();
+        list.task_total = counts.get(&list.id).copied().unwrap_or(0);
+    }
+    board.lists = lists;
+    board.tags = tags;
+
+
+    Ok(board)
+}
+
+// ---------------------------------------------------------------------------
+// Bounded board loads (lazy pagination)
+//
+// Large boards are not kept fully in memory by the desktop app. `board_lists`
+// returns layout metadata only, and the frontend then fetches per-list pages
+// (`list_page`, dense positions in stable display order) or single cards
+// (`task_detail`) on demand. All of these attach exactly the same nested data
+// as `load_board`, scoped to the rows actually returned — covers stay separate
+// lazy assets (`card_cover`).
+// ---------------------------------------------------------------------------
+
+/// Member id → display name (comment attribution), mirroring `load_board`.
+fn member_names(conn: &Connection) -> Result<HashMap<i64, String>, Error> {
+    let mut st = conn.prepare("SELECT id, name FROM member")?;
+    let rows = st.query_map([], |r| -> Result<(i64, String), Error> { Ok((r.get(0)?, r.get(1)?)) })?;
+    let mut out: HashMap<i64, String> = HashMap::new();
+    for row in rows { let (id, name) = row?; out.insert(id, name); }
+    Ok(out)
+}
+
+/// Attaches checklists/todos/comments/tags/milestones/members to `tasks`,
+/// scoped to exactly those card ids. One query per relation with a dynamic
+/// `IN` list — cheap for the small page sizes the frontend requests.
+fn attach_task_details(conn: &Connection, tasks: &mut [Task]) -> Result<(), Error> {
+    if tasks.is_empty() {
+        return Ok(());
+    }
+    let placeholders = (1..=tasks.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
+    let ids: Vec<i64> = tasks.iter().map(|t| t.id).collect();
+    let args = rusqlite::params_from_iter(ids.iter().copied());
+
+    // Checklists + todos -----------------------------------------------------
+    let mut checklists_by_card: HashMap<i64, Vec<Checklist>> = HashMap::new();
+    {
+        let sql = format!(
+            "SELECT id,trelloChecklistId,card_id,position,name FROM checklist \
+             WHERE card_id IN ({placeholders}) ORDER BY position, rowid");
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(args.clone(), |r| {
+            Ok(Checklist { id: r.get(0)?, trello_checklist_id: opt_str(r, 1)?, card_id: int_(r, 2)?, position: int_(r, 3)?, name: str_(r, 4)?, ..Default::default() })
+        })?;
+        for r in rows { let ck = r?; checklists_by_card.entry(ck.card_id).or_default().push(ck); }
+    }
+
+    let mut todos_by_checklist: HashMap<i64, Vec<Todo>> = HashMap::new();
+    if !checklists_by_card.is_empty() {
+        let checklist_ids: Vec<i64> = checklists_by_card.values().flat_map(|v| v.iter()).map(|c| c.id).collect();
+        let ck_ph = (1..=checklist_ids.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT id,checklist_id,position,name,done FROM todo \
+             WHERE checklist_id IN ({ck_ph}) ORDER BY position, rowid");
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(rusqlite::params_from_iter(checklist_ids.into_iter()), |r| {
+            Ok(Todo { id: r.get(0)?, checklist_id: int_(r, 1)?, position: int_(r, 2)?, name: str_(r, 3)?, done: bool_(r, 4)? })
+        })?;
+        for r in rows { let td = r?; todos_by_checklist.entry(td.checklist_id).or_default().push(td); }
+    }
+
+    // Comments -----------------------------------------------------------------
+    let members = member_names(conn)?;
+    let mut comments_by_card: HashMap<i64, Vec<Comment>> = HashMap::new();
+    {
+        let sql = format!(
+            "SELECT id,trelloCommentId,card_id,author_id,message,added_datetime,\
+             addedInVersion,edited_datetime,editedInVersion FROM comment \
+             WHERE card_id IN ({placeholders}) ORDER BY rowid");
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(args.clone(), |r| {
+            Ok(Comment { id: r.get(0)?, trello_comment_id: opt_str(r, 1)?, card_id: int_(r, 2)?, author_id: opt_int(r, 3)?, message: str_(r, 4)?, added_datetime: str_(r, 5)?, added_in_version: opt_str(r, 6)?, edited_datetime: str_(r, 7)?, edited_in_version: opt_str(r, 8)?, ..Default::default() })
+        })?;
+        for r in rows {
+            let mut c = r?;
+            if let Some(aid) = c.author_id { c.author_name = members.get(&aid).cloned(); }
+            comments_by_card.entry(c.card_id).or_default().push(c);
+        }
+    }
+
+    // Tags on cards --------------------------------------------------------------
+    let mut tags_by_card: HashMap<i64, Vec<Tag>> = HashMap::new();
+    {
+        let sql = format!(
+            "SELECT ct.card_id, t.id, t.trelloTagId, t.name, t.color \
+             FROM card_tag ct JOIN tag t ON t.id = ct.tag_id \
+             WHERE ct.card_id IN ({placeholders}) AND ct.deleted = 0 AND t.deleted = 0");
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(args.clone(), |r| {
+            Ok((int_(r, 0)?, Tag { id: r.get(1)?, trello_tag_id: opt_str(r, 2)?, name: str_(r, 3)?, color: opt_str(r, 4)?, has_color: true, ..Default::default() }))
+        })?;
+        for r in rows { let (card_id, tag) = r?; tags_by_card.entry(card_id).or_default().push(tag); }
+    }
+
+    // Milestone links ------------------------------------------------------------
+    let mut milestones_by_card: HashMap<i64, Vec<Milestone>> = HashMap::new();
+    {
+        let sql = format!(
+            "SELECT cm.card_id, m.id, m.category_id, m.name, m.description,\
+             m.hasDueDate,m.due_datetime,m.done \
+             FROM card_milestone cm JOIN milestone m ON m.id = cm.milestone_id \
+             WHERE cm.card_id IN ({placeholders}) ORDER BY m.rowid");
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(args.clone(), |r| {
+            Ok((int_(r, 0)?, Milestone { id: r.get(1)?, category_id: int_(r, 2)?, name: str_(r, 3)?, description: opt_str(r, 4)?, has_due_date: bool_(r, 5)?, due_datetime: opt_str(r, 6)?, done: bool_(r, 7)?, ..Default::default() }))
+        })?;
+        for r in rows { let (card_id, m) = r?; milestones_by_card.entry(card_id).or_default().push(m); }
+    }
+
+    // Card members ------------------------------------------------------------------
+    let mut members_by_card: HashMap<i64, Vec<Member>> = HashMap::new();
+    {
+        let sql = format!(
+            "SELECT cm.card_id, mem.id, mem.trelloMemberId, mem.name, mem.description \
+             FROM card_member cm JOIN member mem ON mem.id = cm.member_id \
+             WHERE cm.card_id IN ({placeholders}) ORDER BY mem.rowid");
+        let mut st = conn.prepare(&sql)?;
+        let rows = st.query_map(args.clone(), |r| {
+            Ok((int_(r, 0)?, Member { id: r.get(1)?, trello_member_id: opt_str(r, 2)?, name: str_(r, 3)?, description: opt_str(r, 4)?, ..Default::default() }))
+        })?;
+        for r in rows { let (card_id, mem) = r?; members_by_card.entry(card_id).or_default().push(mem); }
+    }
+
+    // Attach everything ------------------------------------------------------------
+    for t in tasks.iter_mut() {
+        t.checklists = checklists_by_card.remove(&t.id).unwrap_or_default();
+        for ck in t.checklists.iter_mut() {
+            ck.todos = todos_by_checklist.remove(&ck.id).unwrap_or_default();
+        }
+        t.comments = comments_by_card.remove(&t.id).unwrap_or_default();
+        t.tags = tags_by_card.remove(&t.id).unwrap_or_default();
+        t.milestones = milestones_by_card.remove(&t.id).unwrap_or_default();
+        t.members = members_by_card.remove(&t.id).unwrap_or_default();
+    }
+    Ok(())
+}
+
+/// Board layout metadata: the board row, its lists in display order (each with
+/// an authoritative `task_total` but no tasks) and its tag definitions. This is
+/// what a lazy open fetches first — small even for boards with thousands of
+/// cards.
+pub fn board_lists(conn: &Connection, board_id: i64) -> Result<Board, Error> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {} FROM board WHERE id = ? AND deleted = 0", BOARD_COLS
+    ))?;
+    let mut board = stmt.query_row(params![board_id], map_board_row).optional()?
+        .ok_or_else(|| Error::QueryReturnedNoRows)?;
+
+    // Lists + authoritative per-list task counts.
+    let lists: Vec<List> = {
+        let mut st = conn.prepare(
+            "SELECT id,trelloListId,board_id,position,name,hasColor,color,hidden,\
+             (SELECT COUNT(*) FROM card c WHERE c.list_id = list.id AND c.deleted = 0) \
+             FROM list WHERE board_id = ? AND deleted = 0 ORDER BY position, rowid"
+        )?;
+        let rows = st.query_map(params![board_id], |r| {
+            Ok(List { id: r.get(0)?, trello_list_id: opt_str(r, 1)?, board_id: int_(r, 2)?, position: int_(r, 3)?, name: str_(r, 4)?, has_color: bool_(r, 5)?, color: opt_str(r, 6)?, hidden: bool_(r, 7)?, task_total: int_(r, 8)?, ..Default::default() })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+
+    // Tags (board-level definitions — small even on busy boards).
+    let tags: Vec<Tag> = {
+        let mut st = conn.prepare(
+            "SELECT id,trelloTagId,board_id,name,color,useEstimatedCompletionDuration,\
+             minEstimatedCompletionTimeUnit,minEstimatedCompletionTime,maxEstimatedCompletionTimeUnit,maxEstimatedCompletionTime \
+             FROM tag WHERE board_id = ? AND deleted = 0 ORDER BY rowid"
+        )?;
+        let rows = st.query_map(params![board_id], |r| {
+            Ok(Tag { id: r.get(0)?, trello_tag_id: opt_str(r, 1)?, board_id: int_(r, 2)?, name: str_(r, 3)?, color: opt_str(r, 4)?, use_estimated_completion_duration: bool_(r, 5)?, min_estimated_completion_time_unit: opt_str(r, 6)?, min_estimated_completion_time: f64_(r, 7)?, max_estimated_completion_time_unit: opt_str(r, 8)?, max_estimated_completion_time: f64_(r, 9)?, ..Default::default() })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+
+    board.lists = lists;
+    board.tags = tags;
+    Ok(board)
+}
+
+/// One page of `list_id`'s tasks: the dense-position slice `[offset, offset+limit)`
+/// in display order (`position, rowid`), fully detailed (checklists/todos/
+/// comments/tags/milestones/members). Returns a [`List`] whose `tasks` holds the
+/// page and whose `task_total` is authoritative — the frontend uses it to know
+/// when a list is exhausted. `limit <= 0` requests metadata only (no tasks), so
+/// callers can probe counts without pulling card rows into memory.
+pub fn list_page(conn: &Connection, list_id: i64, offset: i64, limit: i64) -> Result<List, Error> {
+    let (list_row, total): (List, i64) = conn.query_row(
+        "SELECT id,trelloListId,board_id,position,name,hasColor,color,hidden,\
+         (SELECT COUNT(*) FROM card c WHERE c.list_id = list.id AND c.deleted = 0) \
+         FROM list WHERE id = ? AND deleted = 0",
+        params![list_id],
+        |r| {
+            Ok((List { id: r.get(0)?, trello_list_id: opt_str(r, 1)?, board_id: int_(r, 2)?, position: int_(r, 3)?, name: str_(r, 4)?, has_color: bool_(r, 5)?, color: opt_str(r, 6)?, hidden: bool_(r, 7)?, ..Default::default() }, int_(r, 8)?))
+        },
+    )?;
+
+    let offset = offset.max(0);
+    let mut tasks: Vec<Task> = vec![];
+    if limit > 0 && offset < total {
+        let limit = limit.min(total - offset);
+        let mut st = conn.prepare(&format!(
+            "SELECT {} FROM card c WHERE c.list_id = ? AND c.deleted = 0 ORDER BY c.position, c.rowid LIMIT ? OFFSET ?",
+            CARD_COLS
+        ))?;
+        let rows = st.query_map(params![list_id, limit, offset], map_task_row)?;
+        for r in rows { tasks.push(r?); }
+    }
+    attach_task_details(conn, &mut tasks)?;
+
+    Ok(List { id: list_row.id, trello_list_id: list_row.trello_list_id.clone(), board_id: list_row.board_id, position: list_row.position, name: list_row.name.clone(), has_color: list_row.has_color, color: list_row.color.clone(), hidden: list_row.hidden, tasks, task_total: total })
+}
+
+/// A single non-deleted card with all nested data attached — the shared
+/// detail-attachment path for paged board cards and editor/detail opens.
+pub fn task_detail(conn: &Connection, task_id: i64) -> Result<Task, Error> {
+    let mut st = conn.prepare(&format!(
+        "SELECT {} FROM card c WHERE c.id = ? AND c.deleted = 0", CARD_COLS
+    ))?;
+    let mut tasks = vec![st.query_row(params![task_id], map_task_row)?];
+    attach_task_details(conn, &mut tasks)?;
+    Ok(tasks.into_iter().next().unwrap())
+}
+
+// ---------------------------------------------------------------------------
+// Milestones (global — Unity's milestones panel spans all boards)
+// ---------------------------------------------------------------------------
+
+/// All milestone categories with their nested milestones, plus per-milestone
+/// card counts (`card_milestone` → `card`). Mirrors the data Unity's
+/// `UR_TkMilestonesPanel` renders from `taskitty.MilestoneCategories`.
+pub fn load_milestones(conn: &Connection) -> Result<Vec<MilestoneCategory>, Error> {
+    let mut cat_stmt = conn.prepare(
+        "SELECT id, name, hasColor, color FROM milestonecategory ORDER BY rowid",
+    )?;
+    let categories: Vec<(i64, String, bool, Option<String>)> = {
+        let rows = cat_stmt.query_map([], |r| {
+            Ok((r.get(0)?, str_(r, 1)?, bool_(r, 2)?, opt_str(r, 3)?))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+
+    // Linked-card counts per milestone (one aggregate pass).
+    let mut count_stmt = conn.prepare(
+        "SELECT cm.milestone_id, COUNT(*), COALESCE(SUM(c.done), 0) \
+         FROM card_milestone cm JOIN card c ON c.id = cm.card_id AND c.deleted = 0 \
+         GROUP BY cm.milestone_id",
+    )?;
+    let counts: HashMap<i64, (i64, i64)> = {
+        let rows = count_stmt.query_map([], |r| {
+            Ok((int_(r, 0)?, (int_(r, 1)?, int_(r, 2)?)))
+        })?;
+        rows.collect::<Result<HashMap<_, _>, _>>()?
+    };
+
+    let mut ms_stmt = conn.prepare(
+        "SELECT id, category_id, name, description, hasDueDate, due_datetime, done \
+         FROM milestone ORDER BY rowid",
+    )?;
+    let milestones: Vec<Milestone> = {
+        let rows = ms_stmt.query_map([], |r| {
+            Ok(Milestone {
+                id: r.get(0)?,
+                category_id: int_(r, 1)?,
+                name: str_(r, 2)?,
+                description: opt_str(r, 3)?,
+                has_due_date: bool_(r, 4)?,
+                due_datetime: opt_str(r, 5)?,
+                done: bool_(r, 6)?,
+                ..Default::default()
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            let mut ms = r?;
+            if let Some((total, done)) = counts.get(&ms.id) {
+                ms.task_count = *total;
+                ms.done_task_count = *done;
+            }
+            out.push(ms);
+        }
+        out
+    };
+
+    Ok(categories
+        .into_iter()
+        .map(|(id, name, has_color, color)| MilestoneCategory {
+            id,
+            name,
+            has_color,
+            color,
+            milestones: milestones.iter().filter(|ms| ms.category_id == id).cloned().collect(),
+        })
+        .collect())
+}
+
+// ---------------------------------------------------------------------------
+// Calendar (Unity: UR_TkCalendarViewPanel / UR_TkDateTimePanel)
+// ---------------------------------------------------------------------------
+
+/// Every non-deleted card whose start or due date falls inside `[from, to)`
+/// (ISO-8601 UTC strings), with the board and list it lives in. The frontend
+/// buckets them per day for the monthly grid.
+pub fn calendar_tasks(conn: &Connection, from: &str, to: &str) -> Result<Vec<CalendarTask>, Error> {
+    let sql = "SELECT c.id, b.id, b.name, l.name, c.name, c.hasColor, c.color, c.done, \
+                c.hasStartDate, c.start_datetime, c.hasDueDate, c.due_datetime \
+               FROM card c \
+               JOIN list l ON l.id = c.list_id AND l.deleted = 0 \
+               JOIN board b ON b.id = l.board_id AND b.deleted = 0 \
+               WHERE c.deleted = 0 AND ( \
+                   (c.hasStartDate = 1 AND c.start_datetime >= ?1 AND c.start_datetime < ?2) \
+                OR (c.hasDueDate = 1 AND c.due_datetime >= ?1 AND c.due_datetime < ?2))";
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![from, to], |r| {
+        Ok(CalendarTask {
+            id: r.get(0)?,
+            board_id: int_(r, 1)?,
+            board_name: str_(r, 2)?,
+            list_name: str_(r, 3)?,
+            name: str_(r, 4)?,
+            has_color: bool_(r, 5)?,
+            color: opt_str(r, 6)?,
+            done: bool_(r, 7)?,
+            has_start_date: bool_(r, 8)?,
+            start_datetime: opt_str(r, 9)?,
+            has_due_date: bool_(r, 10)?,
+            due_datetime: opt_str(r, 11)?,
+        })
+    })?;
+    rows.collect::<Result<Vec<_>, _>>()
+}
+
+// ---------------------------------------------------------------------------
+// Progress report / changelog / roadmap (Unity: UR_TkProgressReporterViewPanel)
+// ---------------------------------------------------------------------------
+
+/// Every non-deleted card with its board/list names and tags — the inputs for
+/// report generation. Generation itself happens in the frontend, matching how
+/// Unity builds `UR_TkProgressReport` from workspace data.
+pub fn get_report_tasks(conn: &Connection) -> Result<Vec<ReportTask>, Error> {
+    let sql = "SELECT c.id, b.id, b.name, l.name, c.name, c.description, c.hidden, l.hidden, \
+                c.done, c.released, c.added_datetime, c.doneInVersion, \
+                c.releasedInVersion, c.done_datetime, c.released_datetime, \
+                (SELECT message FROM comment co WHERE co.card_id = c.id AND co.added_datetime >= c.done_datetime ORDER BY co.added_datetime DESC LIMIT 1) \
+               FROM card c \
+               JOIN list l ON l.id = c.list_id AND l.deleted = 0 \
+               JOIN board b ON b.id = l.board_id AND b.deleted = 0 \
+               WHERE c.deleted = 0 ORDER BY c.rowid";
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map([], |r| {
+        Ok(ReportTask {
+            id: r.get(0)?,
+            board_id: int_(r, 1)?,
+            board_name: str_(r, 2)?,
+            list_name: str_(r, 3)?,
+            name: str_(r, 4)?,
+            description: opt_str(r, 5)?,
+            hidden: bool_(r, 6)?,
+            list_hidden: bool_(r, 7)?,
+            done: bool_(r, 8)?,
+            released: bool_(r, 9)?,
+            added_datetime: opt_str(r, 10)?,
+            done_in_version: opt_str(r, 11)?,
+            released_in_version: opt_str(r, 12)?,
+            done_datetime: opt_str(r, 13)?,
+            released_datetime: opt_str(r, 14)?,
+            done_message: opt_str(r, 15)?,
+            tags: Vec::new(), // filled below
+        })
+    })?;
+    let mut tasks = rows.collect::<Result<Vec<_>, _>>()?;
+
+    let tag_sql = "SELECT ct.card_id, t.name \
+                   FROM card_tag ct JOIN tag t ON t.id = ct.tag_id \
+                   WHERE ct.deleted = 0 AND t.deleted = 0 ORDER BY t.rowid";
+    let mut tag_stmt = conn.prepare(tag_sql)?;
+    let tag_rows: Vec<(i64, String)> = {
+        let rows = tag_stmt.query_map([], |r| Ok((int_(r, 0)?, str_(r, 1)?)))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for (card_id, name) in tag_rows {
+        if let Some(task) = tasks.iter_mut().find(|t| t.id == card_id) {
+            task.tags.push(Tag { name, ..Default::default() });
+        }
+    }
+
+    Ok(tasks)
+}
+
+/// Workspace-wide, forecast-oriented task snapshot for Project Outlook.
+/// Deliberately avoids full card detail loading: Outlook only needs status,
+/// location, creation date, and duration-bearing tags.
+pub fn get_outlook_tasks(conn: &Connection) -> Result<Vec<OutlookTask>, Error> {
+    let mut tasks: Vec<OutlookTask> = {
+        let mut st = conn.prepare(
+            "SELECT c.id,b.id,b.name,l.id,l.name,c.name,c.hidden,l.hidden,c.done,c.doing,c.onhold,c.added_datetime \
+             FROM card c JOIN list l ON l.id = c.list_id JOIN board b ON b.id = l.board_id \
+             WHERE c.deleted = 0 AND l.deleted = 0 AND b.deleted = 0 ORDER BY b.rowid,l.position,c.position,c.rowid"
+        )?;
+        let rows = st.query_map([], |r| Ok(OutlookTask {
+            id: int_(r, 0)?, board_id: int_(r, 1)?, board_name: str_(r, 2)?,
+            list_id: int_(r, 3)?, list_name: str_(r, 4)?, name: str_(r, 5)?,
+            hidden: bool_(r, 6)?, list_hidden: bool_(r, 7)?, done: bool_(r, 8)?,
+            doing: bool_(r, 9)?, on_hold: bool_(r, 10)?, added_datetime: str_(r, 11)?,
+            ..Default::default()
+        }))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    if tasks.is_empty() { return Ok(tasks); }
+    let mut tags_by_card: HashMap<i64, Vec<Tag>> = HashMap::new();
+    let mut st = conn.prepare(
+        "SELECT ct.card_id,t.id,t.trelloTagId,t.board_id,t.name,t.color,t.useEstimatedCompletionDuration,\
+         t.minEstimatedCompletionTimeUnit,t.minEstimatedCompletionTime,t.maxEstimatedCompletionTimeUnit,t.maxEstimatedCompletionTime \
+         FROM card_tag ct JOIN tag t ON t.id = ct.tag_id WHERE ct.deleted = 0 AND t.deleted = 0"
+    )?;
+    let rows = st.query_map([], |r| Ok((int_(r, 0)?, Tag {
+        id: int_(r, 1)?, trello_tag_id: opt_str(r, 2)?, board_id: int_(r, 3)?, name: str_(r, 4)?, color: opt_str(r, 5)?,
+        use_estimated_completion_duration: bool_(r, 6)?, min_estimated_completion_time_unit: opt_str(r, 7)?, min_estimated_completion_time: f64_(r, 8)?,
+        max_estimated_completion_time_unit: opt_str(r, 9)?, max_estimated_completion_time: f64_(r, 10)?, ..Default::default()
+    })))?;
+    for row in rows { let (card_id, tag) = row?; tags_by_card.entry(card_id).or_default().push(tag); }
+    for task in &mut tasks { task.tags = tags_by_card.remove(&task.id).unwrap_or_default(); }
+    Ok(tasks)
+}
+
+// ---------------------------------------------------------------------------
+// Attachments
+// ---------------------------------------------------------------------------
+
+/// All attachments linked to card `task_id` (`card_attachment` join), with the
+/// full `file` BLOB so the UI can render image previews as data URLs. The DDL
+/// makes `card_attachment.card_id` a primary key, so at most one row comes back.
+pub fn card_attachments(conn: &Connection, task_id: i64) -> Result<Vec<Attachment>, Error> {
+    let sql = "SELECT a.id, a.name, a.description, a.file, a.isGif, a.width, a.height, \
+               a.filePath, a.isAbsolutePath, a.assetGUID, a.link, a.addedDateTime \
+               FROM attachment AS a JOIN card_attachment AS ca ON ca.attachment_id = a.id \
+               WHERE ca.card_id = ? ORDER BY a.rowid";
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![task_id], |r| {
+        Ok(Attachment {
+            id: int_(r, 0)?,
+            name: str_(r, 1)?,
+            description: opt_str(r, 2)?,
+            file: r.get::<_, Option<Vec<u8>>>(3)?,
+            is_gif: bool_(r, 4)?,
+            width: int_(r, 5)?,
+            height: int_(r, 6)?,
+            file_path: str_(r, 7)?,
+            is_absolute_path: bool_(r, 8)?,
+            asset_guid: str_(r, 9)?,
+            link: opt_str(r, 10)?,
+            added_datetime: str_(r, 11)?,
+            ..Default::default()
+        })
+    })?;
+    rows.collect()
+}
+
+pub fn card_cover(conn: &Connection, task_id: i64) -> Result<Option<Attachment>, Error> {
+    let sql = "SELECT a.id, a.name, a.file FROM card c JOIN attachment a ON a.id = c.coverAttachmentId WHERE c.id = ? AND c.deleted = 0";
+    conn.query_row(sql, params![task_id], |r| Ok(Attachment { id: int_(r, 0)?, name: str_(r, 1)?, file: r.get(2)?, ..Default::default() })).optional()
+}

@@ -1,0 +1,389 @@
+//! Local automation API shared by the desktop app and `taskitty-api` binary.
+//!
+//! This deliberately binds only to loopback. It accepts the app's persisted
+//! active workspace by default; an explicit workspace must already be known in
+//! `workspaces.json`, so the API cannot be used as a generic SQLite opener.
+
+use std::{net::SocketAddr, path::PathBuf, sync::Arc};
+
+use axum::{
+    extract::{Path, State},
+    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
+    routing::{get, patch, post},
+    Json, Router,
+};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use getrandom::fill;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use taskitty_model::{Board, Tag, Task};
+
+use crate::{db::AppDb, mutate, query, workspace};
+
+const DEFAULT_PORT: u16 = 38_473;
+
+#[derive(Clone)]
+struct ApiState { token: Arc<String> }
+
+#[derive(Debug)]
+struct ApiError(StatusCode, String);
+
+impl ApiError {
+    fn bad(message: impl Into<String>) -> Self { Self(StatusCode::BAD_REQUEST, message.into()) }
+    fn not_found(message: impl Into<String>) -> Self { Self(StatusCode::NOT_FOUND, message.into()) }
+    fn unauthorized() -> Self { Self(StatusCode::UNAUTHORIZED, "missing or invalid bearer token".into()) }
+}
+
+impl From<rusqlite::Error> for ApiError {
+    fn from(value: rusqlite::Error) -> Self { Self(StatusCode::INTERNAL_SERVER_ERROR, value.to_string()) }
+}
+
+impl axum::response::IntoResponse for ApiError {
+    fn into_response(self) -> axum::response::Response {
+        (self.0, Json(json!({ "error": self.1 }))).into_response()
+    }
+}
+
+#[derive(Deserialize)]
+struct WorkspaceRequest { workspace: Option<String> }
+
+/// Request to create a project-local configuration file. `replace` defaults
+/// to false so API clients cannot overwrite an existing config accidentally.
+#[derive(Deserialize)]
+struct WriteProjectConfig {
+    directory: String,
+    workspace: Option<String>,
+    replace: Option<bool>,
+    board_id: Option<i64>,
+    board_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CreateBoard { name: String, description: Option<String>, workspace: Option<String> }
+#[derive(Deserialize)]
+struct EditBoard { name: Option<String>, description: Option<String>, workspace: Option<String> }
+#[derive(Deserialize)]
+struct CreateList { board_id: i64, name: String, workspace: Option<String> }
+#[derive(Deserialize)]
+struct EditList { name: Option<String>, workspace: Option<String> }
+#[derive(Deserialize)]
+struct CreateTask { list_id: i64, name: String, workspace: Option<String> }
+#[derive(Deserialize)]
+struct EditTask {
+    name: Option<String>, description: Option<String>, hidden: Option<bool>,
+    due_datetime: Option<String>, workspace: Option<String>,
+    done: Option<bool>, doing: Option<bool>, on_hold: Option<bool>,
+}
+#[derive(Deserialize)]
+struct CreateComment { message: String, workspace: Option<String> }
+#[derive(Deserialize)]
+struct EditComment { message: String, workspace: Option<String> }
+#[derive(Deserialize)]
+struct CreateTag { board_id: i64, name: String, color: Option<String>, workspace: Option<String> }
+#[derive(Deserialize)]
+struct TaskTag { tag_id: i64, workspace: Option<String> }
+#[derive(Deserialize)]
+struct UploadAttachment { name: String, data_base64: String, workspace: Option<String> }
+
+fn authorize(headers: &HeaderMap, state: &ApiState) -> Result<(), ApiError> {
+    let value = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    if value.strip_prefix("Bearer ") == Some(state.token.as_str()) { Ok(()) } else { Err(ApiError::unauthorized()) }
+}
+
+fn token() -> Result<String, ApiError> {
+    let path = workspace::api_token_file();
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        let existing = existing.trim();
+        if !existing.is_empty() { return Ok(existing.to_string()); }
+    }
+    std::fs::create_dir_all(workspace::data_dir()).map_err(|e| ApiError::bad(e.to_string()))?;
+    let mut bytes = [0u8; 32];
+    fill(&mut bytes).map_err(|e| ApiError::bad(format!("could not generate API token: {e}")))?;
+    let value = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    std::fs::write(&path, format!("{value}\n")).map_err(|e| ApiError::bad(e.to_string()))?;
+    Ok(value)
+}
+
+fn db_for(explicit: Option<&str>) -> Result<AppDb, ApiError> {
+    let registry = workspace::Registry::load(&workspace::registry_file());
+    let path = match explicit {
+        Some(path) if registry.workspaces.iter().any(|known| workspace::same_path_str(known, path)) => PathBuf::from(path),
+        Some(_) => return Err(ApiError::bad("workspace is not registered in Taskitty")),
+        None => registry.active.map(PathBuf::from).unwrap_or_else(workspace::default_db_path),
+    };
+    AppDb::open(&path).map_err(ApiError::from)
+}
+
+fn workspace_for_config(explicit: Option<&str>) -> Result<String, ApiError> {
+    let registry = workspace::Registry::load(&workspace::registry_file());
+    match explicit {
+        Some(path) if registry.workspaces.iter().any(|known| workspace::same_path_str(known, path)) => Ok(path.trim().to_string()),
+        Some(_) => Err(ApiError::bad("workspace is not registered in Taskitty")),
+        None => registry.active.ok_or_else(|| ApiError::bad("no active Taskitty workspace")),
+    }
+}
+
+fn loaded_task(conn: &rusqlite::Connection, task_id: i64) -> Result<Task, ApiError> {
+    let board_id: i64 = conn.query_row(
+        "SELECT l.board_id FROM card c JOIN list l ON l.id = c.list_id WHERE c.id = ? AND c.deleted = 0",
+        [task_id], |row| row.get(0),
+    ).map_err(|_| ApiError::not_found("task not found"))?;
+    query::load_board(conn, board_id)?.lists.into_iter().flat_map(|list| list.tasks)
+        .find(|task| task.id == task_id).ok_or_else(|| ApiError::not_found("task not found"))
+}
+
+async fn health(headers: HeaderMap, State(state): State<ApiState>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    Ok(Json(json!({ "ok": true, "service": "taskitty-api" })))
+}
+
+/// Generates `taskitty.json` in an existing project directory. The workspace
+/// must be registered; callers must explicitly opt into replacement.
+async fn write_project_config(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<WriteProjectConfig>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    let workspace_path = workspace_for_config(req.workspace.as_deref())?;
+    let path = workspace::write_project_config(
+        &req.directory,
+        &workspace_path,
+        req.replace.unwrap_or(false),
+        req.board_id,
+        req.board_name.as_deref(),
+    ).map_err(ApiError::bad)?;
+    Ok(Json(json!({ "path": path })))
+}
+
+async fn boards(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Vec<Board>>, ApiError> {
+    authorize(&headers, &state)?;
+    let db = db_for(req.workspace.as_deref())?;
+    Ok(Json(db.with_conn(|conn| query::list_boards(conn)).map_err(ApiError::from)?))
+}
+
+async fn board(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Board>, ApiError> {
+    authorize(&headers, &state)?;
+    let db = db_for(req.workspace.as_deref())?;
+    Ok(Json(db.with_conn(|conn| query::load_board(conn, id)).map_err(ApiError::from)?))
+}
+
+async fn create_board(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<CreateBoard>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
+    let db = db_for(req.workspace.as_deref())?;
+    let id = db.with_conn(|conn| mutate::create_board(conn, &req.name, req.description.as_deref()))?;
+    Ok(Json(json!({ "id": id })))
+}
+
+async fn edit_board(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<EditBoard>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    let db = db_for(req.workspace.as_deref())?;
+    db.with_conn(|conn| {
+        if let Some(name) = req.name.as_deref() { mutate::rename_board(conn, id, name)?; }
+        if req.description.is_some() { conn.execute("UPDATE board SET description = ? WHERE id = ?", rusqlite::params![req.description, id])?; }
+        Ok::<_, rusqlite::Error>(())
+    })?;
+    Ok(Json(json!({ "id": id })))
+}
+
+async fn delete_board(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    db.with_conn(|conn| mutate::remove_board(conn, id))?; Ok(Json(json!({ "id": id })))
+}
+
+async fn create_list(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<CreateList>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
+    let db = db_for(req.workspace.as_deref())?; let id = db.with_conn(|conn| mutate::add_list(conn, req.board_id, &req.name))?;
+    Ok(Json(json!({ "id": id })))
+}
+
+async fn edit_list(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<EditList>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    if let Some(name) = req.name.as_deref() { db.with_conn(|conn| mutate::rename_list(conn, id, name))?; }
+    Ok(Json(json!({ "id": id })))
+}
+
+async fn delete_list(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    db.with_conn(|conn| mutate::remove_list(conn, id))?; Ok(Json(json!({ "id": id })))
+}
+
+async fn create_task(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<CreateTask>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
+    let db = db_for(req.workspace.as_deref())?; let id = db.with_conn(|conn| mutate::add_task(conn, req.list_id, &req.name))?;
+    Ok(Json(json!({ "id": id })))
+}
+
+async fn edit_task(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<EditTask>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    db.with_conn(|conn| {
+        // Read current values from DB so we can decide whether to toggle or just set.
+        let (cur_done, cur_doing, cur_on_hold): (i64, i64, i64) = conn.query_row(
+            "SELECT done, doing, onhold FROM card WHERE id = ? AND deleted = 0", [id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+            },
+        ).map_err(|_| ApiError::not_found("task not found"))?;
+
+        // Handle workflow flags (done/doing/on_hold) via toggle_card_flag so auto-move rules fire.
+        if let Some(done) = req.done {
+            if done && cur_done == 0 {
+                mutate::toggle_card_flag(conn, id, mutate::CardFlag::Done)?;
+            } else if !done && cur_done != 0 {
+                // Turn off: just set directly (no auto-move when flag turns off).
+                conn.execute("UPDATE card SET done = 0, done_datetime = NULL WHERE id = ?", [id])?;
+            }
+        }
+        if let Some(doing) = req.doing {
+            if doing && cur_doing == 0 {
+                mutate::toggle_card_flag(conn, id, mutate::CardFlag::Doing)?;
+            } else if !doing && cur_doing != 0 {
+                conn.execute("UPDATE card SET doing = 0 WHERE id = ?", [id])?;
+            }
+        }
+        if let Some(on_hold) = req.on_hold {
+            if on_hold && cur_on_hold == 0 {
+                mutate::toggle_card_flag(conn, id, mutate::CardFlag::OnHold)?;
+            } else if !on_hold && cur_on_hold != 0 {
+                conn.execute("UPDATE card SET onhold = 0 WHERE id = ?", [id])?;
+            }
+        }
+
+        // Non-workflow fields: still use save_task for name/description/hidden/due.
+        let mut task = loaded_task(conn, id)?;
+        if let Some(name) = req.name { task.name = name; }
+        if let Some(description) = req.description { task.description = Some(description); }
+        if let Some(hidden) = req.hidden { task.hidden = hidden; }
+        if let Some(due) = req.due_datetime { task.has_due_date = !due.is_empty(); task.due_datetime = (!due.is_empty()).then_some(due); }
+        mutate::save_task(conn, &task).map_err(ApiError::from)
+    })?;
+    Ok(Json(json!({ "id": id })))
+}
+
+async fn delete_task(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    db.with_conn(|conn| mutate::delete_task(conn, id))?; Ok(Json(json!({ "id": id })))
+}
+
+/// Single-task read: the full task object plus its list name and board id, so
+/// API clients can discover comment ids without pulling a whole board.
+async fn task_detail(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    let (list_name, board_id) = db.with_conn(|conn| conn.query_row(
+        "SELECT l.name, l.board_id FROM card c JOIN list l ON l.id = c.list_id WHERE c.id = ? AND c.deleted = 0",
+        [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+    )).map_err(|_| ApiError::not_found("task not found"))?;
+    let task = db.with_conn(|conn| loaded_task(conn, id))?;
+    Ok(Json(json!({ "id": id, "board_id": board_id, "list_name": list_name, "task": task })))
+}
+
+/// Adds a card comment authored by the first member (same as the desktop app).
+async fn create_comment(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<CreateComment>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    if req.message.trim().is_empty() { return Err(ApiError::bad("message is required")); }
+    let db = db_for(req.workspace.as_deref())?;
+    let present = db.with_conn(|conn| conn.query_row(
+        "SELECT 1 FROM card WHERE id = ? AND deleted = 0", [id], |r| r.get::<_, i64>(0),
+    )).is_ok();
+    if !present { return Err(ApiError::not_found("task not found")); }
+    let comment_id = db.with_conn(|conn| mutate::add_comment(conn, id, &req.message))?;
+    Ok(Json(json!({ "id": comment_id })))
+}
+
+/// Edits a comment's message and stamps `edited_datetime`. 404s when the id is unknown.
+async fn edit_comment(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<EditComment>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    if req.message.trim().is_empty() { return Err(ApiError::bad("message is required")); }
+    let db = db_for(req.workspace.as_deref())?;
+    let changed = db.with_conn(|conn| mutate::edit_comment(conn, id, &req.message))?;
+    if changed == 0 { return Err(ApiError::not_found("comment not found")); }
+    Ok(Json(json!({ "id": id })))
+}
+
+async fn delete_comment(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    let removed = db.with_conn(|conn| mutate::delete_comment(conn, id))?;
+    if removed == 0 { return Err(ApiError::not_found("comment not found")); }
+    Ok(Json(json!({ "id": id })))
+}
+
+fn decode_attachment(req: &UploadAttachment) -> Result<Vec<u8>, ApiError> {
+    if req.name.trim().is_empty() { return Err(ApiError::bad("attachment name is required")); }
+    let bytes = STANDARD.decode(req.data_base64.as_bytes()).map_err(|_| ApiError::bad("attachment data must be base64"))?;
+    if bytes.is_empty() { return Err(ApiError::bad("attachment data is required")); }
+    // Screenshots and design previews are modest PNGs; retain a hard limit so
+    // local automation cannot accidentally put huge arbitrary blobs in SQLite.
+    if bytes.len() > 20 * 1024 * 1024 { return Err(ApiError::bad("attachment exceeds the 20 MiB limit")); }
+    Ok(bytes)
+}
+
+/// Uploads a card attachment and makes it the card cover.
+async fn attach_task(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<UploadAttachment>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    let bytes = decode_attachment(&req)?;
+    let db = db_for(req.workspace.as_deref())?;
+    let attachment_id = db.with_conn(|conn| {
+        let attachment_id = mutate::add_attachment(conn, id, req.name.trim(), &bytes)?;
+        mutate::set_card_cover(conn, id, Some(attachment_id))?;
+        Ok::<_, rusqlite::Error>(attachment_id)
+    }).map_err(|error| if matches!(error, rusqlite::Error::QueryReturnedNoRows) { ApiError::not_found("task not found") } else { ApiError::from(error) })?;
+    Ok(Json(json!({ "task_id": id, "attachment_id": attachment_id, "cover": true })))
+}
+
+/// Uploads a file attachment for an existing task comment.
+async fn attach_comment(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<UploadAttachment>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    let bytes = decode_attachment(&req)?;
+    let db = db_for(req.workspace.as_deref())?;
+    let attachment_id = db.with_conn(|conn| mutate::add_comment_attachment(conn, id, req.name.trim(), &bytes))
+        .map_err(|error| if matches!(error, rusqlite::Error::QueryReturnedNoRows) { ApiError::not_found("comment not found") } else { ApiError::from(error) })?;
+    Ok(Json(json!({ "comment_id": id, "attachment_id": attachment_id })))
+}
+
+async fn tags(headers: HeaderMap, State(state): State<ApiState>, Path(board_id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Vec<Tag>>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    Ok(Json(db.with_conn(|conn| Ok::<_, rusqlite::Error>(query::load_board(conn, board_id)?.tags))?))
+}
+async fn create_tag(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<CreateTag>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
+    let db = db_for(req.workspace.as_deref())?; let id = db.with_conn(|conn| mutate::create_tag(conn, req.board_id, req.name.trim(), req.color.as_deref()))?;
+    Ok(Json(json!({"id": id})))
+}
+async fn add_task_tag(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<TaskTag>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?; db.with_conn(|conn| mutate::add_tag_to_card(conn, id, req.tag_id))?; Ok(Json(json!({"task_id":id,"tag_id":req.tag_id})))
+}
+async fn remove_task_tag(headers: HeaderMap, State(state): State<ApiState>, Path((id, tag_id)): Path<(i64, i64)>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?; db.with_conn(|conn| mutate::remove_tag_from_card(conn, id, tag_id))?; Ok(Json(json!({"task_id":id,"tag_id":tag_id})))
+}
+
+/// Starts the loopback server. The desktop application is intentionally not
+/// required: use the companion binary as a background process when automating.
+pub async fn serve(port: u16) -> Result<(), String> {
+    let state = ApiState { token: Arc::new(token().map_err(|e| e.1)?) };
+    let app = Router::new()
+        .route("/v1/health", get(health))
+        .route("/v1/project-config", post(write_project_config))
+        .route("/v1/boards", post(boards))
+        .route("/v1/boards/{id}", post(board).patch(edit_board).delete(delete_board))
+        .route("/v1/boards/create", post(create_board))
+        .route("/v1/lists", post(create_list))
+        .route("/v1/lists/{id}", patch(edit_list).delete(delete_list))
+        .route("/v1/tasks", post(create_task))
+        .route("/v1/tasks/{id}", post(task_detail).patch(edit_task).delete(delete_task))
+        .route("/v1/tasks/{id}/comments", post(create_comment))
+        .route("/v1/tasks/{id}/attachments", post(attach_task))
+        .route("/v1/comments/{id}", patch(edit_comment).delete(delete_comment))
+        .route("/v1/comments/{id}/attachments", post(attach_comment))
+        .route("/v1/boards/{id}/tags", post(tags))
+        .route("/v1/tags", post(create_tag))
+        .route("/v1/tasks/{id}/tags", post(add_task_tag))
+        .route("/v1/tasks/{id}/tags/{tag_id}", axum::routing::delete(remove_task_tag))
+        .with_state(state);
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    eprintln!("Taskitty local API listening at http://{addr}");
+    axum::serve(tokio::net::TcpListener::bind(addr).await.map_err(|e| e.to_string())?, app).await.map_err(|e| e.to_string())
+}
+
+pub fn default_port() -> u16 { std::env::var("TASKITTY_API_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_PORT) }
+pub fn print_token() -> Result<(), String> { println!("{}", token().map_err(|e| e.1)?); Ok(()) }
+
+/// Returns the persisted bearer token, generating one on first use. The desktop
+/// app surfaces it in its settings overlay so released users can copy it without
+/// touching files or terminals. Never log or commit it.
+pub fn managed_token() -> Result<String, String> { token().map_err(|e| e.1) }

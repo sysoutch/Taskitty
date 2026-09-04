@@ -1,0 +1,62 @@
+{
+  "name": "taskitty",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Taskitty for Rust - TypeScript typings and tooling (the UI itself is Leptos/wasm; see Cargo workspace)",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "cargo test --workspace",
+    "check": "cargo check --workspace && cargo check -p taskitty-frontend --target wasm32-unknown-unknown",
+    "wasm": "node scripts/run-trunk.js build",
+    "wasm:release": "node scripts/run-trunk.js build --release",
+    "css": "node scripts/build-css.js",
+    "dist-css": "node scripts/copy-dist-css.js",
+    "bundle-api": "node scripts/copy-api-bin.js",
+    "icons": "python scripts/make-icons.py",
+    "dev": "npm run dev:desktop",
+    "dev:desktop": "npm run css && npm run wasm && npm run dist-css && cargo run -p taskitty --bin taskitty",
+    "dev:browser": "npm run css && npm run wasm && npm run dist-css && cargo run -p server --bin server",
+    "serve:browser": "cargo run -p server --bin server",
+    "dev:api": "cargo run -p taskitty --bin taskitty-api",
+    "build": "npm run css && npm run wasm:release && npm run dist-css && cargo build --release -p taskitty",
+    "taskitty": "node scripts/taskitty/taskitty-launcher.cjs",
+    "taskitty:configure-api": "node scripts/taskitty/taskitty-launcher.cjs configure",
+    "taskitty:install-context-menu": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/taskitty-context-menu.ps1 install",
+    "taskitty:uninstall-context-menu": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/taskitty-context-menu.ps1 uninstall",
+    "taskitty:add": "node scripts/taskitty/taskitty-launcher.cjs add",
+    "taskitty:done": "node scripts/taskitty/taskitty-launcher.cjs done",
+    "taskitty:boards": "node scripts/taskitty/taskitty-launcher.cjs boards",
+    "taskitty:create-board": "node scripts/taskitty/taskitty-launcher.cjs create-board",
+    "taskitty:create-list": "node scripts/taskitty/taskitty-launcher.cjs create-list",
+    "taskitty:delete-board": "node scripts/taskitty/taskitty-launcher.cjs delete-board",
+    "taskitty:board": "node scripts/taskitty/taskitty-launcher.cjs board",
+    "taskitty:description": "node scripts/taskitty/taskitty-launcher.cjs description",
+    "taskitty:rename": "node scripts/taskitty/taskitty-launcher.cjs rename",
+    "taskitty:health": "node scripts/taskitty/taskitty-launcher.cjs health",
+    "taskitty:start-api": "node scripts/taskitty/taskitty-launcher.cjs start",
+    "taskitty:stop-api": "node scripts/taskitty/taskitty-launcher.cjs stop",
+    "taskitty:status": "node scripts/taskitty/taskitty-launcher.cjs status",
+    "taskitty:doing": "node scripts/taskitty/taskitty-launcher.cjs doing",
+    "taskitty:on_hold": "node scripts/taskitty/taskitty-launcher.cjs on_hold",
+    "taskitty:undone": "node scripts/taskitty/taskitty-launcher.cjs undone",
+    "taskitty:off_doing": "node scripts/taskitty/taskitty-launcher.cjs off_doing",
+    "taskitty:off_on_hold": "node scripts/taskitty/taskitty-launcher.cjs off_on_hold",
+    "taskitty:delete": "node scripts/taskitty/taskitty-launcher.cjs delete",
+    "taskitty:comment": "node scripts/taskitty/taskitty-launcher.cjs comment",
+    "taskitty:edit_comment": "node scripts/taskitty/taskitty-launcher.cjs edit_comment",
+    "taskitty:delete_comment": "node scripts/taskitty/taskitty-launcher.cjs delete_comment",
+    "taskitty:attach": "node scripts/taskitty/taskitty-launcher.cjs attach",
+    "taskitty:comment-attach": "node scripts/taskitty/taskitty-launcher.cjs comment-attach",
+    "taskitty:task": "node scripts/taskitty/taskitty-launcher.cjs task"
+    ,"taskitty:tags": "node scripts/taskitty/taskitty-launcher.cjs tags"
+    ,"taskitty:create-tag": "node scripts/taskitty/taskitty-launcher.cjs create-tag"
+    ,"taskitty:tag-task": "node scripts/taskitty/taskitty-launcher.cjs tag-task"
+    ,"urage-blog": "node scripts/urage-blog/urage-blog-launcher.cjs"
+    ,"urage-blog:publish": "node scripts/urage-blog/urage-blog-launcher.cjs publish"
+  },
+  "devDependencies": {
+    "sass": "^1.103.1",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.5.0"
+  }
+}

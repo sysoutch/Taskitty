@@ -1,0 +1,779 @@
+//! Write-side operations: the Rust port of the mutating methods that live in
+//! Unity's `UR_TkWorkspace.cs` (AddBoard/AddList/AddTask/MoveCard/...), minus
+//! undo/redo and Trello sync, which are not part of v0.1.
+
+use rusqlite::{params, Connection, Error};
+
+use crate::db::now_utc;
+
+/// `SELECT COALESCE(MAX(position), -1) + 1` helper (empty scope => 0).
+fn next_position(conn: &Connection, sql: &str, param: i64) -> Result<i64, Error> {
+    let mut st = conn.prepare(sql)?;
+    let v: Option<Option<i64>> = st.query_row(params![param], |r| r.get(0)).ok();
+    Ok(v.flatten().unwrap_or(-1) + 1)
+}
+
+// --- Boards ------------------------------------------------------------------
+
+/// Creates a board plus its initial "To Do" list (Unity's default).
+pub fn create_board(conn: &Connection, name: &str, description: Option<&str>) -> Result<i64, Error> {
+    conn.execute(
+        "INSERT INTO board (name, description) VALUES (?1, ?2)",
+        params![name, description],
+    )?;
+    let board_id = conn.last_insert_rowid();
+
+    // Default list so the board is usable immediately.
+    let pos = next_position(conn, "SELECT COALESCE(MAX(position), -1) FROM list WHERE board_id = ?", board_id)?;
+    conn.execute(
+        "INSERT INTO list (board_id, position, name) VALUES (?, ?, ?)",
+        params![board_id, pos, "To Do"],
+    )?;
+    Ok(board_id)
+}
+
+pub fn rename_board(conn: &Connection, board_id: i64, name: &str) -> Result<(), Error> {
+    conn.execute("UPDATE board SET name = ? WHERE id = ?", params![name, board_id]).map(|_| ())
+}
+
+/// Stores the three Unity workflow routing rules. Each selected target must
+/// belong to the board; accepting a foreign list would silently corrupt the
+/// card move performed later when a state is toggled.
+pub fn save_board_workflow_rules(
+    conn: &Connection,
+    board_id: i64,
+    move_done: bool, done_list_id: i64,
+    move_doing: bool, doing_list_id: i64,
+    move_on_hold: bool, on_hold_list_id: i64,
+) -> Result<(), Error> {
+    for (enabled, list_id) in [(move_done, done_list_id), (move_doing, doing_list_id), (move_on_hold, on_hold_list_id)] {
+        if enabled && conn.query_row("SELECT EXISTS(SELECT 1 FROM list WHERE id = ? AND board_id = ?)", params![list_id, board_id], |row| row.get::<_, bool>(0))? == false {
+            return Err(Error::QueryReturnedNoRows);
+        }
+    }
+    conn.execute(
+        "UPDATE board SET moveCardOnMarkDone = ?, moveCardOnMarkDoneToListId = ?, \
+            moveCardOnMarkDoing = ?, moveCardOnMarkDoingToListId = ?, \
+            moveCardOnMarkOnHold = ?, moveCardOnMarkOnHoldToListId = ? WHERE id = ?",
+        params![move_done, done_list_id, move_doing, doing_list_id, move_on_hold, on_hold_list_id, board_id],
+    ).map(|_| ())
+}
+
+/// Hard delete; the DDL cascades remove everything below. (Unity soft-deletes
+/// and supports undo; v0.1 keeps it simple.)
+pub fn remove_board(conn: &Connection, board_id: i64) -> Result<(), Error> {
+    conn.execute("DELETE FROM board WHERE id = ?", params![board_id]).map(|_| ())
+}
+
+// --- Notes -------------------------------------------------------------------
+
+pub fn create_note(conn: &Connection, title: &str, content: Option<&str>) -> Result<i64, Error> {
+    conn.execute("INSERT INTO note (title, content) VALUES (?, ?)", params![title, content])?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn save_note(conn: &Connection, id: i64, title: &str, content: Option<&str>) -> Result<(), Error> {
+    conn.execute("UPDATE note SET title = ?, content = ? WHERE id = ?", params![title, content, id]).map(|_| ())
+}
+
+pub fn remove_note(conn: &Connection, id: i64) -> Result<(), Error> {
+    conn.execute("DELETE FROM note WHERE id = ?", params![id]).map(|_| ())
+}
+
+// --- Lists ---------------------------------------------------------------------
+
+pub fn add_list(conn: &Connection, board_id: i64, name: &str) -> Result<i64, Error> {
+    let pos = next_position(conn, "SELECT COALESCE(MAX(position), -1) FROM list WHERE board_id = ?", board_id)?;
+    conn.execute(
+        "INSERT INTO list (board_id, position, name) VALUES (?, ?, ?)",
+        params![board_id, pos, name],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn rename_list(conn: &Connection, list_id: i64, name: &str) -> Result<(), Error> {
+    conn.execute("UPDATE list SET name = ? WHERE id = ?", params![name, list_id]).map(|_| ())
+}
+
+/// Removes the column and (via FK cascade) its tasks.
+pub fn remove_list(conn: &Connection, list_id: i64) -> Result<(), Error> {
+    conn.execute("DELETE FROM list WHERE id = ?", params![list_id]).map(|_| ())
+}
+
+pub fn set_list_hidden(conn: &Connection, list_id: i64, hidden: bool) -> Result<(), Error> {
+    conn.execute("UPDATE list SET hidden = ? WHERE id = ?", params![hidden, list_id]).map(|_| ())
+}
+
+pub fn move_all_tasks(conn: &mut Connection, from_list_id: i64, to_list_id: i64) -> Result<usize, Error> {
+    if from_list_id == to_list_id { return Ok(0); }
+    let tx = conn.transaction()?;
+    let from_board: i64 = tx.query_row("SELECT board_id FROM list WHERE id = ? AND deleted = 0", params![from_list_id], |r| r.get(0))?;
+    let to_board: i64 = tx.query_row("SELECT board_id FROM list WHERE id = ? AND deleted = 0", params![to_list_id], |r| r.get(0))?;
+    if from_board != to_board { return Err(Error::QueryReturnedNoRows); }
+    let mut position: i64 = tx.query_row("SELECT COALESCE(MAX(position), -1) + 1 FROM card WHERE list_id = ? AND deleted = 0", params![to_list_id], |r| r.get(0))?;
+    let ids: Vec<i64> = {
+        let mut statement = tx.prepare("SELECT id FROM card WHERE list_id = ? AND deleted = 0 ORDER BY position, rowid")?;
+        let ids = statement.query_map(params![from_list_id], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        ids
+    };
+    for id in &ids { tx.execute("UPDATE card SET list_id = ?, position = ? WHERE id = ?", params![to_list_id, position, id])?; position += 1; }
+    tx.commit()?;
+    Ok(ids.len())
+}
+
+/// Moves a list within its board — insert before `before_list_id` (or append at
+/// the end when `None`) and renumber positions densely, mirroring Unity's
+/// `UR_TkWorkspace.UpdateListPositions`. No-ops on same-list / cross-board drops.
+pub fn move_list(conn: &mut Connection, list_id: i64, before_list_id: Option<i64>) -> Result<(), Error> {
+    let tx = conn.transaction()?;
+
+    let board_id: i64 = tx
+        .query_row("SELECT board_id FROM list WHERE id = ? AND deleted = 0", params![list_id], |r| r.get(0))
+        .map_err(|_| Error::QueryReturnedNoRows)?;
+
+    if let Some(before) = before_list_id {
+        if before == list_id {
+            tx.rollback()?;
+            return Ok(());
+        }
+        let other_board: i64 = tx
+            .query_row("SELECT board_id FROM list WHERE id = ? AND deleted = 0", params![before], |r| r.get(0))
+            .unwrap_or(-1);
+        if other_board != board_id {
+            tx.rollback()?;
+            return Ok(()); // dropping across boards is not a v0.1 feature
+        }
+    }
+
+    let mut ids: Vec<i64> = {
+        let mut st = tx.prepare("SELECT id FROM list WHERE board_id = ? AND deleted = 0 ORDER BY position, rowid")?;
+        let rows = st.query_map(params![board_id], |r| r.get::<_, i64>(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+
+    let from_pos = match ids.iter().position(|&x| x == list_id) {
+        Some(p) => p,
+        None => return Err(Error::QueryReturnedNoRows),
+    };
+    ids.remove(from_pos);
+    let to_pos = match before_list_id {
+        Some(before) => ids.iter().position(|&x| x == before).unwrap_or(ids.len()),
+        None => ids.len(),
+    };
+    ids.insert(to_pos, list_id);
+
+    for (pos, id) in ids.into_iter().enumerate() {
+        tx.execute("UPDATE list SET position = ? WHERE id = ?", params![pos as i64, id])?;
+    }
+
+    tx.commit()?;
+    Ok(())
+}
+
+/// Moves a whole list (and therefore its cards) to another board.  Lists are
+/// owned by boards while cards are owned by lists, so cards deliberately keep
+/// their `list_id`; both affected boards are renumbered densely afterwards.
+pub fn move_list_to_board(conn: &mut Connection, list_id: i64, to_board_id: i64) -> Result<(), Error> {
+    let tx = conn.transaction()?;
+    let from_board_id: i64 = tx.query_row(
+        "SELECT board_id FROM list WHERE id = ? AND deleted = 0",
+        params![list_id],
+        |r| r.get(0),
+    )?;
+    tx.query_row(
+        "SELECT id FROM board WHERE id = ? AND deleted = 0",
+        params![to_board_id],
+        |r| r.get::<_, i64>(0),
+    )?;
+    if from_board_id == to_board_id {
+        tx.rollback()?;
+        return Ok(());
+    }
+
+    let list_ids = |board_id| -> Result<Vec<i64>, Error> {
+        let mut statement = tx.prepare(
+            "SELECT id FROM list WHERE board_id = ? AND deleted = 0 ORDER BY position, rowid",
+        )?;
+        let ids = statement
+            .query_map(params![board_id], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
+    };
+    let mut source_ids = list_ids(from_board_id)?;
+    source_ids.retain(|id| *id != list_id);
+    let target_position = list_ids(to_board_id)?.len() as i64;
+
+    tx.execute(
+        "UPDATE list SET board_id = ?, position = ? WHERE id = ?",
+        params![to_board_id, target_position, list_id],
+    )?;
+    for (position, id) in source_ids.into_iter().enumerate() {
+        tx.execute("UPDATE list SET position = ? WHERE id = ?", params![position as i64, id])?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+// --- Tasks -----------------------------------------------------------------------
+
+/// Appends a new task to the end of `list_id`. Returns its id.
+pub fn add_task(conn: &Connection, list_id: i64, name: &str) -> Result<i64, Error> {
+    let now = now_utc();
+    let pos = next_position(conn, "SELECT COALESCE(MAX(position), -1) FROM card WHERE list_id = ?", list_id)?;
+    conn.execute(
+        "INSERT INTO card (list_id, position, name, added_datetime, edited_datetime, last_activity_datetime) \
+         VALUES (?, ?, ?, ?, ?, ?)",
+        params![list_id, pos, name, now, now, now],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Deletes the task and (via FK cascade) its checklists/comments/links.
+pub fn delete_task(conn: &Connection, task_id: i64) -> Result<(), Error> {
+    conn.execute("DELETE FROM card WHERE id = ?", params![task_id]).map(|_| ())
+}
+
+/// Unity's Copy Task action: duplicates scalar card fields into the same list.
+pub fn copy_task(conn: &Connection, task_id: i64) -> Result<i64, Error> {
+    let (list_id, name, description): (i64, String, Option<String>) = conn.query_row("SELECT list_id,name,description FROM card WHERE id = ? AND deleted = 0", params![task_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    add_task(conn, list_id, &format!("{name} (copy)" )).and_then(|id| { conn.execute("UPDATE card SET description = ? WHERE id = ?", params![description, id])?; Ok(id) })
+}
+
+pub fn set_task_hidden(conn: &Connection, task_id: i64, hidden: bool) -> Result<(), Error> {
+    conn.execute("UPDATE card SET hidden = ? WHERE id = ?", params![hidden, task_id]).map(|_| ())
+}
+
+/// Flips `done` and stamps/clears `done_datetime`. Returns the new state.
+/// A card workflow flag (Unity's per-card done/doing/on-hold toggles).
+#[derive(Clone, Copy, PartialEq)]
+pub enum CardFlag {
+    Done,
+    Doing,
+    OnHold,
+}
+
+impl CardFlag {
+    /// `(card column, board rule column, board target-list column)`.
+    fn columns(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            CardFlag::Done => ("done", "moveCardOnMarkDone", "moveCardOnMarkDoneToListId"),
+            CardFlag::Doing => ("doing", "moveCardOnMarkDoing", "moveCardOnMarkDoingToListId"),
+            CardFlag::OnHold => ("onhold", "moveCardOnMarkOnHold", "moveCardOnMarkOnHoldToListId"),
+        }
+    }
+}
+
+/// Flips one workflow flag of a card and returns the new value. When the flag
+/// turns *on* and the board has an auto-move rule for it, the card is moved to
+/// the end of that list (Unity: `MoveCardOnMark*` / `...ToListId`). Turning a
+/// flag off never moves the card.
+pub fn toggle_card_flag(conn: &mut Connection, task_id: i64, flag: CardFlag) -> Result<bool, Error> {
+    let (col, rule_col, target_col) = flag.columns();
+    let current: bool = conn.query_row(
+        &format!("SELECT {col} FROM card WHERE id = ? AND deleted = 0"),
+        params![task_id],
+        |r| -> Result<i64, Error> { r.get(0) },
+    )? != 0;
+    let now = now_utc();
+    if flag == CardFlag::Done {
+        // Done additionally stamps `done_datetime` (existing behaviour).
+        conn.execute(
+            "UPDATE card SET done = ?, done_datetime = ?, last_activity_datetime = ? WHERE id = ?",
+            params![(if current { 0 } else { 1 }) as i64, if current { None } else { Some(now.clone()) }, now, task_id],
+        )?;
+    } else {
+        conn.execute(
+            &format!("UPDATE card SET {col} = ?, last_activity_datetime = ? WHERE id = ?"),
+            params![(if current { 0 } else { 1 }) as i64, now, task_id],
+        )?;
+    }
+
+    let new_value = !current;
+    if new_value {
+        // Auto-move rule (Unity: MoveCardOnMark*ToListId), read from the board.
+        let (rule_on, target_list): (bool, i64) = conn.query_row(
+            &format!(
+                "SELECT b.{rule_col}, b.{target_col} FROM board AS b JOIN list AS l ON l.board_id = b.id \
+                 WHERE l.id = (SELECT list_id FROM card WHERE id = ? AND deleted = 0)"
+            ),
+            params![task_id],
+            |r| -> Result<(bool, i64), Error> { Ok((r.get::<_, i64>(0)? != 0, r.get(1)?)) },
+        )?;
+        if rule_on && target_list > 0 {
+            let cur_list: i64 = conn.query_row(
+                "SELECT list_id FROM card WHERE id = ? AND deleted = 0", params![task_id], |r| r.get(0),
+            )?;
+            if target_list != cur_list {
+                move_task(conn, task_id, target_list, None)?;
+            }
+        }
+    }
+    Ok(new_value)
+}
+
+/// Toggles `done` (stamps `done_datetime`). Returns the new state.
+pub fn toggle_done(conn: &mut Connection, task_id: i64) -> Result<bool, Error> {
+    toggle_card_flag(conn, task_id, CardFlag::Done)
+}
+
+/// Toggles `released` and stamps/clears `released_datetime`. Unity does not
+/// define an auto-move rule for release, unlike done/doing/on-hold.
+pub fn toggle_released(conn: &Connection, task_id: i64) -> Result<bool, Error> {
+    let current: bool = conn.query_row(
+        "SELECT released FROM card WHERE id = ? AND deleted = 0", params![task_id],
+        |r| -> Result<i64, Error> { r.get(0) },
+    )? != 0;
+    let now = now_utc();
+    conn.execute(
+        "UPDATE card SET released = ?, released_datetime = ?, last_activity_datetime = ? WHERE id = ?",
+        params![(if current { 0 } else { 1 }) as i64, if current { None } else { Some(now.clone()) }, now, task_id],
+    )?;
+    Ok(!current)
+}
+
+/// Moves a task to `to_list_id` at dense index `position` (None => end of
+/// list). Both affected lists are renumbered afterwards, mirroring Unity's
+/// `UpdateTaskPositions`.
+pub fn move_task(conn: &mut Connection, task_id: i64, to_list_id: i64, position: Option<i64>) -> Result<(), Error> {
+    let tx = conn.transaction()?;
+    let from_list_id: i64 = tx.query_row(
+        "SELECT list_id FROM card WHERE id = ? AND deleted = 0", params![task_id], |r| r.get(0),
+    )?;
+
+    if from_list_id != to_list_id || position.is_some() {
+        // Change membership first (no-op when already in the target list).
+        tx.execute(
+            "UPDATE card SET list_id = ?, last_activity_datetime = ? WHERE id = ?",
+            params![to_list_id, now_utc(), task_id],
+        )?;
+
+        let mut affected: Vec<i64> = vec![to_list_id];
+        if from_list_id != to_list_id {
+            affected.push(from_list_id);
+        }
+        for (i, list_id) in affected.iter().enumerate() {
+            let is_target = i == 0;
+            let mut ids: Vec<i64> = {
+                let mut st = tx.prepare(
+                    "SELECT id FROM card WHERE list_id = ? AND deleted = 0 ORDER BY position, rowid")?;
+                let rows = st.query_map(params![list_id], |r| -> Result<i64, Error> { r.get(0) })?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            };
+            if is_target {
+                ids.retain(|&id| id != task_id);
+                let idx = match position {
+                    Some(p) => p.max(0).min(ids.len() as i64),
+                    None => ids.len() as i64,
+                } as usize;
+                ids.insert(idx, task_id);
+            }
+            for (pos, id) in ids.into_iter().enumerate() {
+                tx.execute("UPDATE card SET position = ? WHERE id = ?", params![pos as i64, id])?;
+            }
+        }
+    }
+
+    tx.commit()?;
+    Ok(())
+}
+
+use taskitty_model::{Member, Tag};
+
+use crate::query::{opt_str, str_};
+
+/// Persists the scalar fields of a task. The UI sends back the full object it
+/// loaded plus user edits; nested join data is ignored here on purpose.
+pub fn save_task(conn: &Connection, t: &taskitty_model::Task) -> Result<(), Error> {
+    let now = now_utc();
+    conn.execute(
+        "UPDATE card SET \
+            name = ?, description = ?, hasColor = ?, color = ?, \
+            hidden = ?, done = ?, doing = ?, onhold = ?, released = ?, \
+            repeat = ?, repeat_interval = ?, repeat_unit = ?, \
+            repeat_day_of_week = ?, repeat_ordinal_in_month = ?, repeat_month_of_year = ?, \
+            repeat_endDateTime = ?, hasStartDate = ?, start_datetime = ?, hasDueDate = ?, due_datetime = ?, \
+            useEstimatedCompletionDuration = ?, minEstimatedCompletionTimeUnit = ?, minEstimatedCompletionTime = ?, \
+            maxEstimatedCompletionTimeUnit = ?, maxEstimatedCompletionTime = ?, \
+            doneInVersion = ?, releasedInVersion = ?, \
+            edited_datetime = ?, last_activity_datetime = ? \
+         WHERE id = ?",
+        params![
+            t.name, t.description, t.has_color as i64, t.color,
+            t.hidden as i64, t.done as i64, t.doing as i64, t.on_hold as i64, t.released as i64,
+            t.repeat as i64, t.repeat_interval, t.repeat_unit,
+            t.repeat_day_of_week, t.repeat_ordinal_in_month, t.repeat_month_of_year,
+            t.repeat_end_date_time, t.has_start_date as i64, t.start_datetime,
+            t.has_due_date as i64, t.due_datetime,
+            t.use_estimated_completion_duration as i64,
+            t.min_estimated_completion_time_unit, t.min_estimated_completion_time,
+            t.max_estimated_completion_time_unit, t.max_estimated_completion_time,
+            t.done_in_version, t.released_in_version,
+            now, now, t.id,
+        ],
+    )?;
+    Ok(())
+}
+
+// --- Checklists / todos ---------------------------------------------------------
+
+pub fn add_checklist(conn: &Connection, card_id: i64, name: &str) -> Result<i64, Error> {
+    let pos = next_position(conn, "SELECT COALESCE(MAX(position), -1) FROM checklist WHERE card_id = ?", card_id)?;
+    conn.execute(
+        "INSERT INTO checklist (card_id, position, name) VALUES (?, ?, ?)",
+        params![card_id, pos, name],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn rename_checklist(conn: &Connection, checklist_id: i64, name: &str) -> Result<(), Error> {
+    conn.execute("UPDATE checklist SET name = ? WHERE id = ?", params![name, checklist_id]).map(|_| ())
+}
+
+/// Removes the checklist and (via FK cascade) its todos.
+pub fn remove_checklist(conn: &Connection, checklist_id: i64) -> Result<(), Error> {
+    conn.execute("DELETE FROM checklist WHERE id = ?", params![checklist_id]).map(|_| ())
+}
+
+pub fn remove_all_checklists(conn: &Connection, task_id: i64) -> Result<usize, Error> { conn.execute("DELETE FROM checklist WHERE card_id = ?", params![task_id]) }
+
+pub fn add_todo(conn: &Connection, checklist_id: i64, name: &str) -> Result<i64, Error> {
+    let pos = next_position(conn, "SELECT COALESCE(MAX(position), -1) FROM todo WHERE checklist_id = ?", checklist_id)?;
+    conn.execute(
+        "INSERT INTO todo (checklist_id, position, name, done) VALUES (?, ?, ?, 0)",
+        params![checklist_id, pos, name],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Flips `done`. Returns the new state.
+pub fn toggle_todo(conn: &Connection, todo_id: i64) -> Result<bool, Error> {
+    let current: bool = conn.query_row("SELECT done FROM todo WHERE id = ?", params![todo_id], |r| -> Result<i64, Error> { r.get(0) })
+        .map(|b| b != 0).unwrap_or(false);
+    conn.execute("UPDATE todo SET done = ? WHERE id = ?", params![(if current { 0 } else { 1 }) as i64, todo_id])?;
+    Ok(!current)
+}
+
+pub fn remove_todo(conn: &Connection, todo_id: i64) -> Result<(), Error> {
+    conn.execute("DELETE FROM todo WHERE id = ?", params![todo_id]).map(|_| ())
+}
+
+// --- Comments ---------------------------------------------------------------------
+
+/// Adds a comment authored by the first member of the database (Unity uses the
+/// currently selected user; v0.1 has no user switching yet). Returns id.
+pub fn add_comment(conn: &Connection, card_id: i64, message: &str) -> Result<i64, Error> {
+    let author: Option<i64> = conn
+        .query_row("SELECT id FROM member ORDER BY rowid LIMIT 1", [], |r| r.get(0))
+        .ok();
+    let now = now_utc();
+    conn.execute(
+        "INSERT INTO comment (card_id, author_id, message, added_datetime, edited_datetime) \
+         VALUES (?, ?, ?, ?, ?)",
+        params![card_id, author, message, now, now],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Returns rows changed (0 when the comment does not exist), so API callers can 404.
+pub fn delete_comment(conn: &Connection, comment_id: i64) -> Result<usize, Error> {
+    conn.execute("DELETE FROM comment WHERE id = ?", params![comment_id])
+}
+
+/// Edits a comment's message and stamps `edited_datetime`. Returns rows changed.
+pub fn edit_comment(conn: &Connection, comment_id: i64, message: &str) -> Result<usize, Error> {
+    conn.execute(
+        "UPDATE comment SET message = ?, edited_datetime = ? WHERE id = ?",
+        params![message, now_utc(), comment_id],
+    )
+}
+
+// --- Tags -----------------------------------------------------------------------------
+
+/// Creates a board tag. `color` is a hex string (stored verbatim; the `tag`
+/// table has no `hasColor` flag).
+pub fn create_tag(conn: &Connection, board_id: i64, name: &str, color: Option<&str>) -> Result<i64, Error> {
+    conn.execute(
+        "INSERT INTO tag (board_id, name, color) VALUES (?, ?, ?)",
+        params![board_id, name, color],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Updates a board tag, including the Unity estimated-completion fields used
+/// by Project Outlook. The tag remains a board-owned shared definition.
+pub fn save_tag(conn: &Connection, tag: &Tag) -> Result<(), Error> {
+    conn.execute(
+        "UPDATE tag SET name = ?, color = ?, useEstimatedCompletionDuration = ?, \
+         minEstimatedCompletionTimeUnit = ?, minEstimatedCompletionTime = ?, \
+         maxEstimatedCompletionTimeUnit = ?, maxEstimatedCompletionTime = ? WHERE id = ?",
+        params![
+            tag.name, tag.color, tag.use_estimated_completion_duration as i64,
+            tag.min_estimated_completion_time_unit, tag.min_estimated_completion_time,
+            tag.max_estimated_completion_time_unit, tag.max_estimated_completion_time, tag.id,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Removes the tag and (via FK cascade on `card_tag`) its links to cards.
+pub fn remove_tag(conn: &Connection, tag_id: i64) -> Result<(), Error> {
+    conn.execute("DELETE FROM tag WHERE id = ?", params![tag_id]).map(|_| ())
+}
+
+/// Links a card and a tag (no-ops when already linked).
+pub fn add_tag_to_card(conn: &Connection, card_id: i64, tag_id: i64) -> Result<(), Error> {
+    let existing: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM card_tag WHERE card_id = ? AND tag_id = ?", params![card_id, tag_id], |r| r.get(0),
+    )?;
+    if existing == 0 {
+        conn.execute(
+            "INSERT INTO card_tag (card_id, tag_id) VALUES (?, ?)", params![card_id, tag_id],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn remove_tag_from_card(conn: &Connection, card_id: i64, tag_id: i64) -> Result<(), Error> {
+    conn.execute("DELETE FROM card_tag WHERE card_id = ? AND tag_id = ?", params![card_id, tag_id]).map(|_| ())
+}
+
+pub fn remove_all_tags_from_card(conn: &Connection, card_id: i64) -> Result<usize, Error> { conn.execute("DELETE FROM card_tag WHERE card_id = ?", params![card_id]) }
+
+// --- Members -----------------------------------------------------------------------------
+
+/// All members including their Unity-compatible avatar BLOB. The editor uses
+/// this only in the workspace member manager, where the small image payload is
+/// necessary to preview and replace an avatar.
+pub fn list_members(conn: &Connection) -> Result<Vec<Member>, Error> {
+    let mut stmt = conn.prepare("SELECT id, trelloMemberId, name, description, avatar FROM member ORDER BY rowid")?;
+    let rows = stmt.query_map([], |r| {
+        Ok(Member {
+            id: r.get(0)?,
+            trello_member_id: opt_str(r, 1)?,
+            name: str_(r, 2)?,
+            description: opt_str(r, 3)?,
+            avatar: r.get(4)?,
+            ..Default::default()
+        })
+    })?;
+    rows.collect::<Result<Vec<_>, _>>()
+}
+
+pub fn create_member(conn: &Connection, name: &str, description: Option<&str>) -> Result<i64, Error> {
+    conn.execute(
+        "INSERT INTO member (name, description) VALUES (?, ?)", params![name, description],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Updates the mutable Unity `UR_TkMember` fields. Avatar bytes have their own
+/// upload surface; keeping this mutation text-only avoids needlessly rewriting
+/// a BLOB when a user corrects a name or role.
+pub fn save_member(conn: &Connection, id: i64, name: &str, description: Option<&str>) -> Result<usize, Error> {
+    conn.execute(
+        "UPDATE member SET name = ?, description = ? WHERE id = ?",
+        params![name, description, id],
+    )
+}
+
+/// Deletes a member and lets Unity's preserved foreign-key cascade remove its
+/// card assignments. Returns the affected member row count for callers that
+/// need to distinguish a stale id from a successful deletion.
+pub fn remove_member(conn: &Connection, id: i64) -> Result<usize, Error> {
+    conn.execute("DELETE FROM member WHERE id = ?", params![id])
+}
+
+pub fn save_member_avatar(conn: &Connection, id: i64, avatar: Option<&[u8]>) -> Result<usize, Error> {
+    conn.execute("UPDATE member SET avatar = ? WHERE id = ?", params![avatar, id])
+}
+
+// --- Milestones (Unity: UR_TkMilestonesPanel / AddNewMilestone...) -----------------
+
+/// Unity's `AddNewMilestoneCategory` default.
+pub fn add_milestone_category(conn: &Connection, name: &str) -> Result<i64, Error> {
+    conn.execute(
+        "INSERT INTO milestonecategory (name) VALUES (?)", params![name],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Renames a category and optionally sets its color (`None` keeps the current one).
+pub fn update_milestone_category(conn: &Connection, id: i64, name: &str, color: Option<&str>) -> Result<(), Error> {
+    match color {
+        Some(c) => conn.execute(
+            "UPDATE milestonecategory SET name = ?, hasColor = 1, color = ? WHERE id = ?",
+            params![name, c, id],
+        ),
+        None => conn.execute("UPDATE milestonecategory SET name = ? WHERE id = ?", params![name, id]),
+    }?;
+    Ok(())
+}
+
+/// Removes the category; DDL cascades its milestones and their card links.
+pub fn remove_milestone_category(conn: &Connection, id: i64) -> Result<(), Error> {
+    conn.execute("DELETE FROM milestonecategory WHERE id = ?", params![id]).map(|_| ())
+}
+
+/// Unity's `AddNewMilestone(categoryId, "New Milestone")`.
+pub fn add_milestone(conn: &Connection, category_id: i64, name: &str) -> Result<i64, Error> {
+    conn.execute(
+        "INSERT INTO milestone (category_id, name) VALUES (?, ?)", params![category_id, name],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Updates the editable columns of a milestone (`UR_TkDatabaseManager.UpdateMilestone`).
+pub fn save_milestone(conn: &Connection, m: &taskitty_model::Milestone) -> Result<(), Error> {
+    conn.execute(
+        "UPDATE milestone SET name = ?, description = ?, hasDueDate = ?, due_datetime = ?, done = ? WHERE id = ?",
+        params![m.name, m.description, (if m.has_due_date { 1 } else { 0 }) as i64, m.due_datetime, (if m.done { 1 } else { 0 }) as i64, m.id],
+    )?;
+    Ok(())
+}
+
+pub fn toggle_milestone_done(conn: &Connection, id: i64) -> Result<bool, Error> {
+    let current: bool = conn
+        .query_row("SELECT done FROM milestone WHERE id = ?", params![id], |r| r.get::<_, i64>(0).map(|v| v != 0))
+        .unwrap_or(false);
+    conn.execute(
+        "UPDATE milestone SET done = ? WHERE id = ?",
+        params![(if !current { 1 } else { 0 }) as i64, id],
+    )?;
+    Ok(!current)
+}
+
+/// Removes the milestone and (via FK cascade on `card_milestone`) its card links.
+pub fn remove_milestone(conn: &Connection, id: i64) -> Result<(), Error> {
+    conn.execute("DELETE FROM milestone WHERE id = ?", params![id]).map(|_| ())
+}
+
+// --- Card ↔ milestone / member links ---------------------------------------------
+
+/// Links a card to a milestone (no-ops when already linked).
+pub fn link_card_to_milestone(conn: &Connection, card_id: i64, milestone_id: i64) -> Result<(), Error> {
+    let existing: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM card_milestone WHERE card_id = ? AND milestone_id = ?",
+        params![card_id, milestone_id], |r| r.get(0),
+    )?;
+    if existing == 0 {
+        conn.execute(
+            "INSERT INTO card_milestone (card_id, milestone_id) VALUES (?, ?)",
+            params![card_id, milestone_id],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn unlink_card_from_milestone(conn: &Connection, card_id: i64, milestone_id: i64) -> Result<(), Error> {
+    conn.execute(
+        "DELETE FROM card_milestone WHERE card_id = ? AND milestone_id = ?",
+        params![card_id, milestone_id],
+    )?;
+    Ok(())
+}
+
+/// Assigns a member to a card (no-ops when already assigned).
+pub fn add_member_to_card(conn: &Connection, card_id: i64, member_id: i64) -> Result<(), Error> {
+    let existing: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM card_member WHERE card_id = ? AND member_id = ?",
+        params![card_id, member_id], |r| r.get(0),
+    )?;
+    if existing == 0 {
+        conn.execute(
+            "INSERT INTO card_member (card_id, member_id) VALUES (?, ?)",
+            params![card_id, member_id],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn remove_member_from_card(conn: &Connection, card_id: i64, member_id: i64) -> Result<(), Error> {
+    conn.execute(
+        "DELETE FROM card_member WHERE card_id = ? AND member_id = ?",
+        params![card_id, member_id],
+    )?;
+    Ok(())
+}
+
+// --- Attachments -----------------------------------------------------------------
+
+/// Inserts an attachment row and links it to the card. The preserved Unity DDL
+/// makes `card_attachment.card_id` a primary key (one link per card), so a new
+/// upload *replaces* the previous one: its link is dropped and, when nothing
+/// else references it, the old row is deleted too. Returns the new id.
+pub fn add_attachment(conn: &Connection, card_id: i64, name: &str, data: &[u8]) -> Result<i64, Error> {
+    conn.query_row(
+        "SELECT id FROM card WHERE id = ? AND deleted = 0", params![card_id], |r| r.get::<_, i64>(0),
+    )?;
+
+    if let Ok(old) = conn.query_row(
+        "SELECT attachment_id FROM card_attachment WHERE card_id = ?", params![card_id], |r| r.get::<_, i64>(0),
+    ) {
+        // A card can only have one linked attachment in the preserved schema.
+        // Replacing that attachment must also clear a cover that pointed to it.
+        conn.execute("UPDATE card SET coverAttachmentId = NULL WHERE id = ? AND coverAttachmentId = ?", params![card_id, old])?;
+        conn.execute("DELETE FROM card_attachment WHERE card_id = ?", params![card_id])?;
+        let refs: i64 = conn.query_row(
+            "SELECT (SELECT COUNT(*) FROM comment_attachment WHERE attachment_id = ?) \
+                   + (SELECT COUNT(*) FROM note_attachment WHERE attachment_id = ?) \
+                   + (SELECT COUNT(*) FROM card WHERE coverAttachmentId = ?)",
+            params![old, old, old], |r| r.get(0),
+        )?;
+        if refs == 0 {
+            conn.execute("DELETE FROM attachment WHERE id = ?", params![old])?;
+        }
+    }
+
+    let now = now_utc();
+    conn.execute(
+        "INSERT INTO attachment (name, file, addedDateTime) VALUES (?, ?, ?)",
+        params![name, data, now],
+    )?;
+    let id = conn.last_insert_rowid();
+    conn.execute(
+        "INSERT INTO card_attachment (card_id, attachment_id) VALUES (?, ?)",
+        params![card_id, id],
+    )?;
+    Ok(id)
+}
+
+/// Stores a standalone attachment and links it to a comment. Comment uploads do
+/// not replace card attachments: a review can retain both the current capture
+/// (card cover) and its proposed redesign (comment attachment).
+pub fn add_comment_attachment(conn: &Connection, comment_id: i64, name: &str, data: &[u8]) -> Result<i64, Error> {
+    conn.query_row("SELECT id FROM comment WHERE id = ?", params![comment_id], |r| r.get::<_, i64>(0))?;
+    let now = now_utc();
+    conn.execute(
+        "INSERT INTO attachment (name, file, addedDateTime) VALUES (?, ?, ?)",
+        params![name, data, now],
+    )?;
+    let id = conn.last_insert_rowid();
+    conn.execute(
+        "INSERT INTO comment_attachment (comment_id, attachment_id) VALUES (?, ?)",
+        params![comment_id, id],
+    )?;
+    Ok(id)
+}
+
+/// Unlinks an attachment from its card and deletes the row. FK cascades clear
+/// comment/note links; a card cover pointing at it is nulled out by the DDL.
+pub fn remove_attachment(conn: &Connection, attachment_id: i64) -> Result<(), Error> {
+    conn.execute("DELETE FROM card_attachment WHERE attachment_id = ?", params![attachment_id])?;
+    conn.execute("DELETE FROM attachment WHERE id = ?", params![attachment_id]).map(|_| ())
+}
+
+/// Persists the non-BLOB metadata on an existing attachment. File contents and
+/// thumbnail data are intentionally left untouched by this editor operation.
+pub fn save_attachment_metadata(conn: &Connection, attachment: &taskitty_model::Attachment) -> Result<(), Error> {
+    conn.execute(
+        "UPDATE attachment SET name = ?, description = ?, filePath = ?, isAbsolutePath = ?, assetGUID = ?, link = ? WHERE id = ?",
+        params![attachment.name, attachment.description, attachment.file_path, attachment.is_absolute_path as i64, attachment.asset_guid, attachment.link, attachment.id],
+    ).map(|_| ())
+}
+
+pub fn set_card_cover(conn: &Connection, task_id: i64, attachment_id: Option<i64>) -> Result<(), Error> {
+    if let Some(attachment_id) = attachment_id {
+        conn.query_row("SELECT ca.attachment_id FROM card_attachment ca JOIN card c ON c.id = ca.card_id WHERE ca.card_id = ? AND ca.attachment_id = ? AND c.deleted = 0", params![task_id, attachment_id], |r| r.get::<_, i64>(0))?;
+    }
+    conn.execute("UPDATE card SET coverAttachmentId = ? WHERE id = ? AND deleted = 0", params![attachment_id, task_id]).map(|_| ())
+}

@@ -1,0 +1,40 @@
+/* Tailwind entry for the Taskitty UI (compiled to style/tailwind.min.css by the
+   Trunk pre-build hook; see Trunk.toml). shadcn/ui components bring their own
+   utility classes — this file only provides those utilities plus the theme
+   variables they reference. main.css loads after it and wins on conflicts. */
+
+@tailwind components;
+@tailwind utilities;
+
+/* Minimal reset for shadcn elements. Tailwind's preflight (@tailwind base) is
+   intentionally omitted so the existing native UI keeps its current UA +
+   main.css styling (margins, form control defaults). */
+button,
+input,
+textarea {
+    font-family: inherit;
+}
+
+/* shadcn/ui theme variables (HSL triplets), mapped onto Taskitty's palette so
+   component colors match the existing app: dark slate chrome, light cards. */
+:root {
+    --background: 222 47% 11%;        /* #0f172a page background              */
+    --foreground: 214 32% 91%;        /* #e2e8f0 main text                    */
+    --card: 0 0% 98%;                 /* #f8fafc kanban cards (light)         */
+    --card-foreground: 222 47% 11%;
+    --popover: 217 33% 17%;           /* #1e293b panel                        */
+    --popover-foreground: 214 32% 91%;
+    --primary: 217 91% 60%;           /* #3b82f6 accent blue                  */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 215 25% 27%;         /* #334155 neutral slate                */
+    --secondary-foreground: 214 32% 91%;
+    --muted: 217 33% 17%;             /* panel-ish subtle fill                */
+    --muted-foreground: 215 20% 62%;  /* #94a3b8 muted text                   */
+    --accent: 217 33% 17%;            /* hover fills                          */
+    --accent-foreground: 214 32% 91%;
+    --destructive: 0 84% 60%;         /* #ef4444 danger red                   */
+    --destructive-foreground: 0 0% 100%;
+    --border: 215 25% 27%;            /* #334155 borders                      */
+    --input: 215 25% 27%;             /* input field borders                  */
+    --ring: 217 91% 60%;              /* focus rings = accent                 */
+}

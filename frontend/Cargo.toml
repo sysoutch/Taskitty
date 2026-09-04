@@ -1,0 +1,64 @@
+[package]
+name = "taskitty-frontend"
+version = "0.1.0"
+edition = "2021"
+
+# The Leptos UI for Taskitty (client-side wasm). Built with Trunk, not
+# cargo-leptos:
+#   trunk serve --port 3000   dev server (tauri.conf.json `devUrl`)
+#   trunk build               release bundle into `dist/` (Tauri's frontendDist)
+#
+# The Tauri shell (src-tauri) embeds `dist/` into release binaries; debug
+# builds load the UI from the dev server instead.
+
+[dependencies]
+leptos = { workspace = true, features = ["csr"] }
+either_of = { workspace = true }
+leptos-shadcn-ui = { workspace = true }
+taskitty-model = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde-wasm-bindgen = "0.6" # deserialises Tauri invoke responses (JsValue -> T)
+base64 = { workspace = true } # data-URL previews + upload payloads
+wasm-bindgen = { workspace = true } # version floats with Cargo.lock; keep wasm-bindgen-cli in sync
+js-sys = { workspace = true } # `Date` is not a js-sys feature; the type ships unconditionally
+web-sys = {
+    workspace = true,
+    features = [
+        "Event",
+        "DataTransfer",
+        "Document",
+        "Element",
+        "DomRect",
+        "Blob",
+        "File",
+        "FileList",
+        "FocusEvent",
+        "InputEvent",
+        "KeyboardEvent",
+        "PointerEvent",
+        "Location",
+        "HtmlInputElement",
+        "HtmlAnchorElement",
+        "HtmlElement",
+        "Node",
+        "NodeList",
+        "HtmlTextAreaElement",
+        "HtmlSelectElement",
+        "Headers",
+        "Request",
+        "RequestInit",
+        "Response",
+        "Storage",
+        "Window",
+        "Url",
+        # settings overlay: copy the API token to the clipboard
+        "Navigator",
+        "Clipboard",
+    ],
+}
+wasm-bindgen-futures = { workspace = true }
+console_error_panic_hook = { workspace = true }
+pulldown-cmark = { workspace = true }
+chrono = { workspace = true }
+lucide-leptos = { workspace = true }

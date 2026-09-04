@@ -1,0 +1,26 @@
+[package]
+name = "taskitty"
+version = "0.1.0"
+edition = "2021"
+
+# The binary is produced by src/main.rs; the library holds all logic so it can
+# be unit-tested without spinning up a window.
+[lib]
+name = "taskitty_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { workspace = true }
+
+[dependencies]
+tauri = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rusqlite = { workspace = true }
+chrono = { workspace = true }
+dirs = { workspace = true }
+base64 = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+getrandom = { workspace = true }
+taskitty-model = { workspace = true }

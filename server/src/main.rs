@@ -1,0 +1,112 @@
+//! Dev-mode HTTP server for the Taskitty frontend.
+//!
+//! Serves whatever `trunk build` wrote to `frontend/dist/` (wasm bundle,
+//! minified CSS, static assets) on 127.0.0.1:3000 — handy for looking at the
+//! UI in a plain browser. IPC calls fail there (no Tauri), which is fine for
+//! browser-preview work; use `npm run dev` for full end-to-end testing. Run
+//! `npm run wasm` first so `frontend/dist/` exists.
+
+use std::{sync::Arc};
+
+use axum::{extract::{Path, Query, State}, http::{header::ORIGIN, HeaderMap, StatusCode}, routing::{get, post}, Json, Router};
+use taskitty_lib::{db::AppDb, mutate, query, workspace};
+use tower_http::services::ServeDir;
+
+#[derive(Clone)]
+struct BrowserState { db: Arc<AppDb> }
+
+fn active_db() -> Result<AppDb, String> {
+    let registry = workspace::Registry::load(&workspace::registry_file());
+    let path = registry.active.map(Into::into).unwrap_or_else(workspace::default_db_path);
+    AppDb::open(&path).map_err(|error| error.to_string())
+}
+
+fn db_error(error: rusqlite::Error) -> (StatusCode, String) { (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()) }
+
+async fn browser_boards(State(state): State<BrowserState>) -> Result<Json<Vec<taskitty_model::Board>>, (StatusCode, String)> {
+    state.db.with_conn(|conn| query::list_boards(conn)).map(Json).map_err(db_error)
+}
+
+async fn browser_board_lists(State(state): State<BrowserState>, Path(id): Path<i64>) -> Result<Json<taskitty_model::Board>, (StatusCode, String)> {
+    state.db.with_conn(|conn| query::board_lists(conn, id)).map(Json).map_err(db_error)
+}
+
+#[derive(serde::Deserialize)]
+struct PageQuery { offset: i64, limit: i64 }
+
+async fn browser_list_page(State(state): State<BrowserState>, Path(id): Path<i64>, Query(page): Query<PageQuery>) -> Result<Json<taskitty_model::List>, (StatusCode, String)> {
+    state.db.with_conn(|conn| query::list_page(conn, id, page.offset, page.limit)).map(Json).map_err(db_error)
+}
+
+async fn browser_task(State(state): State<BrowserState>, Path(id): Path<i64>) -> Result<Json<taskitty_model::Task>, (StatusCode, String)> {
+    state.db.with_conn(|conn| query::task_detail(conn, id)).map(Json).map_err(db_error)
+}
+
+/// Cover BLOBs are intentionally fetched separately from paged task rows so
+/// browser scrolling retains the same bounded lazy-asset behavior as desktop.
+async fn browser_card_cover(State(state): State<BrowserState>, Path(id): Path<i64>) -> Result<Json<Option<taskitty_model::Attachment>>, (StatusCode, String)> {
+    state.db.with_conn(|conn| query::card_cover(conn, id)).map(Json).map_err(db_error)
+}
+
+fn browser_write_origin(headers: &HeaderMap) -> Result<(), (StatusCode, String)> {
+    match headers.get(ORIGIN).and_then(|value| value.to_str().ok()) {
+        Some("http://127.0.0.1:3000") | Some("http://localhost:3000") => Ok(()),
+        _ => Err((StatusCode::FORBIDDEN, "browser writes require the local Taskitty page origin".into())),
+    }
+}
+
+#[derive(serde::Deserialize)] struct NewBoard { name: String, description: Option<String> }
+#[derive(serde::Deserialize)] struct NewList { board_id: i64, name: String }
+#[derive(serde::Deserialize)] struct NewTask { list_id: i64, name: String }
+
+async fn browser_create_board(headers: HeaderMap, State(state): State<BrowserState>, Json(body): Json<NewBoard>) -> Result<Json<i64>, (StatusCode, String)> {
+    browser_write_origin(&headers)?; if body.name.trim().is_empty() { return Err((StatusCode::BAD_REQUEST, "board name is required".into())); }
+    state.db.with_conn(|conn| mutate::create_board(conn, &body.name, body.description.as_deref())).map(Json).map_err(db_error)
+}
+async fn browser_create_list(headers: HeaderMap, State(state): State<BrowserState>, Json(body): Json<NewList>) -> Result<Json<i64>, (StatusCode, String)> {
+    browser_write_origin(&headers)?; if body.name.trim().is_empty() { return Err((StatusCode::BAD_REQUEST, "list name is required".into())); }
+    state.db.with_conn(|conn| mutate::add_list(conn, body.board_id, &body.name)).map(Json).map_err(db_error)
+}
+async fn browser_create_task(headers: HeaderMap, State(state): State<BrowserState>, Json(body): Json<NewTask>) -> Result<Json<i64>, (StatusCode, String)> {
+    browser_write_origin(&headers)?; if body.name.trim().is_empty() { return Err((StatusCode::BAD_REQUEST, "task name is required".into())); }
+    state.db.with_conn(|conn| mutate::add_task(conn, body.list_id, &body.name)).map(Json).map_err(db_error)
+}
+
+/// Resolve Trunk's output from this crate's manifest path rather than the
+/// process working directory. `cargo run -p server` runs from the workspace
+/// root, where a literal `../frontend/dist` pointed outside this repository
+/// and caused every browser request to return 404.
+fn site_root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../frontend/dist")
+}
+
+#[tokio::main]
+async fn main() {
+    simple_logger::init().expect("log init failed; is RUST_LOG set?");
+    // ServeDir falls back to index.html for "/" automatically and serves the
+    // whole built site (wasm, css, assets) from target/site.
+    let site_root = site_root();
+    log::info!("serving Taskitty browser bundle from {}", site_root.display());
+    let db = Arc::new(active_db().expect("could not open active Taskitty workspace"));
+    let app = Router::new()
+        .route("/browser-api/boards", get(browser_boards))
+        .route("/browser-api/boards/{id}/lists", get(browser_board_lists))
+        .route("/browser-api/lists/{id}/page", get(browser_list_page))
+        .route("/browser-api/tasks/{id}", get(browser_task))
+        .route("/browser-api/tasks/{id}/cover", get(browser_card_cover))
+        .route("/browser-api/boards", post(browser_create_board))
+        .route("/browser-api/lists", post(browser_create_list))
+        .route("/browser-api/tasks", post(browser_create_task))
+        .with_state(BrowserState { db })
+        .fallback_service(ServeDir::new(site_root));
+
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 3000));
+    log::info!("Taskitty dev server: http://{addr}");
+    axum::serve(
+        tokio::net::TcpListener::bind(addr).await.expect("port 3000 in use"),
+        app,
+    )
+    .await
+    .expect("server crashed");
+}

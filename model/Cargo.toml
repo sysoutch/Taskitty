@@ -1,0 +1,10 @@
+[package]
+name = "taskitty-model"
+version = "0.1.0"
+edition = "2021"
+
+# Pure domain model shared by the Tauri backend (src-tauri) and the Leptos UI
+# (app, compiled to wasm). Keep this crate dependency-light: it must compile on
+# both native targets and wasm32-unknown-unknown.
+[dependencies]
+serde = { workspace = true }

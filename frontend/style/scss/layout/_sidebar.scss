@@ -1,0 +1,49 @@
+/* Workspace sidebar */
+.sidebar {
+    width: 252px;
+    flex: 0 0 252px;
+    display: flex;
+    flex-direction: column;
+    padding: 20px 15px 18px;
+    background: var(--sidebar);
+    border-right: 1px solid var(--line);
+}
+.sidebar-brand { display: flex; align-items: center; gap: 10px; padding: 0 2px 20px; }
+.sidebar h1 { margin: 0; font-size: 20px; letter-spacing: -.035em; }
+.board-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 11px;
+    color: var(--muted);
+    background: #1b2026;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+}
+.board-search input { width: 100%; padding: 0; color: var(--text-soft); background: transparent; border: 0; outline: 0; }
+.workspace-head { display: flex; align-items: center; justify-content: space-between; padding: 23px 4px 18px; }
+.workspace-head > div { display: flex; flex-direction: column; gap: 2px; }
+.eyebrow, .sidebar-section-title { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
+.workspace-head strong { color: var(--text-soft); font-size: 14px; }
+.sidebar-section-title { display: flex; justify-content: space-between; padding: 0 5px 9px; }
+.boards { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.board-row {
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 9px;
+    border-radius: 7px;
+    color: #abb1bb;
+    cursor: pointer;
+    position: relative;
+}
+.board-row:hover { color: white; background: #1d232a; }
+.board-row.selected { color: white; background: #2a2f37; }
+.board-row.selected::before { content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 3px; border-radius: 3px; background: var(--accent); }
+.board-row.list-drop-target { outline: 2px dashed var(--accent); outline-offset: -3px; background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+.row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dot { width: 8px; height: 8px; flex: none; border-radius: 50%; }
+.new-board { display: grid; grid-template-columns: 1fr; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+.new-board-btn { width: 100%; }

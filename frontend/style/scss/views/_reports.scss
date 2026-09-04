@@ -1,0 +1,92 @@
+/* Calendar / milestones / report areas -------------------------------------- */
+
+/* Non-board visual-review pass: give data-heavy views the same clear surface
+   hierarchy as the board without changing their controls or workflows. */
+.calendar-view, .milestones-view, .report-view, .outlook-view, .notes-view, .blog-view, .ws-view, .mind-map-view, .flowchart-view {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 42%, var(--shell)) 0, var(--shell) 220px);
+}
+.cal-head, .ms-head, .rep-head, .notes-head, .ws-head, .blog-head, .flow-canvas header, .diagram-toolbar {
+  border-bottom-color: color-mix(in srgb, var(--line) 82%, var(--accent));
+}
+.cal-cell, .ms-cat, .rep-filters, .rep-document, .roadmap-quarter, .notes-list, .note-markdown, .ws-row, .ws-pathbar, .ws-browse-list, .blog-writing, .blog-publish-card, .flow-stage, .mind-note {
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .13);
+}
+.cal-cell:hover, .ms-row:hover, .rep-row:hover, .roadmap-task:hover, .ws-row:hover, .note-item:hover, .flow-node:hover, .mind-note:hover {
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--line-strong));
+}
+.cal-cell.today, .ms-cat:focus-within, .notes-view:focus-within, .ws-view:focus-within {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 54%, transparent), 0 12px 30px rgba(0, 0, 0, .18);
+}
+.cal-head, .ms-head, .rep-head { min-height: 96px; display: flex; align-items: center; gap: 24px; padding: 20px 30px; border-bottom: 1px solid #222830; }
+.cal-head h2, .ms-head h2, .rep-head h2 { margin: 0; font-size: 26px; line-height: 1.2; letter-spacing: -.035em; }
+.cal-head p, .ms-head p, .rep-head p { margin: 7px 0 0; color: var(--muted); font-size: 13px; }
+.cal-nav { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+
+/* Calendar */
+.cal { overflow-y: auto; }
+.cal-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; padding: 12px 30px 4px; color: var(--muted); font-size: 11px; font-weight: 650; }
+.cal-weekdays span { text-align: center; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; padding: 4px 30px 28px; align-content: start; }
+.cal-cell { min-height: 98px; display: flex; flex-direction: column; gap: 5px; padding: 7px 8px; background: #151a20; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.cal-cell.other { background: transparent; border-style: dashed; opacity: .4; }
+.cal-cell.today { border-color: var(--accent); }
+.cal-daynum { font-size: 11px; font-weight: 650; color: var(--muted); }.cal-cell.today .cal-daynum { color: var(--accent); }
+.cal-chips { display: flex; flex-direction: column; gap: 3px; overflow-y: auto; min-height: 0; }
+.cal-chip { padding: 3px 7px; border-radius: 5px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: color-mix(in srgb, var(--chip-color) 20%, transparent); color: color-mix(in srgb, var(--chip-color) 60%, white); }
+.cal-chip.due { border-left: 3px solid var(--chip-color); }
+.cal-chip.done { opacity: .55; text-decoration: line-through; }
+
+/* Milestones */
+.ms { overflow-y: auto; }
+.ms-cat { margin: 16px 30px; display: flex; flex-direction: column; gap: 9px; padding: 12px 14px; background: #151a20; border: 1px solid var(--line); border-radius: 9px; }
+.ms-cat-head { display: flex; align-items: center; gap: 9px; font-size: 15px; }
+.ms-dot { width: 10px; height: 10px; flex: none; border-radius: 50%; background: #79838e; }
+.ms-actions { margin-left: auto; display: flex; gap: 4px; }
+.ms-cat-head .icon-btn, .ms-row .icon-btn { opacity: .5; }.ms-cat:hover .ms-cat-head .icon-btn, .ms-row:hover .icon-btn { opacity: 1; }
+.ms-rows { display: flex; flex-direction: column; gap: 6px; }
+.ms-row { display: flex; align-items: center; gap: 9px; padding: 8px 10px; background: var(--surface-raised); border: 1px solid #303741; border-radius: 7px; }
+.ms-row input[type="checkbox"] { width: 15px; height: 15px; flex: none; accent-color: var(--accent); }
+.ms-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ms-row.done .ms-name { color: var(--muted); text-decoration: line-through; }
+.ms-progress { flex: 1; max-width: 140px; height: 6px; overflow: hidden; border-radius: 99px; background: #2a3038; }.ms-progress i { display: block; height: 100%; border-radius: 99px; background: var(--accent); }
+.ms-add { display: flex; gap: 6px; padding-top: 2px; }.ms-add input { background: #12171c; border-style: dashed; }
+
+/* Progress reporter: generated Progress report, Changelog and Roadmap */
+.rep { overflow-y: auto; }
+.rep-head { flex-wrap: wrap; }.rep-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; }.rep-tab { font-size: 12px; }
+.rep-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 16px 30px 2px; color: var(--muted); font-size: 12px; }
+.rep-progress { margin-left: auto; width: min(260px, 40vw); height: 8px; max-width: none; flex: none; }
+.rep-group { display: flex; flex-direction: column; gap: 7px; margin: 14px 30px; }
+.rep-group-head { display: flex; align-items: center; gap: 9px; }.rep-group-head h3 { margin: 0; font-size: 15px; letter-spacing: -.01em; }.rep-group-head .count { margin-left: auto; }
+.rep-rows { display: flex; flex-direction: column; gap: 6px; }
+.rep-row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; background: var(--surface-raised); border: 1px solid #303741; border-radius: 8px; }
+.rep-status { width: 22px; flex: none; text-align: center; font-size: 15px; }
+.rep-main { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 9px; }.rep-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }.rep-main .muted { font-size: 11px; }
+.rep-row.done .rep-main strong { color: var(--text-soft); }
+.rep-filters { margin: 14px 30px 0; padding: 10px 12px; background: #151a20; border: 1px solid var(--line); border-radius: 9px; }.rep-filters summary { cursor: pointer; color: var(--text-soft); font-size: 12px; font-weight: 650; }.rep-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 13px; padding-top: 13px; }.rep-filter-grid section { display: flex; flex-direction: column; gap: 7px; }.rep-filter-grid h4 { margin: 0; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .07em; }.rep-filter-grid input[type="date"] { width: 100%; }.rep-toggles label { font-size: 12px; color: var(--text-soft); }.rep-toggles input { accent-color: var(--accent); }
+.rep-document { margin: 14px 30px 30px; padding: 20px 22px; background: #151a20; border: 1px solid var(--line); border-radius: 9px; }.rep-document pre, .rep-editor { width: 100%; margin: 0; color: var(--text-soft); background: transparent; border: 0; font: 14px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }.rep-editor { min-height: 55vh; resize: vertical; outline: 0; }
+.markdown-preview { color: var(--text-soft); line-height: 1.65; overflow-wrap: anywhere; }.markdown-preview > :first-child { margin-top: 0; }.markdown-preview > :last-child { margin-bottom: 0; }.markdown-preview h1, .markdown-preview h2, .markdown-preview h3 { color: var(--text); line-height: 1.25; }.markdown-preview h2 { margin-top: 1.8em; font-size: 20px; }.markdown-preview h3 { margin-top: 1.35em; font-size: 15px; }.markdown-preview ul { padding-left: 22px; }.markdown-preview code { padding: 2px 5px; border-radius: 4px; background: #0f1419; color: #d5cfff; }.markdown-preview a { color: #a99cff; }
+.roadmap-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 14px 30px 0; }.roadmap-controls .muted { margin-left: 8px; font-size: 12px; }.roadmap-controls .muted:first-child { margin-left: 0; }.roadmap-document { min-height: 0; max-height: calc(100vh - 265px); overflow: hidden; padding: 14px; }.roadmap-canvas { display: flex; align-items: stretch; gap: 14px; width: max-content; min-width: 100%; height: 100%; overflow-x: auto; overflow-y: hidden; padding-bottom: 4px; }.roadmap-quarter { display: flex; flex: 0 0 260px; flex-direction: column; min-height: 0; max-height: calc(100vh - 305px); padding: 12px; background: #10151a; border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 8px; }.roadmap-quarter header { display: flex; flex: none; align-items: center; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }.roadmap-quarter h3 { margin: 0; font-size: 14px; }.roadmap-quarter .count { margin-left: auto; }.roadmap-lane { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: 12px; overflow-y: auto; padding-top: 10px; padding-right: 4px; }.roadmap-time-group { display: flex; flex: none; flex-direction: column; gap: 6px; }.roadmap-time-group h4 { margin: 0; padding-bottom: 5px; color: var(--text-soft); border-bottom: 1px solid var(--line); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }.roadmap-time-tasks { display: flex; flex-direction: column; gap: 7px; }.roadmap-task { flex: none; padding: 7px 9px; border-left: 3px solid #8e96a2; border-radius: 5px; background: #1b222a; color: var(--text-soft); font-size: 12px; overflow-wrap: anywhere; }.roadmap-task.done { border-left-color: var(--success); }.roadmap-task.released { border-left-color: #8e7dff; background: rgba(132,112,255,.14); }
+
+/* Project Outlook (Unity: UR_TkOutlookEditorWindow) */
+.outlook { min-height: 0; overflow: auto; }.outlook-head { min-height: 112px; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 22px 30px; border-bottom: 1px solid #222830; }.outlook-head h2 { margin: 0; font-size: 26px; letter-spacing: -.035em; }.outlook-head p { margin: 7px 0 0; color: var(--muted); font-size: 13px; }.outlook-loading { margin: 28px 30px; }.outlook-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 18px 30px 0; }.outlook-stat { min-height: 112px; display: flex; flex-direction: column; gap: 4px; padding: 14px; background: #151a20; border: 1px solid var(--line); border-radius: 9px; }.outlook-stat span { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }.outlook-stat strong { color: var(--text); font-size: 20px; overflow-wrap: anywhere; }.outlook-stat small { color: var(--text-soft); font-size: 11px; }.outlook-progress i { display: block; width: 0; max-width: 100%; height: 7px; margin-top: auto; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--success)); }.outlook-grid { display: grid; grid-template-columns: repeat(3, minmax(230px, 1fr)); align-items: start; gap: 12px; padding: 14px 30px 30px; }.outlook-panel { padding: 13px; background: #151a20; border: 1px solid var(--line); border-radius: 9px; }.outlook-panel summary { cursor: pointer; color: var(--text); font-size: 13px; font-weight: 700; }.outlook-fields { display: grid; gap: 9px; padding-top: 13px; }.outlook-fields label, .outlook-buffer { display: flex; flex-direction: column; gap: 5px; color: var(--text-soft); font-size: 12px; }.outlook-fields select, .outlook-buffer input { min-height: 35px; }.outlook-toggles { display: flex; flex-direction: column; gap: 8px; padding-top: 13px; }.outlook-toggles label { color: var(--text-soft); font-size: 12px; }.outlook-toggles input { width: auto; accent-color: var(--accent); }.outlook-days { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-top: 13px; }.outlook-days label { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 5px; color: var(--text-soft); font-size: 12px; }.outlook-days input { min-width: 0; min-height: 31px; padding: 4px 6px; }.outlook-days small { color: var(--muted); font-size: 10px; }.outlook-range { display: grid; grid-template-columns: 1fr auto; gap: 7px; align-items: center; padding-top: 14px; color: var(--text-soft); font-size: 12px; }.outlook-range input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }.outlook-range output { color: var(--muted); }.outlook-off { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 14px; }.outlook-off input { width: 140px; min-height: 34px; }.outlook-off .chip { min-height: 34px; }.outlook-panel .muted { margin: 12px 0 0; font-size: 11px; line-height: 1.45; }
+@media (max-width: 1120px) { .outlook-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }.outlook-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.outlook-grid > :last-child { grid-column: 1 / -1; } }
+@media (max-width: 720px) { .outlook-head { min-height: 0; flex-wrap: wrap; padding: 14px 16px; }.outlook-summary, .outlook-grid { grid-template-columns: minmax(0, 1fr); padding-left: 16px; padding-right: 16px; }.outlook-grid > :last-child { grid-column: auto; }.outlook-days { grid-template-columns: minmax(0, 1fr); } }
+
+/* Shared accent treatment keeps report links and released work theme-aware. */
+.markdown-preview code { color: var(--accent-hover); }
+.markdown-preview a { color: var(--accent); }
+.roadmap-task.released { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.workflow-settings { width: min(100%, 560px); margin-top: 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: #11171d; }.workflow-settings summary { cursor: pointer; color: var(--text-soft); font-weight: 600; }.workflow-settings .muted { margin: 8px 0; font-size: 12px; }.workflow-rule { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px; align-items: center; margin: 7px 0; }.workflow-rule label { display: flex; align-items: center; gap: 7px; color: var(--text-soft); font-size: 13px; }.workflow-rule select { min-width: 0; }
+
+/* The report is a pane inside the app flex shell: without this it grows past
+   the viewport and neither its vertical content nor wide roadmap lanes scroll. */
+.rep { flex: 1; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; }
+.roadmap-document { max-height:calc(100vh - 265px); overflow:auto; }
+.roadmap-canvas { height:calc(100vh - 305px); min-height:180px; overflow:visible; }
+.roadmap-quarter { max-height:calc(100vh - 305px); min-height:180px; }
+.roadmap-lane { overflow-y:auto; }
+.modal-backdrop { position:fixed; inset:0; z-index:210; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(4,6,9,.62); backdrop-filter:blur(2px); } .done-note-overlay { width:min(460px, calc(100vw - 32px)); padding:22px; border:1px solid var(--line-strong); border-radius:12px; background:var(--surface); box-shadow:0 22px 55px rgba(0,0,0,.52); }.done-note-overlay h3 { margin:5px 0 8px; }.done-note-overlay p { margin:0 0 14px; }.done-note-overlay textarea { width:100%; min-height:130px; margin-bottom:14px; resize:vertical; }.done-note-overlay .row { justify-content:flex-end; }
+.entity-overlay { position:fixed; inset:0; z-index:205; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(4,6,9,.62); backdrop-filter:blur(2px); }.entity-overlay.pinned { align-items:flex-end; justify-content:flex-end; padding:18px; background:transparent; pointer-events:none; }.entity-overlay-content { width:min(460px,calc(100vw - 32px)); padding:20px; border:1px solid var(--line-strong); border-radius:12px; background:var(--surface); box-shadow:0 22px 55px rgba(0,0,0,.52); pointer-events:auto; }.entity-overlay-content header { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; margin-bottom:18px; }.entity-overlay-content h3 { margin:4px 0 0; }.overlay-actions { justify-content:flex-end; margin-top:16px; }.board-row .board-settings-btn { margin-left:auto; opacity:0; }.board-row:hover .board-settings-btn,.board-row:focus-within .board-settings-btn { opacity:1; }
+.list-ops { position: relative; }.list-ops summary { list-style: none; cursor: pointer; color: var(--muted); padding: 2px 5px; }.list-ops summary::-webkit-details-marker { display: none; }.list-ops-menu { position: absolute; z-index: 12; right: 0; top: calc(100% + 5px); display: flex; flex-direction: column; gap: 7px; min-width: 190px; padding: 8px; border: 1px solid var(--line); border-radius: 7px; background: #151b22; box-shadow: 0 12px 30px rgba(0,0,0,.38); }.bulk-move { display: flex; gap: 6px; }.bulk-move select { min-width: 0; flex: 1; }
+.card-cover { display: block; width: calc(100% + 24px); max-height: 148px; margin: -12px -12px 10px; border-radius: 7px 7px 0 0; object-fit: cover; background: #0e1318; }
