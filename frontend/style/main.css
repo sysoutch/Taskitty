@@ -6181,6 +6181,11 @@ textarea {
   box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
+.cal-legend.start {
+  background: #62a8ff;
+  box-shadow: 0 0 8px rgba(98, 168, 255, 0.45);
+}
+
 .cal-legend.due {
   background: #f4bc5b;
   box-shadow: 0 0 8px rgba(244, 188, 91, 0.45);

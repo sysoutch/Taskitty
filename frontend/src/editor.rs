@@ -1,4 +1,4 @@
-//! Card editor modal: title, description, due date, done state, checklists,
+//! Card editor modal: title, description, start/due dates, done state, checklists,
 //! move-to and delete. Field values live on [`AppModel`] so the modal can be
 //! re-rendered (e.g. after a nested mutation) without losing input.
 
@@ -110,6 +110,14 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                 </label>
 
                 <div class="editor-quickbar">
+                    <label class="field grow">
+                        <span>Start date</span>
+                        <Input
+                            input_type="datetime-local"
+                            value=m.edit_start
+                            on_change=Callback::new(move |v: String| m.edit_start.set(v))
+                        />
+                    </label>
                     <label class="field grow">
                         <span>Due date</span>
                         <Input
@@ -480,7 +488,7 @@ fn todo_view(m: AppModel, td: &taskitty_model::Todo) -> AnyView {
 // Editor flows
 // ---------------------------------------------------------------------------
 
-/// Persists scalar edits (title/description/due date/recurrence) via `save_task`.
+/// Persists scalar edits (title/description/start date/due date/recurrence) via `save_task`.
 async fn save_task_flow(m: AppModel, mut t: Task, repeat_enabled: RwSignal<bool>, repeat_interval: RwSignal<String>, repeat_unit: RwSignal<String>, repeat_day_of_week: RwSignal<String>, repeat_ordinal_in_month: RwSignal<String>, repeat_month_of_year: RwSignal<String>, repeat_end: RwSignal<String>) {
     let title = m.edit_title.get().trim().to_string();
     if title.is_empty() {
@@ -490,6 +498,9 @@ async fn save_task_flow(m: AppModel, mut t: Task, repeat_enabled: RwSignal<bool>
     t.name = title;
     let desc = m.edit_desc.get().trim().to_string();
     t.description = if desc.is_empty() { None } else { Some(desc) };
+    let start = local_input_to_due(&m.edit_start.get());
+    t.has_start_date = start.is_some();
+    t.start_datetime = start;
     let due = local_input_to_due(&m.edit_due.get());
     t.has_due_date = due.is_some();
     t.due_datetime = due;

@@ -160,6 +160,8 @@ pub struct AppModel {
     pub edit_desc: RwSignal<String>,
     /// Due date as a local `datetime-local` value (`YYYY-MM-DDTHH:mm`); "" = none.
     pub edit_due: RwSignal<String>,
+    /// Start date as a local `datetime-local` value; "" = none (calendar start chip).
+    pub edit_start: RwSignal<String>,
     pub edit_done: RwSignal<bool>,
     /// Newly completed task awaiting an optional completion note.
     pub done_note_task: RwSignal<Option<i64>>,
@@ -1057,6 +1059,7 @@ pub fn open_editor(m: AppModel, t: Task) {
     m.edit_title.set(t.name.clone());
     m.edit_desc.set(t.description.clone().unwrap_or_default());
     m.edit_due.set(due_to_local_input(&t));
+    m.edit_start.set(start_to_local_input(&t));
     m.edit_done.set(t.done);
     m.edit_doing.set(t.doing);
     m.edit_onhold.set(t.on_hold);
@@ -1135,12 +1138,12 @@ fn pad2(n: u32) -> String {
     format!("{n:02}")
 }
 
-/// [`Task::due_datetime`] → value for `<input type="datetime-local">` ("").
-pub fn due_to_local_input(t: &Task) -> String {
-    let Some(iso) = t.due_datetime.clone() else {
+/// UTC ISO-8601 → value for `<input type="datetime-local">` ("" when empty/invalid).
+pub fn iso_to_local_input(iso: Option<&str>) -> String {
+    let Some(iso) = iso else {
         return String::new();
     };
-    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_str(&iso));
+    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_str(iso));
     if f64::is_nan(d.get_time()) {
         return String::new();
     }
@@ -1152,6 +1155,16 @@ pub fn due_to_local_input(t: &Task) -> String {
         pad2(d.get_hours()),
         pad2(d.get_minutes())
     )
+}
+
+/// [`Task::due_datetime`] → value for `<input type="datetime-local">` ("").
+pub fn due_to_local_input(t: &Task) -> String {
+    iso_to_local_input(t.due_datetime.as_deref())
+}
+
+/// [`Task::start_datetime`] → value for `<input type="datetime-local">` ("").
+pub fn start_to_local_input(t: &Task) -> String {
+    iso_to_local_input(t.start_datetime.as_deref())
 }
 
 /// `datetime-local` value → Taskitty UTC ISO string (None when empty).
@@ -1235,6 +1248,7 @@ pub fn App() -> impl IntoView {
         edit_title: RwSignal::new(String::new()),
         edit_desc: RwSignal::new(String::new()),
         edit_due: RwSignal::new(String::new()),
+        edit_start: RwSignal::new(String::new()),
         edit_done: RwSignal::new(false),
         done_note_task: RwSignal::new(None),
         done_note_draft: RwSignal::new(String::new()),

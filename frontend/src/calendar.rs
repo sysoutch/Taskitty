@@ -74,7 +74,6 @@ struct Chip {
     /// "Board / List" — the card's home, shown in the tooltip.
     loc: String,
     done: bool,
-    color: Option<String>,
 }
 
 /// Which date field places a chip on the grid (calendar date-field filter).
@@ -90,6 +89,19 @@ impl ChipKind {
             ChipKind::Added => "added",
             ChipKind::Finished => "done",
             ChipKind::Released => "released",
+        }
+    }
+
+    /// Fixed chip color per date field — the same palette as the legend
+    /// swatches in `_visual-polish.scss`, so a chip always reads as its date
+    /// type (not the card's own color).
+    fn color(self) -> &'static str {
+        match self {
+            ChipKind::Start => "#62a8ff",
+            ChipKind::Due => "#f4bc5b",
+            ChipKind::Added => "#69d5e7",
+            ChipKind::Finished => "#7ed957",
+            ChipKind::Released => "#ff8fa3",
         }
     }
 
@@ -184,7 +196,24 @@ fn chip_from(t: &CalendarTask, kind: ChipKind) -> Chip {
     } else {
         format!("{}/{}", t.board_name, t.list_name)
     };
-    Chip { kind, name: t.name.clone(), loc, done: t.done, color: if t.has_color { t.color.clone() } else { None } }
+    Chip { kind, name: t.name.clone(), loc, done: t.done }
+}
+
+/// Chips for one grid day (`key` = `YYYY-MM-DD`): every enabled date field of
+/// every task that falls on that day. A card with several enabled dates in the
+/// month therefore contributes one chip per matching field — start and due on
+/// different days land in their respective cells.
+fn chips_for_day(tasks: &[CalendarTask], filter: &CalendarDateFilter, key: &str) -> Vec<Chip> {
+    let mut chips = vec![];
+    for t in tasks {
+        if filter.start && t.has_start_date && on_day(t.start_datetime.as_deref(), key) { chips.push(chip_from(t, ChipKind::Start)); }
+        if filter.due && t.has_due_date && on_day(t.due_datetime.as_deref(), key) { chips.push(chip_from(t, ChipKind::Due)); }
+        if filter.added && on_day(t.added_datetime.as_deref(), key) { chips.push(chip_from(t, ChipKind::Added)); }
+        if filter.finished && on_day(t.done_datetime.as_deref(), key) { chips.push(chip_from(t, ChipKind::Finished)); }
+        if filter.released && on_day(t.released_datetime.as_deref(), key) { chips.push(chip_from(t, ChipKind::Released)); }
+    }
+    chips.sort_by(|a, b| a.name.cmp(&b.name).then(a.kind.order().cmp(&b.kind.order())));
+    chips
 }
 
 /// Main area to the right of the sidebar (calendar tab).
@@ -276,16 +305,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                 for day in 1..=mth.days() {
                     let key = mth.day_key(day);
                     let d = dates.get();
-                    let mut chips: Vec<Chip> = vec![];
-                    for t in ts.iter() {
-                        if d.start && t.has_start_date && on_day(t.start_datetime.as_deref(), &key) { chips.push(chip_from(t, ChipKind::Start)); }
-                        if d.due && t.has_due_date && on_day(t.due_datetime.as_deref(), &key) { chips.push(chip_from(t, ChipKind::Due)); }
-                        if d.added && on_day(t.added_datetime.as_deref(), &key) { chips.push(chip_from(t, ChipKind::Added)); }
-                        if d.finished && on_day(t.done_datetime.as_deref(), &key) { chips.push(chip_from(t, ChipKind::Finished)); }
-                        if d.released && on_day(t.released_datetime.as_deref(), &key) { chips.push(chip_from(t, ChipKind::Released)); }
-                    }
-                    chips.sort_by(|a, b| a.name.cmp(&b.name).then(a.kind.order().cmp(&b.kind.order())));
-                    cells.push(Some(DayCell { day, is_today: day == today_day, chips }));
+                    cells.push(Some(DayCell { day, is_today: day == today_day, chips: chips_for_day(&ts, &d, &key) }));
                 }
                 while (cells.len() % 7) != 0 {
                     cells.push(None);
@@ -335,8 +355,92 @@ fn ChipView(c: &Chip) -> impl IntoView {
     );
     let title = format!("{} — {}", c.kind.label(), c.loc);
     view! {
-        <span class=cls title=title style=format!("--chip-color:{};", c.color.clone().unwrap_or_else(|| "#69d5e7".into()))>
+        <span class=cls title=title style=format!("--chip-color:{};", c.kind.color())>
             {if c.done { "✓ ".to_string() } else { String::new() }}{c.name.clone()}
         </span>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task(name: &str) -> CalendarTask {
+        CalendarTask {
+            id: 1, board_id: 2, board_name: "Board".into(), list_name: "List".into(),
+            name: name.into(), has_color: false, color: None, done: false,
+            has_start_date: false, start_datetime: None,
+            has_due_date: false, due_datetime: None,
+            added_datetime: None, done_datetime: None, released_datetime: None,
+        }
+    }
+
+    #[test]
+    fn several_enabled_dates_produce_chips_on_their_respective_days() {
+        let mut t = task("Card A");
+        t.has_start_date = true;
+        t.start_datetime = Some("2026-09-06T08:00:00.000Z".into());
+        t.has_due_date = true;
+        t.due_datetime = Some("2026-09-07T17:00:00.000Z".into());
+        let filter = CalendarDateFilter::default(); // start + due on
+
+        let day6 = chips_for_day(std::slice::from_ref(&t), &filter, "2026-09-06");
+        assert_eq!(day6.len(), 1);
+        assert_eq!(day6[0].kind, ChipKind::Start);
+        assert_eq!(day6[0].name, "Card A");
+
+        let day7 = chips_for_day(std::slice::from_ref(&t), &filter, "2026-09-07");
+        assert_eq!(day7.len(), 1);
+        assert_eq!(day7[0].kind, ChipKind::Due);
+
+        // A day with no matching date stays empty.
+        assert!(chips_for_day(std::slice::from_ref(&t), &filter, "2026-09-08").is_empty());
+    }
+
+    #[test]
+    fn disabled_date_fields_contribute_no_chips() {
+        let mut t = task("Card B");
+        t.has_start_date = true;
+        t.start_datetime = Some("2026-09-10T08:00:00.000Z".into());
+        t.added_datetime = Some("2026-09-10T09:00:00.000Z".into());
+
+        let mut filter = CalendarDateFilter::default();
+        assert_eq!(chips_for_day(std::slice::from_ref(&t), &filter, "2026-09-10").len(), 1); // start only
+
+        filter.added = true;
+        let both = chips_for_day(std::slice::from_ref(&t), &filter, "2026-09-10");
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[0].kind, ChipKind::Start); // start sorts before added
+
+        filter.start = false;
+        let only_added = chips_for_day(std::slice::from_ref(&t), &filter, "2026-09-10");
+        assert_eq!(only_added.len(), 1);
+        assert_eq!(only_added[0].kind, ChipKind::Added);
+    }
+
+    #[test]
+    fn same_day_dates_stack_as_multiple_chips() {
+        let mut t = task("Card C");
+        t.has_start_date = true;
+        t.start_datetime = Some("2026-09-12T08:00:00.000Z".into());
+        t.has_due_date = true;
+        t.due_datetime = Some("2026-09-12T17:00:00.000Z".into());
+        let filter = CalendarDateFilter::default();
+
+        let chips = chips_for_day(std::slice::from_ref(&t), &filter, "2026-09-12");
+        assert_eq!(chips.len(), 2);
+        assert_eq!(chips[0].kind, ChipKind::Start);
+        assert_eq!(chips[1].kind, ChipKind::Due);
+    }
+
+    #[test]
+    fn chip_colors_follow_the_date_type() {
+        // The palette must stay in sync with the legend swatches in
+        // `_visual-polish.scss` (.cal-legend.* rules).
+        assert_eq!(ChipKind::Start.color(), "#62a8ff");
+        assert_eq!(ChipKind::Due.color(), "#f4bc5b");
+        assert_eq!(ChipKind::Added.color(), "#69d5e7");
+        assert_eq!(ChipKind::Finished.color(), "#7ed957");
+        assert_eq!(ChipKind::Released.color(), "#ff8fa3");
     }
 }

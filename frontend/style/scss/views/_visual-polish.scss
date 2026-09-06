@@ -79,6 +79,7 @@
 }
 
 .cal-legend { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 60%, transparent); }
+.cal-legend.start { background: #62a8ff; box-shadow: 0 0 8px rgba(98, 168, 255, .45); }
 .cal-legend.due { background: #f4bc5b; box-shadow: 0 0 8px rgba(244, 188, 91, .45); }
 .cal-legend.added { background: #69d5e7; box-shadow: 0 0 8px rgba(105, 213, 231, .45); }
 .cal-legend.finished { background: #7ed957; box-shadow: 0 0 8px rgba(126, 217, 87, .45); }
