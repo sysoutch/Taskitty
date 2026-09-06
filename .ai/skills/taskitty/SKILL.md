@@ -31,7 +31,9 @@ Both clients expose identical actions; the PowerShell client uses named paramete
 
 Rules that apply to every session:
 
-- Add a Taskitty task for the user's prompt: rephrase it into a concise title, add a description with more background information, assign 1 or more tags (create a new tag if no suitable one exists) and the fitting member(s) (`members` to list them; `create-member` if none fits), then do your work. Keep both current while working — update tags/members later when the task's scope changes. While working, use **normal comments** (`comment`) for progress updates; when you finish, update the task by adding a **finishing comment** — see *Recording completed work as a Taskitty task* for what it must cover.
+- Add **one or more** Taskitty tasks for the user's prompt: if one prompt contains several distinct pieces of work (multiple features, steps, deliverables), decompose it and create **one card per piece** — never cram multiple deliverables into a single task. For each card: rephrase it into a concise title, add a description with more background information, assign 1 or more tags (create a new tag if no suitable one exists) and the fitting member(s) (`members` to list them; `create-member` if none fits), then do your work. Keep both current while working — update tags/members later when the task's scope changes.
+- Record **follow-up tasks** as well: when a prompt implies possible or likely follow-up work (next steps, deferred parts, things that depend on what you are doing now), create cards for those too and mention them alongside the main task(s) so the user sees the full scope. Put speculative ones in an ideas/backlog-style list if the board has one (ask which list otherwise), and note dependencies between related cards in their descriptions.
+- While working, use **normal comments** (`comment`) for progress updates; when you finish, update each task by adding a **finishing comment** — see *Recording completed work as a Taskitty task* for what it must cover.
 - If the local API is not running, start it with `start` before recording work. Use `tags`, `create-tag`, `tag-task`, `untag-task`, `members`, `create-member`, `member-task`, and `unassign-member` through the CLI; do not skip tags or members because a command is missing—implement the scoped command first.
 
 ## Ground rules
@@ -143,6 +145,8 @@ When a board has workflow rules configured (Board settings → "Workflow routing
 Always refetch the board (`board <id>`) after marking done/doing/on-hold when placement matters, so you can see where the card actually landed — and report that landing spot with list/board names alongside ids (see **Report names with ids**).
 
 ### Creating a task
+
+For a prompt that contains several pieces of work, create one card per piece (see **Session workflow**) and repeat steps 4–6 for each; record implied follow-up work as its own card(s) too.
 
 1. Run `boards` to see available boards.
 2. Run `board <id>` to list the lists within a board.
