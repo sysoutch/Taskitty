@@ -35,6 +35,7 @@ Rules that apply to every session:
 - Set **both a start date and a due date** (`start-date` / `due-date`) on every new card at creation time, unless there is an explicit reason not to (e.g. a pure backlog/idea card with no planned work window — say so in its description). Use ISO-8601 UTC datetimes; pick dates that reflect the real plan rather than placeholders.
 - Record **follow-up tasks** as well: when a prompt implies possible or likely follow-up work (next steps, deferred parts, things that depend on what you are doing now), create cards for those too and mention them alongside the main task(s) so the user sees the full scope. Put speculative ones in an ideas/backlog-style list if the board has one (ask which list otherwise), and note dependencies between related cards in their descriptions.
 - While working, use **normal comments** (`comment`) for progress updates; when you finish, update each task by adding a **finishing comment** — see *Recording completed work as a Taskitty task* for what it must cover.
+- If the task is done but needs to be verified, add a tag like `needs-verification` or `needs-review` and mention it in the finishing comment.
 - If the local API is not running, start it with `start` before recording work. Use `tags`, `create-tag`, `tag-task`, `untag-task`, `members`, `create-member`, `member-task`, and `unassign-member` through the CLI; do not skip tags or members because a command is missing—implement the scoped command first.
 
 ## Ground rules
