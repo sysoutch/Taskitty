@@ -274,13 +274,13 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                     <Button
                         variant=ButtonVariant::Destructive
                         on_click=Callback::new(move |_| {
-                            if confirm("Delete this card?") {
+                            if confirm("Delete this task?") {
                                 let m2 = m.clone();
                                 leptos::task::spawn_local(async move { delete_task_flow(m2, id).await });
                             }
                         })
                     >
-                        Delete card
+                        Delete task
                     </Button>
                     <Button
                         variant=ButtonVariant::Secondary
@@ -288,12 +288,12 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                             let m2 = m.clone();
                             leptos::task::spawn_local(async move {
                                 match crate::ipc::set_task_hidden(id, !is_hidden).await {
-                                    Ok(()) => { set_status(m2.clone(), if is_hidden { "Card shown" } else { "Card hidden" }); m2.editing.set(None); crate::app::refresh_task_details(m2, id).await; }
-                                    Err(e) => set_status(m2, format!("could not update card visibility: {e}")),
+                                    Ok(()) => { set_status(m2.clone(), if is_hidden { "Task shown" } else { "Task hidden" }); m2.editing.set(None); crate::app::refresh_task_details(m2, id).await; }
+                                    Err(e) => set_status(m2, format!("could not update task visibility: {e}")),
                                 }
                             });
                         })
-                    >{if is_hidden { "Show card" } else { "Hide card" }}</Button>
+                    >{if is_hidden { "Show task" } else { "Hide task" }}</Button>
                     <span class="spacer"></span>
                     <Button variant=ButtonVariant::Secondary on_click=Callback::new(move |_| m.editing.set(None))>Close</Button>
                 </footer>
@@ -623,7 +623,7 @@ fn nonempty(value: String) -> Option<String> {
 
 /// Guesses the MIME type of stored attachment bytes by magic number and builds
 /// a data URL for `<img>` previews (the DDL has no MIME column).
-fn image_data_url(bytes: &[u8]) -> Option<String> {
+pub(crate) fn image_data_url(bytes: &[u8]) -> Option<String> {
     let mime = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
         Some("image/png")
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
@@ -704,11 +704,11 @@ async fn remove_attachment_flow(m: AppModel, task_id: i64, attachment_id: i64) {
 
 async fn move_task_flow(m: AppModel, task_id: i64, to_list_id: i64) {
     match crate::ipc::move_task(task_id, to_list_id, None).await {
-        Ok(()) => set_status(m, "Card moved"),
-        Err(e) => set_status(m, format!("could not move card: {e}")),
+        Ok(()) => set_status(m, "Task moved"),
+        Err(e) => set_status(m, format!("could not move task: {e}")),
     }
     m.editing.set(None);
-    // The card now sits in `to_list_id` (possibly an unloaded tail) — reconcile its row and the affected lists' windows.
+    // The task now sits in `to_list_id` (possibly an unloaded tail) — reconcile its row and the affected lists' windows.
     crate::app::reconcile_task(m, task_id).await;
 }
 
@@ -716,10 +716,10 @@ async fn delete_task_flow(m: AppModel, task_id: i64) {
     crate::ipc::dbg_log(&format!("delete_task start id={task_id}")).await;
     match crate::ipc::delete_task(task_id).await {
         Ok(()) => {
-            set_status(m, "Card deleted");
+            set_status(m, "Task deleted");
             crate::ipc::dbg_log(&format!("delete_task applied id={task_id}")).await;
         }
-        Err(e) => set_status(m, format!("could not delete card: {e}")),
+        Err(e) => set_status(m, format!("could not delete task: {e}")),
     }
     let list_id = m.editing.get().map(|t| t.list_id).unwrap_or(0); // captured before the modal closes
     m.editing.set(None);

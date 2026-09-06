@@ -29,13 +29,14 @@ enum RoadmapOrder { OldestFirst, NewestFirst }
 impl RoadmapOrder { fn label(self) -> &'static str { match self { Self::OldestFirst => "Oldest first", Self::NewestFirst => "Newest first" } } }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RoadmapPeriod { Week, Month, Quarter }
+enum RoadmapPeriod { Day, Week, Month, Quarter }
 impl RoadmapPeriod {
-    fn label(self) -> &'static str { match self { Self::Week => "Week", Self::Month => "Month", Self::Quarter => "Quarter" } }
+    fn label(self) -> &'static str { match self { Self::Day => "Day", Self::Week => "Week", Self::Month => "Month", Self::Quarter => "Quarter" } }
     fn key(self, date: Option<&str>) -> String {
         let Some(date) = date.and_then(|value| value.get(..10)) else { return "Unscheduled".into(); };
         let Ok(date) = NaiveDate::parse_from_str(date, "%Y-%m-%d") else { return date.into(); };
         match self {
+            Self::Day => format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day()),
             Self::Week => { let week = date.iso_week(); format!("{} W{:02}", week.year(), week.week()) }
             Self::Month => format!("{:04}-{:02}", date.year(), date.month()),
             Self::Quarter => format!("{} Q{}", date.year(), (date.month0() / 3) + 1),
@@ -135,10 +136,16 @@ fn RoadmapView(filter: ReportFilter, rows: Vec<ReportTask>, date_field: RoadmapD
 }
 
 pub fn ReportArea(m: AppModel) -> impl IntoView {
-    let (rows, set_rows) = signal::<Vec<ReportTask>>(Vec::new()); let (loaded, set_loaded) = signal(false);
+    let (rows, set_rows) = signal::<Vec<ReportTask>>(Vec::new());
+    let (loaded, set_loaded) = signal(false);
     let filter = RwSignal::new(ReportFilter { all_boards: true, include_upcoming: true, include_hidden_cards: true, include_hidden_lists: true, ..Default::default() });
-    let kind = RwSignal::new(ReportKind::Progress); let source = RwSignal::new(false); let draft = RwSignal::new(String::new());
-    let roadmap_date = RwSignal::new(RoadmapDate::Done); let roadmap_lane_period = RwSignal::new(RoadmapPeriod::Quarter); let roadmap_task_period = RwSignal::new(RoadmapPeriod::Week); let roadmap_order = RwSignal::new(RoadmapOrder::OldestFirst);
+    let kind = RwSignal::new(ReportKind::Progress);
+    let source = RwSignal::new(false);
+    let draft = RwSignal::new(String::new());
+    let roadmap_date = RwSignal::new(RoadmapDate::Done);
+    let roadmap_lane_period = RwSignal::new(RoadmapPeriod::Quarter);
+    let roadmap_task_period = RwSignal::new(RoadmapPeriod::Week);
+    let roadmap_order = RwSignal::new(RoadmapOrder::OldestFirst);
     leptos::task::spawn_local(async move { load(m, set_rows, set_loaded).await });
     view! { <main class="board rep">
         <header class="rep-head"><div><span class="rep-kicker">"WORKSPACE NARRATIVE"</span><h2>{move || kind.get().label()}</h2><p>"Generate a shareable summary from the current workspace."</p></div><div class="rep-actions">{kind_button(kind, ReportKind::Progress)}{kind_button(kind, ReportKind::Changelog)}{kind_button(kind, ReportKind::Roadmap)}<button class="btn quiet" type="button" on:click=move |_| source.update(|v| *v = !*v)>{move || if source.get() { "Preview" } else { "Edit text" }}</button></div><button class="btn quiet" type="button" on:click=move |_| { let copy = m; leptos::task::spawn_local(async move { load(copy, set_rows, set_loaded).await }); }>"Refresh"</button></header>

@@ -369,6 +369,24 @@ pub fn load_board(conn: &Connection, board_id: i64) -> Result<Board, Error> {
         }
     }
 
+    // Board members (board_member links) -----------------------------------------
+    let board_members: Vec<Member> = {
+        let mut st = conn.prepare(
+            "SELECT mem.id, mem.trelloMemberId, mem.name, mem.description \
+             FROM board_member bm JOIN member mem ON mem.id = bm.member_id \
+             WHERE bm.board_id = ? ORDER BY mem.rowid")?;
+        let rows = st.query_map(params![board_id], |r| {
+            Ok(Member {
+                id: r.get(0)?,
+                trello_member_id: opt_str(r, 1)?,
+                name: str_(r, 2)?,
+                description: opt_str(r, 3)?,
+                ..Default::default()
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+
     // Attach everything to the tasks ---------------------------------------------------
     for tasks in tasks_by_list.values_mut() {
         for t in tasks.iter_mut() {
@@ -400,6 +418,7 @@ pub fn load_board(conn: &Connection, board_id: i64) -> Result<Board, Error> {
     }
     board.lists = lists;
     board.tags = tags;
+    board.members = board_members;
 
 
     Ok(board)

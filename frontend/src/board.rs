@@ -2055,7 +2055,7 @@ leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some
                         <button class="danger" type="button" on:click=move |_| { if confirm("Remove every tag from this task?") { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::remove_all_tags_from_card(id).await { Ok(_) => crate::app::refresh_task_details(m2, id).await, Err(e) => set_status(m2, format!("could not remove tags: {e}")) } }); } }><Tags size=14 />{"Remove all tags"}</button>
                         <button class="danger" type="button" on:click=move |_| { if confirm("Delete this task?") { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::delete_task(id).await { Ok(()) => { // The row is resident (we just clicked it) — drop it locally, then refetch only its column's window.
 let lid = m2.board.get_untracked().and_then(|b| b.lists.iter().find_map(|l| l.tasks.iter().find(|t| t.id == id)).map(|l| l.id));
-crate::app::remove_task_local(m2.clone(), id); if let Some(l) = lid { crate::app::refresh_one_list(m2, l).await; } }, Err(e) => set_status(m2, format!("could not delete card: {e}")) } }); } }><Trash2 size=14 />{"Remove task"}</button>
+crate::app::remove_task_local(m2.clone(), id); if let Some(l) = lid { crate::app::refresh_one_list(m2, l).await; } }, Err(e) => set_status(m2, format!("could not delete task: {e}")) } }); } }><Trash2 size=14 />{"Remove task"}</button>
                     </div>
                 </details>
             </div>

@@ -457,6 +457,47 @@ pub async fn remove_member_from_card(card_id: i64, member_id: i64) -> Result<(),
     invoke::<()>("remove_member_from_card", args).await
 }
 
+// --- Board ↔ member links -------------------------------------------------------
+
+pub async fn add_member_to_board(board_id: i64, member_id: i64) -> Result<(), String> {
+    let mut args = Map::new();
+    args.insert("boardId".into(), serde_json::json!(board_id));
+    args.insert("memberId".into(), serde_json::json!(member_id));
+    invoke::<()>("add_member_to_board", args).await
+}
+
+pub async fn remove_member_from_board(board_id: i64, member_id: i64) -> Result<(), String> {
+    let mut args = Map::new();
+    args.insert("boardId".into(), serde_json::json!(board_id));
+    args.insert("memberId".into(), serde_json::json!(member_id));
+    invoke::<()>("remove_member_from_board", args).await
+}
+
+// --- Profile ("my member") ------------------------------------------------------
+
+/// `get_my_member()` → the member marked as "me" in the active workspace (None when unset).
+pub async fn get_my_member() -> Result<Option<Member>, String> {
+    invoke("get_my_member", Map::new()).await
+}
+
+/// `set_my_member(memberId?)` → remembers which member is "me"; None clears it.
+pub async fn set_my_member(member_id: Option<i64>) -> Result<(), String> {
+    let args = match member_id {
+        Some(id) => Map::from_iter([("memberId".into(), serde_json::json!(id))]),
+        None => Map::new(),
+    };
+    invoke::<()>("set_my_member", args).await
+}
+
+// --- Board description ----------------------------------------------------------
+
+pub async fn save_board_description(board_id: i64, description: String) -> Result<(), String> {
+    let mut args = Map::new();
+    args.insert("boardId".into(), serde_json::json!(board_id));
+    args.insert("description".into(), Value::String(description));
+    invoke::<()>("save_board_description", args).await
+}
+
 // --- List ordering (list drag & drop) --------------------------------------------
 
 /// `move_list(listId, beforeListId?)` — insert before that list / end when None.
@@ -705,7 +746,7 @@ pub async fn forget_workspace(path: String) -> Result<(), String> {
 }
 
 /// Writes `taskitty.json` in a user-selected project folder for a registered workspace.
-pub async fn write_project_config(dir_path: String, workspace_path: String, replace: bool, board_id: Option<i64>, board_name: Option<String>) -> Result<String, String> {
+pub async fn write_project_config(dir_path: String, workspace_path: String, replace: bool, board_id: Option<i64>, board_name: Option<String>, author_id: Option<i64>, author_name: Option<String>) -> Result<String, String> {
     let mut args = Map::new();
     args.insert("dirPath".into(), Value::String(dir_path));
     args.insert("workspacePath".into(), Value::String(workspace_path));
@@ -714,6 +755,12 @@ pub async fn write_project_config(dir_path: String, workspace_path: String, repl
         args.insert("boardId".into(), Value::from(board_id));
         if let Some(name) = board_name {
             args.insert("boardName".into(), Value::String(name));
+        }
+    }
+    if let Some(author_id) = author_id {
+        args.insert("authorId".into(), Value::from(author_id));
+        if let Some(name) = author_name {
+            args.insert("authorName".into(), Value::String(name));
         }
     }
 

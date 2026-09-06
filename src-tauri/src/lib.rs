@@ -165,6 +165,13 @@ fn rename_board(board_id: i64, name: String, state: State<'_, AppState>) -> Resu
 }
 
 #[tauri::command]
+fn save_board_description(board_id: i64, description: String, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| conn.execute("UPDATE board SET description = ? WHERE id = ?", rusqlite::params![description, board_id]))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn save_board_workflow_rules(board_id: i64, move_done: bool, done_list_id: i64, move_doing: bool, doing_list_id: i64, move_on_hold: bool, on_hold_list_id: i64, state: State<'_, AppState>) -> Result<(), String> {
     with_db(&state, |conn| mutate::save_board_workflow_rules(conn, board_id, move_done, done_list_id, move_doing, doing_list_id, move_on_hold, on_hold_list_id)).map_err(|e| e.to_string())
 }
@@ -372,7 +379,18 @@ fn remove_todo(todo_id: i64, state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn add_comment(card_id: i64, message: String, state: State<'_, AppState>) -> Result<i64, String> {
-    with_db(&state, |conn| mutate::add_comment(conn, card_id, &message)).map_err(|e| e.to_string())
+    // Attribute the comment to the member the user marked as their profile in
+    // this workspace (falling back to the first member when unset or stale).
+    let path = state.db.lock().unwrap_or_else(|e| e.into_inner()).path.clone();
+    let saved = workspace::Registry::load(&workspace::registry_file())
+        .my_member_for(path.to_string_lossy().as_ref());
+    with_db(&state, |conn| {
+        let author = saved.and_then(|id| conn
+            .query_row("SELECT COUNT(*) FROM member WHERE id = ?", [id], |r| r.get::<_, i64>(0))
+            .ok()
+            .filter(|count| *count > 0));
+        mutate::add_comment_with_author(conn, card_id, &message, author)
+    }).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -487,6 +505,51 @@ fn add_member_to_card(card_id: i64, member_id: i64, state: State<'_, AppState>) 
 #[tauri::command]
 fn remove_member_from_card(card_id: i64, member_id: i64, state: State<'_, AppState>) -> Result<(), String> {
     with_db(&state, |conn| mutate::remove_member_from_card(conn, card_id, member_id)).map_err(|e| e.to_string())
+}
+
+// --- Board ↔ member links -------------------------------------------------------
+
+#[tauri::command]
+fn add_member_to_board(board_id: i64, member_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::add_member_to_board(conn, board_id, member_id)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_member_from_board(board_id: i64, member_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::remove_member_from_board(conn, board_id, member_id)).map_err(|e| e.to_string())
+}
+
+// --- Profile ("my member") ------------------------------------------------------
+
+/// The member the user marked as their own in the active workspace (if any),
+/// including the avatar BLOB for the profile preview. A remembered id whose
+/// member was deleted reports `None` instead of a stale record.
+#[tauri::command]
+fn get_my_member(state: State<'_, AppState>) -> Result<Option<Member>, String> {
+    let path = state.db.lock().unwrap_or_else(|e| e.into_inner()).path.clone();
+    let id = workspace::Registry::load(&workspace::registry_file())
+        .my_member_for(path.to_string_lossy().as_ref());
+    match id {
+        Some(id) => with_db(&state, |conn| mutate::get_member(conn, id)).map_err(|e| e.to_string()),
+        None => Ok(None),
+    }
+}
+
+/// Remembers (or clears with `None`) which member of the active workspace is
+/// "me". The choice persists per workspace in workspaces.json and drives the
+/// profile surface plus comment attribution.
+#[tauri::command]
+fn set_my_member(member_id: Option<i64>, state: State<'_, AppState>) -> Result<(), String> {
+    let path = state.db.lock().unwrap_or_else(|e| e.into_inner()).path.clone();
+    if let Some(id) = member_id {
+        let known: i64 = with_db(&state, |conn| conn.query_row(
+            "SELECT COUNT(*) FROM member WHERE id = ?", [id], |r| r.get::<_, i64>(0),
+        )).map_err(|e| e.to_string())?;
+        if known == 0 { return Err("member not found in this workspace".into()); }
+    }
+    let mut reg = workspace::Registry::load(&workspace::registry_file());
+    reg.set_my_member(path.to_string_lossy().as_ref(), member_id);
+    reg.save(&workspace::registry_file()).map_err(|e| e)
 }
 
 // --- List ordering (Unity: MoveListPanel / list drag & drop) ---------------------
@@ -697,7 +760,9 @@ fn forget_workspace(path: String, state: State<'_, AppState>) -> Result<(), Stri
 
 /// Writes an opt-in project-local configuration for one registered workspace.
 /// When `board_id` is supplied (with the board's name) it is recorded as this
-/// project's default documentation board, so scripts know where to list and tag.
+/// project's default documentation board, so scripts know where to list and tag;
+/// when `author_id` is supplied (with the member's name) it records who records
+/// work for the project, so CLI-created tasks/comments are attributed to them.
 #[tauri::command]
 fn write_project_config(
     dir_path: String,
@@ -705,6 +770,8 @@ fn write_project_config(
     replace: bool,
     board_id: Option<i64>,
     board_name: Option<String>,
+    author_id: Option<i64>,
+    author_name: Option<String>,
 ) -> Result<String, String> {
     workspace::write_project_config(
         &dir_path,
@@ -712,6 +779,8 @@ fn write_project_config(
         replace,
         board_id,
         board_name.as_deref(),
+        author_id,
+        author_name.as_deref(),
     )
 }
 
@@ -957,7 +1026,7 @@ pub fn run() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             dbg_log,
-            list_boards, open_board, board_lists, list_page, task_detail, create_board, rename_board, save_board_workflow_rules, remove_board,
+            list_boards, open_board, board_lists, list_page, task_detail, create_board, rename_board, save_board_description, save_board_workflow_rules, remove_board,
             list_notes, create_note, save_note, remove_note,
             add_list, rename_list, remove_list, set_list_hidden, move_all_tasks, minimize_window, start_window_drag, toggle_window_maximized, window_is_maximized, close_window,
             add_task, save_task, delete_task, copy_task, remove_all_checklists, remove_all_tags_from_card, set_task_hidden, toggle_done, toggle_doing, toggle_on_hold, toggle_released, move_task,
@@ -968,6 +1037,7 @@ pub fn run() {
             create_tag, save_tag, remove_tag, add_tag_to_card, remove_tag_from_card,
             list_members, create_member, save_member, remove_member, save_member_avatar,
             add_member_to_card, remove_member_from_card,
+            add_member_to_board, remove_member_from_board, get_my_member, set_my_member,
             move_list, move_list_to_board,
             list_milestones, add_milestone_category, rename_milestone_category,
             remove_milestone_category, add_milestone, save_milestone,

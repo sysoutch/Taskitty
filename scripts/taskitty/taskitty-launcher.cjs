@@ -26,6 +26,7 @@
 //   node <path>/scripts/taskitty/taskitty-launcher.cjs start|stop|status|token
 //   node <path>/scripts/taskitty/taskitty-launcher.cjs boards | board [board_id]
 //   node <path>/scripts/taskitty/taskitty-launcher.cjs add <list_id> "Task name"
+//   node <path>/scripts/taskitty/taskitty-launcher.cjs project-config [directory] [--replace]
 //   ... (run `help` for the full list)
 //
 // Workspace selection - task actions target one registered database:
@@ -405,6 +406,18 @@ function configBoardId() {
   } catch { return null; }
 }
 
+function configAuthorId() {
+  // The project config's default author (member id), used to attribute tasks and comments
+  // created by add/comment. Same per-workspace rule as boardId: member ids are local to the
+  // workspace database, so an explicit --workspace must never inherit another project's author.
+  if (cliWorkspace) return null;
+  try {
+    const doc = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'taskitty.json'), 'utf8'));
+    const id = Number(doc && doc.authorId);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  } catch { return null; }
+}
+
 function resolveBoardId(explicit, usage) {
   if (explicit !== undefined && String(explicit).trim() !== '') {
     const id = Number(String(explicit).trim());
@@ -471,6 +484,48 @@ async function cmdCreateList(args) {
   console.log(`Created list id=${r.id}`);
 }
 
+async function cmdProjectConfig(args) {
+  // Writes taskitty.json into an existing project directory through the API. The workspace is
+  // selected exactly like for other actions (--workspace flag, then ./taskitty.json in the cwd,
+  // else the API's active workspace); replacing an existing config needs an explicit opt-in here
+  // and in the request body so a stray call never clobbers a project's declared database.
+  const usage = 'Usage: taskitty project-config [directory] [--replace] [--board-id <id>] [--board-name "name"] [--author-id <id>] [--author-name "name"]';
+  let directory, replace = false, boardId, boardName, authorId, authorName;
+  for (let i = 0; i < args.length; i++) {
+    const a = String(args[i]);
+    if (a === '--replace') replace = true;
+    else if (a === '--board-id') {
+      const id = Number(String(args[++i]).trim());
+      if (!Number.isInteger(id) || id <= 0) fail(`${usage}: --board-id must be a positive whole number`);
+      boardId = id;
+    }
+    else if (a === '--board-name') {
+      if (args[i + 1] === undefined) fail(usage);
+      boardName = String(args[++i]);
+    }
+    else if (a === '--author-id') {
+      const id = Number(String(args[++i]).trim());
+      if (!Number.isInteger(id) || id <= 0) fail(`${usage}: --author-id must be a positive whole number`);
+      authorId = id;
+    }
+    else if (a === '--author-name') {
+      if (args[i + 1] === undefined) fail(usage);
+      authorName = String(args[++i]);
+    }
+    else if (a.startsWith('--')) fail(`${usage}\nUnknown flag: ${a}`);
+    else if (directory !== undefined) fail(`${usage}: only one directory argument`);
+    else directory = a;
+  }
+  const body = { directory: directory === undefined ? '.' : directory };
+  if (replace) body.replace = true;
+  if (boardId !== undefined) body.board_id = boardId;
+  if (boardName !== undefined) body.board_name = boardName;
+  if (authorId !== undefined) body.author_id = authorId;
+  if (authorName !== undefined) body.author_name = authorName;
+  const r = await api('POST', '/v1/project-config', body);
+  console.log(`Project config saved: ${r.path}`);
+}
+
 async function cmdDeleteBoard(args) {
   if (!args[0]) fail('Usage: taskitty delete-board <board_id>');
   const r = await api('DELETE', `/v1/boards/${args[0]}`, {});
@@ -495,8 +550,11 @@ function payloadArg(value) {
 async function cmdAdd(args) {
   if (!args[0] || !args[1]) fail('Usage: taskitty add <list_id> "Task name"');
   const name = payloadArg(args[1]);
-  const r = await api('POST', '/v1/tasks', { list_id: Number(args[0]), name });
-  console.log(`Created task id=${r.id}`);
+  const body = { list_id: Number(args[0]), name };
+  const authorId = configAuthorId();
+  if (authorId !== null) body.author_id = authorId;
+  const r = await api('POST', '/v1/tasks', body);
+  console.log(`Created task id=${r.id}${authorId !== null ? ` (as member ${authorId})` : ''}`);
 }
 
 const FLAG_PATCHES = {
@@ -548,6 +606,10 @@ async function cmdTask(args) {
   const flags = [t.done && 'done', t.doing && 'doing', t.on_hold && 'on hold'].filter(Boolean).join(', ');
   console.log(`Task ${r.id}: ${t.name} (list "${r.list_name}", board ${r.board_id})${flags ? ` — ${flags}` : ''}`);
   if (t.description) console.log(`  description: ${excerpt(t.description, 200)}`);
+  const tagNames = (t.tags || []).map((x) => x.name).join(', ');
+  if (tagNames) console.log(`  tags: ${tagNames}`);
+  const memberNames = (t.members || []).map((x) => x.name).join(', ');
+  if (memberNames) console.log(`  members: ${memberNames}`);
   for (const c of t.comments || []) {
     const author = c.author_name ? ` by ${c.author_name}` : '';
     console.log(`  Comment ${c.id}[${c.added_datetime}]${author}${c.edited_datetime && c.edited_datetime !== c.added_datetime ? ' (edited)' : ''}`);
@@ -558,8 +620,11 @@ async function cmdTask(args) {
 async function cmdComment(args) {
   if (!args[0] || !args[1]) fail('Usage: taskitty comment <task_id> "text" (or @file)');
   const message = payloadArg(args[1]);
-  const r = await api('POST', `/v1/tasks/${args[0]}/comments`, { message });
-  console.log(`Added comment id=${r.id} on task ${args[0]}`);
+  const body = { message };
+  const authorId = configAuthorId();
+  if (authorId !== null) body.author_id = authorId;
+  const r = await api('POST', `/v1/tasks/${args[0]}/comments`, body);
+  console.log(`Added comment id=${r.id} on task ${args[0]}${authorId !== null ? ` (as member ${authorId})` : ''}`);
 }
 
 async function cmdEditComment(args) {
@@ -599,6 +664,13 @@ async function cmdCreateTag(args) { let explicit = null, offset = 0;
   const r = await api('POST', '/v1/tags', { board_id:boardId, name:payloadArg(name), color:args[offset + 1] });
   console.log(`Created tag id=${r.id} on board ${boardId}`); }
 async function cmdTagTask(args) { if (!args[0] || !args[1]) fail('Usage: taskitty tag-task <task_id> <tag_id>'); await api('POST', `/v1/tasks/${args[0]}/tags`, {tag_id:Number(args[1])}); console.log(`Tagged task ${args[0]} with tag ${args[1]}`); }
+async function cmdUntagTask(args) { if (!args[0] || !args[1]) fail('Usage: taskitty untag-task <task_id> <tag_id>'); await api('DELETE', `/v1/tasks/${args[0]}/tags/${args[1]}`, {}); console.log(`Removed tag ${args[1]} from task ${args[0]}`); }
+async function cmdMembers() { for (const m of await api('POST', '/v1/members', {})) console.log(`${m.id}  ${m.name}${m.description ? ` - ${m.description}` : ''}`); }
+async function cmdCreateMember(args) { const name = args[0]; if (!name) fail('Usage: taskitty create-member "name" [description]'); const r = await api('POST', '/v1/members/create', { name: payloadArg(name), description: args[1] ? payloadArg(args[1]) : undefined }); console.log(`Created member id=${r.id}`); }
+async function cmdMemberTask(args) { if (!args[0] || !args[1]) fail('Usage: taskitty member-task <task_id> <member_id>'); await api('POST', `/v1/tasks/${args[0]}/members`, { member_id: Number(args[1]) }); console.log(`Assigned member ${args[1]} to task ${args[0]}`); }
+async function cmdUnassignMember(args) { if (!args[0] || !args[1]) fail('Usage: taskitty unassign-member <task_id> <member_id>'); await api('DELETE', `/v1/tasks/${args[0]}/members/${args[1]}`, {}); console.log(`Unassigned member ${args[1]} from task ${args[0]}`); }
+async function cmdBoardMember(args) { if (!args[0] || !args[1]) fail('Usage: taskitty board-member <board_id> <member_id>'); await api('POST', `/v1/boards/${args[0]}/members`, { member_id: Number(args[1]) }); console.log(`Assigned member ${args[1]} to board ${args[0]}`); }
+async function cmdUnassignBoardMember(args) { if (!args[0] || !args[1]) fail('Usage: taskitty unassign-board-member <board_id> <member_id>'); await api('DELETE', `/v1/boards/${args[0]}/members/${args[1]}`, {}); console.log(`Unassigned member ${args[1]} from board ${args[0]}`); }
 
 const action = process.argv[2] || 'status';
 const { args: rest, workspace } = extractWorkspaceFlag(process.argv.slice(3));
@@ -617,6 +689,7 @@ switch (action) {
   case 'boards': run(cmdBoards); break;
   case 'create-board': run(() => cmdCreateBoard(rest)); break;
   case 'create-list': run(() => cmdCreateList(rest)); break;
+  case 'project-config': run(() => cmdProjectConfig(rest)); break;
   case 'delete-board': run(() => cmdDeleteBoard(rest)); break;
   case 'board': run(() => cmdBoard(rest)); break;
   case 'add': run(() => cmdAdd(rest)); break;
@@ -633,13 +706,25 @@ switch (action) {
   case 'tags': run(() => cmdTags(rest)); break;
   case 'create-tag': run(() => cmdCreateTag(rest)); break;
   case 'tag-task': run(() => cmdTagTask(rest)); break;
+  case 'untag-task': run(() => cmdUntagTask(rest)); break;
+  case 'members': run(cmdMembers); break;
+  case 'create-member': run(() => cmdCreateMember(rest)); break;
+  case 'member-task': run(() => cmdMemberTask(rest)); break;
+  case 'unassign-member': run(() => cmdUnassignMember(rest)); break;
+  case 'board-member': run(() => cmdBoardMember(rest)); break;
+  case 'unassign-board-member': run(() => cmdUnassignBoardMember(rest)); break;
   case 'delete': run(() => cmdDelete(rest)); break;
   default:
     console.log(`Taskitty API CLI - endpoint ${API_URL} (override with TASKITTY_API_URL)`);
     console.log('Lifecycle : configure <taskitty-api path> | configure-url <http://host:port> | which | start | stop | status | health | token');
     console.log('Tasks     : boards | create-board "name" [description] | create-list <board_id> "name" | delete-board <board_id>');
+    console.log('Project   : project-config [directory] [--replace] [--board-id N --board-name "name"] [--author-id N --author-name "name"] writes taskitty.json via the API');
     console.log('            board ["<board_id>"] | tags ["<board_id>"] | create-tag ["<board_id>"] "name" [color]');
-    console.log('            tag-task <task_id> <tag_id> | add <list_id> "name" | task <task_id>');
+    console.log('            tag-task <task_id> <tag_id> | untag-task <task_id> <tag_id>');
+    console.log('Members   : members | create-member "name" [description] | member-task <task_id> <member_id>');
+    console.log('            unassign-member <task_id> <member_id>');
+    console.log('Board mem : board-member <board_id> <member_id> | unassign-board-member <board_id> <member_id>');
+    console.log('Cards     : add <list_id> "name" | task <task_id>');
     console.log('            done|undone|doing|off_doing|on_hold|off_on_hold <task_id>');
     console.log('            rename|description accept inline text or @file for quotes/newlines | delete <task_id>');
     console.log('Comments  : comment <task_id> "text" | edit_comment <comment_id> "new text" (both accept @file)');
@@ -647,5 +732,6 @@ switch (action) {
     console.log('Files     : attach <task_id> <file> sets the card cover | comment-attach <comment_id> <file>');
     console.log('Workspace : --workspace <path> on any task action; otherwise ./taskitty.json "databasePath" (cwd); else the API active workspace');
     console.log('Board id  : omitted board ids default to ./taskitty.json "boardId" when that config selected the workspace; an explicit number always wins');
+    console.log('Author    : add/comment attribute tasks/comments to ./taskitty.json "authorId" when that config selected the workspace (per-workspace member id)');
     process.exit(action === 'help' || action === '--help' ? 0 : 1);
 }

@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{List, Tag};
+use crate::{List, Member, Tag};
 
 /// A Taskitty board (`board` table). Mirrors `UR_TkBoard`.
 ///
-/// The nested `lists` / `tags` vectors are transient: they are populated when a
-/// full board is loaded from the database and ignored on save.
+/// The nested `lists` / `tags` / `members` vectors are transient: they are
+/// populated when a full board is loaded from the database and ignored on save.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Board {
@@ -48,4 +48,6 @@ pub struct Board {
     pub lists: Vec<List>,
     /// Tags defined on this board.
     pub tags: Vec<Tag>,
+    /// Members assigned to this board (`board_member` links).
+    pub members: Vec<Member>,
 }

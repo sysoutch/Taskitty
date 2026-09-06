@@ -13,8 +13,15 @@
 #   .\scripts\taskitty\taskitty.ps1 comment <task_id> "text" (or @file)
 #   .\scripts\taskitty\taskitty.ps1 attach <task_id> <image-file>
 #   .\scripts\taskitty\taskitty.ps1 comment-attach <comment_id> <image-file>
+#   .\scripts\taskitty\taskitty.ps1 tags ["<board_id>"] | create-tag ["<board_id>"] "name" [#rrggbb]
+#   .\scripts\taskitty\taskitty.ps1 tag-task <task_id> <tag_id> | untag-task <task_id> <tag_id>
+#   .\scripts\taskitty\taskitty.ps1 members | create-member "name" [description]
+#   .\scripts\taskitty\taskitty.ps1 member-task <task_id> <member_id> | unassign-member <task_id> <member_id>
+#   .\scripts\taskitty\taskitty.ps1 board-member <board_id> <member_id> | unassign-board-member <board_id> <member_id>
+#   .\scripts\taskitty\taskitty.ps1 project-config [directory] -Replace -BoardId N -BoardName "name" -AuthorId N -AuthorName "name"
 # Workspace : -Workspace <path> on any task action targets that registered DB; the default is ./taskitty.json's "databasePath" in the cwd when present, else Taskitty's active workspace.
 # Board id  : 'board' without an explicit board_id defaults to ./taskitty.json's "boardId" - but only when that config file selected the workspace (no -Workspace override), since board ids are per-workspace.
+# Author    : add/comment attribute tasks/comments to ./taskitty.json's "authorId" under the same rule, since member ids are per-workspace.
 #
 # Server executable resolution applies only to `start-api` (`which` / `configure`
 # manage that start configuration). Every task command is an HTTP-only client of
@@ -37,7 +44,15 @@ param(
     [Parameter(Position = 3)]
     [string]$Arg3,
     # Named-only: targets a specific registered workspace database for task actions.
-    [string]$Workspace = ""
+    [string]$Workspace = "",
+    # Named-only (project-config): opt into replacing an existing taskitty.json in the target folder.
+    [switch]$Replace = $false,
+    # Named-only (project-config): default documentation board recorded in the generated config.
+    [int]$BoardId = 0,
+    [string]$BoardName = "",
+    # Named-only (project-config): default author recorded in the generated config.
+    [int]$AuthorId = 0,
+    [string]$AuthorName = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -343,6 +358,37 @@ function Invoke-Taskitty {
 if ($Action -eq "start") { $Action = "start-api" }
 elseif ($Action -eq "stop") { $Action = "stop-api" }
 
+# Resolves the board id for tags/create-tag: explicit argument, else ./taskitty.json's
+# "boardId" (only when no -Workspace override selected the database), mirroring `board`.
+function Resolve-TagBoardId {
+    param([string]$Explicit)
+    if ($Explicit) { return $Explicit }
+    if (-not $Workspace) {
+        $file = Join-Path (Get-Location).Path "taskitty.json"
+        if (Test-Path $file) {
+            try {
+                $doc = Get-Content $file -Raw | ConvertFrom-Json
+                if ($doc.PSObject.Properties['boardId'] -and [string]$doc.boardId) { return [string]$doc.boardId }
+            } catch {}
+        }
+    }
+    return ""
+}
+
+# The project config's default author (./taskitty.json "authorId"), used to attribute tasks and
+# comments created by add/comment - only when that same config selected the workspace, since
+# member ids are per-workspace. Returns 0 when unset or not applicable.
+function Get-ConfigAuthorId {
+    if ($Workspace) { return 0 }
+    $file = Join-Path (Get-Location).Path "taskitty.json"
+    if (-not (Test-Path $file)) { return 0 }
+    try {
+        $doc = Get-Content $file -Raw | ConvertFrom-Json
+        if ($doc.PSObject.Properties['authorId'] -and [int]$doc.authorId -gt 0) { return [int]$doc.authorId }
+    } catch {}
+    return 0
+}
+
 switch ($Action) {
     "configure" {
         if (-not $Arg1) {
@@ -449,6 +495,20 @@ switch ($Action) {
         Write-Output "Deleted board id=$($result.id)"
     }
 
+    "project-config" {
+        # Writes taskitty.json into an existing project directory through the API. The workspace is
+        # selected exactly like for other actions (-Workspace, then ./taskitty.json in the cwd, else
+        # the API's active workspace); replacing an existing config needs -Replace so a stray call
+        # never clobbers a project's declared database.
+        $directory = if ($Arg1) { $Arg1 } else { (Get-Location).Path }
+        $body = @{ directory = $directory }
+        if ($Replace) { $body['replace'] = $true }
+        if ($BoardId -gt 0) { $body['board_id'] = [int]$BoardId }
+        if ($BoardName) { $body['board_name'] = $BoardName }
+        $result = Invoke-Taskitty -Method Post -Path "/v1/project-config" -Body $body
+        Write-Output "Project config saved: $($result.path)"
+    }
+
     "board" {
         if (-not $Arg1) {
             # Mirrors the launcher's rule: only inherit boardId when this project-local config selected the workspace.
@@ -481,7 +541,10 @@ switch ($Action) {
             Write-Error 'Usage: taskitty add <list_id> "Task name"'
             exit 1
         }
-        $result = Invoke-Taskitty -Method Post -Path "/v1/tasks" -Body @{ list_id = [int]$Arg1; name = Resolve-Payload $Arg2 }
+        $body = @{ list_id = [int]$Arg1; name = Resolve-Payload $Arg2 }
+        $authorId = Get-ConfigAuthorId
+        if ($authorId -gt 0) { $body['author_id'] = $authorId }
+        $result = Invoke-Taskitty -Method Post -Path "/v1/tasks" -Body $body
         Write-Output "Created task id=$($result.id)"
     }
 
@@ -585,6 +648,14 @@ switch ($Action) {
             if ($desc.Length -gt 200) { $desc = $desc.Substring(0, 200) + "..." }
             Write-Output "  description: $desc"
         }
+        if ($t.tags) {
+            $tagNames = @($t.tags | ForEach-Object { [string]$_.name }) -join ', '
+            if ($tagNames) { Write-Output "  tags: $tagNames" }
+        }
+        if ($t.members) {
+            $memberNames = @($t.members | ForEach-Object { [string]$_.name }) -join ', '
+            if ($memberNames) { Write-Output "  members: $memberNames" }
+        }
         if ($t.comments) {
             foreach ($c in @($t.comments)) {
                 $msg = ([string]$c.message).Trim() -replace "[\r\n]+", " "
@@ -602,7 +673,10 @@ switch ($Action) {
             Write-Error 'Usage: taskitty comment <task_id> "text" (supports @file)'
             exit 1
         }
-        $result = Invoke-Taskitty -Method Post -Path "/v1/tasks/$Arg1/comments" -Body @{ message = Resolve-Payload $Arg2 }
+        $body = @{ message = Resolve-Payload $Arg2 }
+        $authorId = Get-ConfigAuthorId
+        if ($authorId -gt 0) { $body['author_id'] = $authorId }
+        $result = Invoke-Taskitty -Method Post -Path "/v1/tasks/$Arg1/comments" -Body $body
         Write-Output "Added comment id=$($result.id) on task $Arg1"
     }
 
@@ -652,9 +726,110 @@ switch ($Action) {
         Write-Output "Attached $(Split-Path $Arg2 -Leaf) as attachment id=$($result.attachment_id) on comment $Arg1"
     }
 
+    "tags" {
+        $boardId = Resolve-TagBoardId $Arg1
+        if (-not $boardId) {
+            Write-Error 'Usage: taskitty tags ["<board_id>"] (no board id given and no "boardId" in ./taskitty.json to default to)'
+            exit 1
+        }
+        $result = Invoke-Taskitty -Method Post -Path "/v1/boards/$boardId/tags" -Body @{}
+        foreach ($tag in @($result)) { Write-Output "$($tag.id)  $($tag.name)" }
+    }
+
+    "create-tag" {
+        # Numeric first argument = board id; otherwise the name-first form.
+        $explicit = ""; $offset = 0
+        if ($Arg1 -and $Arg1 -match '^\d+$') { $explicit = $Arg1; $offset = 1 }
+        $name = if ($offset -eq 0) { $Arg1 } else { $Arg2 }
+        if (-not $name) { Write-Error 'Usage: taskitty create-tag ["<board_id>"] "name" [color]'; exit 1 }
+        $boardId = Resolve-TagBoardId $explicit
+        if (-not $boardId) {
+            Write-Error 'Usage: taskitty create-tag ["<board_id>"] "name" [color] (no board id given and no "boardId" in ./taskitty.json to default to)'
+            exit 1
+        }
+        $body = @{ board_id = [int]$boardId; name = Resolve-Payload $name }
+        $color = if ($offset -eq 0) { $Arg2 } else { $Arg3 }
+        if ($color) { $body['color'] = $color }
+        $result = Invoke-Taskitty -Method Post -Path "/v1/tags" -Body $body
+        Write-Output "Created tag id=$($result.id) on board $boardId"
+    }
+
+    "tag-task" {
+        if (-not $Arg1 -or -not $Arg2) {
+            Write-Error 'Usage: taskitty tag-task <task_id> <tag_id>'
+            exit 1
+        }
+        Invoke-Taskitty -Method Post -Path "/v1/tasks/$Arg1/tags" -Body @{ tag_id = [int]$Arg2 } | Out-Null
+        Write-Output "Tagged task $Arg1 with tag $Arg2"
+    }
+
+    "untag-task" {
+        if (-not $Arg1 -or -not $Arg2) {
+            Write-Error 'Usage: taskitty untag-task <task_id> <tag_id>'
+            exit 1
+        }
+        Invoke-Taskitty -Method Delete -Path "/v1/tasks/$Arg1/tags/$Arg2" -Body @{} | Out-Null
+        Write-Output "Removed tag $Arg2 from task $Arg1"
+    }
+
+    "members" {
+        $result = Invoke-Taskitty -Method Post -Path "/v1/members" -Body @{}
+        foreach ($m in @($result)) {
+            $desc = if ($m.description) { " - $($m.description)" } else { "" }
+            Write-Output "$($m.id)  $($m.name)$desc"
+        }
+    }
+
+    "create-member" {
+        if (-not $Arg1) {
+            Write-Error 'Usage: taskitty create-member "name" [description]'
+            exit 1
+        }
+        $body = @{ name = Resolve-Payload $Arg1 }
+        if ($Arg2) { $body['description'] = Resolve-Payload $Arg2 }
+        $result = Invoke-Taskitty -Method Post -Path "/v1/members/create" -Body $body
+        Write-Output "Created member id=$($result.id)"
+    }
+
+    "member-task" {
+        if (-not $Arg1 -or -not $Arg2) {
+            Write-Error 'Usage: taskitty member-task <task_id> <member_id>'
+            exit 1
+        }
+        Invoke-Taskitty -Method Post -Path "/v1/tasks/$Arg1/members" -Body @{ member_id = [int]$Arg2 } | Out-Null
+        Write-Output "Assigned member $Arg2 to task $Arg1"
+    }
+
+    "unassign-member" {
+        if (-not $Arg1 -or -not $Arg2) {
+            Write-Error 'Usage: taskitty unassign-member <task_id> <member_id>'
+            exit 1
+        }
+        Invoke-Taskitty -Method Delete -Path "/v1/tasks/$Arg1/members/$Arg2" -Body @{} | Out-Null
+        Write-Output "Unassigned member $Arg2 from task $Arg1"
+    }
+
+    "board-member" {
+        if (-not $Arg1 -or -not $Arg2) {
+            Write-Error 'Usage: taskitty board-member <board_id> <member_id>'
+            exit 1
+        }
+        Invoke-Taskitty -Method Post -Path "/v1/boards/$Arg1/members" -Body @{ member_id = [int]$Arg2 } | Out-Null
+        Write-Output "Assigned member $Arg2 to board $Arg1"
+    }
+
+    "unassign-board-member" {
+        if (-not $Arg1 -or -not $Arg2) {
+            Write-Error 'Usage: taskitty unassign-board-member <board_id> <member_id>'
+            exit 1
+        }
+        Invoke-Taskitty -Method Delete -Path "/v1/boards/$Arg1/members/$Arg2" -Body @{} | Out-Null
+        Write-Output "Unassigned member $Arg2 from board $Arg1"
+    }
+
     default {
         Write-Error "Unknown action: $Action"
-        Write-Output "Available actions: configure, configure-url, which, token, start-api (start), stop-api (stop), status, health, boards, create-board, create-list, delete-board, board, add, done, undone, doing, on_hold, off_doing, off_on_hold, rename, description, task, comment, edit_comment, delete_comment, attach, comment-attach, delete"
+        Write-Output "Available actions: configure, configure-url, which, token, start-api (start), stop-api (stop), status, health, boards, create-board, create-list, delete-board, project-config, board, add, done, undone, doing, on_hold, off_doing, off_on_hold, rename, description, task, comment, edit_comment, delete_comment, attach, comment-attach, tags, create-tag, tag-task, untag-task, members, create-member, member-task, unassign-member, board-member, unassign-board-member, delete"
         exit 1
     }
 }

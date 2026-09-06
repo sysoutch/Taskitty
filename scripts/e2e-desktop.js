@@ -316,7 +316,7 @@ async function main() {
     await cdp.eval(`Array.from(document.querySelectorAll('.card')).find(n=>n.querySelector('.card-title')?.textContent===${quoted(taskName)}).click()`);
     await waitFor(cdp, "!!document.querySelector('.editor')", "task editor");
     evidence.push(await shot(cdp, 7, "task-editor"));
-    await cdp.eval(`Array.from(document.querySelectorAll('.editor-actions button')).find(n=>n.textContent.trim()==='Delete card').click()`);
+    await cdp.eval(`Array.from(document.querySelectorAll('.editor-actions button')).find(n=>n.textContent.trim()==='Delete task').click()`);
     await waitFor(cdp, `!Array.from(document.querySelectorAll('.card-title')).some(n => n.textContent === ${quoted(taskName)}) && !document.querySelector('.editor')`, "task deletion");
     evidence.push(await shot(cdp, 8, "task-deleted"));
 

@@ -151,6 +151,10 @@ pub struct AppModel {
     /// Board settings uses the same dismissible/pinnable overlay contract as comments.
     pub board_settings_id: RwSignal<Option<i64>>,
     pub board_settings_pinned: RwSignal<bool>,
+    /// The profile overlay (the user's own member) is open; launched from the rail avatar.
+    pub profile_open: RwSignal<bool>,
+    /// Display name of the member marked as "me" in the active workspace ("?" when unset); drives the rail avatar initial.
+    pub my_member_name: RwSignal<String>,
     // Editor field state (mirrors `editing` while it is Some):
     pub edit_title: RwSignal<String>,
     pub edit_desc: RwSignal<String>,
@@ -343,6 +347,16 @@ pub async fn reload_workspace_data(m: AppModel) {
     });
 }
 
+/// Reloads the profile identity ("my member") of the active workspace so the
+/// rail avatar follows workspace switches; failures stay silent (optional UI).
+pub async fn refresh_my_member(m: AppModel) {
+    match crate::ipc::get_my_member().await {
+        Ok(Some(member)) => m.my_member_name.set(member.name),
+        Ok(None) => m.my_member_name.set(String::new()),
+        Err(_) => {}
+    }
+}
+
 /// Switches to the workspace at `path` and reloads all app data from it.
 pub async fn switch_to_workspace(m: AppModel, path: String) {
     match crate::ipc::switch_workspace(path).await {
@@ -351,6 +365,7 @@ pub async fn switch_to_workspace(m: AppModel, path: String) {
             set_status(m, format!("now in workspace “{}”", entry.name));
             refresh_workspaces(m).await;
             reload_workspace_data(m).await;
+            refresh_my_member(m).await;
         }
         Err(e) => set_status(m, format!("cannot open workspace: {e}")),
     }
@@ -1215,6 +1230,8 @@ pub fn App() -> impl IntoView {
         comments_pinned: RwSignal::new(false),
         board_settings_id: RwSignal::new(None),
         board_settings_pinned: RwSignal::new(false),
+        profile_open: RwSignal::new(false),
+        my_member_name: RwSignal::new(String::new()),
         edit_title: RwSignal::new(String::new()),
         edit_desc: RwSignal::new(String::new()),
         edit_due: RwSignal::new(String::new()),
@@ -1362,6 +1379,9 @@ pub fn App() -> impl IntoView {
             }
         });
 
+        // Profile identity of the active workspace (rail avatar initial).
+        leptos::task::spawn_local(async move { refresh_my_member(m).await });
+
         // Known workspaces (drives the Workspaces view and the sidebar header).
         leptos::task::spawn_local(async move { refresh_workspaces(m).await });
         leptos::task::spawn_local(async move { if let Ok(maximized) = crate::ipc::window_is_maximized().await { m.window_maximized.set(maximized); } });
@@ -1415,6 +1435,7 @@ pub fn App() -> impl IntoView {
                     { DoneNoteOverlay(m.clone()) }
                     { crate::comments::CommentsSurface(m, false) }
                     { BoardSettingsOverlay(m.clone()) }
+                    { move || if m.profile_open.get() { ProfileOverlay(m).into_any() } else { view! {}.into_any() } }
                     { move || if m.settings_open.get() { SettingsOverlay(m).into_any() } else { view! {}.into_any() } }
                 }.into_any()
             }}
@@ -1447,12 +1468,143 @@ fn DoneNoteOverlay(m: AppModel) -> AnyView {
 
 /// Reusable overlay behavior: click-away dismissal, pinning, close control,
 /// and a compact pinned position. New entity settings surfaces use this shell.
+/// One row of the board settings "Members" tab: member + assign/unassign toggle.
+fn board_member_row(m: AppModel, board_id: i64, member: Member, assigned: RwSignal<Vec<i64>>) -> AnyView {
+    let mid = member.id;
+    let initial = member.name.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
+    view! { <div class="board-member-row"><span class="member-initial">{initial}</span><strong>{member.name.clone()}</strong>
+        { move || if assigned.get().contains(&mid) {
+            view! { <button class="btn" type="button" on:click=move |_| { leptos::task::spawn_local(async move { match crate::ipc::remove_member_from_board(board_id, mid).await { Ok(_) => { assigned.update(|v| v.retain(|x| *x != mid)); let _ = refresh_boards(m).await; } Err(e) => set_status(m, format!("could not unassign member: {e}")) }; }); }>{"Unassign"}</button> }.into_any()
+        } else {
+            view! { <button class="btn" type="button" on:click=move |_| { leptos::task::spawn_local(async move { match crate::ipc::add_member_to_board(board_id, mid).await { Ok(_) => { assigned.update(|v| v.push(mid)); let _ = refresh_boards(m).await; } Err(e) => set_status(m, format!("could not assign member: {e}")) }; }); }>{"Assign"}</button> }.into_any()
+        }}
+    </div>
+    }.into_any()
+}
+
 fn BoardSettingsOverlay(m: AppModel) -> AnyView {
     view! { {move || m.board_settings_id.get().and_then(|id| m.boards.get().into_iter().find(|board| board.id == id)).map(|board| {
-        let id = board.id; let title = RwSignal::new(board.name);
+        let id = board.id;
+        let title = RwSignal::new(board.name);
+        let description = RwSignal::new(String::new());
+        let assigned: RwSignal<Vec<i64>> = RwSignal::new(Vec::new());
+        let active_tab = RwSignal::new("general");
+
+        // The sidebar summary has no description or member links, so load the full board once.
+        leptos::task::spawn_local(async move {
+            if let Ok(full) = crate::ipc::open_board(id).await {
+                description.set(full.description.unwrap_or_default());
+                assigned.set(full.members.iter().map(|member| member.id).collect());
+            }
+        });
+
         let shell = if m.board_settings_pinned.get() { "entity-overlay pinned" } else { "entity-overlay" };
-        view! { <div class=shell on:click=move |_| if !m.board_settings_pinned.get() { m.board_settings_id.set(None) }><section class="entity-overlay-content" on:click=move |ev| ev.stop_propagation()><header><div><span class="eyebrow">{"Board settings"}</span><h3>{move || title.get()}</h3></div><div class="row"><button class="icon-btn" title=move || if m.board_settings_pinned.get(){"Unpin"}else{"Pin"} on:click=move |_| m.board_settings_pinned.update(|value|*value=!*value)>{move || if m.board_settings_pinned.get(){view!{<PinOff size=16/>}.into_any()}else{view!{<Pin size=16/>}.into_any()}}</button><button class="modal-close" title="Close" on:click=move |_| {m.board_settings_id.set(None);m.board_settings_pinned.set(false)}><X size=18/></button></div></header><label class="field"><span>{"Board name"}</span><input prop:value=move || title.get() on:input=move |ev| title.set(event_target_value(&ev))/></label><div class="row overlay-actions"><button class="btn primary" on:click=move |_| {let name=title.get().trim().to_string();if name.is_empty(){return}let m2=m;leptos::task::spawn_local(async move{match crate::ipc::rename_board(id,name).await{Ok(_)=>{let _=refresh_boards(m2).await;refresh_board(m2).await;},Err(e)=>set_status(m2,format!("could not save board: {e}")),}})}>{"Save"}</button></div></section></div> }.into_any()
+        view! { <div class=shell on:click=move |_| if !m.board_settings_pinned.get() { m.board_settings_id.set(None) }><section class="entity-overlay-content" on:click=move |ev| ev.stop_propagation()>
+            <header>
+                <div><span class="eyebrow">{"Board settings"}</span><h3>{move || title.get()}</h3></div>
+                <div class="row">
+                    <button class="icon-btn" title=move || if m.board_settings_pinned.get() { "Unpin" } else { "Pin" } on:click=move |_| m.board_settings_pinned.update(|value| *value = !*value)>{move || if m.board_settings_pinned.get() { view! { <PinOff size=16 /> }.into_any() } else { view! { <Pin size=16 /> }.into_any() }}</button>
+                    <button class="modal-close" title="Close" on:click=move |_| { m.board_settings_id.set(None); m.board_settings_pinned.set(false); }><X size=18 /></button>
+                </div>
+            </header>
+            <nav class="overlay-tabs">
+                <button type="button" class:active=move || active_tab.get() == "general" on:click=move |_| active_tab.set("general")>{"General"}</button>
+                <button type="button" class:active=move || active_tab.get() == "members" on:click=move |_| active_tab.set("members")>{"Members"}</button>
+            </nav>
+            { move || if active_tab.get() == "general" {
+                view! {
+                    <label class="field"><span>{"Board name"}</span><input prop:value=move || title.get() on:input=move |ev| title.set(event_target_value(&ev)) /></label>
+                    <label class="field"><span>{"Description"}</span><textarea rows=4 placeholder="What is this board for?" prop:value=move || description.get() on:input=move |ev| description.set(event_target_value(&ev))></textarea></label>
+                    <div class="row overlay-actions">
+                        <button class="btn primary" on:click=move |_| {
+                            let name = title.get().trim().to_string();
+                            if name.is_empty() { return; }
+                            let desc = description.get();
+                            leptos::task::spawn_local(async move {
+                                match crate::ipc::rename_board(id, name).await {
+                                    Ok(_) => { let _ = refresh_boards(m).await; refresh_board(m).await; }
+                                    Err(e) => set_status(m, format!("could not save board: {e}")),
+                                }
+                                if let Err(e) = crate::ipc::save_board_description(id, desc).await {
+                                    set_status(m, format!("could not save description: {e}"));
+                                }
+                            });
+                        }>{"Save"}</button>
+                    </div>
+                }.into_any()
+            } else {
+                view! {
+                    <p class="muted small">{"Members assigned to this board are the people who can be picked as authors for tasks and comments created here."}</p>
+                    { move || m.members.get().into_iter().map(|member| board_member_row(m, id, member, assigned)).collect::<Vec<_>>() }
+                }.into_any()
+            }}
+        </section></div> }.into_any()
     }).unwrap_or_else(|| view! {}.into_any())} }.into_any()
+}
+
+/// The user's own member ("profile") in the active workspace: pick an existing
+/// member or create one, edit it, and remember the choice per workspace.
+fn ProfileOverlay(m: AppModel) -> AnyView {
+    let current_id = RwSignal::new(Option::<i64>::None);
+    let name = RwSignal::new(String::new());
+    let description = RwSignal::new(String::new());
+    let new_name = RwSignal::new(String::new());
+
+    async fn load_profile(m: AppModel, current_id: RwSignal<Option<i64>>, name: RwSignal<String>, description: RwSignal<String>) {
+        match crate::ipc::get_my_member().await {
+            Ok(Some(member)) => { current_id.set(Some(member.id)); name.set(member.name); description.set(member.description.unwrap_or_default()); }
+            Ok(None) => { current_id.set(None); name.set(String::new()); description.set(String::new()); }
+            Err(e) => set_status(m, format!("could not load profile: {e}")),
+        }
+    }
+
+    leptos::task::spawn_local(async move { load_profile(m, current_id, name, description).await });
+
+    view! {
+        <div class="entity-overlay" on:click=move |_| m.profile_open.set(false)>
+            <section class="entity-overlay-content" on:click=move |ev| ev.stop_propagation()>
+                <header>
+                    <div><span class="eyebrow">{"Profile"}</span><h3>{"Who are you?"}</h3></div>
+                    <button class="modal-close" title="Close" on:click=move |_| m.profile_open.set(false)><X size=18 /></button>
+                </header>
+
+                { move || match current_id.get().and_then(|id| m.members.get().into_iter().find(|member| member.id == id)) {
+                    Some(member) => { let avatar = member.avatar.as_deref().and_then(crate::editor::image_data_url); view! { <div class="profile-avatar">{match avatar { Some(url) => view! { <img src=url alt="" /> }.into_any(), None => view! { <span>{member.name.chars().next().unwrap_or('?').to_ascii_uppercase()}</span> }.into_any() }}</div> }.into_any() }
+                    None => view! { <div class="profile-avatar"><span>{"?"}</span></div> }.into_any(),
+                }}
+
+                { move || if current_id.get().is_some() {
+                    let id = current_id.get().unwrap();
+                    view! {
+                        <label class="field"><span>{"Name"}</span><input prop:value=move || name.get() on:input=move |ev| name.set(event_target_value(&ev)) /></label>
+                        <label class="field"><span>{"Role or description"}</span><input prop:value=move || description.get() on:input=move |ev| description.set(event_target_value(&ev)) /></label>
+                        <div class="row overlay-actions">
+                            <button class="btn" type="button" title="Forget this profile" on:click=move |_| { leptos::task::spawn_local(async move { match crate::ipc::set_my_member(None).await { Ok(_) => { load_profile(m, current_id, name, description).await; refresh_my_member(m).await; } Err(e) => set_status(m, format!("could not clear profile: {e}")) }; }); }>{"Clear"}</button>
+                            <button class="btn primary" type="button" on:click=move |_| { let trimmed = name.get().trim().to_string(); if trimmed.is_empty() { return; } let role = description.get().trim().to_string(); leptos::task::spawn_local(async move { match crate::ipc::save_member(id, trimmed, if role.is_empty() { None } else { Some(role) }).await { Ok(1) => { if let Ok(v) = crate::ipc::list_members().await { m.members.set(v); } load_profile(m, current_id, name, description).await; refresh_my_member(m).await; } Ok(_) => set_status(m, "member no longer exists"), Err(e) => set_status(m, format!("could not save member: {e}")) }; }); }>{"Save"}</button>
+                        </div>
+                    }.into_any()
+                } else { view! {}.into_any() }}
+
+                { move || if current_id.get().is_none() {
+                    let options = m.members.get().iter().map(|member| (member.id, member.name.clone())).collect::<Vec<_>>();
+                    view! {
+                        <label class="field"><span>{"Choose an existing member"}</span>
+                            <select on:change=move |ev| { let raw = event_target_value(&ev); if let Ok(id) = raw.parse::<i64>() { if id <= 0 { return; } leptos::task::spawn_local(async move { match crate::ipc::set_my_member(Some(id)).await { Ok(_) => { load_profile(m, current_id, name, description).await; refresh_my_member(m).await; } Err(e) => set_status(m, format!("could not set profile: {e}")) }; }); } }>
+                                <option value="0">{"Select a member…"}</option>
+                                { options.into_iter().map(|(id, n)| view! { <option value=id.to_string()>{n}</option> }).collect::<Vec<_>>() }
+                            </select>
+                        </label>
+                        <div class="row member-editor-create">
+                            <input class="text" placeholder="New member…" prop:value=move || new_name.get() on:input=move |ev| new_name.set(event_target_value(&ev)) />
+                            <button class="btn" type="button" on:click=move |_| { let trimmed = new_name.get().trim().to_string(); if trimmed.is_empty() { return; } new_name.set(String::new()); leptos::task::spawn_local(async move { match crate::ipc::create_member(trimmed).await { Ok(new_id) => { if let Ok(v) = crate::ipc::list_members().await { m.members.set(v); } match crate::ipc::set_my_member(Some(new_id)).await { Ok(_) => { load_profile(m, current_id, name, description).await; refresh_my_member(m).await; } Err(e) => set_status(m, format!("could not set profile: {e}")) }; } Err(e) => set_status(m, format!("could not create member: {e}")) }; }); }>{"Create and use"}</button>
+                        </div>
+                    }.into_any()
+                } else { view! {}.into_any() }}
+
+                <p class="muted small">{"Your profile is stored per workspace. Tasks and comments you create are attributed to this member."}</p>
+            </section>
+        </div>
+    }.into_any()
 }
 
 /// A Tauri-created comment window uses this query to load the same workspace
@@ -1682,7 +1834,7 @@ fn AppRail(m: AppModel) -> impl IntoView {
             </div>
             <div class="rail-footer">
                 <button class="rail-btn" title="Settings" aria-label="Settings" on:click=move |_| m.settings_open.set(true)><Settings size=20 /></button>
-                <div class="user-avatar">R</div>
+                <button class="rail-btn user-avatar" title="Profile" aria-label="Open profile" on:click=move |_| m.profile_open.set(true)>{move || { let n = m.my_member_name.get(); if n.is_empty() { "?".to_string() } else { n.chars().next().unwrap_or('?').to_ascii_uppercase().to_string() } }}</button>
             </div>
         </nav>
     }

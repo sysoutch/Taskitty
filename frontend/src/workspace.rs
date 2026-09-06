@@ -95,20 +95,22 @@ async fn submit_new(m: AppModel, name_input: RwSignal<String>) {
 /// Writes a project-local automation config only after an explicit overwrite
 /// confirmation. The active registered workspace is the source of truth; the
 /// folder comes from the same user-navigated browser used for database import, and `board` becomes the recorded default board.
-async fn write_project_config_flow(m: AppModel, dir: String, board: Option<(i64, String)>) {
+async fn write_project_config_flow(m: AppModel, dir: String, board: Option<(i64, String)>, author: Option<(i64, String)>) {
     let Some(workspace) = m.workspaces.get_untracked().into_iter().find(|entry| entry.active) else {
         app::set_status(m, "choose a workspace before creating project config");
         return;
     };
     let target = format!("{}{}taskitty.json", dir.trim_end_matches(['/', '\\']), std::path::MAIN_SEPARATOR);
     let board_note = match &board { Some((_, name)) => format!(" (default board “{name}”)"), None => String::new() };
+    let author_note = match &author { Some((_, name)) => format!(" and record “{name}” as the default author"), None => String::new() };
 
     let confirmed = web_sys::window()
-        .and_then(|window| window.confirm_with_message(&format!("Create or replace {target}? It will point this project at workspace “{}”{board_note}.", workspace.name)).ok())
+        .and_then(|window| window.confirm_with_message(&format!("Create or replace {target}? It will point this project at workspace “{}”{board_note}{author_note}.", workspace.name)).ok())
         .unwrap_or(false);
     if !confirmed { return; }
     let (board_id, board_name) = match &board { Some((id, name)) => (Some(*id), Some(name.clone())), None => (None, None) };
-    match ipc::write_project_config(dir, workspace.path, true, board_id, board_name).await {
+    let (author_id, author_name) = match &author { Some((id, name)) => (Some(*id), Some(name.clone())), None => (None, None) };
+    match ipc::write_project_config(dir, workspace.path, true, board_id, board_name, author_id, author_name).await {
         Ok(path) => app::set_status(m, format!("project config saved: {path}")),
         Err(error) => app::set_status(m, format!("cannot save project config: {error}")),
     }
@@ -247,6 +249,8 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
     let picked = RwSignal::new(String::new());
     // Board recorded as boardId when generating taskitty.json (None = first available).
     let link_board_id: RwSignal<Option<i64>> = RwSignal::new(None);
+    /// Optional default author recorded in `taskitty.json` (member id; None = no author).
+    let link_author_id: RwSignal<Option<i64>> = RwSignal::new(None);
 
     // Entering the manager refreshes both lists; the browser starts at cwd.
     leptos::task::spawn_local(async move {
@@ -317,10 +321,17 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
                 view! {
                     <section class="ws-section">
                         <h4 class="ws-section-title"><span>Link this project</span></h4>
-                        <p class="muted small">{"Create taskitty.json in the folder currently shown below. It links that project to the active workspace and records the selected board as its default for Taskitty scripts."}</p>
+                        <p class="muted small">{"Create taskitty.json in the folder currently shown below. It links that project to the active workspace, records the selected board as its default for Taskitty scripts, and optionally a default author."}</p>
                             <label class="field" title="Recorded as boardId/boardName; scripts use it as this project's documentation board">
                                 <span>{"Default board"}</span>
                                 <select prop:value=move || { let boards = m.boards.get(); link_board_id.get().unwrap_or_else(|| boards.first().map(|b| b.id).unwrap_or(0)).to_string() } on:change=move |ev| { let raw = app::event_target_value(&ev); link_board_id.set(raw.parse::<i64>().ok()); }>{board_options}</select>
+                            </label>
+                            <label class="field" title="Recorded as authorId/authorName; scripts attribute tasks and comments they create to this member">
+                                <span>{"Default author"}</span>
+                                <select prop:value=move || link_author_id.get().map(|id| id.to_string()).unwrap_or_default() on:change=move |ev| { let raw = app::event_target_value(&ev); link_author_id.set(if raw.is_empty() { None } else { raw.parse::<i64>().ok() }); }>
+                                    <option value="">{"(no default author)"}</option>
+                                    { move || m.members.get().iter().map(|member| view! { <option value=member.id.to_string()>{member.name.clone()}</option> }).collect::<Vec<_>>() }
+                                </select>
                             </label>
                         <button class="btn" type="button" on:click=move |_| {
                             let dir = listing.get_untracked().map(|folder| folder.current).unwrap_or_else(|| browse_path.get_untracked());
@@ -328,7 +339,8 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
                                 let chosen = link_board_id.get();
                                 let boards = m.boards.get();
                                 let board = chosen.or_else(|| boards.first().map(|b| b.id)).and_then(|id| boards.iter().find(|b| b.id == id).map(|b| (b.id, b.name.clone())));
-                            leptos::task::spawn_local(async move { write_project_config_flow(m, dir, board).await });
+                                let author = link_author_id.get().and_then(|aid| m.members.get().into_iter().find(|member| member.id == aid)).map(|member| (member.id, member.name.clone()));
+                            leptos::task::spawn_local(async move { write_project_config_flow(m, dir, board, author).await });
                         }>{ "Create taskitty.json here" }</button>
                     </section>
                 }.into_any()

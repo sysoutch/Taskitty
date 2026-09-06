@@ -1,6 +1,7 @@
 //! Workspace management. A workspace is one Taskitty SQLite database file
 //! `taskitty.sqlite` by default, but any `.sqlite` / `.taskitty` file that
-//! carries the 19-table Unity schema (`board`, `list`, `card`, ...).
+//! carries the 19-table Unity schema (`board`, `list`, `card`, ...) plus a few
+//! Rust-side additions (e.g. `board_member`) that are created on open.
 //!
 //! The registry of known workspaces and the active selection persists in
 //! `<data dir>/workspaces.json`. On startup the app seeds it with every
@@ -51,6 +52,11 @@ pub struct Registry {
     /// The workspace that was open in the previous session (if any).
     #[serde(default)]
     pub active: Option<String>,
+    /// Per-workspace "my member" selection (workspace path → member id) used by
+    /// the desktop profile and comment attribution. Member ids are per-database,
+    /// so the choice is stored next to each workspace it applies to.
+    #[serde(default)]
+    pub members: std::collections::HashMap<String, i64>, // profile selection
 }
 
 impl Registry {
@@ -68,6 +74,20 @@ impl Registry {
         }
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         std::fs::write(file, json).map_err(|e| format!("cannot save workspace list: {e}"))
+    }
+
+    /// The member id the user marked as their own in this workspace (if any),
+    /// matched case-insensitively on Windows/macOS like every other path here.
+    pub fn my_member_for(&self, workspace_path: &str) -> Option<i64> {
+        self.members.iter().find(|(path, _)| same_path_str(path, workspace_path)).map(|(_, id)| *id)
+    }
+
+    /// Remembers (or clears with `None`) the "my member" choice for a workspace.
+    pub fn set_my_member(&mut self, workspace_path: &str, member_id: Option<i64>) {
+        match member_id {
+            Some(id) => { self.members.insert(workspace_path.to_string(), id); }
+            None => { self.members.retain(|path, _| !same_path_str(path, workspace_path)); }
+        }
     }
 }
 
@@ -301,6 +321,8 @@ pub fn write_project_config(
     replace: bool,
     board_id: Option<i64>,
     board_name: Option<&str>,
+    author_id: Option<i64>,
+    author_name: Option<&str>,
 ) -> Result<String, String> {
     let registry = Registry::load(&registry_file());
     write_project_config_for_registry(
@@ -309,6 +331,8 @@ pub fn write_project_config(
         replace,
         board_id,
         board_name,
+        author_id,
+        author_name,
         &registry,
     )
 }
@@ -319,6 +343,8 @@ fn write_project_config_for_registry(
     replace: bool,
     board_id: Option<i64>,
     board_name: Option<&str>,
+    author_id: Option<i64>,
+    author_name: Option<&str>,
     registry: &Registry,
 ) -> Result<String, String> {
     let dir = PathBuf::from(dir_path.trim());
@@ -345,6 +371,14 @@ fn write_project_config_for_registry(
         config.insert("boardId".to_string(), serde_json::json!(board_id));
         if let Some(name) = board_name.map(str::trim).filter(|name| !name.is_empty()) {
             config.insert("boardName".to_string(), serde_json::json!(name));
+        }
+    }
+    // The member that records work for this project (CLI clients attribute new
+    // tasks/comments to them when the config selected the workspace).
+    if let Some(author_id) = author_id {
+        config.insert("authorId".to_string(), serde_json::json!(author_id));
+        if let Some(name) = author_name.map(str::trim).filter(|name| !name.is_empty()) {
+            config.insert("authorName".to_string(), serde_json::json!(name));
         }
     }
     config.insert(
@@ -432,7 +466,7 @@ mod tests {
     fn registry_roundtrip_and_corrupt_file_falls_back_to_empty() {
         let file = temp_dir().join("workspaces.json");
 
-        let reg = Registry { workspaces: vec!["a".into(), "b".into()], active: Some("b".into()) };
+        let reg = Registry { workspaces: vec!["a".into(), "b".into()], active: Some("b".into()), ..Default::default() };
         reg.save(&file).unwrap();
         let loaded = Registry::load(&file);
         assert_eq!(loaded.workspaces, vec!["a", "b"]);
@@ -455,7 +489,7 @@ mod tests {
         std::fs::write(dir.join("nested/deep.sqlite"), b"").unwrap(); // top level only
         std::fs::write(dir.join(".hidden.sqlite"), b"").unwrap();
 
-        let mut reg = Registry { workspaces: vec![], active: None };
+        let mut reg = Registry { workspaces: vec![], active: None, ..Default::default() };
         assert!(seed(&mut reg, &[dir.clone()]));
         assert_eq!(reg.workspaces[0], default_db_path().to_string_lossy().into_owned());
         assert!(reg.workspaces.iter().any(|p| p.ends_with("Documentation.sqlite")));
@@ -506,6 +540,7 @@ mod tests {
         let registry = Registry {
             workspaces: vec!["C:\\Taskitty\\Project.sqlite".into()],
             active: None,
+            ..Default::default()
         };
         let workspace = "C:\\Taskitty\\Project.sqlite";
 
@@ -515,6 +550,8 @@ mod tests {
             false,
             Some(7),
             Some("Documentation"),
+            Some(1),
+            Some("Rainer"),
             &registry,
         )
         .unwrap();
@@ -522,19 +559,22 @@ mod tests {
         assert_eq!(config["databasePath"], workspace);
         assert_eq!(config["boardId"], 7);
         assert_eq!(config["boardName"], "Documentation");
+        assert_eq!(config["authorId"], 1);
+        assert_eq!(config["authorName"], "Rainer");
 
         let exists = write_project_config_for_registry(
-            dir.to_string_lossy().as_ref(), workspace, false, None, None, &registry,
+            dir.to_string_lossy().as_ref(), workspace, false, None, None, None, None, &registry,
         ).unwrap_err();
         assert!(exists.contains("set replace to true"));
         write_project_config_for_registry(
-            dir.to_string_lossy().as_ref(), workspace, true, None, None, &registry,
+            dir.to_string_lossy().as_ref(), workspace, true, None, None, None, None, &registry,
         ).unwrap();
         let replaced: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert!(replaced.get("boardId").is_none());
+        assert!(replaced.get("authorId").is_none());
 
         let unregistered = write_project_config_for_registry(
-            dir.to_string_lossy().as_ref(), "C:\\other.sqlite", true, None, None, &registry,
+            dir.to_string_lossy().as_ref(), "C:\\other.sqlite", true, None, None, None, None, &registry,
         ).unwrap_err();
         assert!(unregistered.contains("registered"));
     }

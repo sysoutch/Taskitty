@@ -16,7 +16,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use getrandom::fill;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use taskitty_model::{Board, Tag, Task};
+use taskitty_model::{Board, Member, Tag, Task};
 
 use crate::{db::AppDb, mutate, query, workspace};
 
@@ -56,6 +56,8 @@ struct WriteProjectConfig {
     replace: Option<bool>,
     board_id: Option<i64>,
     board_name: Option<String>,
+    author_id: Option<i64>,
+    author_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -67,7 +69,7 @@ struct CreateList { board_id: i64, name: String, workspace: Option<String> }
 #[derive(Deserialize)]
 struct EditList { name: Option<String>, workspace: Option<String> }
 #[derive(Deserialize)]
-struct CreateTask { list_id: i64, name: String, workspace: Option<String> }
+struct CreateTask { list_id: i64, name: String, author_id: Option<i64>, workspace: Option<String> }
 #[derive(Deserialize)]
 struct EditTask {
     name: Option<String>, description: Option<String>, hidden: Option<bool>,
@@ -75,13 +77,17 @@ struct EditTask {
     done: Option<bool>, doing: Option<bool>, on_hold: Option<bool>,
 }
 #[derive(Deserialize)]
-struct CreateComment { message: String, workspace: Option<String> }
+struct CreateComment { message: String, author_id: Option<i64>, workspace: Option<String> }
 #[derive(Deserialize)]
 struct EditComment { message: String, workspace: Option<String> }
 #[derive(Deserialize)]
 struct CreateTag { board_id: i64, name: String, color: Option<String>, workspace: Option<String> }
 #[derive(Deserialize)]
 struct TaskTag { tag_id: i64, workspace: Option<String> }
+#[derive(Deserialize)]
+struct CreateMember { name: String, description: Option<String>, workspace: Option<String> }
+#[derive(Deserialize)]
+struct TaskMember { member_id: i64, workspace: Option<String> }
 #[derive(Deserialize)]
 struct UploadAttachment { name: String, data_base64: String, workspace: Option<String> }
 
@@ -148,6 +154,8 @@ async fn write_project_config(headers: HeaderMap, State(state): State<ApiState>,
         req.replace.unwrap_or(false),
         req.board_id,
         req.board_name.as_deref(),
+        req.author_id,
+        req.author_name.as_deref(),
     ).map_err(ApiError::bad)?;
     Ok(Json(json!({ "path": path })))
 }
@@ -207,7 +215,7 @@ async fn delete_list(headers: HeaderMap, State(state): State<ApiState>, Path(id)
 
 async fn create_task(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<CreateTask>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?; if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
-    let db = db_for(req.workspace.as_deref())?; let id = db.with_conn(|conn| mutate::add_task(conn, req.list_id, &req.name))?;
+    let db = db_for(req.workspace.as_deref())?; let id = db.with_conn(|conn| mutate::add_task_with_author(conn, req.list_id, &req.name, req.author_id))?;
     Ok(Json(json!({ "id": id })))
 }
 
@@ -273,7 +281,9 @@ async fn task_detail(headers: HeaderMap, State(state): State<ApiState>, Path(id)
     Ok(Json(json!({ "id": id, "board_id": board_id, "list_name": list_name, "task": task })))
 }
 
-/// Adds a card comment authored by the first member (same as the desktop app).
+/// Adds a card comment. `author_id` names the author explicitly (e.g. from a
+/// project config); without it the first member of the database is used, same
+/// as the desktop app.
 async fn create_comment(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<CreateComment>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?;
     if req.message.trim().is_empty() { return Err(ApiError::bad("message is required")); }
@@ -282,7 +292,13 @@ async fn create_comment(headers: HeaderMap, State(state): State<ApiState>, Path(
         "SELECT 1 FROM card WHERE id = ? AND deleted = 0", [id], |r| r.get::<_, i64>(0),
     )).is_ok();
     if !present { return Err(ApiError::not_found("task not found")); }
-    let comment_id = db.with_conn(|conn| mutate::add_comment(conn, id, &req.message))?;
+    if let Some(member_id) = req.author_id {
+        let known: i64 = db.with_conn(|conn| conn.query_row(
+            "SELECT COUNT(*) FROM member WHERE id = ?", [member_id], |r| r.get(0),
+        ))?;
+        if known == 0 { return Err(ApiError::bad(format!("unknown author_id {member_id}"))); }
+    }
+    let comment_id = db.with_conn(|conn| mutate::add_comment_with_author(conn, id, &req.message, req.author_id))?;
     Ok(Json(json!({ "id": comment_id })))
 }
 
@@ -352,6 +368,34 @@ async fn remove_task_tag(headers: HeaderMap, State(state): State<ApiState>, Path
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?; db.with_conn(|conn| mutate::remove_tag_from_card(conn, id, tag_id))?; Ok(Json(json!({"task_id":id,"tag_id":tag_id})))
 }
 
+/// All members of the selected workspace. Avatar BLOBs are stripped: they exist
+/// for the desktop member manager's preview and would bloat API responses.
+async fn members(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Vec<Member>>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    let mut list = db.with_conn(|conn| mutate::list_members(conn))?;
+    for member in &mut list { member.avatar = None; }
+    Ok(Json(list))
+}
+async fn create_member(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<CreateMember>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
+    let db = db_for(req.workspace.as_deref())?; let id = db.with_conn(|conn| mutate::create_member(conn, req.name.trim(), req.description.as_deref()))?;
+    Ok(Json(json!({"id": id})))
+}
+async fn add_task_member(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<TaskMember>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?; db.with_conn(|conn| mutate::add_member_to_card(conn, id, req.member_id))?; Ok(Json(json!({"task_id":id,"member_id":req.member_id})))
+}
+async fn remove_task_member(headers: HeaderMap, State(state): State<ApiState>, Path((id, member_id)): Path<(i64, i64)>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?; db.with_conn(|conn| mutate::remove_member_from_card(conn, id, member_id))?; Ok(Json(json!({"task_id":id,"member_id":member_id})))
+}
+
+/// Assigns a member to a board (no-ops when already assigned).
+async fn add_board_member(headers: HeaderMap, State(state): State<ApiState>, Path(board_id): Path<i64>, Json(req): Json<TaskMember>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?; db.with_conn(|conn| mutate::add_member_to_board(conn, board_id, req.member_id))?; Ok(Json(json!({"board_id":board_id,"member_id":req.member_id})))
+}
+async fn remove_board_member(headers: HeaderMap, State(state): State<ApiState>, Path((board_id, member_id)): Path<(i64, i64)>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?; db.with_conn(|conn| mutate::remove_member_from_board(conn, board_id, member_id))?; Ok(Json(json!({"board_id":board_id,"member_id":member_id})))
+}
+
 /// Starts the loopback server. The desktop application is intentionally not
 /// required: use the companion binary as a background process when automating.
 pub async fn serve(port: u16) -> Result<(), String> {
@@ -374,6 +418,12 @@ pub async fn serve(port: u16) -> Result<(), String> {
         .route("/v1/tags", post(create_tag))
         .route("/v1/tasks/{id}/tags", post(add_task_tag))
         .route("/v1/tasks/{id}/tags/{tag_id}", axum::routing::delete(remove_task_tag))
+        .route("/v1/members", post(members))
+        .route("/v1/members/create", post(create_member))
+        .route("/v1/tasks/{id}/members", post(add_task_member))
+        .route("/v1/tasks/{id}/members/{member_id}", axum::routing::delete(remove_task_member))
+        .route("/v1/boards/{id}/members", post(add_board_member))
+        .route("/v1/boards/{id}/members/{member_id}", axum::routing::delete(remove_board_member))
         .with_state(state);
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     eprintln!("Taskitty local API listening at http://{addr}");

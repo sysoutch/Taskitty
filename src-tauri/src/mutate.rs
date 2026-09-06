@@ -218,12 +218,17 @@ pub fn move_list_to_board(conn: &mut Connection, list_id: i64, to_board_id: i64)
 
 /// Appends a new task to the end of `list_id`. Returns its id.
 pub fn add_task(conn: &Connection, list_id: i64, name: &str) -> Result<i64, Error> {
+    add_task_with_author(conn, list_id, name, None)
+}
+
+/// Creates a task with an explicit author (`card.author_id`); `None` leaves it unset.
+pub fn add_task_with_author(conn: &Connection, list_id: i64, name: &str, author: Option<i64>) -> Result<i64, Error> {
     let now = now_utc();
     let pos = next_position(conn, "SELECT COALESCE(MAX(position), -1) FROM card WHERE list_id = ?", list_id)?;
     conn.execute(
-        "INSERT INTO card (list_id, position, name, added_datetime, edited_datetime, last_activity_datetime) \
-         VALUES (?, ?, ?, ?, ?, ?)",
-        params![list_id, pos, name, now, now, now],
+        "INSERT INTO card (list_id, position, name, author_id, added_datetime, edited_datetime, last_activity_datetime) \
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        params![list_id, pos, name, author, now, now, now],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -462,9 +467,18 @@ pub fn remove_todo(conn: &Connection, todo_id: i64) -> Result<(), Error> {
 /// Adds a comment authored by the first member of the database (Unity uses the
 /// currently selected user; v0.1 has no user switching yet). Returns id.
 pub fn add_comment(conn: &Connection, card_id: i64, message: &str) -> Result<i64, Error> {
-    let author: Option<i64> = conn
-        .query_row("SELECT id FROM member ORDER BY rowid LIMIT 1", [], |r| r.get(0))
-        .ok();
+    add_comment_with_author(conn, card_id, message, None)
+}
+
+/// Adds a comment with an explicit author; `None` falls back to the first
+/// member of the database. Returns id.
+pub fn add_comment_with_author(conn: &Connection, card_id: i64, message: &str, author: Option<i64>) -> Result<i64, Error> {
+    let author = match author {
+        Some(id) => Some(id),
+        None => conn
+            .query_row("SELECT id FROM member ORDER BY rowid LIMIT 1", [], |r| r.get(0))
+            .ok(),
+    };
     let now = now_utc();
     conn.execute(
         "INSERT INTO comment (card_id, author_id, message, added_datetime, edited_datetime) \
@@ -557,6 +571,23 @@ pub fn list_members(conn: &Connection) -> Result<Vec<Member>, Error> {
         })
     })?;
     rows.collect::<Result<Vec<_>, _>>()
+}
+
+/// One member including the avatar BLOB (`None` when it does not exist). The
+/// desktop profile surface uses this for its preview.
+pub fn get_member(conn: &Connection, id: i64) -> Result<Option<Member>, Error> {
+    let mut stmt = conn.prepare("SELECT id, trelloMemberId, name, description, avatar FROM member WHERE id = ?")?;
+    let mut rows = stmt.query_map(params![id], |r| {
+        Ok(Member {
+            id: r.get(0)?,
+            trello_member_id: opt_str(r, 1)?,
+            name: str_(r, 2)?,
+            description: opt_str(r, 3)?,
+            avatar: r.get(4)?,
+            ..Default::default()
+        })
+    })?;
+    Ok(rows.next().and_then(|row| row.ok()))
 }
 
 pub fn create_member(conn: &Connection, name: &str, description: Option<&str>) -> Result<i64, Error> {
@@ -691,6 +722,29 @@ pub fn remove_member_from_card(conn: &Connection, card_id: i64, member_id: i64) 
     conn.execute(
         "DELETE FROM card_member WHERE card_id = ? AND member_id = ?",
         params![card_id, member_id],
+    )?;
+    Ok(())
+}
+
+/// Assigns a member to a board (no-ops when already assigned).
+pub fn add_member_to_board(conn: &Connection, board_id: i64, member_id: i64) -> Result<(), Error> {
+    let existing: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM board_member WHERE board_id = ? AND member_id = ?",
+        params![board_id, member_id], |r| r.get(0),
+    )?;
+    if existing == 0 {
+        conn.execute(
+            "INSERT INTO board_member (board_id, member_id) VALUES (?, ?)",
+            params![board_id, member_id],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn remove_member_from_board(conn: &Connection, board_id: i64, member_id: i64) -> Result<(), Error> {
+    conn.execute(
+        "DELETE FROM board_member WHERE board_id = ? AND member_id = ?",
+        params![board_id, member_id],
     )?;
     Ok(())
 }

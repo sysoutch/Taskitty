@@ -29,6 +29,8 @@ full milestone/category fields are remaining parity work. Browser mode is more
 restricted by design: only board/list/task creation is currently granted its
 own safe server contract; the editing features above are desktop-only.
 
+Each workspace remembers a **profile** — the member you work as: click the avatar at the bottom of the left rail to pick an existing member or create one (the choice is stored per workspace in `workspaces.json`). Board settings have a **Members** tab that assigns workspace members to a board; comments created from the desktop are attributed to your profile, falling back to the first member when it is unset.
+
 ### Local automation API
 
 `taskitty-api` is a separate, localhost-only HTTP process for scripts and
@@ -40,13 +42,20 @@ registered in Taskitty's `workspaces.json`; this prevents it from becoming a
 generic arbitrary-file SQLite API. The launcher and npm scripts make that
 selection first-class: any task action accepts `--workspace <path>` (`-Workspace <path>` in `scripts/taskitty/taskitty.ps1`), and without the flag they fall back to a `taskitty.json` with `"databasePath"` in the current directory — so each project can declare which Taskitty database documents its work. Without either, calls use the active workspace.
 
+The same tooling generates that config itself: `project-config [directory]` (`npm run taskitty:project-config`) asks the API to write a registry-validated `taskitty.json` into an existing folder (default: the current directory), optionally recording a default documentation board with `--board-id N --board-name "name"` and opting into replacement of an existing file with `--replace`.
+
 Release-user API tooling lives in `scripts/taskitty/`: the cross-platform
 Node launcher (`taskitty-launcher.cjs`, wrapped by `taskitty.bat` /
 `taskitty.sh`) and, on Windows, a fully self-contained Node-free client —
-`taskitty.ps1` (+ its `taskitty.bat` wrapper). It is also a full task CLI
-(boards, add, done, …), so every Taskitty API operation works from any project
-with no Cargo or Taskitty source checkout; the PowerShell client needs nothing
-installed beyond Windows itself.
+`taskitty.ps1` (+ its `taskitty.bat` wrapper). `npm run build` copies these
+clients flat beside the release executables in `target/release/`, so a machine
+with only the final build can drive every API operation from PowerShell — no
+Node, npm, Cargo, or source checkout needed; the clients find `taskitty-api`
+beside themselves. The agent skill doc (`SKILL.md`) is deliberately not
+bundled: `.ai/skills` ships as its own repository that users download
+separately. It is also a full task CLI (boards, add, done, …), so every Taskitty API operation works
+from any project with no Cargo or Taskitty source checkout; the PowerShell
+client needs nothing installed beyond Windows itself.
 
 Only `start-api` uses server executable resolution (`which` prints exactly what was tried):
 `TASKITTY_API_EXE`, then `%APPDATA%\taskitty\api-server-path`
@@ -83,6 +92,7 @@ node C:/path/to/taskitty-rust/scripts/taskitty/taskitty-launcher.cjs start|stop|
 node C:/path/to/taskitty-rust/scripts/taskitty/taskitty-launcher.cjs boards | board <id>
 node C:/path/to/taskitty-rust/scripts/taskitty/taskitty-launcher.cjs create-board "Project board" "Optional description"
 node C:/path/to/taskitty-rust/scripts/taskitty/taskitty-launcher.cjs create-list <board_id> "Backlog"
+node C:/path/to/taskitty-rust/scripts/taskitty/taskitty-launcher.cjs project-config [directory] [--replace]
 node C:/path/to/taskitty-rust/scripts/taskitty/taskitty-launcher.cjs delete-board <board_id>
 node C:/path/to/taskitty-rust/scripts/taskitty/taskitty-launcher.cjs add <list_id> "Task name"
 # … or run `help` for the full action list (done/undone/doing/off_doing/on_hold/
@@ -113,14 +123,14 @@ file; otherwise the overlay tells you to stop it via the tool that started it.
 This is desktop-only: a browser page must not be able to write arbitrary local
 files. Open **Workspaces**, select the registered workspace, then use the
 folder browser in **Add existing database** to open the project folder. In
-**Link this project**, pick the default documentation board in the section's selector, then choose **Create taskitty.json here** and confirm.
+**Link this project**, pick the default documentation board and optionally a default author in the section's selectors, then choose **Create taskitty.json here** and confirm.
 Taskitty writes a config for that registered workspace with the local API,
-token, workspace-registry defaults, and — when boards exist — the selected `boardId`/`boardName`. Replacing an existing config always
+token, workspace-registry defaults, and — when boards exist — the selected `boardId`/`boardName`, plus `authorId`/`authorName` when a default author is picked. Replacing an existing config always
 requires confirmation.
 
 This repository's config points at the active `Taskitty-Rust` workspace in
 `%APPDATA%\\taskitty\\Taskitty-Rust.sqlite`, rather than the stale nonexistent
-project-local path, and records board id 3 as this project's default documentation board.
+project-local path, and records board id 3 as this project's default documentation board and member 1 ("Rainer") as its default author.
 
 After the API has started once, `token` prints the saved client token. It never
 executes `taskitty-api`; obtain a missing token from the desktop Settings surface
@@ -140,7 +150,15 @@ lists board summaries; `POST /v1/boards/{id}` returns the full board graph
 Card comments are created with `POST /v1/tasks/{id}/comments` (body `{message}`)
 and edited or removed with `PATCH`/`DELETE /v1/comments/{comment_id}`; comment IDs
 come from the board graph or the single-task read at `POST /v1/tasks/{id}`, which
-also returns the task's list name.
+also returns the task's list name. Board tags are listed with `POST /v1/boards/{id}/tags`,
+created with `POST /v1/tags` (body `{board_id, name, color?}`), and linked to or
+unlinked from a card with `POST`/`DELETE /v1/tasks/{id}/tags[/{tag_id}]`. Workspace
+members are listed with `POST /v1/members` (avatar BLOBs stripped), created with
+`POST /v1/members/create`, and assigned to or removed from a card with
+`POST`/`DELETE /v1/tasks/{id}/members[/{member_id}]`, or to a board with
+`POST`/`DELETE /v1/boards/{id}/members[/{member_id}]`; the single-task read includes
+the card's tags and members. `POST /v1/tasks` and `POST /v1/tasks/{id}/comments` accept an optional
+`author_id` (a member of that workspace; unknown ids are rejected) so scripts can attribute work to a profiled member.
 
 ```powershell
 # Read the existing token while the API is running. Alternatively run the
@@ -166,10 +184,11 @@ connections wait up to five seconds for a writer.
 `POST /v1/project-config` writes a project-local `taskitty.json` and returns
 `{ "path": "..." }`. Its body takes an existing `directory`, optional registered
 `workspace` (the active workspace is used when omitted), optional `board_id` /
-`board_name`, and optional `replace`. It refuses to replace an existing file
+`board_name`, optional `author_id` / `author_name`, and optional `replace`. It refuses to replace an existing file
 unless `replace` is explicitly `true`.
 
-The Unity DDL for all 19 tables is preserved verbatim in
+The Unity DDL for all 19 tables, plus the newer `board_member` board-assignment
+link table (20 total), is preserved verbatim in
 [`src-tauri/src/schema.rs`](src-tauri/src/schema.rs); it runs on every open via
 `PRAGMA foreign_keys = ON`, so cascade rules behave exactly like they do for
 the original app.
@@ -177,7 +196,7 @@ the original app.
 ### Tauri backend modules (`src-tauri/src/`)
 
 - `db.rs` — connection lifecycle, schema bootstrap, UTC timestamp helper.
-- `schema.rs` — the verbatim Unity DDL (19 tables).
+- `schema.rs` — the verbatim Unity DDL (19 tables) plus the `board_member` board-assignment link table.
 - `query.rs` — read side: loads a full board graph (lists → tasks → checklists /
   todos / comments / tags / milestones) in one pass and resolves member names.
 - `mutate.rs` — write side: create/rename/remove boards & lists, add/move/save/
@@ -206,7 +225,7 @@ npm run dev:desktop  # same desktop workflow, named explicitly
 npm run dev:browser
 
 # release binary with the UI embedded
-npm run build        # trunk build --release + cargo build --release
+npm run build        # trunk build --release + cargo build --release; also copies the CLI clients beside the exes (scripts/copy-cli-to-release.js)
 
 # backend tests: schema / queries / mutations against a temp SQLite file
 cargo test -p taskitty
@@ -337,7 +356,7 @@ The Rust port tracks the original Unity app (`C:\Files\git\Taskitty\Assets\URage
 
 ### Done (model + IPC + UI)
 - [x] Extract Unity DDL into Rust (`schema.rs`)
-- [x] Shared domain model (`taskitty-model`) — every one of the 19 tables is mapped, including card recurrence, doing/on-hold/released states and estimated-completion fields even where no UI exists yet
+- [x] Shared domain model (`taskitty-model`) — all 20 tables are mapped (Unity's original 19 plus `board_member`), including card recurrence, doing/on-hold/released states and estimated-completion fields even where no UI exists yet
 - [x] Tauri shell + full read/write command layer
 - [x] Leptos UI: board sidebar, kanban columns, card editor (checklists, due date, done/doing/on-hold states, comments, tags, members, attachments)
 - [x] Board drag-and-drop: cards move/reorder between and within lists; column reordering via `move_list`

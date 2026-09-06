@@ -2,7 +2,7 @@
 //! `UR_TkDatabaseManager.InitializeDatabase()` so that files created by the
 //! Rust app stay compatible with Taskitty for Unity.
 
-/// The complete schema (19 tables).
+/// The complete schema (20 tables).
 pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY, syncWithTrello BOOLEAN DEFAULT 0, trelloBoardId TEXT, lastTrelloBoardChangeCheckDateTime TEXT, name TEXT, description TEXT, hasBackgroundColor BOOLEAN DEFAULT 0, backgroundColor TEXT, backgroundImage BLOB, moveCardOnMarkDone BOOLEAN DEFAULT 0, moveCardOnMarkDoneToListId INTEGER DEFAULT 0, moveCardOnMarkDoing BOOLEAN DEFAULT 0, moveCardOnMarkDoingToListId INTEGER DEFAULT 0, moveCardOnMarkOnHold BOOLEAN DEFAULT 0, moveCardOnMarkOnHoldToListId INTEGER DEFAULT 0, deleted BOOLEAN DEFAULT 0);
 CREATE TABLE IF NOT EXISTS list (id INTEGER PRIMARY KEY, trelloListId TEXT, board_id INTEGER, position INTEGER DEFAULT 0, name TEXT, hasColor BOOLEAN DEFAULT 0, color TEXT DEFAULT '#B2BEB5', hidden BOOLEAN DEFAULT 0, deleted BOOLEAN DEFAULT 0, FOREIGN KEY(board_id) REFERENCES board(id) ON DELETE CASCADE);
@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS card (id INTEGER PRIMARY KEY, trelloCardId TEXT, trel
 CREATE TABLE IF NOT EXISTS card_attachment (card_id INTEGER PRIMARY KEY, attachment_id INTEGER, FOREIGN KEY(card_id) REFERENCES card(id) ON DELETE CASCADE, FOREIGN KEY(attachment_id) REFERENCES attachment(id) ON DELETE SET NULL);
 CREATE TABLE IF NOT EXISTS card_milestone (id INTEGER PRIMARY KEY, card_id INTEGER, milestone_id INTEGER, FOREIGN KEY(card_id) REFERENCES card(id) ON DELETE CASCADE, FOREIGN KEY(milestone_id) REFERENCES milestone(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS card_member (id INTEGER PRIMARY KEY, card_id INTEGER, member_id INTEGER, FOREIGN KEY(card_id) REFERENCES card(id) ON DELETE CASCADE, FOREIGN KEY(member_id) REFERENCES member(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS board_member (id INTEGER PRIMARY KEY, board_id INTEGER, member_id INTEGER, FOREIGN KEY(board_id) REFERENCES board(id) ON DELETE CASCADE, FOREIGN KEY(member_id) REFERENCES member(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS importedTask (id INTEGER PRIMARY KEY, externalTask_id INTEGER, importedTask_id INTEGER, importedFromMember TEXT, FOREIGN KEY(importedTask_id) REFERENCES task(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS tag (id INTEGER PRIMARY KEY, trelloTagId TEXT, board_id INTEGER, name TEXT, color TEXT, deleted BOOLEAN DEFAULT 0, useEstimatedCompletionDuration BOOLEAN DEFAULT 0, minEstimatedCompletionTime REAL DEFAULT 0, minEstimatedCompletionTimeUnit TEXT, maxEstimatedCompletionTime REAL DEFAULT 0, maxEstimatedCompletionTimeUnit TEXT, FOREIGN KEY(board_id) REFERENCES board(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS card_tag (id INTEGER PRIMARY KEY, card_id INTEGER, tag_id INTEGER, deleted BOOLEAN DEFAULT 0, FOREIGN KEY(card_id) REFERENCES card(id) ON DELETE CASCADE, FOREIGN KEY(tag_id) REFERENCES tag(id) ON DELETE CASCADE);
