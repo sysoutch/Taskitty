@@ -60,6 +60,9 @@
     ,"taskitty:unassign-member": "node scripts/taskitty/taskitty-launcher.cjs unassign-member"
     ,"taskitty:board-member": "node scripts/taskitty/taskitty-launcher.cjs board-member"
     ,"taskitty:unassign-board-member": "node scripts/taskitty/taskitty-launcher.cjs unassign-board-member"
+    ,"taskitty:start-date": "node scripts/taskitty/taskitty-launcher.cjs start-date"
+    ,"taskitty:due-date": "node scripts/taskitty/taskitty-launcher.cjs due-date"
+    ,"taskitty:list-tasks": "node scripts/taskitty/taskitty-launcher.cjs list-tasks"
     ,"urage-blog": "node scripts/urage-blog/urage-blog-launcher.cjs"
     ,"urage-blog:publish": "node scripts/urage-blog/urage-blog-launcher.cjs publish"
   },

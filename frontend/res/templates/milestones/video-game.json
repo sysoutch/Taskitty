@@ -1,0 +1,163 @@
+{
+  "id": "video-game",
+  "name": "Video Game",
+  "description": "Starter template for developing a video game.",
+  "milestone_categories": [
+    {
+      "id": "pre-production",
+      "name": "Pre-Production",
+      "milestones": [
+        {
+          "id": "game-concept",
+          "name": "Game Concept Defined",
+          "description": "Define the game's concept, genre, audience, platform, and scope.",
+          "order": 1
+        },
+        {
+          "id": "game-design",
+          "name": "Game Design Complete",
+          "description": "Define gameplay mechanics, systems, progression, and player experience.",
+          "order": 2
+        },
+        {
+          "id": "technical-plan",
+          "name": "Technical Plan Complete",
+          "description": "Define the engine, technology, architecture, and technical approach.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "prototype",
+      "name": "Prototype",
+      "milestones": [
+        {
+          "id": "core-loop",
+          "name": "Core Gameplay Loop",
+          "description": "Build a playable version of the core gameplay loop.",
+          "order": 1
+        },
+        {
+          "id": "prototype",
+          "name": "Prototype Complete",
+          "description": "Validate the game's primary mechanics and concept.",
+          "order": 2
+        },
+        {
+          "id": "prototype-review",
+          "name": "Prototype Review",
+          "description": "Evaluate the prototype and confirm the direction for production.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "vertical-slice",
+      "name": "Vertical Slice",
+      "milestones": [
+        {
+          "id": "representative-level",
+          "name": "Representative Level Complete",
+          "description": "Create a representative section of the final game.",
+          "order": 1
+        },
+        {
+          "id": "art-direction",
+          "name": "Art Direction Validated",
+          "description": "Establish and validate the intended visual style.",
+          "order": 2
+        },
+        {
+          "id": "vertical-slice",
+          "name": "Vertical Slice Complete",
+          "description": "Complete a polished representative slice of the game.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "production",
+      "name": "Production",
+      "milestones": [
+        {
+          "id": "game-systems",
+          "name": "Game Systems Complete",
+          "description": "Implement the major gameplay and supporting systems.",
+          "order": 1
+        },
+        {
+          "id": "levels",
+          "name": "Levels Complete",
+          "description": "Build the planned game levels and environments.",
+          "order": 2
+        },
+        {
+          "id": "assets",
+          "name": "Assets Complete",
+          "description": "Create and integrate the planned art, audio, and other assets.",
+          "order": 3
+        },
+        {
+          "id": "content-complete",
+          "name": "Content Complete",
+          "description": "Complete all planned game content.",
+          "order": 4
+        }
+      ]
+    },
+    {
+      "id": "testing",
+      "name": "Testing & Polish",
+      "milestones": [
+        {
+          "id": "alpha",
+          "name": "Alpha Complete",
+          "description": "Reach a playable state with the major systems implemented.",
+          "order": 1
+        },
+        {
+          "id": "beta",
+          "name": "Beta Complete",
+          "description": "Complete planned content and focus on bugs and stability.",
+          "order": 2
+        },
+        {
+          "id": "playtesting",
+          "name": "Playtesting Complete",
+          "description": "Run structured playtests and address player feedback.",
+          "order": 3
+        },
+        {
+          "id": "polish",
+          "name": "Polish Complete",
+          "description": "Improve visuals, audio, controls, balancing, performance, and overall quality.",
+          "order": 4
+        }
+      ]
+    },
+    {
+      "id": "release",
+      "name": "Release",
+      "milestones": [
+        {
+          "id": "release-candidate",
+          "name": "Release Candidate",
+          "description": "Prepare a build that is considered ready for final release testing.",
+          "order": 1
+        },
+        {
+          "id": "store-preparation",
+          "name": "Store Preparation Complete",
+          "description": "Prepare store listings, screenshots, trailers, and release materials.",
+          "order": 2
+        },
+        {
+          "id": "launch",
+          "name": "Game Launched",
+          "description": "Release the game to players.",
+          "order": 3
+        }
+      ]
+    }
+  ]
+}

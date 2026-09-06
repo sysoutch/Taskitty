@@ -31,7 +31,8 @@ Both clients expose identical actions; the PowerShell client uses named paramete
 
 Rules that apply to every session:
 
-- Add **one or more** Taskitty tasks for the user's prompt: if one prompt contains several distinct pieces of work (multiple features, steps, deliverables), decompose it and create **one card per piece** — never cram multiple deliverables into a single task. For each card: rephrase it into a concise title, add a description with more background information, assign 1 or more tags (create a new tag if no suitable one exists) and the fitting member(s) (`members` to list them; `create-member` if none fits), then do your work. Keep both current while working — update tags/members later when the task's scope changes.
+- Add **one or more** Taskitty tasks for the user's prompt: if one prompt contains several distinct pieces of work (multiple features, steps, deliverables), decompose it and create **one card per piece** — never cram multiple deliverables into a single task. For each card: rephrase it into a concise title, add a description with more background information, assign 1 or more tags (create a new tag if no suitable one exists) and the fitting member(s) (`members` to list them; `create-member` if none fits), mark the task as `doing` before you start working on the task, then do your work. Keep both current while working — update tags/members later when the task's scope changes.
+- Set **both a start date and a due date** (`start-date` / `due-date`) on every new card at creation time, unless there is an explicit reason not to (e.g. a pure backlog/idea card with no planned work window — say so in its description). Use ISO-8601 UTC datetimes; pick dates that reflect the real plan rather than placeholders.
 - Record **follow-up tasks** as well: when a prompt implies possible or likely follow-up work (next steps, deferred parts, things that depend on what you are doing now), create cards for those too and mention them alongside the main task(s) so the user sees the full scope. Put speculative ones in an ideas/backlog-style list if the board has one (ask which list otherwise), and note dependencies between related cards in their descriptions.
 - While working, use **normal comments** (`comment`) for progress updates; when you finish, update each task by adding a **finishing comment** — see *Recording completed work as a Taskitty task* for what it must cover.
 - If the local API is not running, start it with `start` before recording work. Use `tags`, `create-tag`, `tag-task`, `untag-task`, `members`, `create-member`, `member-task`, and `unassign-member` through the CLI; do not skip tags or members because a command is missing—implement the scoped command first.
@@ -68,6 +69,10 @@ node <folder>/taskitty-launcher.cjs add <list_id> "Task name"
 node <folder>/taskitty-launcher.cjs project-config [directory] [--replace]   # write a taskitty.json into another project (default dir: cwd); this is what bootstraps the file later calls in that folder pick up automatically
 # Run `help` on the launcher for the full CRUD list; free-text args accept @file.
 ```
+
+start-date <task_id> "<ISO-8601 datetime>" | clear   # set/clear the card's start date (e.g. "2026-09-07T00:00:00.000Z")
+due-date <task_id> "<ISO-8601 datetime>" | clear     # set/clear the card's due date
+list-tasks <list_id>                      # list every task in a list (ids + names, with start/due dates when present)
 
 ### Token
 
@@ -157,7 +162,9 @@ For a prompt that contains several pieces of work, create one card per piece (se
 
 ### Updating a task
 
-All update actions are covered by the command list above (done/doing/on-hold flags, rename, description, tags via `tag-task` / `untag-task`, members via `member-task` / `unassign-member`, delete). Keep a card's tags and members current as its scope changes. For comments: add one with `comment`; edit or delete it with `edit_comment` / `delete_comment`, getting comment ids from `task <task_id>` or the board graph.
+7. Set both dates: `start-date <task_id> "<ISO-8601 datetime>"` and `due-date <task_id> "<ISO-8601 datetime>"`. Every card should carry a start date and a due date from the moment it exists, unless there is an explicit reason not to (see **Session workflow**).
+
+All update actions are covered by the command list above (done/doing/on-hold flags, rename, description, tags via `tag-task` / `untag-task`, members via `member-task` / `unassign-member`, dates via `start-date` / `due-date`, delete). Keep a card's tags, members and dates current as its scope changes. For comments: add one with `comment`; edit or delete it with `edit_comment` / `delete_comment`, getting comment ids from `task <task_id>` or the board graph.
 
 ## Recording completed work as a Taskitty task
 

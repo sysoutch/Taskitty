@@ -1,0 +1,109 @@
+{
+  "id": "content-project",
+  "name": "Content Project",
+  "description": "Starter template for creating written, visual, audio, or video content.",
+  "milestone_categories": [
+    {
+      "id": "concept",
+      "name": "Concept",
+      "milestones": [
+        {
+          "id": "idea",
+          "name": "Concept Defined",
+          "description": "Define the content idea, purpose, audience, and desired outcome.",
+          "order": 1
+        },
+        {
+          "id": "creative-direction",
+          "name": "Creative Direction Defined",
+          "description": "Define the creative style, tone, format, and direction.",
+          "order": 2
+        }
+      ]
+    },
+    {
+      "id": "planning",
+      "name": "Planning",
+      "milestones": [
+        {
+          "id": "outline",
+          "name": "Outline Complete",
+          "description": "Create the structure and outline for the content.",
+          "order": 1
+        },
+        {
+          "id": "production-plan",
+          "name": "Production Plan Complete",
+          "description": "Define the production process, resources, schedule, and deliverables.",
+          "order": 2
+        }
+      ]
+    },
+    {
+      "id": "production",
+      "name": "Production",
+      "milestones": [
+        {
+          "id": "first-draft",
+          "name": "First Draft Complete",
+          "description": "Create the first complete version of the content.",
+          "order": 1
+        },
+        {
+          "id": "production-complete",
+          "name": "Production Complete",
+          "description": "Complete the primary production work.",
+          "order": 2
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "name": "Review & Revision",
+      "milestones": [
+        {
+          "id": "internal-review",
+          "name": "Internal Review Complete",
+          "description": "Review the content internally for quality and completeness.",
+          "order": 1
+        },
+        {
+          "id": "revisions",
+          "name": "Revisions Complete",
+          "description": "Implement feedback and required revisions.",
+          "order": 2
+        },
+        {
+          "id": "final-approval",
+          "name": "Final Approval",
+          "description": "Approve the final version of the content.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "publishing",
+      "name": "Publishing",
+      "milestones": [
+        {
+          "id": "final-assets",
+          "name": "Final Assets Complete",
+          "description": "Prepare final files, thumbnails, metadata, and supporting assets.",
+          "order": 1
+        },
+        {
+          "id": "published",
+          "name": "Published",
+          "description": "Publish or deliver the completed content.",
+          "order": 2
+        },
+        {
+          "id": "performance-review",
+          "name": "Performance Reviewed",
+          "description": "Review the content's performance and results after publication.",
+          "order": 3
+        }
+      ]
+    }
+  ]
+}

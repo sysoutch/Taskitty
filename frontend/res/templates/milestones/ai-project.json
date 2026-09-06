@@ -1,0 +1,157 @@
+{
+  "id": "ai-project",
+  "name": "AI / Machine Learning Project",
+  "description": "Starter template for AI, machine learning, and data-driven projects.",
+  "milestone_categories": [
+    {
+      "id": "problem",
+      "name": "Problem Definition",
+      "milestones": [
+        {
+          "id": "problem-definition",
+          "name": "Problem Defined",
+          "description": "Define the problem the AI system will solve.",
+          "order": 1
+        },
+        {
+          "id": "success-metrics",
+          "name": "Success Metrics Defined",
+          "description": "Define measurable criteria for evaluating the solution.",
+          "order": 2
+        },
+        {
+          "id": "approach",
+          "name": "Approach Defined",
+          "description": "Select an initial technical approach.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "data",
+      "name": "Data",
+      "milestones": [
+        {
+          "id": "data-collection",
+          "name": "Data Collected",
+          "description": "Collect the data required for the project.",
+          "order": 1
+        },
+        {
+          "id": "data-cleaning",
+          "name": "Data Cleaned",
+          "description": "Clean and validate the collected data.",
+          "order": 2
+        },
+        {
+          "id": "data-preparation",
+          "name": "Data Prepared",
+          "description": "Transform and prepare data for training or inference.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "development",
+      "name": "AI Development",
+      "milestones": [
+        {
+          "id": "baseline",
+          "name": "Baseline Complete",
+          "description": "Create an initial baseline solution for comparison.",
+          "order": 1
+        },
+        {
+          "id": "prototype",
+          "name": "AI Prototype Complete",
+          "description": "Build the first functional AI or ML prototype.",
+          "order": 2
+        },
+        {
+          "id": "model-training",
+          "name": "Model Training Complete",
+          "description": "Train the selected model or models.",
+          "order": 3
+        },
+        {
+          "id": "optimization",
+          "name": "Optimization Complete",
+          "description": "Improve model quality, performance, cost, or latency.",
+          "order": 4
+        }
+      ]
+    },
+    {
+      "id": "evaluation",
+      "name": "Evaluation",
+      "milestones": [
+        {
+          "id": "evaluation",
+          "name": "Model Evaluation Complete",
+          "description": "Evaluate the model against the defined success metrics.",
+          "order": 1
+        },
+        {
+          "id": "error-analysis",
+          "name": "Error Analysis Complete",
+          "description": "Analyze failures and identify areas for improvement.",
+          "order": 2
+        },
+        {
+          "id": "validation",
+          "name": "Validation Complete",
+          "description": "Validate the solution against real-world requirements.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "integration",
+      "name": "Integration",
+      "milestones": [
+        {
+          "id": "api",
+          "name": "AI API Complete",
+          "description": "Expose the AI functionality through the required interface or API.",
+          "order": 1
+        },
+        {
+          "id": "product-integration",
+          "name": "Product Integration Complete",
+          "description": "Integrate the AI system into the target product or workflow.",
+          "order": 2
+        },
+        {
+          "id": "monitoring",
+          "name": "Monitoring Complete",
+          "description": "Implement monitoring for performance, quality, usage, and failures.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "production",
+      "name": "Production",
+      "milestones": [
+        {
+          "id": "production-testing",
+          "name": "Production Testing Complete",
+          "description": "Validate the system in a production-like environment.",
+          "order": 1
+        },
+        {
+          "id": "deployment",
+          "name": "Production Deployment",
+          "description": "Deploy the AI system to production.",
+          "order": 2
+        },
+        {
+          "id": "production-validation",
+          "name": "Production Validation Complete",
+          "description": "Verify that the deployed system performs as expected.",
+          "order": 3
+        }
+      ]
+    }
+  ]
+}

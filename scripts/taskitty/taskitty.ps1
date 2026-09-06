@@ -10,6 +10,8 @@
 #   .\scripts\taskitty\taskitty.ps1 stop-api      (alias: stop)
 #   .\scripts\taskitty\taskitty.ps1 status | health | which
 #   .\scripts\taskitty\taskitty.ps1 task <task_id>
+#   .\scripts\taskitty\taskitty.ps1 list-tasks <list_id>
+#   .\scripts\taskitty\taskitty.ps1 start-date|due-date <task_id> "<ISO-8601 datetime>" | clear
 #   .\scripts\taskitty\taskitty.ps1 comment <task_id> "text" (or @file)
 #   .\scripts\taskitty\taskitty.ps1 attach <task_id> <image-file>
 #   .\scripts\taskitty\taskitty.ps1 comment-attach <comment_id> <image-file>
@@ -629,6 +631,38 @@ switch ($Action) {
         Write-Output "Set description for task $($result.id)"
     }
 
+    "start-date", "due-date" {
+        if (-not $Arg1 -or -not $Arg2) {
+            Write-Error "Usage: taskitty $Action <task_id> `"<ISO-8601 datetime>`" | clear"
+            exit 1
+        }
+        $field = if ($Action -eq 'start-date') { 'start_datetime' } else { 'due_datetime' }
+        $value = if ($Arg2 -ieq 'clear') { '' } else { Resolve-Payload $Arg2 }
+        $result = Invoke-Taskitty -Method Patch -Path "/v1/tasks/$Arg1" -Body @{ $field = $value }
+        if ($value) { Write-Output "Set $($Action.Split('-')[0]) date for task $($result.id) to $value" } else { Write-Output "Cleared $($Action.Split('-')[0]) date for task $($result.id)" }
+    }
+
+    "list-tasks" {
+        if (-not $Arg1) {
+            Write-Error 'Usage: taskitty list-tasks <list_id>'
+            exit 1
+        }
+        $result = Invoke-Taskitty -Method Post -Path "/v1/lists/$Arg1/tasks" -Body @{}
+        $tasks = @($result.tasks)
+        Write-Output "List $($result.id): $($result.name) ($($tasks.Count)/$($result.task_total) tasks)"
+        foreach ($t in $tasks) {
+            $flags = @()
+            if ($t.done) { $flags += "done" }
+            if ($t.doing) { $flags += "doing" }
+            if ($t.on_hold) { $flags += "on hold" }
+            $flagText = ""
+            if ($flags.Count -gt 0) { $flagText = " - $($flags -join ', ')" }
+            Write-Output "  Task $($t.id): $($t.name)$flagText"
+            if ($t.start_datetime) { Write-Output "    start: $($t.start_datetime)" }
+            if ($t.due_datetime) { Write-Output "    due:   $($t.due_datetime)" }
+        }
+    }
+
     "task" {
         if (-not $Arg1) {
             Write-Error 'Usage: taskitty task <task_id>'
@@ -648,6 +682,8 @@ switch ($Action) {
             if ($desc.Length -gt 200) { $desc = $desc.Substring(0, 200) + "..." }
             Write-Output "  description: $desc"
         }
+        if ($t.start_datetime) { Write-Output "  start: $($t.start_datetime)" }
+        if ($t.due_datetime) { Write-Output "  due:   $($t.due_datetime)" }
         if ($t.tags) {
             $tagNames = @($t.tags | ForEach-Object { [string]$_.name }) -join ', '
             if ($tagNames) { Write-Output "  tags: $tagNames" }
@@ -829,7 +865,7 @@ switch ($Action) {
 
     default {
         Write-Error "Unknown action: $Action"
-        Write-Output "Available actions: configure, configure-url, which, token, start-api (start), stop-api (stop), status, health, boards, create-board, create-list, delete-board, project-config, board, add, done, undone, doing, on_hold, off_doing, off_on_hold, rename, description, task, comment, edit_comment, delete_comment, attach, comment-attach, tags, create-tag, tag-task, untag-task, members, create-member, member-task, unassign-member, board-member, unassign-board-member, delete"
+        Write-Output "Available actions: configure, configure-url, which, token, start-api (start), stop-api (stop), status, health, boards, create-board, create-list, delete-board, project-config, board, add, done, undone, doing, on_hold, off_doing, off_on_hold, rename, description, start-date, due-date, list-tasks, task, comment, edit_comment, delete_comment, attach, comment-attach, tags, create-tag, tag-task, untag-task, members, create-member, member-task, unassign-member, board-member, unassign-board-member, delete"
         exit 1
     }
 }

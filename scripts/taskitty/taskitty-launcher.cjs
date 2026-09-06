@@ -588,6 +588,29 @@ async function cmdDescription(args) {
   console.log(`Set description for task ${r.id ?? args[0]}`);
 }
 
+async function setTaskDate(kind, action, args) {
+  if (!args[0] || !args[1]) fail(`Usage: taskitty ${action} <task_id> "<ISO-8601 datetime>" | clear`);
+  const value = String(args[1]).toLowerCase() === 'clear' ? '' : payloadArg(args[1]);
+  const r = await api('PATCH', `/v1/tasks/${args[0]}`, { [`${kind}_datetime`]: value });
+  console.log(value ? `Set ${kind} date for task ${r.id ?? args[0]} to ${value}` : `Cleared ${kind} date for task ${r.id ?? args[0]}`);
+}
+
+async function cmdStartDate(args) { await setTaskDate('start', 'start-date', args); }
+async function cmdDueDate(args) { await setTaskDate('due', 'due-date', args); }
+
+async function cmdListTasks(args) {
+  if (!args[0]) fail('Usage: taskitty list-tasks <list_id>');
+  const r = await api('POST', `/v1/lists/${args[0]}/tasks`, {});
+  const tasks = r.tasks || [];
+  console.log(`List ${r.id}: ${r.name} (${tasks.length}/${r.task_total ?? tasks.length} tasks)`);
+  for (const t of tasks) {
+    const flags = [t.done && 'done', t.doing && 'doing', t.on_hold && 'on hold'].filter(Boolean).join(', ');
+    console.log(`  Task ${t.id}: ${t.name}${flags ? ` — ${flags}` : ''}`);
+    if (t.start_datetime) console.log(`    start: ${t.start_datetime}`);
+    if (t.due_datetime) console.log(`    due:   ${t.due_datetime}`);
+  }
+}
+
 async function cmdDelete(args) {
   if (!args[0]) fail('Usage: taskitty delete <task_id>');
   await api('DELETE', `/v1/tasks/${args[0]}`, {});
@@ -606,6 +629,8 @@ async function cmdTask(args) {
   const flags = [t.done && 'done', t.doing && 'doing', t.on_hold && 'on hold'].filter(Boolean).join(', ');
   console.log(`Task ${r.id}: ${t.name} (list "${r.list_name}", board ${r.board_id})${flags ? ` — ${flags}` : ''}`);
   if (t.description) console.log(`  description: ${excerpt(t.description, 200)}`);
+  if (t.start_datetime) console.log(`  start: ${t.start_datetime}`);
+  if (t.due_datetime) console.log(`  due:   ${t.due_datetime}`);
   const tagNames = (t.tags || []).map((x) => x.name).join(', ');
   if (tagNames) console.log(`  tags: ${tagNames}`);
   const memberNames = (t.members || []).map((x) => x.name).join(', ');
@@ -697,6 +722,9 @@ switch (action) {
     run(() => cmdFlag(action, rest)); break;
   case 'rename': run(() => cmdRename(rest)); break;
   case 'description': run(() => cmdDescription(rest)); break;
+  case 'start-date': run(() => cmdStartDate(rest)); break;
+  case 'due-date': run(() => cmdDueDate(rest)); break;
+  case 'list-tasks': run(() => cmdListTasks(rest)); break;
   case 'task': run(() => cmdTask(rest)); break;
   case 'comment': run(() => cmdComment(rest)); break;
   case 'edit_comment': run(() => cmdEditComment(rest)); break;
@@ -724,9 +752,10 @@ switch (action) {
     console.log('Members   : members | create-member "name" [description] | member-task <task_id> <member_id>');
     console.log('            unassign-member <task_id> <member_id>');
     console.log('Board mem : board-member <board_id> <member_id> | unassign-board-member <board_id> <member_id>');
-    console.log('Cards     : add <list_id> "name" | task <task_id>');
+    console.log('Cards     : add <list_id> "name" | task <task_id> | list-tasks <list_id>');
     console.log('            done|undone|doing|off_doing|on_hold|off_on_hold <task_id>');
     console.log('            rename|description accept inline text or @file for quotes/newlines | delete <task_id>');
+    console.log('Dates     : start-date|due-date <task_id> "<ISO-8601 datetime>" | clear  (e.g. "2026-09-07T00:00:00.000Z")');
     console.log('Comments  : comment <task_id> "text" | edit_comment <comment_id> "new text" (both accept @file)');
     console.log('            delete_comment <comment_id> - ids come from `task` or the board graph');
     console.log('Files     : attach <task_id> <file> sets the card cover | comment-attach <comment_id> <file>');

@@ -1,0 +1,145 @@
+{
+  "id": "mobile-app",
+  "name": "Mobile Application",
+  "description": "Starter template for developing a mobile application.",
+  "milestone_categories": [
+    {
+      "id": "planning",
+      "name": "Planning",
+      "milestones": [
+        {
+          "id": "concept",
+          "name": "App Concept Defined",
+          "description": "Define the application's purpose, audience, and core value.",
+          "order": 1
+        },
+        {
+          "id": "requirements",
+          "name": "Requirements Defined",
+          "description": "Define features, platforms, users, and technical requirements.",
+          "order": 2
+        }
+      ]
+    },
+    {
+      "id": "design",
+      "name": "UX & UI Design",
+      "milestones": [
+        {
+          "id": "user-flows",
+          "name": "User Flows Complete",
+          "description": "Define the primary mobile user journeys.",
+          "order": 1
+        },
+        {
+          "id": "wireframes",
+          "name": "Wireframes Complete",
+          "description": "Create wireframes for the primary app screens.",
+          "order": 2
+        },
+        {
+          "id": "ui-design",
+          "name": "UI Design Complete",
+          "description": "Complete the mobile interface design.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "development",
+      "name": "Development",
+      "milestones": [
+        {
+          "id": "project-setup",
+          "name": "Project Setup",
+          "description": "Set up the mobile project, tooling, repository, and environments.",
+          "order": 1
+        },
+        {
+          "id": "core-features",
+          "name": "Core Features Complete",
+          "description": "Implement the application's primary functionality.",
+          "order": 2
+        },
+        {
+          "id": "platform-features",
+          "name": "Platform Features Complete",
+          "description": "Implement required device and platform-specific functionality.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "backend",
+      "name": "Backend & Services",
+      "milestones": [
+        {
+          "id": "api",
+          "name": "API Integration Complete",
+          "description": "Connect the application to required backend APIs.",
+          "order": 1
+        },
+        {
+          "id": "authentication",
+          "name": "Authentication Complete",
+          "description": "Implement account creation, login, and authentication flows.",
+          "order": 2
+        },
+        {
+          "id": "notifications",
+          "name": "Notifications Complete",
+          "description": "Implement required push or in-app notifications.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "testing",
+      "name": "Testing",
+      "milestones": [
+        {
+          "id": "functional-testing",
+          "name": "Functional Testing Complete",
+          "description": "Verify that the application's features work correctly.",
+          "order": 1
+        },
+        {
+          "id": "device-testing",
+          "name": "Device Testing Complete",
+          "description": "Test supported devices and operating system versions.",
+          "order": 2
+        },
+        {
+          "id": "performance",
+          "name": "Performance Optimized",
+          "description": "Optimize application performance, memory usage, and battery usage.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "release",
+      "name": "Release",
+      "milestones": [
+        {
+          "id": "beta",
+          "name": "Beta Release",
+          "description": "Distribute a test build and collect feedback.",
+          "order": 1
+        },
+        {
+          "id": "store-preparation",
+          "name": "Store Preparation Complete",
+          "description": "Prepare store listings, screenshots, metadata, and release assets.",
+          "order": 2
+        },
+        {
+          "id": "published",
+          "name": "App Published",
+          "description": "Publish the application to its intended app stores.",
+          "order": 3
+        }
+      ]
+    }
+  ]
+}

@@ -2,7 +2,7 @@
   "description": "Taskitty database for this project. When recording completed work as Taskitty tasks (see .ai/skills/taskitty/SKILL.md), target the database below instead of whatever workspace happens to be active globally.",
   "databasePath": "C:\\Users\\rainer\\AppData\\Roaming\\taskitty\\Taskitty-Rust.sqlite",
   "boardId": 3,
-  "boardName": "Taskitty-Rust",
+  "boardName": "General",
   "authorId": 1,
   "authorName": "Rainer",
   "apiBaseUrl": "http://127.0.0.1:38473",

@@ -1,0 +1,157 @@
+{
+  "id": "api-backend",
+  "name": "API / Backend",
+  "description": "Starter template for developing backend services and APIs.",
+  "milestone_categories": [
+    {
+      "id": "requirements",
+      "name": "Requirements",
+      "milestones": [
+        {
+          "id": "requirements",
+          "name": "Requirements Defined",
+          "description": "Define backend functionality, users, integrations, and constraints.",
+          "order": 1
+        },
+        {
+          "id": "api-contract",
+          "name": "API Contract Defined",
+          "description": "Define endpoints, requests, responses, errors, and API behavior.",
+          "order": 2
+        }
+      ]
+    },
+    {
+      "id": "architecture",
+      "name": "Architecture",
+      "milestones": [
+        {
+          "id": "architecture",
+          "name": "Architecture Complete",
+          "description": "Define the backend architecture and service boundaries.",
+          "order": 1
+        },
+        {
+          "id": "database-design",
+          "name": "Database Design Complete",
+          "description": "Design the database schema and data relationships.",
+          "order": 2
+        },
+        {
+          "id": "infrastructure",
+          "name": "Infrastructure Defined",
+          "description": "Define hosting, environments, networking, storage, and infrastructure.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "development",
+      "name": "Development",
+      "milestones": [
+        {
+          "id": "database",
+          "name": "Database Implemented",
+          "description": "Implement the database and required data structures.",
+          "order": 1
+        },
+        {
+          "id": "authentication",
+          "name": "Authentication Complete",
+          "description": "Implement authentication and account management.",
+          "order": 2
+        },
+        {
+          "id": "api",
+          "name": "API Complete",
+          "description": "Implement the required API endpoints.",
+          "order": 3
+        },
+        {
+          "id": "business-logic",
+          "name": "Business Logic Complete",
+          "description": "Implement the application's core backend logic.",
+          "order": 4
+        },
+        {
+          "id": "background-jobs",
+          "name": "Background Jobs Complete",
+          "description": "Implement required asynchronous tasks and background processing.",
+          "order": 5
+        }
+      ]
+    },
+    {
+      "id": "security",
+      "name": "Security",
+      "milestones": [
+        {
+          "id": "authorization",
+          "name": "Authorization Complete",
+          "description": "Implement permissions and access control.",
+          "order": 1
+        },
+        {
+          "id": "validation",
+          "name": "Input Validation Complete",
+          "description": "Implement input validation and safe data handling.",
+          "order": 2
+        },
+        {
+          "id": "security-review",
+          "name": "Security Review Complete",
+          "description": "Review the backend for common security issues.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "testing",
+      "name": "Testing",
+      "milestones": [
+        {
+          "id": "unit-tests",
+          "name": "Unit Tests Complete",
+          "description": "Complete unit tests for critical backend functionality.",
+          "order": 1
+        },
+        {
+          "id": "integration-tests",
+          "name": "Integration Tests Complete",
+          "description": "Test integrations between backend components and services.",
+          "order": 2
+        },
+        {
+          "id": "load-testing",
+          "name": "Load Testing Complete",
+          "description": "Test backend performance under expected workloads.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "deployment",
+      "name": "Deployment",
+      "milestones": [
+        {
+          "id": "staging",
+          "name": "Staging Deployment",
+          "description": "Deploy the backend to a staging environment.",
+          "order": 1
+        },
+        {
+          "id": "production",
+          "name": "Production Deployment",
+          "description": "Deploy the backend to production.",
+          "order": 2
+        },
+        {
+          "id": "monitoring",
+          "name": "Monitoring Configured",
+          "description": "Configure logging, monitoring, alerts, and operational visibility.",
+          "order": 3
+        }
+      ]
+    }
+  ]
+}

@@ -80,6 +80,9 @@
 
 .cal-legend { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 60%, transparent); }
 .cal-legend.due { background: #f4bc5b; box-shadow: 0 0 8px rgba(244, 188, 91, .45); }
+.cal-legend.added { background: #69d5e7; box-shadow: 0 0 8px rgba(105, 213, 231, .45); }
+.cal-legend.finished { background: #7ed957; box-shadow: 0 0 8px rgba(126, 217, 87, .45); }
+.cal-legend.released { background: #ff8fa3; box-shadow: 0 0 8px rgba(255, 143, 163, .45); }
 .cal-dayhead { display: flex; align-items: center; justify-content: space-between; min-height: 14px; }
 .cal-item-count { display: grid; place-items: center; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 18%, var(--surface-raised)); color: var(--text-soft); font-size: 10px; font-weight: 750; }
 .cal-cell:has(.cal-chip) { background: linear-gradient(145deg, color-mix(in srgb, var(--surface-raised) 94%, var(--accent)), var(--surface)); }

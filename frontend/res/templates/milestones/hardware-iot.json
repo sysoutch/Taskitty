@@ -1,0 +1,151 @@
+{
+  "id": "hardware-iot",
+  "name": "Hardware / IoT",
+  "description": "Starter template for hardware, embedded, and IoT projects.",
+  "milestone_categories": [
+    {
+      "id": "requirements",
+      "name": "Requirements",
+      "milestones": [
+        {
+          "id": "requirements",
+          "name": "Requirements Defined",
+          "description": "Define functional, electrical, mechanical, environmental, and connectivity requirements.",
+          "order": 1
+        },
+        {
+          "id": "specifications",
+          "name": "Specifications Complete",
+          "description": "Define measurable hardware and system specifications.",
+          "order": 2
+        }
+      ]
+    },
+    {
+      "id": "design",
+      "name": "Design",
+      "milestones": [
+        {
+          "id": "system-design",
+          "name": "System Design Complete",
+          "description": "Define the complete hardware and software system architecture.",
+          "order": 1
+        },
+        {
+          "id": "electronics",
+          "name": "Electronics Design Complete",
+          "description": "Complete the electronics and circuit design.",
+          "order": 2
+        },
+        {
+          "id": "mechanical",
+          "name": "Mechanical Design Complete",
+          "description": "Complete the physical and mechanical design.",
+          "order": 3
+        },
+        {
+          "id": "pcb",
+          "name": "PCB Design Complete",
+          "description": "Complete the PCB design if applicable.",
+          "order": 4
+        }
+      ]
+    },
+    {
+      "id": "prototype",
+      "name": "Prototype",
+      "milestones": [
+        {
+          "id": "prototype-build",
+          "name": "Prototype Built",
+          "description": "Build the first physical prototype.",
+          "order": 1
+        },
+        {
+          "id": "prototype-testing",
+          "name": "Prototype Testing Complete",
+          "description": "Test the prototype against the requirements.",
+          "order": 2
+        },
+        {
+          "id": "prototype-revision",
+          "name": "Prototype Revision Complete",
+          "description": "Implement improvements based on prototype testing.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "software",
+      "name": "Firmware & Software",
+      "milestones": [
+        {
+          "id": "firmware",
+          "name": "Firmware Complete",
+          "description": "Implement the embedded firmware.",
+          "order": 1
+        },
+        {
+          "id": "connectivity",
+          "name": "Connectivity Complete",
+          "description": "Implement required communication and connectivity functionality.",
+          "order": 2
+        },
+        {
+          "id": "cloud",
+          "name": "Cloud Integration Complete",
+          "description": "Integrate the device with required cloud or backend services.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "testing",
+      "name": "Testing",
+      "milestones": [
+        {
+          "id": "functional-testing",
+          "name": "Functional Testing Complete",
+          "description": "Verify all hardware and software functionality.",
+          "order": 1
+        },
+        {
+          "id": "reliability",
+          "name": "Reliability Testing Complete",
+          "description": "Test device reliability and long-term operation.",
+          "order": 2
+        },
+        {
+          "id": "environmental",
+          "name": "Environmental Testing Complete",
+          "description": "Test the device under relevant environmental conditions.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "production",
+      "name": "Production",
+      "milestones": [
+        {
+          "id": "production-design",
+          "name": "Production Design Complete",
+          "description": "Finalize the design for manufacturing.",
+          "order": 1
+        },
+        {
+          "id": "manufacturing",
+          "name": "Manufacturing Ready",
+          "description": "Finalize manufacturing processes, suppliers, and documentation.",
+          "order": 2
+        },
+        {
+          "id": "production",
+          "name": "Production Complete",
+          "description": "Complete the initial production run.",
+          "order": 3
+        }
+      ]
+    }
+  ]
+}

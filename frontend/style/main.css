@@ -1600,10 +1600,41 @@ textarea {
 }
 
 .cal-nav {
-  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.cal-head-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.cal-date-filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cal-date-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-soft);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.cal-date-toggle input[type=checkbox] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 /* Calendar */
@@ -1686,6 +1717,18 @@ textarea {
 
 .cal-chip.due {
   border-left: 3px solid var(--chip-color);
+}
+
+.cal-chip.added {
+  border-left: 3px dashed var(--chip-color);
+}
+
+.cal-chip.finished {
+  border-left: 3px dotted var(--chip-color);
+}
+
+.cal-chip.released {
+  border-left: 4px double var(--chip-color);
 }
 
 .cal-chip.done {
@@ -6141,6 +6184,21 @@ textarea {
 .cal-legend.due {
   background: #f4bc5b;
   box-shadow: 0 0 8px rgba(244, 188, 91, 0.45);
+}
+
+.cal-legend.added {
+  background: #69d5e7;
+  box-shadow: 0 0 8px rgba(105, 213, 231, 0.45);
+}
+
+.cal-legend.finished {
+  background: #7ed957;
+  box-shadow: 0 0 8px rgba(126, 217, 87, 0.45);
+}
+
+.cal-legend.released {
+  background: #ff8fa3;
+  box-shadow: 0 0 8px rgba(255, 143, 163, 0.45);
 }
 
 .cal-dayhead {

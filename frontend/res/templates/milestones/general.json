@@ -1,0 +1,103 @@
+{
+  "id": "general",
+  "name": "General Project",
+  "description": "A flexible starter template for projects that do not fit a specialized project type.",
+  "milestone_categories": [
+    {
+      "id": "planning",
+      "name": "Planning",
+      "milestones": [
+        {
+          "id": "project-definition",
+          "name": "Project Defined",
+          "description": "Define the project goals, scope, expected outcomes, and constraints.",
+          "order": 1
+        },
+        {
+          "id": "requirements",
+          "name": "Requirements Defined",
+          "description": "Document the requirements and expectations for the project.",
+          "order": 2
+        },
+        {
+          "id": "project-plan",
+          "name": "Project Plan Complete",
+          "description": "Create the project plan, timeline, tasks, dependencies, and resources.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "execution",
+      "name": "Execution",
+      "milestones": [
+        {
+          "id": "setup",
+          "name": "Project Setup",
+          "description": "Set up the tools, resources, workspace, and structure needed for the project.",
+          "order": 1
+        },
+        {
+          "id": "initial-work",
+          "name": "Initial Work Complete",
+          "description": "Complete the first major stage of project work.",
+          "order": 2
+        },
+        {
+          "id": "main-work",
+          "name": "Main Work Complete",
+          "description": "Complete the primary project deliverables.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "name": "Review & Testing",
+      "milestones": [
+        {
+          "id": "review",
+          "name": "Project Review",
+          "description": "Review the project against its goals and requirements.",
+          "order": 1
+        },
+        {
+          "id": "testing",
+          "name": "Testing Complete",
+          "description": "Test the completed work and resolve identified issues.",
+          "order": 2
+        },
+        {
+          "id": "final-approval",
+          "name": "Final Approval",
+          "description": "Confirm that the project is ready for completion or delivery.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "completion",
+      "name": "Completion",
+      "milestones": [
+        {
+          "id": "documentation",
+          "name": "Documentation Complete",
+          "description": "Complete the required project documentation.",
+          "order": 1
+        },
+        {
+          "id": "delivery",
+          "name": "Delivery Complete",
+          "description": "Deliver or hand off the completed project.",
+          "order": 2
+        },
+        {
+          "id": "project-complete",
+          "name": "Project Completed",
+          "description": "Close out the project and complete any remaining work.",
+          "order": 3
+        }
+      ]
+    }
+  ]
+}

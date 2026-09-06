@@ -1,0 +1,163 @@
+{
+  "id": "website",
+  "name": "Website",
+  "description": "Starter template for designing, developing, and launching a website.",
+  "milestone_categories": [
+    {
+      "id": "discovery",
+      "name": "Discovery",
+      "milestones": [
+        {
+          "id": "goals",
+          "name": "Goals Defined",
+          "description": "Define the purpose, goals, target audience, and success criteria.",
+          "order": 1
+        },
+        {
+          "id": "requirements",
+          "name": "Requirements Defined",
+          "description": "Define the website's pages, features, content, and technical requirements.",
+          "order": 2
+        },
+        {
+          "id": "content-plan",
+          "name": "Content Plan Complete",
+          "description": "Plan the content required for the website.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "ux",
+      "name": "UX & Structure",
+      "milestones": [
+        {
+          "id": "sitemap",
+          "name": "Sitemap Complete",
+          "description": "Define the site's pages and information hierarchy.",
+          "order": 1
+        },
+        {
+          "id": "user-flows",
+          "name": "User Flows Complete",
+          "description": "Define the primary user journeys and interactions.",
+          "order": 2
+        },
+        {
+          "id": "wireframes",
+          "name": "Wireframes Complete",
+          "description": "Create wireframes for the main pages and experiences.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "design",
+      "name": "Design",
+      "milestones": [
+        {
+          "id": "visual-direction",
+          "name": "Visual Direction Complete",
+          "description": "Establish the visual style, colors, typography, and overall direction.",
+          "order": 1
+        },
+        {
+          "id": "ui-design",
+          "name": "UI Design Complete",
+          "description": "Complete the visual design for the website.",
+          "order": 2
+        },
+        {
+          "id": "responsive-design",
+          "name": "Responsive Design Complete",
+          "description": "Define layouts for supported screen sizes and devices.",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "development",
+      "name": "Development",
+      "milestones": [
+        {
+          "id": "setup",
+          "name": "Development Setup",
+          "description": "Set up the repository, framework, tooling, and development environment.",
+          "order": 1
+        },
+        {
+          "id": "frontend",
+          "name": "Frontend Complete",
+          "description": "Implement the website interface and interactions.",
+          "order": 2
+        },
+        {
+          "id": "backend",
+          "name": "Backend Complete",
+          "description": "Implement required backend functionality, APIs, and services.",
+          "order": 3
+        },
+        {
+          "id": "content",
+          "name": "Content Integrated",
+          "description": "Integrate final text, images, media, and other content.",
+          "order": 4
+        }
+      ]
+    },
+    {
+      "id": "qa",
+      "name": "Testing & QA",
+      "milestones": [
+        {
+          "id": "functional-testing",
+          "name": "Functional Testing Complete",
+          "description": "Verify that all website functionality works correctly.",
+          "order": 1
+        },
+        {
+          "id": "responsive-testing",
+          "name": "Responsive Testing Complete",
+          "description": "Test supported screen sizes, browsers, and devices.",
+          "order": 2
+        },
+        {
+          "id": "accessibility",
+          "name": "Accessibility Review Complete",
+          "description": "Review and address accessibility issues.",
+          "order": 3
+        },
+        {
+          "id": "performance",
+          "name": "Performance Optimized",
+          "description": "Optimize loading speed, assets, rendering, and performance.",
+          "order": 4
+        }
+      ]
+    },
+    {
+      "id": "launch",
+      "name": "Launch",
+      "milestones": [
+        {
+          "id": "production-deployment",
+          "name": "Production Deployment",
+          "description": "Deploy the website to its production environment.",
+          "order": 1
+        },
+        {
+          "id": "domain",
+          "name": "Domain Configured",
+          "description": "Configure the production domain, DNS, and SSL.",
+          "order": 2
+        },
+        {
+          "id": "launch-verification",
+          "name": "Launch Verification",
+          "description": "Verify the production website and resolve launch issues.",
+          "order": 3
+        }
+      ]
+    }
+  ]
+}

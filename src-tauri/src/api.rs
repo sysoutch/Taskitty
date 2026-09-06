@@ -16,7 +16,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use getrandom::fill;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use taskitty_model::{Board, Member, Tag, Task};
+use taskitty_model::{Board, List, Member, Tag, Task};
 
 use crate::{db::AppDb, mutate, query, workspace};
 
@@ -73,7 +73,7 @@ struct CreateTask { list_id: i64, name: String, author_id: Option<i64>, workspac
 #[derive(Deserialize)]
 struct EditTask {
     name: Option<String>, description: Option<String>, hidden: Option<bool>,
-    due_datetime: Option<String>, workspace: Option<String>,
+    due_datetime: Option<String>, start_datetime: Option<String>, workspace: Option<String>,
     done: Option<bool>, doing: Option<bool>, on_hold: Option<bool>,
 }
 #[derive(Deserialize)]
@@ -213,6 +213,13 @@ async fn delete_list(headers: HeaderMap, State(state): State<ApiState>, Path(id)
     db.with_conn(|conn| mutate::remove_list(conn, id))?; Ok(Json(json!({ "id": id })))
 }
 
+/// Every task in one list with full details (tags/members/comments attached) —
+/// lets API clients read a board's cards without pulling every other list.
+async fn list_tasks(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<List>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    Ok(Json(db.with_conn(|conn| query::list_page(conn, id, 0, i64::MAX)).map_err(ApiError::from)?))
+}
+
 async fn create_task(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<CreateTask>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?; if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
     let db = db_for(req.workspace.as_deref())?; let id = db.with_conn(|conn| mutate::add_task_with_author(conn, req.list_id, &req.name, req.author_id))?;
@@ -259,6 +266,7 @@ async fn edit_task(headers: HeaderMap, State(state): State<ApiState>, Path(id): 
         if let Some(description) = req.description { task.description = Some(description); }
         if let Some(hidden) = req.hidden { task.hidden = hidden; }
         if let Some(due) = req.due_datetime { task.has_due_date = !due.is_empty(); task.due_datetime = (!due.is_empty()).then_some(due); }
+        if let Some(start) = req.start_datetime { task.has_start_date = !start.is_empty(); task.start_datetime = (!start.is_empty()).then_some(start); }
         mutate::save_task(conn, &task).map_err(ApiError::from)
     })?;
     Ok(Json(json!({ "id": id })))
@@ -408,6 +416,7 @@ pub async fn serve(port: u16) -> Result<(), String> {
         .route("/v1/boards/create", post(create_board))
         .route("/v1/lists", post(create_list))
         .route("/v1/lists/{id}", patch(edit_list).delete(delete_list))
+        .route("/v1/lists/{id}/tasks", post(list_tasks))
         .route("/v1/tasks", post(create_task))
         .route("/v1/tasks/{id}", post(task_detail).patch(edit_task).delete(delete_task))
         .route("/v1/tasks/{id}/comments", post(create_comment))

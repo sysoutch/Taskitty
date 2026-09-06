@@ -1563,12 +1563,25 @@ mod compatibility_tests {
         start.start_datetime = Some("2026-07-31T08:00:00.000Z".to_string());
         dbh.with_conn(|c| mutate::save_task(c, &start)).unwrap();
 
+        // t3: no start/due at all — only added/done/released stamps inside August.
+        let t3: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "stamps-only")).unwrap();
+        dbh.with_conn(|c| c.execute(
+            "UPDATE card SET added_datetime = '2026-08-05T09:00:00.000Z', done = 1, \
+             done_datetime = '2026-08-20T12:00:00.000Z', released = 1, \
+             released_datetime = '2026-08-25T15:00:00.000Z' WHERE id = ?",
+            rusqlite::params![t3],
+        )).unwrap();
+
         let in_aug = dbh
             .with_conn(|c| query::calendar_tasks(c, "2026-08-01T00:00:00.000Z", "2026-09-01T00:00:00.000Z"))
             .unwrap();
-        assert_eq!(in_aug.len(), 1);
-        assert_eq!(in_aug[0].id, t1);
-        assert_eq!(in_aug[0].board_name, "Calendar");
+        assert_eq!(in_aug.len(), 2);
+        let due_row = in_aug.iter().find(|t| t.id == t1).unwrap();
+        assert_eq!(due_row.board_name, "Calendar");
+        let stamp_row = in_aug.iter().find(|t| t.id == t3).unwrap();
+        assert_eq!(stamp_row.added_datetime.as_deref(), Some("2026-08-05T09:00:00.000Z"));
+        assert_eq!(stamp_row.done_datetime.as_deref(), Some("2026-08-20T12:00:00.000Z"));
+        assert_eq!(stamp_row.released_datetime.as_deref(), Some("2026-08-25T15:00:00.000Z"));
 
         let in_july = dbh
             .with_conn(|c| query::calendar_tasks(c, "2026-07-01T00:00:00.000Z", "2026-08-01T00:00:00.000Z"))
@@ -1584,7 +1597,7 @@ mod compatibility_tests {
         dbh.with_conn(|c| mutate::add_tag_to_card(c, t1, tag_id)).unwrap();
 
         let report = dbh.with_conn(|c| query::get_report_tasks(c)).unwrap();
-        assert_eq!(report.len(), 2);
+        assert_eq!(report.len(), 3);
         let row = report.iter().find(|r| r.id == t1).unwrap();
         assert_eq!(row.done_in_version.as_deref(), Some("v0.2"));
         assert_eq!(row.tags.len(), 1);

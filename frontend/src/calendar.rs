@@ -1,10 +1,13 @@
 //! Monthly calendar area (parity with Unity's `UR_TkCalendarViewPanel`): a 7-column
-//! month grid showing every card whose start date or due date falls in the visible
-//! month, as chips. Data comes from `ipc::calendar_tasks(from, to)`; dates are UTC
-//! ISO-8601 strings compared lexicographically by the backend.
+//! month grid showing cards whose enabled date fields fall in the visible month,
+//! as chips. The header toggles which of the five card date fields place a chip —
+//! added / start / due / done / released (start + due on by default). Data comes
+//! from `ipc::calendar_tasks(from, to)`; dates are UTC ISO-8601 strings compared
+//! lexicographically by the backend.
 
 use leptos::prelude::*;
 use lucide_leptos::{CalendarDays, ChevronLeft, ChevronRight};
+use serde::{Deserialize, Serialize};
 use taskitty_model::CalendarTask;
 
 use crate::app::{set_status, AppModel};
@@ -66,12 +69,97 @@ impl Month {
 /// One chip drawn on a day cell.
 #[derive(Clone)]
 struct Chip {
-    is_due: bool,
+    kind: ChipKind,
     name: String,
     /// "Board / List" — the card's home, shown in the tooltip.
     loc: String,
     done: bool,
     color: Option<String>,
+}
+
+/// Which date field places a chip on the grid (calendar date-field filter).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ChipKind { Start, Due, Added, Finished, Released }
+
+impl ChipKind {
+    /// Tooltip/legend label.
+    fn label(self) -> &'static str {
+        match self {
+            ChipKind::Start => "start",
+            ChipKind::Due => "due",
+            ChipKind::Added => "added",
+            ChipKind::Finished => "done",
+            ChipKind::Released => "released",
+        }
+    }
+
+    /// CSS classes for the chip (the card-completed `done` state is separate).
+    fn classes(self) -> &'static str {
+        match self {
+            ChipKind::Start => "cal-chip start",
+            ChipKind::Due => "cal-chip due",
+            ChipKind::Added => "cal-chip added",
+            ChipKind::Finished => "cal-chip finished",
+            ChipKind::Released => "cal-chip released",
+        }
+    }
+
+    /// Stable order for sorting chips within a day.
+    fn order(self) -> u8 {
+        match self {
+            ChipKind::Start => 0,
+            ChipKind::Due => 1,
+            ChipKind::Added => 2,
+            ChipKind::Finished => 3,
+            ChipKind::Released => 4,
+        }
+    }
+}
+
+/// Which date fields place a card on the calendar grid. Start and due are on by
+/// default (the original behavior); added is off because every card carries an
+/// added datetime; done/released are opt-in extras. Persisted per browser.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct CalendarDateFilter {
+    added: bool,
+    start: bool,
+    due: bool,
+    finished: bool,
+    released: bool,
+}
+
+impl Default for CalendarDateFilter {
+    fn default() -> Self { Self { added: false, start: true, due: true, finished: false, released: false } }
+}
+
+const DATE_FILTER_KEY: &str = "taskitty.calendar-date-filter";
+
+fn load_date_filter() -> CalendarDateFilter {
+    web_sys::window().and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item(DATE_FILTER_KEY).ok().flatten())
+        .and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+}
+
+fn save_date_filter(filter: &CalendarDateFilter) {
+    if let (Some(window), Ok(json)) = (web_sys::window(), serde_json::to_string(filter)) {
+        if let Ok(Some(storage)) = window.local_storage() { let _ = storage.set_item(DATE_FILTER_KEY, &json); }
+    }
+}
+
+/// True when `iso`'s UTC day equals the grid cell's `YYYY-MM-DD` key.
+fn on_day(iso: Option<&str>, key: &str) -> bool {
+    iso.map_or(false, |value| value.chars().take(10).collect::<String>() == key)
+}
+
+/// Legend swatches for the enabled date fields (in display order).
+fn legend_items(d: CalendarDateFilter) -> Vec<AnyView> {
+    let mut items = vec![];
+    if d.start { items.push(view! { <span><i class="cal-legend start"></i>"starts"</span> }.into_any()); }
+    if d.due { items.push(view! { <span><i class="cal-legend due"></i>"due"</span> }.into_any()); }
+    if d.added { items.push(view! { <span><i class="cal-legend added"></i>"added"</span> }.into_any()); }
+    if d.finished { items.push(view! { <span><i class="cal-legend finished"></i>"done"</span> }.into_any()); }
+    if d.released { items.push(view! { <span><i class="cal-legend released"></i>"released"</span> }.into_any()); }
+    items
 }
 
 /// One populated day cell of the grid.
@@ -90,19 +178,20 @@ async fn fetch_month(m: AppModel, month: Month, set_tasks: WriteSignal<Vec<Calen
     }
 }
 
-fn chip_from(t: &CalendarTask, is_due: bool) -> Chip {
+fn chip_from(t: &CalendarTask, kind: ChipKind) -> Chip {
     let loc = if t.board_name.is_empty() || t.list_name.is_empty() {
         [t.board_name.clone(), t.list_name.clone()].into_iter().find(|s| !s.is_empty()).unwrap_or_default()
     } else {
         format!("{}/{}", t.board_name, t.list_name)
     };
-    Chip { is_due, name: t.name.clone(), loc, done: t.done, color: if t.has_color { t.color.clone() } else { None } }
+    Chip { kind, name: t.name.clone(), loc, done: t.done, color: if t.has_color { t.color.clone() } else { None } }
 }
 
 /// Main area to the right of the sidebar (calendar tab).
 pub fn CalendarArea(m: AppModel) -> impl IntoView {
     let (month, set_month) = signal::<Month>(Month::today());
     let (tasks, set_tasks) = signal::<Vec<CalendarTask>>(Vec::new());
+    let dates = RwSignal::new(load_date_filter());
 
     // Initial load for the current month.
     leptos::task::spawn_local(async move { fetch_month(m, month.get(), set_tasks).await });
@@ -119,18 +208,51 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                 <div>
                     <span class="cal-kicker">"MONTHLY PLANNING"</span>
                     <h2>{move || month.get().label()}</h2>
-                    <p>Cards starting or due in this month</p>
+                    <p>"Cards shown by the enabled date fields"</p>
                 </div>
                 <div class="cal-summary" aria-label="Calendar summary">
                     <span><strong>{move || tasks.get().len().to_string()}</strong>" date markers"</span>
                     <span><strong>{move || tasks.get().iter().filter(|task| task.has_due_date && !task.done).count().to_string()}</strong>" open due"</span>
-                    <span><i class="cal-legend start"></i>" starts"</span>
-                    <span><i class="cal-legend due"></i>" due"</span>
+                    {move || legend_items(dates.get())}
                 </div>
-                <div class="cal-nav">
-                    <button class="icon-btn" title="Previous month" aria-label="Previous month" on:click=move |_| goto(m, month.get().shift(-1), set_month, set_tasks)><ChevronLeft size=18 /></button>
-                    <button class="btn quiet" type="button" on:click=move |_| goto(m, Month::today(), set_month, set_tasks)>Today</button>
-                    <button class="icon-btn" title="Next month" aria-label="Next month" on:click=move |_| goto(m, month.get().shift(1), set_month, set_tasks)><ChevronRight size=18 /></button>
+                <div class="cal-head-right">
+                    <div class="cal-date-filters" aria-label="Date field filters">
+                        <label class="cal-date-toggle">
+                            <input type="checkbox"
+                                prop:checked=move || dates.get().added
+                                on:click=move |_| dates.update(|d| { d.added = !d.added; save_date_filter(d); }) />
+                            "Added"
+                        </label>
+                        <label class="cal-date-toggle">
+                            <input type="checkbox"
+                                prop:checked=move || dates.get().start
+                                on:click=move |_| dates.update(|d| { d.start = !d.start; save_date_filter(d); }) />
+                            "Start"
+                        </label>
+                        <label class="cal-date-toggle">
+                            <input type="checkbox"
+                                prop:checked=move || dates.get().due
+                                on:click=move |_| dates.update(|d| { d.due = !d.due; save_date_filter(d); }) />
+                            "Due"
+                        </label>
+                        <label class="cal-date-toggle">
+                            <input type="checkbox"
+                                prop:checked=move || dates.get().finished
+                                on:click=move |_| dates.update(|d| { d.finished = !d.finished; save_date_filter(d); }) />
+                            "Done"
+                        </label>
+                        <label class="cal-date-toggle">
+                            <input type="checkbox"
+                                prop:checked=move || dates.get().released
+                                on:click=move |_| dates.update(|d| { d.released = !d.released; save_date_filter(d); }) />
+                            "Released"
+                        </label>
+                    </div>
+                    <div class="cal-nav">
+                        <button class="icon-btn" title="Previous month" aria-label="Previous month" on:click=move |_| goto(m, month.get().shift(-1), set_month, set_tasks)><ChevronLeft size=18 /></button>
+                        <button class="btn quiet" type="button" on:click=move |_| goto(m, Month::today(), set_month, set_tasks)>Today</button>
+                        <button class="icon-btn" title="Next month" aria-label="Next month" on:click=move |_| goto(m, month.get().shift(1), set_month, set_tasks)><ChevronRight size=18 /></button>
+                    </div>
                 </div>
             </header>
 
@@ -153,16 +275,16 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                 let mut cells: Vec<Option<DayCell>> = vec![None; mth.lead()];
                 for day in 1..=mth.days() {
                     let key = mth.day_key(day);
-                    let mut chips: Vec<Chip> = ts.iter().filter_map(|t| {
-                        if t.has_start_date && t.start_datetime.as_deref().map_or(false, |iso| iso.chars().take(10).collect::<String>() == key) {
-                            return Some(chip_from(t, false));
-                        }
-                        if t.has_due_date && t.due_datetime.as_deref().map_or(false, |iso| iso.chars().take(10).collect::<String>() == key) {
-                            return Some(chip_from(t, true));
-                        }
-                        None
-                    }).collect();
-                    chips.sort_by(|a, b| a.name.cmp(&b.name).then(a.is_due.cmp(&b.is_due)));
+                    let d = dates.get();
+                    let mut chips: Vec<Chip> = vec![];
+                    for t in ts.iter() {
+                        if d.start && t.has_start_date && on_day(t.start_datetime.as_deref(), &key) { chips.push(chip_from(t, ChipKind::Start)); }
+                        if d.due && t.has_due_date && on_day(t.due_datetime.as_deref(), &key) { chips.push(chip_from(t, ChipKind::Due)); }
+                        if d.added && on_day(t.added_datetime.as_deref(), &key) { chips.push(chip_from(t, ChipKind::Added)); }
+                        if d.finished && on_day(t.done_datetime.as_deref(), &key) { chips.push(chip_from(t, ChipKind::Finished)); }
+                        if d.released && on_day(t.released_datetime.as_deref(), &key) { chips.push(chip_from(t, ChipKind::Released)); }
+                    }
+                    chips.sort_by(|a, b| a.name.cmp(&b.name).then(a.kind.order().cmp(&b.kind.order())));
                     cells.push(Some(DayCell { day, is_today: day == today_day, chips }));
                 }
                 while (cells.len() % 7) != 0 {
@@ -208,10 +330,10 @@ fn DayCellView(c: &DayCell) -> impl IntoView {
 fn ChipView(c: &Chip) -> impl IntoView {
     let cls = format!(
         "{}{}",
-        if c.is_due { "cal-chip due" } else { "cal-chip start" },
+        c.kind.classes(),
         if c.done { " done" } else { "" }
     );
-    let title = format!("{} — {}", if c.is_due { "due" } else { "start" }, c.loc);
+    let title = format!("{} — {}", c.kind.label(), c.loc);
     view! {
         <span class=cls title=title style=format!("--chip-color:{};", c.color.clone().unwrap_or_else(|| "#69d5e7".into()))>
             {if c.done { "✓ ".to_string() } else { String::new() }}{c.name.clone()}

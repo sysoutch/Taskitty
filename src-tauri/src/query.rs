@@ -720,18 +720,23 @@ pub fn load_milestones(conn: &Connection) -> Result<Vec<MilestoneCategory>, Erro
 // Calendar (Unity: UR_TkCalendarViewPanel / UR_TkDateTimePanel)
 // ---------------------------------------------------------------------------
 
-/// Every non-deleted card whose start or due date falls inside `[from, to)`
-/// (ISO-8601 UTC strings), with the board and list it lives in. The frontend
-/// buckets them per day for the monthly grid.
+/// Every non-deleted card whose start, due, added, done or released date falls
+/// inside `[from, to)` (ISO-8601 UTC strings), with the board and list it lives
+/// in. The frontend buckets them per day for the monthly grid and decides which
+/// of the five date fields actually draw a chip (calendar date-field filter).
 pub fn calendar_tasks(conn: &Connection, from: &str, to: &str) -> Result<Vec<CalendarTask>, Error> {
     let sql = "SELECT c.id, b.id, b.name, l.name, c.name, c.hasColor, c.color, c.done, \
-                c.hasStartDate, c.start_datetime, c.hasDueDate, c.due_datetime \
+                c.hasStartDate, c.start_datetime, c.hasDueDate, c.due_datetime, \
+                c.added_datetime, c.done_datetime, c.released_datetime \
                FROM card c \
                JOIN list l ON l.id = c.list_id AND l.deleted = 0 \
                JOIN board b ON b.id = l.board_id AND b.deleted = 0 \
                WHERE c.deleted = 0 AND ( \
                    (c.hasStartDate = 1 AND c.start_datetime >= ?1 AND c.start_datetime < ?2) \
-                OR (c.hasDueDate = 1 AND c.due_datetime >= ?1 AND c.due_datetime < ?2))";
+                OR (c.hasDueDate = 1 AND c.due_datetime >= ?1 AND c.due_datetime < ?2) \
+                OR (c.added_datetime IS NOT NULL AND c.added_datetime >= ?1 AND c.added_datetime < ?2) \
+                OR (c.done_datetime IS NOT NULL AND c.done_datetime >= ?1 AND c.done_datetime < ?2) \
+                OR (c.released_datetime IS NOT NULL AND c.released_datetime >= ?1 AND c.released_datetime < ?2))";
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map(params![from, to], |r| {
         Ok(CalendarTask {
@@ -747,6 +752,9 @@ pub fn calendar_tasks(conn: &Connection, from: &str, to: &str) -> Result<Vec<Cal
             start_datetime: opt_str(r, 9)?,
             has_due_date: bool_(r, 10)?,
             due_datetime: opt_str(r, 11)?,
+            added_datetime: opt_str(r, 12)?,
+            done_datetime: opt_str(r, 13)?,
+            released_datetime: opt_str(r, 14)?,
         })
     })?;
     rows.collect::<Result<Vec<_>, _>>()

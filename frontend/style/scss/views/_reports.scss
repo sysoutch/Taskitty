@@ -20,7 +20,11 @@
 .cal-head, .ms-head, .rep-head { min-height: 96px; display: flex; align-items: center; gap: 24px; padding: 20px 30px; border-bottom: 1px solid #222830; }
 .cal-head h2, .ms-head h2, .rep-head h2 { margin: 0; font-size: 26px; line-height: 1.2; letter-spacing: -.035em; }
 .cal-head p, .ms-head p, .rep-head p { margin: 7px 0 0; color: var(--muted); font-size: 13px; }
-.cal-nav { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.cal-nav { display: flex; align-items: center; gap: 8px; }
+.cal-head-right { margin-left: auto; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.cal-date-filters { display: flex; align-items: center; gap: 10px; }
+.cal-date-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-soft); cursor: pointer; user-select: none; white-space: nowrap; }
+.cal-date-toggle input[type="checkbox"] { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
 
 /* Calendar */
 .cal { overflow-y: auto; }
@@ -34,6 +38,9 @@
 .cal-chips { display: flex; flex-direction: column; gap: 3px; overflow-y: auto; min-height: 0; }
 .cal-chip { padding: 3px 7px; border-radius: 5px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: color-mix(in srgb, var(--chip-color) 20%, transparent); color: color-mix(in srgb, var(--chip-color) 60%, white); }
 .cal-chip.due { border-left: 3px solid var(--chip-color); }
+.cal-chip.added { border-left: 3px dashed var(--chip-color); }
+.cal-chip.finished { border-left: 3px dotted var(--chip-color); }
+.cal-chip.released { border-left: 4px double var(--chip-color); }
 .cal-chip.done { opacity: .55; text-decoration: line-through; }
 
 /* Milestones */

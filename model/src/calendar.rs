@@ -32,4 +32,16 @@ pub struct CalendarTask {
     pub has_due_date: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due_datetime: Option<String>,
+
+    /// C# `addedDateTime` — drawn as an "added" chip when that field is enabled in the calendar filter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added_datetime: Option<String>,
+
+    /// C# `doneDateTime`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub done_datetime: Option<String>,
+
+    /// C# `releasedDateTime`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub released_datetime: Option<String>,
 }
