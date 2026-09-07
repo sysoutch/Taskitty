@@ -49,26 +49,29 @@
     "taskitty:delete_comment": "node scripts/taskitty/taskitty-launcher.cjs delete_comment",
     "taskitty:attach": "node scripts/taskitty/taskitty-launcher.cjs attach",
     "taskitty:comment-attach": "node scripts/taskitty/taskitty-launcher.cjs comment-attach",
-    "taskitty:task": "node scripts/taskitty/taskitty-launcher.cjs task"
-    ,"taskitty:tags": "node scripts/taskitty/taskitty-launcher.cjs tags"
-    ,"taskitty:create-tag": "node scripts/taskitty/taskitty-launcher.cjs create-tag"
-    ,"taskitty:tag-task": "node scripts/taskitty/taskitty-launcher.cjs tag-task"
-    ,"taskitty:untag-task": "node scripts/taskitty/taskitty-launcher.cjs untag-task"
-    ,"taskitty:members": "node scripts/taskitty/taskitty-launcher.cjs members"
-    ,"taskitty:create-member": "node scripts/taskitty/taskitty-launcher.cjs create-member"
-    ,"taskitty:member-task": "node scripts/taskitty/taskitty-launcher.cjs member-task"
-    ,"taskitty:unassign-member": "node scripts/taskitty/taskitty-launcher.cjs unassign-member"
-    ,"taskitty:board-member": "node scripts/taskitty/taskitty-launcher.cjs board-member"
-    ,"taskitty:unassign-board-member": "node scripts/taskitty/taskitty-launcher.cjs unassign-board-member"
-    ,"taskitty:start-date": "node scripts/taskitty/taskitty-launcher.cjs start-date"
-    ,"taskitty:due-date": "node scripts/taskitty/taskitty-launcher.cjs due-date"
-    ,"taskitty:list-tasks": "node scripts/taskitty/taskitty-launcher.cjs list-tasks"
-    ,"urage-blog": "node scripts/urage-blog/urage-blog-launcher.cjs"
-    ,"urage-blog:publish": "node scripts/urage-blog/urage-blog-launcher.cjs publish"
+    "taskitty:task": "node scripts/taskitty/taskitty-launcher.cjs task",
+    "taskitty:tags": "node scripts/taskitty/taskitty-launcher.cjs tags",
+    "taskitty:create-tag": "node scripts/taskitty/taskitty-launcher.cjs create-tag",
+    "taskitty:tag-task": "node scripts/taskitty/taskitty-launcher.cjs tag-task",
+    "taskitty:untag-task": "node scripts/taskitty/taskitty-launcher.cjs untag-task",
+    "taskitty:members": "node scripts/taskitty/taskitty-launcher.cjs members",
+    "taskitty:create-member": "node scripts/taskitty/taskitty-launcher.cjs create-member",
+    "taskitty:member-task": "node scripts/taskitty/taskitty-launcher.cjs member-task",
+    "taskitty:unassign-member": "node scripts/taskitty/taskitty-launcher.cjs unassign-member",
+    "taskitty:board-member": "node scripts/taskitty/taskitty-launcher.cjs board-member",
+    "taskitty:unassign-board-member": "node scripts/taskitty/taskitty-launcher.cjs unassign-board-member",
+    "taskitty:start-date": "node scripts/taskitty/taskitty-launcher.cjs start-date",
+    "taskitty:due-date": "node scripts/taskitty/taskitty-launcher.cjs due-date",
+    "taskitty:list-tasks": "node scripts/taskitty/taskitty-launcher.cjs list-tasks",
+    "urage-blog": "node scripts/urage-blog/urage-blog-launcher.cjs",
+    "urage-blog:publish": "node scripts/urage-blog/urage-blog-launcher.cjs publish"
   },
   "devDependencies": {
     "sass": "^1.103.1",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.5.0"
+  },
+  "dependencies": {
+    "playwright-core": "^1.63.0"
   }
 }

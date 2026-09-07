@@ -9,7 +9,9 @@
     background: var(--rail);
     border-right: 1px solid #20242a;
 }
-.brand-mark, .brand-mini {
+
+.brand-mark,
+.brand-mini {
     display: grid;
     place-items: center;
     color: white;
@@ -18,12 +20,44 @@
     box-shadow: 0 7px 22px color-mix(in srgb, var(--accent) 32%, transparent);
     overflow: hidden;
 }
-.brand-mark { width: 36px; height: 36px; border-radius: 12px 12px 12px 5px; font-size: 16px; }
-.brand-mini { width: 24px; height: 24px; border-radius: 8px 8px 8px 3px; font-size: 11px; }
+
+.brand-mark {
+    width: 36px;
+    height: 36px;
+    border-radius: 12px 12px 12px 5px;
+    font-size: 16px;
+}
+
+.brand-mini {
+    width: 24px;
+    height: 24px;
+    border-radius: 8px 8px 8px 3px;
+    font-size: 11px;
+}
+
 /* The cat logo (res/svgs) fills the tile in place of the old "T" letter. */
-.brand-mark img, .brand-mini img { display: block; width: 100%; height: 100%; }
-.rail-nav { display: flex; flex-direction: column; gap: 13px; margin-top: 52px; }
-.rail-footer { display: flex; flex-direction: column; align-items: center; gap: 16px; margin-top: auto; }
+.brand-mark img,
+.brand-mini img {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.rail-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+    margin-top: 52px;
+}
+
+.rail-footer {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    margin-top: auto;
+}
+
 .rail-btn {
     width: 38px;
     height: 38px;
@@ -36,9 +70,20 @@
     cursor: pointer;
     font-size: 20px;
 }
-.rail-btn:hover { color: white; background: #181c22; }
-.rail-btn.active { color: white; background: #20252d; box-shadow: inset 2px 0 var(--accent); }
-.user-avatar, .card-avatar {
+
+.rail-btn:hover {
+    color: white;
+    background: #181c22;
+}
+
+.rail-btn.active {
+    color: white;
+    background: #20252d;
+    box-shadow: inset 2px 0 var(--accent);
+}
+
+.user-avatar,
+.card-avatar {
     display: grid;
     place-items: center;
     border-radius: 50%;
@@ -46,4 +91,9 @@
     background: #d7aa7b;
     font-weight: 800;
 }
-.user-avatar { width: 36px; height: 36px; border: 2px solid #292f37; }
+
+.user-avatar {
+    width: 36px;
+    height: 36px;
+    border: 2px solid #292f37;
+}

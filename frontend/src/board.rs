@@ -12,8 +12,7 @@
 use either_of::Either;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use leptos::prelude::*;
-use lucide_leptos::{Check, Copy, EllipsisVertical, Eye, FileText, ListX, MessageSquare, Pause, Play, Star, Tags, Trash2};
-use serde::{Deserialize, Serialize};
+use lucide_leptos::{Check, Copy, Download, EllipsisVertical, Eye, FileText, ListX, MessageSquare, Pause, Play, Star, Tags, Trash2};
 use std::sync::Arc;
 use taskitty_model::{Board, Tag, Task};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
@@ -904,146 +903,12 @@ fn measure_card_heights(m: AppModel) -> bool {
 // ---------------------------------------------------------------------------
 // Card filters ("Filter" button in the board header)
 //
-// v1 of Unity's six filter popups (board / date-time / member / milestone /
-// tag / version), condensed into one panel with a section each for due date,
-// tags, members, milestones and versions plus a hidden-cards toggle.
+// The filter types and matching logic live in `taskitty_model::filter` so the
+// GUI, the native Markdown export (IPC command / local API / CLI) all apply
+// identical semantics. Re-exported here for existing call sites.
 // ---------------------------------------------------------------------------
 
-/// Due-date quick filter.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub enum DueMode {
-    /// No due-date restriction (default).
-    #[default]
-    Any,
-    /// Only cards with a due date in the past.
-    Overdue,
-    /// Only cards whose due date falls on today's UTC day.
-    Today,
-}
-
-/// Which id-list section of a [`CardFilter`] an option belongs to.
-#[derive(Clone, Copy)]
-pub enum FilterSection {
-    Tag,
-    Member,
-    Milestone,
-}
-
-/// Active card filters for the open board. A card is visible when it passes
-/// *every* enabled section; each id-list section uses "any-of" semantics and
-/// an empty selection disables that section (Trello-style filtering).
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct CardFilter {
-    /// Tag ids the card must carry at least one of (empty = off).
-    pub tags: Vec<i64>,
-    /// Member ids assigned to the card (any-of; empty = off).
-    pub members: Vec<i64>,
-    /// Milestone ids linked to the card (any-of; empty = off).
-    pub milestones: Vec<i64>,
-    /// Any card version (added, done or released) to include (empty = off).
-    pub versions: Vec<String>,
-    /// Due-date quick filter.
-    pub due: DueMode,
-    /// Also hide cards and lists flagged `hidden` in the database.
-    pub hide_hidden: bool,
-}
-
-impl CardFilter {
-    fn vec_for(&mut self, section: FilterSection) -> &mut Vec<i64> {
-        match section {
-            FilterSection::Tag => &mut self.tags,
-            FilterSection::Member => &mut self.members,
-            FilterSection::Milestone => &mut self.milestones,
-        }
-    }
-
-    fn ids_of(&self, section: FilterSection) -> &[i64] {
-        match section {
-            FilterSection::Tag => &self.tags,
-            FilterSection::Member => &self.members,
-            FilterSection::Milestone => &self.milestones,
-        }
-    }
-
-    /// Toggles `id` in the given section.
-    pub fn toggle_id(&mut self, section: FilterSection, id: i64) {
-        let ids = self.vec_for(section);
-        if let Some(pos) = ids.iter().position(|x| *x == id) {
-            ids.remove(pos);
-        } else {
-            ids.push(id);
-        }
-    }
-
-    /// How many sections are active (drives the badge on the Filter button).
-    pub fn active_count(&self) -> usize {
-        let mut n = 0;
-        if !self.tags.is_empty() {
-            n += 1;
-        }
-        if !self.members.is_empty() {
-            n += 1;
-        }
-        if !self.milestones.is_empty() {
-            n += 1;
-        }
-        if !self.versions.is_empty() {
-            n += 1;
-        }
-        if self.due != DueMode::Any {
-            n += 1;
-        }
-        if self.hide_hidden {
-            n += 1;
-        }
-        n
-    }
-
-    /// Whether `t` is visible under this filter.
-    ///
-    /// `now_iso` is a UTC ISO-8601 timestamp ([`crate::app::now_utc`]); the due
-    /// checks compare strings, which is safe because ISO-8601 sorts
-    /// chronologically.
-    pub fn matches(&self, t: &Task, now_iso: &str) -> bool {
-        if self.hide_hidden && t.hidden {
-            return false;
-        }
-        if !self.tags.is_empty() && !t.tags.iter().any(|tag| self.tags.contains(&tag.id)) {
-            return false;
-        }
-        if !self.members.is_empty() && !t.members.iter().any(|mem| self.members.contains(&mem.id)) {
-            return false;
-        }
-        if !self.milestones.is_empty() && !t.milestones.iter().any(|ms| self.milestones.contains(&ms.id)) {
-            return false;
-        }
-        if !self.versions.is_empty()
-            && ![t.added_in_version.as_ref(), t.done_in_version.as_ref(), t.released_in_version.as_ref()]
-                .into_iter().flatten().any(|version| self.versions.contains(version)) {
-            return false;
-        }
-        match self.due {
-            DueMode::Any => {}
-            DueMode::Overdue => {
-                let Some(due) = t.due_datetime.as_deref() else {
-                    return false;
-                };
-                if !t.has_due_date || due >= now_iso {
-                    return false;
-                }
-            }
-            DueMode::Today => {
-                let Some(due) = t.due_datetime.as_deref() else {
-                    return false;
-                };
-                if !t.has_due_date || day_prefix(due) != day_prefix(now_iso) {
-                    return false;
-                }
-            }
-        }
-        true
-    }
-}
+pub use taskitty_model::{CardFilter, DueMode, FilterSection};
 
 fn filter_storage_key(board_id: i64) -> String { format!("taskitty.board-filter.{board_id}") }
 
@@ -1063,11 +928,6 @@ pub fn save_filter(board_id: i64, filter: &CardFilter) {
 
 pub fn clear_saved_filter(board_id: i64) {
     if let Some(window) = web_sys::window() { if let Ok(Some(storage)) = window.local_storage() { let _ = storage.remove_item(&filter_storage_key(board_id)); } }
-}
-
-/// First 10 chars of an ISO-8601 timestamp (`YYYY-MM-DD`).
-fn day_prefix(iso: &str) -> String {
-    iso.chars().take(10).collect()
 }
 
 /// Main area to the right of the sidebar.
@@ -1196,6 +1056,11 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
     // Owned snapshots for the 'static reactive closures below (the `b` borrow
     // cannot escape into them); each closure moves its own copy.
     let panel_board = b.clone();
+    // Board exports live in the shared board context menu: markdown renders
+    // natively from the full DB graph, text/HTML snapshot the loaded UI state.
+    let export_md_id = b.id;
+    let export_text_board = panel_board.clone();
+    let export_html_board = panel_board.clone();
     view! {
         <header class="board-header" on:contextmenu=move |ev| open_context_menu(&ev, ".board-context")>
             <div class="board-title-block">
@@ -1204,12 +1069,16 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
             </div>
             <div class="board-summary"><span>{b.lists.len()} lists</span><span>{task_total} tasks</span></div>
             <div class="board-actions">
-                <details class="context-menu dismiss-on-outside board-context" on:contextmenu=move |ev| { ev.prevent_default(); if let Some(target) = ev.current_target() { if let Some(element) = target.dyn_ref::<web_sys::Element>() { let _ = element.set_attribute("open", ""); } } }>
+                <details class="context-menu dismiss-on-outside board-context" on:click=move |ev| { close_context_menu_peers(); stop_propagation(&ev) } on:contextmenu=move |ev| { ev.prevent_default(); if let Some(target) = ev.current_target() { if let Some(element) = target.dyn_ref::<web_sys::Element>() { let _ = element.set_attribute("open", ""); } } }>
                     <summary title="Board options"><EllipsisVertical size=18 /></summary>
                     <div class="context-popover">
                         <button type="button" on:click=move |_| m.filter_panel_open.update(|open| *open = !*open)><Star size=14 />"Filter cards"</button>
                         <button type="button" on:click=move |_| set_status(m, "Use Workflow routing below the board header")><Play size=14 />"Workflow routing"</button>
                         <button type="button" on:click=move |_| set_status(m, "Use Bulk list operations below the board header")><Copy size=14 />"Bulk list operations"</button>
+                        <div class="context-section">"Export"</div>
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(export_md_id, "board", None, None, &m2.card_filter.get()).await { Ok(markdown) => { if download_text_file(&format!("taskitty-board-{export_md_id}.md"), &markdown).is_ok() { set_status(m2, "Markdown export download started"); } else { set_status(m2, "could not start markdown download"); } }, Err(e) => set_status(m2, format!("could not export board: {e}")) } }); }><FileText size=14 />"Export markdown"</button>
+                        <button type="button" on:click=move |_| match download_board_export(&export_text_board, false) { Ok(()) => set_status(m.clone(), "Text export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) }><Download size=14 />"Export text"</button>
+                        <button type="button" on:click=move |_| match download_board_export(&export_html_board, true) { Ok(()) => set_status(m.clone(), "HTML export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) }><Download size=14 />"Export HTML"</button>
                     </div>
                 </details>
                 <div class="filter-anchor">
@@ -1260,7 +1129,6 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
             <div class="board-action-tools">
                 {WorkflowRules(m, b.clone())}
                 {BulkOperations(m, b.clone())}
-                {ExportBoard(m, b.clone())}
             </div>
         </header>
     }
@@ -1316,24 +1184,17 @@ fn BulkOperations(m: AppModel, b: Board) -> impl IntoView {
     }
 }
 
-fn ExportBoard(m: AppModel, b: Board) -> impl IntoView {
-    let text_board = b.clone();
-    let html_board = b.clone();
-    view! { <details class="board-export dismiss-on-outside"><summary class="btn quiet">"Export"</summary><div class="context-popover"><button type="button" on:click=move |_| match download_board_export(&text_board, false) { Ok(()) => set_status(m, "Text export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) }>"Export text"</button><button type="button" on:click=move |_| match download_board_export(&html_board, true) { Ok(()) => set_status(m, "HTML export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) }>"Export HTML"</button></div></details> }
-}
-
 /// Downloads through a real, connected anchor. Chromium/WebView2 can discard a
 /// click on a detached element; it also needs the object URL alive through the
 /// click dispatch, rather than revoking it before the browser consumes it.
-fn download_board_export(board: &Board, html: bool) -> Result<(), String> {
-    let content = if html { board_html(board) } else { board_text(board) };
-    let parts = js_sys::Array::new(); parts.push(&JsValue::from_str(&content));
+fn download_text_file(filename: &str, content: &str) -> Result<(), String> {
+    let parts = js_sys::Array::new(); parts.push(&JsValue::from_str(content));
     let blob = web_sys::Blob::new_with_str_sequence(&parts).map_err(|_| "could not create export file")?;
     let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(|_| "could not create export URL")?;
     let document = web_sys::window().and_then(|window| window.document()).ok_or("document unavailable")?;
     let anchor = document.create_element("a").map_err(|_| "could not create download link")?.dyn_into::<web_sys::HtmlAnchorElement>().map_err(|_| "could not prepare download link")?;
     anchor.set_href(&url);
-    anchor.set_download(if html { "taskitty-board.html" } else { "taskitty-board.md" });
+    anchor.set_download(filename);
     anchor.set_attribute("style", "display:none").map_err(|_| "could not prepare download link")?;
     let body = document.body().ok_or("document body unavailable")?;
     body.append_child(&anchor).map_err(|_| "could not attach download link")?;
@@ -1341,6 +1202,11 @@ fn download_board_export(board: &Board, html: bool) -> Result<(), String> {
     let _ = body.remove_child(&anchor);
     let _ = web_sys::Url::revoke_object_url(&url);
     Ok(())
+}
+
+fn download_board_export(board: &Board, html: bool) -> Result<(), String> {
+    let content = if html { board_html(board) } else { board_text(board) };
+    download_text_file(if html { "taskitty-board.html" } else { "taskitty-board.md" }, &content)
 }
 
 fn board_text(board: &Board) -> String {
@@ -1472,6 +1338,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                             <summary title="List options"><EllipsisVertical size=17 /></summary>
                             <div class="context-popover">
                                 <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { add_task_flow(m2, lid, "New Task".to_string()).await; }); }><Play size=14 />{"New task"}</button>
+                                <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { if let Some(board_id) = m2.board.get().map(|b| b.id) { match crate::ipc::export_markdown(board_id, "list", Some(lid), None, &m2.card_filter.get()).await { Ok(markdown) => { if download_text_file(&format!("taskitty-list-{lid}.md"), &markdown).is_ok() { set_status(m2, "List markdown export started"); } else { set_status(m2, "could not start list export download"); } }, Err(e) => set_status(m2, format!("could not export list: {e}")) } } }); }><FileText size=14 />{"Export as markdown"}</button>
                                 <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::set_list_hidden(lid, !column_is_hidden(&m2, lid)).await { Ok(()) => { refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not update list: {e}")) } }); }><Eye size=14 />{move || if column_is_hidden(&m, lid) { "Show list" } else { "Hide list" }}</button>
                                 <button class="danger" type="button" on:click=move |_| { if confirm("Delete this list and all its cards?") { let m2 = m.clone(); leptos::task::spawn_local(async move { remove_list_flow(m2, lid).await; }); } }><Trash2 size=14 />{"Remove list"}</button>
                             </div>
@@ -1907,7 +1774,8 @@ async fn import_default_list_preset(m: AppModel, board_id: i64) {
     // Matches the Unity empty-board preset order.  The desktop additionally
     // wires its three state targets; browser mode still creates the same
     // portable columns through its deliberately limited create-list bridge.
-    const PRESET: [&str; 7] = ["Done", "Doing", "High Priority", "Normal Priority", "Low Priority", "Ideas + Nice to have", "On Hold"];
+    // FIXME extract this into a .json preset file so the desktop and web can share it. put it into /frontend/res/templates/lists.json and load it with include_str!() so the web can still import it without a network round trip.
+    const PRESET: [&str; 9] = ["Done", "Under Review", "Doing", "High Priority", "Normal Priority", "Low Priority", "Ideas + Nice to have", "On Hold", "Cancelled"];
     if !m.board.get_untracked().is_some_and(|board| board.id == board_id && board.lists.is_empty()) {
         set_status(m, "Lists were added before the preset could be imported");
         return;
@@ -2001,6 +1869,8 @@ fn TaskCard(m: AppModel, t: &taskitty_model::Task, list_id: i64, position: i64) 
     // `classes!` is gone in this Leptos version — compute static classes instead.
     let card_class: &'static str = if done { "card done" } else { "card" };
     let due_class: String = if has_due_date && due_iso < overdue_now { "badge due overdue".to_string() } else { "badge due".to_string() };
+    // Rich Markdown title (sanitised); links inside are intercepted by the click handler below.
+    let title_html = crate::markdown::render_rich_inline(&t.name);
     view! {
         <div
 class=card_class
@@ -2042,7 +1912,7 @@ leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some
             }
         >
             {move || cover_src.get().map(|src| view! { <img class="card-cover" src=src alt="" /> }.into_any()).unwrap_or_else(|| view! {}.into_any())}
-            <div class="card-top"><div class="card-title">{t.name.to_string()}</div><span class="drag-grip">{ "⠿" }</span>
+            <div class="card-top"><div class="card-title" on:click=move |ev| { let _ = crate::app::handle_rich_link_click(&ev); } inner_html=title_html></div><span class="drag-grip">{ "⠿" }</span>
                 <details class="context-menu dismiss-on-outside task-context" on:click=move |ev| { close_context_menu_peers(); stop_propagation(&ev) } on:contextmenu=move |ev| open_context_menu(&ev, ".task-context")>
                     <summary title="Task options"><EllipsisVertical size=17 /></summary>
                     <div class="context-popover">
@@ -2051,6 +1921,7 @@ leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some
                         <button type="button" on:click=move |_| { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::toggle_doing(id).await { Ok(_) => crate::app::reconcile_task(m2, id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Play size=14 />{if snapshot.doing { "Unmark as doing" } else { "Mark as doing" }}</button>
                         <button type="button" on:click=move |_| { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::toggle_on_hold(id).await { Ok(_) => crate::app::reconcile_task(m2, id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Pause size=14 />{if snapshot.on_hold { "Unmark as on hold" } else { "Mark as on hold" }}</button>
                         <button type="button" on:click=move |_| { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::copy_task(id).await { Ok(_) => { set_status(m2, "Task copied"); refresh_board(m2).await }, Err(e) => set_status(m2, format!("could not copy card: {e}")) } }); }><Copy size=14 />{"Copy task"}</button>
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { if let Some(board_id) = m2.board.get().map(|b| b.id) { match crate::ipc::export_markdown(board_id, "task", None, Some(id), &m2.card_filter.get()).await { Ok(markdown) => { if download_text_file(&format!("taskitty-task-{id}.md"), &markdown).is_ok() { set_status(m2, "Task markdown export started"); } else { set_status(m2, "could not start task export download"); } }, Err(e) => set_status(m2, format!("could not export task: {e}")) } } }); }><FileText size=14 />{"Export as markdown"}</button>
                         <button class="danger" type="button" on:click=move |_| { if confirm("Remove every checklist from this task?") { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::remove_all_checklists(id).await { Ok(_) => crate::app::refresh_task_details(m2, id).await, Err(e) => set_status(m2, format!("could not remove checklists: {e}")) } }); } }><ListX size=14 />{"Remove all checklists"}</button>
                         <button class="danger" type="button" on:click=move |_| { if confirm("Remove every tag from this task?") { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::remove_all_tags_from_card(id).await { Ok(_) => crate::app::refresh_task_details(m2, id).await, Err(e) => set_status(m2, format!("could not remove tags: {e}")) } }); } }><Tags size=14 />{"Remove all tags"}</button>
                         <button class="danger" type="button" on:click=move |_| { if confirm("Delete this task?") { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::delete_task(id).await { Ok(()) => { // The row is resident (we just clicked it) — drop it locally, then refetch only its column's window.
@@ -2352,21 +2223,12 @@ fn due_chip(m: AppModel, mode: DueMode, label: &'static str) -> AnyView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use taskitty_model::{List, Member, Milestone, Tag};
-
-    const NOW: &str = "2026-08-27T12:00:00Z";
+    use taskitty_model::List;
 
     fn base_task() -> Task {
         let mut t = Task::default();
         t.id = 1;
         t.name = "card".into();
-        t
-    }
-
-    fn tag_with(id: i64) -> Tag {
-        let mut t = Tag::default();
-        t.id = id;
-        t.name = format!("tag{id}");
         t
     }
 
@@ -2456,112 +2318,9 @@ mod tests {
         assert!(!should_show_parked_cards_note(true, 4, true));
     }
 
-    #[test]
-    fn no_filter_shows_everything() {
-        let f = CardFilter::default();
-        assert!(f.matches(&base_task(), NOW));
-        assert_eq!(f.active_count(), 0);
-    }
-
-    #[test]
-    fn tag_filter_is_any_of_and_toggles() {
-        let mut t = base_task();
-        t.tags.push(tag_with(1));
-        t.tags.push(tag_with(2));
-        let bare = base_task();
-
-        let mut f = CardFilter::default();
-        f.toggle_id(FilterSection::Tag, 2);
-        assert!(f.matches(&t, NOW));
-        assert!(!f.matches(&bare, NOW));
-        assert_eq!(f.active_count(), 1);
-
-        // Second selected tag: any-of still matches.
-        f.toggle_id(FilterSection::Tag, 3);
-        assert!(f.matches(&t, NOW));
-        // Toggling the same id again removes it (back to tag[2] only).
-        f.toggle_id(FilterSection::Tag, 2);
-        assert_eq!(f.tags, vec![3]);
-    }
-
-    #[test]
-    fn member_and_milestone_filters() {
-        let mut t = base_task();
-        let mut mem = Member::default();
-        mem.id = 7;
-        mem.name = "Rita".into();
-        t.members.push(mem);
-        let mut ms = Milestone::default();
-        ms.id = 9;
-        ms.name = "v1.0".into();
-        t.milestones.push(ms);
-
-        let by_member = CardFilter { members: vec![7], ..Default::default() };
-        assert!(by_member.matches(&t, NOW));
-        let other_member = CardFilter { members: vec![8], ..Default::default() };
-        assert!(!other_member.matches(&t, NOW));
-
-        let by_ms = CardFilter { milestones: vec![9], ..Default::default() };
-        assert!(by_ms.matches(&t, NOW));
-    }
-
-    #[test]
-    fn overdue_filter_needs_past_due_date() {
-        let mut past = base_task();
-        past.has_due_date = true;
-        past.due_datetime = Some("2026-08-27T11:59:59Z".into());
-        let mut future = base_task();
-        future.has_due_date = true;
-        future.due_datetime = Some("2026-08-27T12:00:01Z".into());
-
-        let f = CardFilter { due: DueMode::Overdue, ..Default::default() };
-        assert!(f.matches(&past, NOW));
-        assert!(!f.matches(&future, NOW));
-        assert!(!f.matches(&base_task(), NOW), "no due date at all");
-    }
-
-    #[test]
-    fn today_filter_uses_utc_day_prefix() {
-        let mut same_day = base_task();
-        same_day.has_due_date = true;
-        same_day.due_datetime = Some("2026-08-27T23:59:59Z".into());
-        let mut other_day = base_task();
-        other_day.has_due_date = true;
-        other_day.due_datetime = Some("2026-08-26T23:59:59Z".into());
-
-        let f = CardFilter { due: DueMode::Today, ..Default::default() };
-        assert!(f.matches(&same_day, NOW));
-        assert!(!f.matches(&other_day, NOW));
-    }
-
-    #[test]
-    fn hide_hidden_only_affects_flagged_cards() {
-        let mut hidden = base_task();
-        hidden.hidden = true;
-        let visible = base_task();
-
-        let on = CardFilter { hide_hidden: true, ..Default::default() };
-        assert!(!on.matches(&hidden, NOW));
-        assert!(on.matches(&visible, NOW));
-        assert_eq!(on.active_count(), 1);
-
-        assert!(CardFilter::default().matches(&hidden, NOW));
-    }
-
-    #[test]
-    fn sections_combine_with_and() {
-        let mut t = base_task();
-        t.tags.push(tag_with(1));
-        t.has_due_date = true;
-        t.due_datetime = Some("2026-08-27T09:00:00Z".into()); // overdue, due today
-
-        let both_ok = CardFilter { tags: vec![1], due: DueMode::Overdue, ..Default::default() };
-        assert!(both_ok.matches(&t, NOW));
-
-        // Tag section fails even though the due section passes.
-        let tag_fails = CardFilter { tags: vec![2], due: DueMode::Overdue, ..Default::default() };
-        assert!(!tag_fails.matches(&t, NOW));
-    }
+    // CardFilter matching tests live with the shared implementation in
+    // `taskitty-model` (model/src/filter.rs) — one source of truth for GUI,
+    // IPC export, API and CLI.
 
     #[test]
     fn board_exports_include_cards_and_escape_html() {

@@ -9,6 +9,7 @@
 use std::{sync::Arc};
 
 use axum::{extract::{Path, Query, State}, http::{header::ORIGIN, HeaderMap, StatusCode}, routing::{get, post}, Json, Router};
+use serde_json::{json, Value};
 use taskitty_lib::{db::AppDb, mutate, query, workspace};
 use tower_http::services::ServeDir;
 
@@ -58,6 +59,17 @@ fn browser_write_origin(headers: &HeaderMap) -> Result<(), (StatusCode, String)>
 #[derive(serde::Deserialize)] struct NewBoard { name: String, description: Option<String> }
 #[derive(serde::Deserialize)] struct NewList { board_id: i64, name: String }
 #[derive(serde::Deserialize)] struct NewTask { list_id: i64, name: String }
+/// Body of POST /browser-api/boards/{id}/export-markdown — same fields as the desktop `export_markdown` command.
+#[derive(serde::Deserialize)] struct ExportBody { scope: taskitty_model::ExportScope, list_id: Option<i64>, task_id: Option<i64>, filter: Option<taskitty_model::CardFilter> }
+
+/// Native Markdown export for browser mode (reads the full DB graph, so it is
+/// not limited by lazy-loaded UI state). Read-only; no origin check needed.
+async fn browser_export_markdown(State(state): State<BrowserState>, Path(id): Path<i64>, Json(body): Json<ExportBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    let filter = body.filter.unwrap_or_default();
+    state.db.with_conn(|conn| query::markdown_export(conn, id, body.scope, body.list_id, body.task_id, &filter))
+        .map(|markdown| Json(json!({ "board_id": id, "scope": body.scope.to_string(), "markdown": markdown })))
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
 
 async fn browser_create_board(headers: HeaderMap, State(state): State<BrowserState>, Json(body): Json<NewBoard>) -> Result<Json<i64>, (StatusCode, String)> {
     browser_write_origin(&headers)?; if body.name.trim().is_empty() { return Err((StatusCode::BAD_REQUEST, "board name is required".into())); }
@@ -98,6 +110,7 @@ async fn main() {
         .route("/browser-api/boards", post(browser_create_board))
         .route("/browser-api/lists", post(browser_create_list))
         .route("/browser-api/tasks", post(browser_create_task))
+        .route("/browser-api/boards/{id}/export-markdown", post(browser_export_markdown))
         .with_state(BrowserState { db })
         .fallback_service(ServeDir::new(site_root));
 

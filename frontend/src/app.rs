@@ -1130,6 +1130,43 @@ where
         .unwrap_or_default()
 }
 
+/// Resolves the `href` of an `<a>` element at or above the event target when it
+/// is a safe web URL. Rendered Markdown links are intercepted this way so they
+/// open in the system browser instead of navigating the app WebView.
+pub fn anchor_url_from_event<T>(ev: &T) -> Option<String>
+where
+    T: wasm_bindgen::JsCast,
+{
+    let ev = ev.unchecked_ref::<web_sys::Event>();
+    let el = ev.target()?.dyn_into::<web_sys::Element>().ok()?;
+    let anchor = el.closest("a").ok()??;
+    let href = anchor.get_attribute("href")?;
+    let lower = href.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        Some(href)
+    } else {
+        None
+    }
+}
+
+/// Intercepts a click on rendered Markdown content that landed on a safe
+/// external link: opens it in the system browser and swallows the event so the
+/// host element (board card, editor preview) does not treat it as an item
+/// activation. Returns `true` when a link was handled.
+pub fn handle_rich_link_click<T>(ev: &T) -> bool
+where
+    T: wasm_bindgen::JsCast,
+{
+    let Some(href) = anchor_url_from_event(ev) else { return false };
+    let ev = ev.unchecked_ref::<web_sys::Event>();
+    ev.prevent_default();
+    ev.stop_propagation();
+    leptos::task::spawn_local(async move {
+        let _ = crate::ipc::open_external(href).await;
+    });
+    true
+}
+
 // ---------------------------------------------------------------------------
 // Due-date conversion: local `datetime-local` ⇄ Taskitty UTC ISO-8601
 // ---------------------------------------------------------------------------

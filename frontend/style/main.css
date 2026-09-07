@@ -21,69 +21,73 @@
   --radius: 10px;
 }
 
-:root[data-theme=ocean], .app[data-theme=ocean] {
-  --shell:#07131e;
-  --rail:#040b12;
-  --sidebar:#102432;
-  --surface:#112b3b;
-  --surface-raised:#17394d;
-  --surface-hover:#1d465d;
-  --line:#2a5268;
-  --line-strong:#386b85;
-  --text:#edf8ff;
-  --text-soft:#c1dce9;
-  --muted:#82a8ba;
-  --accent:#41a7e8;
-  --accent-hover:#6dc0f4;
-  --accent-gradient-start:#78cef8;
-  --accent-gradient-end:#277ab9;
-  --success:#70d6a2;
+:root[data-theme=ocean],
+.app[data-theme=ocean] {
+  --shell: #07131e;
+  --rail: #040b12;
+  --sidebar: #102432;
+  --surface: #112b3b;
+  --surface-raised: #17394d;
+  --surface-hover: #1d465d;
+  --line: #2a5268;
+  --line-strong: #386b85;
+  --text: #edf8ff;
+  --text-soft: #c1dce9;
+  --muted: #82a8ba;
+  --accent: #41a7e8;
+  --accent-hover: #6dc0f4;
+  --accent-gradient-start: #78cef8;
+  --accent-gradient-end: #277ab9;
+  --success: #70d6a2;
 }
 
-:root[data-theme=forest], .app[data-theme=forest] {
-  --shell:#0b1510;
-  --rail:#060b08;
-  --sidebar:#14231a;
-  --surface:#1b2c20;
-  --surface-raised:#233827;
-  --surface-hover:#2d4633;
-  --line:#35543d;
-  --line-strong:#4d7356;
-  --text:#f1f8ef;
-  --text-soft:#cde0cd;
-  --muted:#93ae96;
-  --accent:#9bcf55;
-  --accent-hover:#b4e674;
-  --accent-gradient-start:#c4e878;
-  --accent-gradient-end:#5f9c45;
-  --success:#84da84;
+:root[data-theme=forest],
+.app[data-theme=forest] {
+  --shell: #0b1510;
+  --rail: #060b08;
+  --sidebar: #14231a;
+  --surface: #1b2c20;
+  --surface-raised: #233827;
+  --surface-hover: #2d4633;
+  --line: #35543d;
+  --line-strong: #4d7356;
+  --text: #f1f8ef;
+  --text-soft: #cde0cd;
+  --muted: #93ae96;
+  --accent: #9bcf55;
+  --accent-hover: #b4e674;
+  --accent-gradient-start: #c4e878;
+  --accent-gradient-end: #5f9c45;
+  --success: #84da84;
 }
 
-:root[data-theme=paper], .app[data-theme=paper] {
-  --shell:#edf0f3;
-  --rail:#dfe5e9;
-  --sidebar:#f6f8fa;
-  --surface:#fff;
-  --surface-raised:#fff;
-  --surface-hover:#edf1f4;
-  --line:#c8d0d8;
-  --line-strong:#aeb9c4;
-  --text:#1f2933;
-  --text-soft:#354452;
-  --muted:#687786;
-  --accent:#6055c9;
-  --accent-hover:#4a42a8;
-  --accent-gradient-start:#8d82ef;
-  --accent-gradient-end:#4d45aa;
-  --danger:#c7374b;
-  --success:#26834a;
+:root[data-theme=paper],
+.app[data-theme=paper] {
+  --shell: #edf0f3;
+  --rail: #dfe5e9;
+  --sidebar: #f6f8fa;
+  --surface: #fff;
+  --surface-raised: #fff;
+  --surface-hover: #edf1f4;
+  --line: #c8d0d8;
+  --line-strong: #aeb9c4;
+  --text: #1f2933;
+  --text-soft: #354452;
+  --muted: #687786;
+  --accent: #6055c9;
+  --accent-hover: #4a42a8;
+  --accent-gradient-start: #8d82ef;
+  --accent-gradient-end: #4d45aa;
+  --danger: #c7374b;
+  --success: #26834a;
 }
 
 * {
   box-sizing: border-box;
 }
 
-html, body {
+html,
+body {
   height: 100%;
   margin: 0;
 }
@@ -97,7 +101,10 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-button, input, textarea, select {
+button,
+input,
+textarea,
+select {
   font: inherit;
 }
 
@@ -227,7 +234,8 @@ button {
   border-right: 1px solid #20242a;
 }
 
-.brand-mark, .brand-mini {
+.brand-mark,
+.brand-mini {
   display: grid;
   place-items: center;
   color: white;
@@ -252,7 +260,8 @@ button {
 }
 
 /* The cat logo (res/svgs) fills the tile in place of the old "T" letter. */
-.brand-mark img, .brand-mini img {
+.brand-mark img,
+.brand-mini img {
   display: block;
   width: 100%;
   height: 100%;
@@ -297,7 +306,8 @@ button {
   box-shadow: inset 2px 0 var(--accent);
 }
 
-.user-avatar, .card-avatar {
+.user-avatar,
+.card-avatar {
   display: grid;
   place-items: center;
   border-radius: 50%;
@@ -370,7 +380,8 @@ button {
   gap: 2px;
 }
 
-.eyebrow, .sidebar-section-title {
+.eyebrow,
+.sidebar-section-title {
   color: var(--muted);
   font-size: 11px;
   font-weight: 700;
@@ -465,7 +476,9 @@ button {
 }
 
 /* Shared controls */
-input, textarea, select {
+input,
+textarea,
+select {
   width: 100%;
   color: var(--text);
   background: #12161b;
@@ -475,11 +488,14 @@ input, textarea, select {
   outline: none;
 }
 
-input::placeholder, textarea::placeholder {
+input::placeholder,
+textarea::placeholder {
   color: #69717d;
 }
 
-input:focus, textarea:focus, select:focus {
+input:focus,
+textarea:focus,
+select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
 }
@@ -530,7 +546,9 @@ input:focus, textarea:focus, select:focus {
   background: transparent;
 }
 
-.icon-btn, .star-btn, .modal-close {
+.icon-btn,
+.star-btn,
+.modal-close {
   border: 0;
   border-radius: 7px;
   color: var(--muted);
@@ -542,7 +560,9 @@ input:focus, textarea:focus, select:focus {
   padding: 3px 6px;
 }
 
-.icon-btn:hover, .star-btn:hover, .modal-close:hover {
+.icon-btn:hover,
+.star-btn:hover,
+.modal-close:hover {
   color: white;
   background: #2a3038;
 }
@@ -551,11 +571,14 @@ input:focus, textarea:focus, select:focus {
   color: var(--danger);
 }
 
-.board-row .icon-btn, .list-head .icon-btn {
+.board-row .icon-btn,
+.list-head .icon-btn {
   opacity: 0;
 }
 
-.board-row:hover .icon-btn, .board-row.selected .icon-btn, .list-head:hover .icon-btn {
+.board-row:hover .icon-btn,
+.board-row.selected .icon-btn,
+.list-head:hover .icon-btn {
   opacity: 1;
 }
 
@@ -651,7 +674,7 @@ input.rename {
   padding: 8px 10px;
 }
 
-.board-action-tools .workflow-settings summary, .board-export .btn {
+.board-action-tools .workflow-settings summary {
   white-space: nowrap;
 }
 
@@ -671,16 +694,6 @@ input.rename {
 
 .workflow-popover .muted {
   margin: 0 0 10px;
-}
-
-.board-export {
-  display: flex;
-  gap: 6px;
-  flex-wrap: nowrap;
-}
-
-.board-export .btn {
-  white-space: nowrap;
 }
 
 .new-list {
@@ -809,7 +822,10 @@ input.rename {
   user-select: none;
 }
 
-.lists input, .lists textarea, .lists select, .lists [contenteditable=true] {
+.lists input,
+.lists textarea,
+.lists select,
+.lists [contenteditable=true] {
   user-select: text;
 }
 
@@ -1043,6 +1059,15 @@ input.rename {
   box-shadow: 0 16px 34px rgba(0, 0, 0, 0.46);
 }
 
+.context-popover .context-section {
+  padding: 6px 9px 3px;
+  font-size: 10.5px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-soft);
+  opacity: 0.65;
+}
+
 .context-popover button {
   display: flex;
   align-items: center;
@@ -1166,7 +1191,8 @@ input.rename {
   flex: 1;
 }
 
-.meta-item, .badge.due {
+.meta-item,
+.badge.due {
   white-space: nowrap;
 }
 
@@ -1302,7 +1328,8 @@ input.rename {
   transform: rotate(1deg);
 }
 
-.lists:has(.card.dragging), .lists:has(.list-drag-handle:active) {
+.lists:has(.card.dragging),
+.lists:has(.list-drag-handle:active) {
   cursor: grabbing;
   user-select: none;
 }
@@ -1428,7 +1455,8 @@ input.rename {
   font-weight: 650;
 }
 
-.field.grow, .spacer {
+.field.grow,
+.spacer {
   flex: 1;
 }
 
@@ -1554,30 +1582,84 @@ textarea {
   display: contents;
 }
 
+/* Rich Markdown content in card titles */
+.card-title a {
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.card-title code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #10151a;
+  font-size: 0.92em;
+}
+
 /* Calendar / milestones / report areas -------------------------------------- */
 /* Non-board visual-review pass: give data-heavy views the same clear surface
    hierarchy as the board without changing their controls or workflows. */
-.calendar-view, .milestones-view, .report-view, .outlook-view, .notes-view, .blog-view, .ws-view, .mind-map-view, .flowchart-view {
+.calendar-view,
+.milestones-view,
+.report-view,
+.outlook-view,
+.notes-view,
+.blog-view,
+.ws-view,
+.mind-map-view,
+.flowchart-view {
   background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 42%, var(--shell)) 0, var(--shell) 220px);
 }
 
-.cal-head, .ms-head, .rep-head, .notes-head, .ws-head, .blog-head, .flow-canvas header, .diagram-toolbar {
+.cal-head,
+.ms-head,
+.rep-head,
+.notes-head,
+.ws-head,
+.blog-head,
+.flow-canvas header,
+.diagram-toolbar {
   border-bottom-color: color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
-.cal-cell, .ms-cat, .rep-filters, .rep-document, .roadmap-quarter, .notes-list, .note-markdown, .ws-row, .ws-pathbar, .ws-browse-list, .blog-writing, .blog-publish-card, .flow-stage, .mind-note {
+.cal-cell,
+.ms-cat,
+.rep-filters,
+.rep-document,
+.roadmap-quarter,
+.notes-list,
+.note-markdown,
+.ws-row,
+.ws-pathbar,
+.ws-browse-list,
+.blog-writing,
+.blog-publish-card,
+.flow-stage,
+.mind-note {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.13);
 }
 
-.cal-cell:hover, .ms-row:hover, .rep-row:hover, .roadmap-task:hover, .ws-row:hover, .note-item:hover, .flow-node:hover, .mind-note:hover {
+.cal-cell:hover,
+.ms-row:hover,
+.rep-row:hover,
+.roadmap-task:hover,
+.ws-row:hover,
+.note-item:hover,
+.flow-node:hover,
+.mind-note:hover {
   border-color: color-mix(in srgb, var(--accent) 58%, var(--line-strong));
 }
 
-.cal-cell.today, .ms-cat:focus-within, .notes-view:focus-within, .ws-view:focus-within {
+.cal-cell.today,
+.ms-cat:focus-within,
+.notes-view:focus-within,
+.ws-view:focus-within {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 54%, transparent), 0 12px 30px rgba(0, 0, 0, 0.18);
 }
 
-.cal-head, .ms-head, .rep-head {
+.cal-head,
+.ms-head,
+.rep-head {
   min-height: 96px;
   display: flex;
   align-items: center;
@@ -1586,14 +1668,18 @@ textarea {
   border-bottom: 1px solid #222830;
 }
 
-.cal-head h2, .ms-head h2, .rep-head h2 {
+.cal-head h2,
+.ms-head h2,
+.rep-head h2 {
   margin: 0;
   font-size: 26px;
   line-height: 1.2;
   letter-spacing: -0.035em;
 }
 
-.cal-head p, .ms-head p, .rep-head p {
+.cal-head p,
+.ms-head p,
+.rep-head p {
   margin: 7px 0 0;
   color: var(--muted);
   font-size: 13px;
@@ -1639,7 +1725,9 @@ textarea {
 
 /* Calendar */
 .cal {
-  overflow-y: auto;
+  /* The month grid must fit the window exactly — no view-level scrollbar.
+     Cells stretch/shrink with the height (see .cal-grid rows). */
+  overflow: hidden;
 }
 
 .cal-weekdays {
@@ -1659,13 +1747,20 @@ textarea {
 .cal-grid {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
+  /* Rows fill whatever height the month panel gets — stretching when the window
+     is tall and shrinking (down to zero) when it is short, so the calendar never
+     needs a scrollbar. min-height: 0 stops an expanded cell's long chip list from
+     inflating its row back up. */
+  grid-template-rows: repeat(7, minmax(0, 1fr));
   gap: 6px;
   padding: 4px 30px 28px;
-  align-content: start;
+  flex: 1;
+  min-height: 0;
 }
 
 .cal-cell {
-  min-height: 98px;
+  /* No fixed height and no minimum: the grid track (minmax(0, 1fr)) sizes it, so
+     cells stretch with the window while staying uniform across every row. */
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -1686,6 +1781,11 @@ textarea {
   border-color: var(--accent);
 }
 
+.cal-cell.drop-target {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent), 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+
 .cal-daynum {
   font-size: 11px;
   font-weight: 650;
@@ -1700,7 +1800,8 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  overflow-y: auto;
+  flex: 1;
+  overflow: hidden;
   min-height: 0;
 }
 
@@ -1713,6 +1814,12 @@ textarea {
   text-overflow: ellipsis;
   background: color-mix(in srgb, var(--chip-color) 20%, transparent);
   color: color-mix(in srgb, var(--chip-color) 60%, white);
+  cursor: pointer;
+  user-select: none;
+}
+
+.cal-chip:hover {
+  background: color-mix(in srgb, var(--chip-color) 34%, transparent);
 }
 
 .cal-chip.due {
@@ -1734,6 +1841,36 @@ textarea {
 .cal-chip.done {
   opacity: 0.55;
   text-decoration: line-through;
+}
+
+/* "More Tasks..." overflow line under the visible chips. The capped chip count
+   (measured from the stretched row height) keeps every day cell uniform — no
+   per-cell scrollbars. */
+.cal-more {
+  padding: 0 7px;
+  line-height: 16px;
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  user-select: none;
+}
+
+.cal-more:hover {
+  color: var(--accent);
+}
+
+/* Expanded day cell ("More Tasks..." clicked): stays exactly as tall as its
+   neighbours (uniform rows) and reveals every chip by scrolling inside
+   `.cal-chips` instead of growing out of shape. The "Show less" line reuses the
+   `.cal-more` styling and sits pinned below the scroll area, so it is always
+   reachable even when chips fill the whole cell. */
+.cal-cell.expanded .cal-chips {
+  overflow-y: auto;
+  min-height: 0;
 }
 
 /* Milestones */
@@ -1773,11 +1910,13 @@ textarea {
   gap: 4px;
 }
 
-.ms-cat-head .icon-btn, .ms-row .icon-btn {
+.ms-cat-head .icon-btn,
+.ms-row .icon-btn {
   opacity: 0.5;
 }
 
-.ms-cat:hover .ms-cat-head .icon-btn, .ms-row:hover .icon-btn {
+.ms-cat:hover .ms-cat-head .icon-btn,
+.ms-row:hover .icon-btn {
   opacity: 1;
 }
 
@@ -2009,7 +2148,8 @@ textarea {
   border-radius: 9px;
 }
 
-.rep-document pre, .rep-editor {
+.rep-document pre,
+.rep-editor {
   width: 100%;
   margin: 0;
   color: var(--text-soft);
@@ -2040,7 +2180,9 @@ textarea {
   margin-bottom: 0;
 }
 
-.markdown-preview h1, .markdown-preview h2, .markdown-preview h3 {
+.markdown-preview h1,
+.markdown-preview h2,
+.markdown-preview h3 {
   color: var(--text);
   line-height: 1.25;
 }
@@ -2299,7 +2441,8 @@ textarea {
   padding-top: 13px;
 }
 
-.outlook-fields label, .outlook-buffer {
+.outlook-fields label,
+.outlook-buffer {
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -2307,7 +2450,8 @@ textarea {
   font-size: 12px;
 }
 
-.outlook-fields select, .outlook-buffer input {
+.outlook-fields select,
+.outlook-buffer input {
   min-height: 35px;
 }
 
@@ -2414,7 +2558,8 @@ textarea {
     flex-wrap: wrap;
     padding: 14px 16px;
   }
-  .outlook-summary, .outlook-grid {
+  .outlook-summary,
+  .outlook-grid {
     grid-template-columns: minmax(0, 1fr);
     padding-left: 16px;
     padding-right: 16px;
@@ -2602,7 +2747,8 @@ textarea {
   opacity: 0;
 }
 
-.board-row:hover .board-settings-btn, .board-row:focus-within .board-settings-btn {
+.board-row:hover .board-settings-btn,
+.board-row:focus-within .board-settings-btn {
   opacity: 1;
 }
 
@@ -2882,7 +3028,8 @@ textarea {
   backdrop-filter: none;
 }
 
-.comments-window, .comments-overlay > .comments-window {
+.comments-window,
+.comments-overlay > .comments-window {
   width: min(620px, 94vw);
   max-height: min(78vh, 720px);
   display: flex;
@@ -3114,7 +3261,8 @@ textarea {
   margin: 0 12px 12px;
 }
 
-.editor-foldout .tag-editor, .editor-foldout .member-editor {
+.editor-foldout .tag-editor,
+.editor-foldout .member-editor {
   margin: 0 12px 12px;
 }
 
@@ -3247,7 +3395,8 @@ textarea {
   font-size: 11px;
 }
 
-.tag-estimate-fields input, .tag-estimate-fields select {
+.tag-estimate-fields input,
+.tag-estimate-fields select {
   min-width: 0;
   min-height: 32px;
   padding: 5px 7px;
@@ -3285,11 +3434,13 @@ textarea {
   background: #13181d;
 }
 
-.member-editor h4, .member-editor .muted {
+.member-editor h4,
+.member-editor .muted {
   margin: 0;
 }
 
-.member-editor-rows, .member-editor-manage-list {
+.member-editor-rows,
+.member-editor-manage-list {
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -3413,6 +3564,110 @@ textarea {
     width: 100%;
   }
 }
+/* Live Markdown preview under title/description fields in Edit Task */
+.field-preview {
+  margin-top: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #10151a;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  line-height: 1.55;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.field-preview > :first-child {
+  margin-top: 0;
+}
+
+.field-preview > :last-child {
+  margin-bottom: 0;
+}
+
+.field-preview a {
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.field-preview code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #0d1218;
+  font-size: 12px;
+}
+
+.field-preview pre {
+  padding: 8px;
+  border-radius: 6px;
+  background: #0d1218;
+  overflow-x: auto;
+}
+
+.field-preview pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.field-preview ul,
+.field-preview ol {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.field-preview h1,
+.field-preview h2,
+.field-preview h3 {
+  margin: 8px 0 4px;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.field-preview h1 {
+  font-size: 15px;
+}
+
+.field-preview h2 {
+  font-size: 14px;
+}
+
+.field-preview h3 {
+  font-size: 13px;
+}
+
+.field-preview blockquote {
+  margin: 6px 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--line-strong);
+  color: var(--muted);
+}
+
+.field-preview img {
+  max-width: 100%;
+  border-radius: 6px;
+}
+
+.field-preview table {
+  border-collapse: collapse;
+  margin: 6px 0;
+  font-size: 12px;
+}
+
+.field-preview th,
+.field-preview td {
+  border: 1px solid var(--line);
+  padding: 3px 8px;
+}
+
+.field-preview input[type=checkbox] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  vertical-align: middle;
+}
+
 /* --- Workspaces manager ------------------------------------------------------ */
 .ws-view {
   height: 100%;
@@ -3958,7 +4213,8 @@ textarea {
   gap: 6px;
 }
 
-.note-title-field > span, .note-inspector-kicker {
+.note-title-field > span,
+.note-inspector-kicker {
   color: var(--text-soft);
   font-size: 10px;
   font-weight: 750;
@@ -3983,7 +4239,8 @@ textarea {
   font-size: 11px;
 }
 
-.note-editor textarea, .note-markdown {
+.note-editor textarea,
+.note-markdown {
   flex: 1;
   min-height: 260px;
   padding: 14px;
@@ -4102,7 +4359,8 @@ textarea {
   margin-top: 9px;
 }
 
-.recurrence-grid input, .recurrence-grid select {
+.recurrence-grid input,
+.recurrence-grid select {
   width: 100%;
 }
 
@@ -4199,7 +4457,8 @@ textarea {
   margin: 0 auto;
 }
 
-.blog-writing, .blog-publish-card {
+.blog-writing,
+.blog-publish-card {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
@@ -4232,14 +4491,17 @@ textarea {
   min-width: 0;
 }
 
-.blog-view .field > span, .field-label {
+.blog-view .field > span,
+.field-label {
   color: var(--text-soft);
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
 }
 
-.blog-view input, .blog-view select, .blog-view textarea {
+.blog-view input,
+.blog-view select,
+.blog-view textarea {
   width: 100%;
   color: var(--text);
   border: 1px solid var(--line-strong);
@@ -4248,12 +4510,15 @@ textarea {
   outline: none;
 }
 
-.blog-view input, .blog-view select {
+.blog-view input,
+.blog-view select {
   min-height: 39px;
   padding: 8px 10px;
 }
 
-.blog-view input:focus, .blog-view select:focus, .blog-view textarea:focus {
+.blog-view input:focus,
+.blog-view select:focus,
+.blog-view textarea:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
 }
@@ -4428,7 +4693,9 @@ textarea {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .blog-card-heading, .blog-publish-button, .blog-api {
+  .blog-card-heading,
+  .blog-publish-button,
+  .blog-api {
     grid-column: 1/-1;
   }
 }
@@ -4874,7 +5141,9 @@ textarea {
   font-size: 11.5px;
 }
 
-.settings-live-badge, .settings-private, .settings-safe {
+.settings-live-badge,
+.settings-private,
+.settings-safe {
   padding: 5px 8px;
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
   border-radius: 999px;
@@ -4906,7 +5175,8 @@ textarea {
   cursor: pointer;
 }
 
-.theme-card:hover, .theme-card.active {
+.theme-card:hover,
+.theme-card.active {
   border-color: var(--accent);
   transform: translateY(-1px);
 }
@@ -4944,7 +5214,9 @@ textarea {
   background: #111820;
 }
 
-.theme-preview i, .theme-preview b, .theme-preview em {
+.theme-preview i,
+.theme-preview b,
+.theme-preview em {
   position: absolute;
   left: 32%;
   right: 9%;
@@ -4987,7 +5259,9 @@ textarea {
   background: #d7dee8;
 }
 
-.theme-preview.paper i, .theme-preview.paper b, .theme-preview.paper em {
+.theme-preview.paper i,
+.theme-preview.paper b,
+.theme-preview.paper em {
   background: #aeb9c8;
 }
 
@@ -5168,7 +5442,8 @@ textarea {
   .settings-content {
     padding: 15px;
   }
-  .settings-head, .settings-footer {
+  .settings-head,
+  .settings-footer {
     padding-right: 16px;
     padding-left: 16px;
   }
@@ -5453,7 +5728,8 @@ textarea {
   background: linear-gradient(#4ad8e8, #43c998);
 }
 
-.mind-node-card:hover, .mind-node-card.active {
+.mind-node-card:hover,
+.mind-node-card.active {
   border-color: var(--accent);
   transform: translateY(-2px);
   box-shadow: 0 18px 38px rgba(0, 0, 0, 0.26), 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
@@ -5560,7 +5836,8 @@ textarea {
   letter-spacing: 0.06em;
 }
 
-.mind-inspector-form input, .mind-inspector-form textarea {
+.mind-inspector-form input,
+.mind-inspector-form textarea {
   width: 100%;
 }
 
@@ -5584,7 +5861,8 @@ textarea {
   background: var(--surface);
 }
 
-.mind-properties span, .mind-properties small {
+.mind-properties span,
+.mind-properties small {
   color: var(--muted);
   font-size: 9px;
 }
@@ -5630,7 +5908,14 @@ textarea {
     min-width: 620px;
   }
 }
-.cal, .ms, .rep, .outlook, .ws-view, .blog-view, .mind-map-view, .flowchart-view {
+.cal,
+.ms,
+.rep,
+.outlook,
+.ws-view,
+.blog-view,
+.mind-map-view,
+.flowchart-view {
   isolation: isolate;
   background: radial-gradient(900px 260px at 52% -120px, color-mix(in srgb, var(--accent) 16%, transparent), transparent 72%), var(--shell);
 }
@@ -5684,7 +5969,10 @@ textarea {
   font-size: 10px;
 }
 
-.flow-head-actions, .flow-canvas-tools, .flow-canvas-tools > div, .flow-inspector-actions {
+.flow-head-actions,
+.flow-canvas-tools,
+.flow-canvas-tools > div,
+.flow-inspector-actions {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -5712,7 +6000,8 @@ textarea {
   grid-template-columns: 182px minmax(0, 1fr) 252px;
 }
 
-.flow-palette, .flow-inspector {
+.flow-palette,
+.flow-inspector {
   z-index: 4;
   min-width: 0;
   overflow-y: auto;
@@ -5724,12 +6013,14 @@ textarea {
   border-right: 1px solid var(--line);
 }
 
-.flow-palette header, .flow-inspector > header {
+.flow-palette header,
+.flow-inspector > header {
   padding: 0 3px 14px;
   border-bottom: 1px solid var(--line);
 }
 
-.flow-palette h3, .flow-inspector h3 {
+.flow-palette h3,
+.flow-inspector h3 {
   margin: 3px 0 0;
   color: var(--text);
   font-size: 16px;
@@ -6040,7 +6331,8 @@ textarea {
   background: var(--node-color);
 }
 
-.flow-card:hover, .flow-card.active {
+.flow-card:hover,
+.flow-card.active {
   border-color: var(--node-color);
   box-shadow: 0 16px 34px rgba(0, 0, 0, 0.3), 0 0 0 2px color-mix(in srgb, var(--node-color) 14%, transparent);
   transform: translateY(-1px);
@@ -6110,12 +6402,22 @@ textarea {
   right: -6px;
 }
 
-.cal-head, .ms-head, .rep-head, .outlook-head, .notes-head, .ws-head, .blog-head {
+.cal-head,
+.ms-head,
+.rep-head,
+.outlook-head,
+.notes-head,
+.ws-head,
+.blog-head {
   position: relative;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
-.cal-head::after, .ms-head::after, .rep-head::after, .outlook-head::after, .notes-head::after {
+.cal-head::after,
+.ms-head::after,
+.rep-head::after,
+.outlook-head::after,
+.notes-head::after {
   content: "";
   position: absolute;
   right: 30px;
@@ -6126,14 +6428,16 @@ textarea {
   pointer-events: none;
 }
 
-.cal-summary, .diagram-actions {
+.cal-summary,
+.diagram-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-left: auto;
 }
 
-.cal-summary span, .diagram-count {
+.cal-summary span,
+.diagram-count {
   padding: 6px 9px;
   color: var(--text-soft);
   border: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
@@ -6148,7 +6452,8 @@ textarea {
   font-size: 12px;
 }
 
-.cal-kicker, .outlook-kicker {
+.cal-kicker,
+.outlook-kicker {
   display: block;
   margin-bottom: 6px;
   color: color-mix(in srgb, var(--accent) 78%, var(--text-soft));
@@ -6157,7 +6462,8 @@ textarea {
   letter-spacing: 0.12em;
 }
 
-.ms-kicker, .rep-kicker {
+.ms-kicker,
+.rep-kicker {
   display: block;
   margin-bottom: 6px;
   color: color-mix(in srgb, var(--accent) 78%, var(--text-soft));
@@ -6237,14 +6543,25 @@ textarea {
 .cal-content {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 270px;
+  /* One definite row that fills the view's remaining height (clamped by
+     min-height: 0), so the month grid always fits the window — no scrollbar. */
+  grid-template-rows: minmax(0, 1fr);
   gap: 16px;
+  flex: 1;
   min-height: 0;
   padding: 18px 30px 30px;
 }
 
 .cal-month-panel {
   min-width: 0;
+  /* Grid item: opt out of the automatic minimum so the panel is clamped to its
+     row instead of growing with content. */
+  min-height: 0;
   overflow: hidden;
+  /* Flex column so the weekday header keeps its size and `.cal-grid` (flex: 1)
+     stretches to fill whatever height this panel is given. */
+  display: flex;
+  flex-direction: column;
   border: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
   border-radius: 14px;
   background: linear-gradient(145deg, color-mix(in srgb, var(--surface) 95%, var(--accent)), var(--surface));
@@ -6263,7 +6580,8 @@ textarea {
 }
 
 .cal-month-panel .cal-cell {
-  min-height: 96px;
+  /* Height comes from the grid track (minmax(0, 1fr)) so cells stretch with
+     the panel; only borders are overridden here. */
   border-width: 0 1px 1px 0;
   border-radius: 0;
   box-shadow: none;
@@ -6276,6 +6594,10 @@ textarea {
 .cal-agenda {
   display: flex;
   min-width: 0;
+  /* Grid item clamped to its row; the agenda list may scroll internally when
+     the window is short (the month grid itself never scrolls). */
+  min-height: 0;
+  overflow-y: auto;
   flex-direction: column;
   gap: 12px;
   padding: 16px;
@@ -6377,24 +6699,56 @@ textarea {
   font-size: 10px;
 }
 
-.cal-cell, .ms-cat, .rep-filters, .rep-document, .roadmap-quarter, .outlook-stat,
-.outlook-panel, .ws-row, .ws-pathbar, .ws-browse-list, .blog-writing, .blog-publish-card,
-.settings-panel, .flow-stage, .mind-branch, .mind-note {
+.cal-cell,
+.ms-cat,
+.rep-filters,
+.rep-document,
+.roadmap-quarter,
+.outlook-stat,
+.outlook-panel,
+.ws-row,
+.ws-pathbar,
+.ws-browse-list,
+.blog-writing,
+.blog-publish-card,
+.settings-panel,
+.flow-stage,
+.mind-branch,
+.mind-note {
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.15), inset 0 1px rgba(255, 255, 255, 0.025);
 }
 
-.cal-cell, .ms-row, .rep-row, .roadmap-task, .outlook-stat, .outlook-panel, .ws-row,
-.flow-node, .mind-task, .mind-note {
+.cal-cell,
+.ms-row,
+.rep-row,
+.roadmap-task,
+.outlook-stat,
+.outlook-panel,
+.ws-row,
+.flow-node,
+.mind-task,
+.mind-note {
   transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
 }
 
-.cal-cell:hover, .ms-row:hover, .rep-row:hover, .roadmap-task:hover, .outlook-stat:hover,
-.outlook-panel:hover, .ws-row:hover, .flow-node:hover, .mind-task:hover, .mind-note:hover {
+.cal-cell:hover,
+.ms-row:hover,
+.rep-row:hover,
+.roadmap-task:hover,
+.outlook-stat:hover,
+.outlook-panel:hover,
+.ws-row:hover,
+.flow-node:hover,
+.mind-task:hover,
+.mind-note:hover {
   border-color: color-mix(in srgb, var(--accent) 52%, var(--line-strong));
   box-shadow: 0 16px 34px rgba(0, 0, 0, 0.2);
 }
 
-.cal-cell.today, .ws-row.active, .note-item.active, .settings-tabs button.active {
+.cal-cell.today,
+.ws-row.active,
+.note-item.active,
+.settings-tabs button.active {
   box-shadow: inset 3px 0 var(--accent), 0 10px 28px rgba(0, 0, 0, 0.16);
 }
 
@@ -6403,12 +6757,14 @@ textarea {
   box-shadow: inset 0 1px rgba(255, 255, 255, 0.08);
 }
 
-.ms-progress, .outlook-progress {
+.ms-progress,
+.outlook-progress {
   overflow: hidden;
   background: color-mix(in srgb, var(--line-strong) 72%, var(--shell));
 }
 
-.ms-progress i, .outlook-progress i {
+.ms-progress i,
+.outlook-progress i {
   box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 54%, transparent);
 }
 
@@ -6475,7 +6831,8 @@ textarea {
   letter-spacing: -0.025em;
 }
 
-.outlook-brief small, .outlook-brief p {
+.outlook-brief small,
+.outlook-brief p {
   margin: 0;
   color: var(--muted);
   font-size: 11px;
@@ -6776,7 +7133,8 @@ textarea {
   padding: 18px 30px 4px;
 }
 
-.rep-overall, .rep-metric-card {
+.rep-overall,
+.rep-metric-card {
   min-height: 126px;
   border: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
   border-radius: 12px;
@@ -6796,7 +7154,8 @@ textarea {
   gap: 4px;
 }
 
-.rep-overall span, .rep-metric-card span {
+.rep-overall span,
+.rep-metric-card span {
   color: var(--text-soft);
   font-size: 10px;
   font-weight: 750;
@@ -6808,7 +7167,8 @@ textarea {
   font-size: 18px;
 }
 
-.rep-overall small, .rep-metric-card small {
+.rep-overall small,
+.rep-metric-card small {
   color: var(--muted);
   font-size: 10px;
 }
@@ -6862,16 +7222,16 @@ textarea {
 }
 
 .rep-metric-card.done {
-  --metric-color:var(--success);
+  --metric-color: var(--success);
   border-color: color-mix(in srgb, var(--success) 38%, var(--line));
 }
 
 .rep-metric-card.open {
-  --metric-color:#56b4ff;
+  --metric-color: #56b4ff;
 }
 
 .rep-metric-card.released {
-  --metric-color:#a78bfa;
+  --metric-color: #a78bfa;
 }
 
 .ms-head .new-list {
@@ -6984,7 +7344,8 @@ textarea {
   background: var(--surface);
 }
 
-.ws-pathbar, .ws-browse-list {
+.ws-pathbar,
+.ws-browse-list {
   border-color: color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
@@ -7006,7 +7367,10 @@ textarea {
     padding-right: 0;
   }
 }
-.rep-group-head, .roadmap-quarter header, .outlook-panel summary, .ws-section-title {
+.rep-group-head,
+.roadmap-quarter header,
+.outlook-panel summary,
+.ws-section-title {
   letter-spacing: 0.035em;
 }
 
@@ -7014,11 +7378,15 @@ textarea {
   background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 92%, var(--shell)), var(--shell));
 }
 
-.note-editor textarea, .note-markdown, .blog-editor-grid, .ws-browse-list {
+.note-editor textarea,
+.note-markdown,
+.blog-editor-grid,
+.ws-browse-list {
   border-color: color-mix(in srgb, var(--line) 86%, var(--accent));
 }
 
-.blog-head-meta span, .board-summary span {
+.blog-head-meta span,
+.board-summary span {
   box-shadow: inset 0 1px rgba(255, 255, 255, 0.04);
 }
 
@@ -7026,7 +7394,9 @@ textarea {
   background: linear-gradient(150deg, color-mix(in srgb, var(--surface-raised) 94%, var(--accent)), var(--surface-raised) 42%);
 }
 
-.settings-section h3, .ws-section-title, .cal-weekdays {
+.settings-section h3,
+.ws-section-title,
+.cal-weekdays {
   color: color-mix(in srgb, var(--text-soft) 86%, var(--accent));
 }
 
@@ -7146,19 +7516,19 @@ textarea {
 }
 
 .flow-stage:nth-child(4n+2) {
-  --flow-color:#8c78ff;
+  --flow-color: #8c78ff ;
 }
 
 .flow-stage:nth-child(4n+3) {
-  --flow-color:#4ad8e8;
+  --flow-color: #4ad8e8 ;
 }
 
 .flow-stage:nth-child(4n+4) {
-  --flow-color:#43c998;
+  --flow-color: #43c998 ;
 }
 
 .flow-stage {
-  --flow-color:var(--accent);
+  --flow-color: var(--accent);
   border-color: color-mix(in srgb, var(--line) 78%, var(--flow-color));
 }
 
@@ -7260,7 +7630,8 @@ textarea {
   font-size: 8px;
 }
 
-.flow-node span i, .flow-legend i {
+.flow-node span i,
+.flow-legend i {
   width: 7px;
   height: 7px;
   flex: none;
@@ -7268,15 +7639,18 @@ textarea {
   background: #7c8794;
 }
 
-.flow-node.done span i, .flow-legend i.done {
+.flow-node.done span i,
+.flow-legend i.done {
   background: #8c78ff;
 }
 
-.flow-node.doing span i, .flow-legend i.doing {
+.flow-node.doing span i,
+.flow-legend i.doing {
   background: #4ad8e8;
 }
 
-.flow-node.hold span i, .flow-legend i.hold {
+.flow-node.hold span i,
+.flow-legend i.hold {
   background: #f4bc5b;
 }
 
@@ -7509,7 +7883,8 @@ textarea {
   background: var(--surface);
 }
 
-.ms-overview-grid span, .ms-overview-note > span {
+.ms-overview-grid span,
+.ms-overview-note > span {
   color: var(--muted);
   font-size: 8px;
   font-weight: 750;
@@ -7554,11 +7929,19 @@ textarea {
 }
 
 @media (max-width: 900px) {
-  .cal-head::after, .ms-head::after, .rep-head::after, .outlook-head::after, .notes-head::after {
+  .cal-head::after,
+  .ms-head::after,
+  .rep-head::after,
+  .outlook-head::after,
+  .notes-head::after {
     right: 16px;
     left: 16px;
   }
-  .cal-cell, .ms-cat, .rep-document, .outlook-stat, .outlook-panel {
+  .cal-cell,
+  .ms-cat,
+  .rep-document,
+  .outlook-stat,
+  .outlook-panel {
     box-shadow: 0 8px 22px rgba(0, 0, 0, 0.13);
   }
   .cal-summary {
@@ -7730,7 +8113,9 @@ textarea {
   font-weight: 700;
 }
 
-.flow-inspector-form input:not([type=color]), .flow-inspector-form textarea, .flow-inspector-form select {
+.flow-inspector-form input:not([type=color]),
+.flow-inspector-form textarea,
+.flow-inspector-form select {
   width: 100%;
   color: var(--text);
   border: 1px solid var(--line-strong);
@@ -7820,7 +8205,8 @@ textarea {
   .flow-palette {
     display: none;
   }
-  .flow-title-block p, .flow-document-stat {
+  .flow-title-block p,
+  .flow-document-stat {
     display: none;
   }
   .flow-title-block input {
@@ -7839,7 +8225,9 @@ textarea {
   background: #f7f9fb;
   border-bottom-color: var(--line);
 }
-:root[data-theme=paper] .window-control:hover, :root[data-theme=paper] .context-menu summary:hover, :root[data-theme=paper] .card-quick-actions button:hover {
+:root[data-theme=paper] .window-control:hover,
+:root[data-theme=paper] .context-menu summary:hover,
+:root[data-theme=paper] .card-quick-actions button:hover {
   color: var(--text);
   background: #e7ecf1;
 }
@@ -7847,14 +8235,28 @@ textarea {
   color: var(--text);
   background: #fff;
 }
-:root[data-theme=paper] .list, :root[data-theme=paper] .cal-cell, :root[data-theme=paper] .ms-cat, :root[data-theme=paper] .rep-filters, :root[data-theme=paper] .rep-document, :root[data-theme=paper] .roadmap-quarter,
-:root[data-theme=paper] .notes-list, :root[data-theme=paper] .note-markdown, :root[data-theme=paper] .ws-row, :root[data-theme=paper] .ws-pathbar, :root[data-theme=paper] .ws-browse-list,
-:root[data-theme=paper] .ws-picked, :root[data-theme=paper] .list-ops-menu, :root[data-theme=paper] .context-popover {
+:root[data-theme=paper] .list,
+:root[data-theme=paper] .cal-cell,
+:root[data-theme=paper] .ms-cat,
+:root[data-theme=paper] .rep-filters,
+:root[data-theme=paper] .rep-document,
+:root[data-theme=paper] .roadmap-quarter,
+:root[data-theme=paper] .notes-list,
+:root[data-theme=paper] .note-markdown,
+:root[data-theme=paper] .ws-row,
+:root[data-theme=paper] .ws-pathbar,
+:root[data-theme=paper] .ws-browse-list,
+:root[data-theme=paper] .ws-picked,
+:root[data-theme=paper] .list-ops-menu,
+:root[data-theme=paper] .context-popover {
   color: var(--text);
   background: #f8fafc;
   border-color: var(--line);
 }
-:root[data-theme=paper] .card, :root[data-theme=paper] .ms-row, :root[data-theme=paper] .rep-row, :root[data-theme=paper] .roadmap-task {
+:root[data-theme=paper] .card,
+:root[data-theme=paper] .ms-row,
+:root[data-theme=paper] .rep-row,
+:root[data-theme=paper] .roadmap-task {
   color: var(--text);
   background: #fff;
   border-color: var(--line);
@@ -7869,7 +8271,9 @@ textarea {
 :root[data-theme=paper] .cal-cell.other {
   background: transparent;
 }
-:root[data-theme=paper] .cal-daynum, :root[data-theme=paper] .card-meta, :root[data-theme=paper] .badge.due {
+:root[data-theme=paper] .cal-daynum,
+:root[data-theme=paper] .card-meta,
+:root[data-theme=paper] .badge.due {
   color: var(--muted);
 }
 :root[data-theme=paper] .ms-progress {
@@ -7881,13 +8285,16 @@ textarea {
 :root[data-theme=paper] .roadmap-task.released {
   background: color-mix(in srgb, var(--accent) 12%, #fff);
 }
-:root[data-theme=paper] .notes-list .note-item, :root[data-theme=paper] .ws-entry {
+:root[data-theme=paper] .notes-list .note-item,
+:root[data-theme=paper] .ws-entry {
   color: var(--text-soft);
 }
-:root[data-theme=paper] .notes-list .note-item:hover, :root[data-theme=paper] .ws-entry:hover {
+:root[data-theme=paper] .notes-list .note-item:hover,
+:root[data-theme=paper] .ws-entry:hover {
   background: #e7ecf1;
 }
-:root[data-theme=paper] .notes-list .note-item.active, :root[data-theme=paper] .ws-entry.selected {
+:root[data-theme=paper] .notes-list .note-item.active,
+:root[data-theme=paper] .ws-entry.selected {
   color: var(--text);
   background: color-mix(in srgb, var(--accent) 16%, #fff);
 }
@@ -7898,15 +8305,21 @@ textarea {
   color: var(--text);
   background: #e7ecf1;
 }
-:root[data-theme=paper] .rep-document pre, :root[data-theme=paper] .rep-editor, :root[data-theme=paper] .markdown-preview {
+:root[data-theme=paper] .rep-document pre,
+:root[data-theme=paper] .rep-editor,
+:root[data-theme=paper] .markdown-preview {
   color: var(--text-soft);
 }
-:root[data-theme=paper] .btn.quiet, :root[data-theme=paper] .chip, :root[data-theme=paper] .rep-tab {
+:root[data-theme=paper] .btn.quiet,
+:root[data-theme=paper] .chip,
+:root[data-theme=paper] .rep-tab {
   color: var(--text-soft);
   background: #f7f9fb;
   border-color: var(--line-strong);
 }
-:root[data-theme=paper] input, :root[data-theme=paper] textarea, :root[data-theme=paper] select {
+:root[data-theme=paper] input,
+:root[data-theme=paper] textarea,
+:root[data-theme=paper] select {
   color: var(--text);
   background: #fff;
   border-color: var(--line-strong);
@@ -7914,7 +8327,11 @@ textarea {
 
 /* Compact, predictable headers from the 800px window minimum upward. */
 @media (min-width: 1280px) {
-  .board-header, .cal-head, .ms-head, .rep-head, .notes-head {
+  .board-header,
+  .cal-head,
+  .ms-head,
+  .rep-head,
+  .notes-head {
     padding-left: 30px;
     padding-right: 30px;
   }
@@ -7962,13 +8379,19 @@ textarea {
     justify-content: flex-start;
     padding: 0 0 2px;
   }
-  .cal-head, .ms-head, .rep-head, .notes-head {
+  .cal-head,
+  .ms-head,
+  .rep-head,
+  .notes-head {
     min-height: 0;
     flex-wrap: wrap;
     gap: 10px 14px;
     padding: 14px 18px;
   }
-  .cal-head > div:first-child, .ms-head > div:first-child, .rep-head > div:first-child, .notes-head > div:first-child {
+  .cal-head > div:first-child,
+  .ms-head > div:first-child,
+  .rep-head > div:first-child,
+  .notes-head > div:first-child {
     flex: 1 1 220px;
     min-width: 0;
   }
@@ -7996,17 +8419,29 @@ textarea {
   }
 }
 @media (max-width: 900px) {
-  .board-header, .cal-head, .ms-head, .rep-head, .notes-head {
+  .board-header,
+  .cal-head,
+  .ms-head,
+  .rep-head,
+  .notes-head {
     padding: 12px 16px;
     gap: 8px 10px;
   }
-  .board-title-row h2, .cal-head h2, .ms-head h2, .rep-head h2, .notes-head h2 {
+  .board-title-row h2,
+  .cal-head h2,
+  .ms-head h2,
+  .rep-head h2,
+  .notes-head h2 {
     font-size: 22px;
   }
   .board-title-block {
     flex: 1 1 200px;
   }
-  .board-title-block p, .cal-head p, .ms-head p, .rep-head p, .notes-head p {
+  .board-title-block p,
+  .cal-head p,
+  .ms-head p,
+  .rep-head p,
+  .notes-head p {
     margin-top: 4px;
     line-height: 1.35;
   }
@@ -8034,7 +8469,8 @@ textarea {
     flex-wrap: nowrap;
     padding-bottom: 2px;
   }
-  .rep-head > .btn, .notes-head > .btn {
+  .rep-head > .btn,
+  .notes-head > .btn {
     margin-left: auto;
   }
   .ws-head {

@@ -57,6 +57,24 @@ fn fresh_todos(m: AppModel, checklist_id: i64) -> Option<Vec<taskitty_model::Tod
     None
 }
 
+/// Opens a safe Markdown link clicked inside an editor field preview: reports
+/// failures in the status bar and swallows the event so the click cannot
+/// activate other UI (mirrors `handle_rich_link_click` for board cards).
+fn open_editor_rich_link<T>(ev: &T, m: AppModel)
+where
+    T: wasm_bindgen::JsCast,
+{
+    let Some(href) = crate::app::anchor_url_from_event(ev) else { return };
+    let ev = ev.unchecked_ref::<web_sys::Event>();
+    ev.prevent_default();
+    ev.stop_propagation();
+    leptos::task::spawn_local(async move {
+        if let Err(e) = crate::ipc::open_external(href).await {
+            set_status(m, format!("could not open link: {e}"));
+        }
+    });
+}
+
 fn editor_view(m: AppModel, t: Task) -> AnyView {
     let other_lists = m
         .board
@@ -107,6 +125,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                         prop:value=move || m.edit_title.get()
                         on:input=move |ev| m.edit_title.set(crate::app::event_target_value(&ev))
                     ></textarea>
+                    {move || if m.edit_title.get().trim().is_empty() { view! {}.into_any() } else { let html = crate::markdown::render_rich_inline(&m.edit_title.get()); view! { <div class="field-preview" on:click=move |ev| open_editor_rich_link(&ev, m.clone()) inner_html=html></div> }.into_any() }}
                 </label>
 
                 <div class="editor-quickbar">
@@ -140,6 +159,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                         <span class="sr-only">"Description"</span>
                         <Textarea placeholder="Add a more detailed description…" value=init_desc on_change=Callback::new(move |v: String| m.edit_desc.set(v)) />
                     </label>
+                    {move || if m.edit_desc.get().trim().is_empty() { view! {}.into_any() } else { let html = crate::markdown::render_rich(&m.edit_desc.get()); view! { <div class="field-preview" on:click=move |ev| open_editor_rich_link(&ev, m.clone()) inner_html=html></div> }.into_any() }}
                 </details>
 
                 <details class="editor-foldout">

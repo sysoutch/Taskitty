@@ -1,0 +1,510 @@
+//! Markdown rendering of boards, lists and tasks for export.
+//!
+//! Pure functions over the in-memory board graph (no I/O), shared by the
+//! Tauri IPC command (`export_markdown`), the local API endpoint
+//! (`POST /v1/export/markdown`) and therefore the CLI — so a GUI export, an
+//! API export and a CLI export of the same scope + filter produce identical
+//! output. The renderers honour [`CardFilter`] exactly like the board view:
+//! every enabled section must pass; hidden lists/cards are skipped when the
+//! `hide_hidden` toggle is on.
+
+use serde::{Deserialize, Serialize};
+
+use crate::filter::{day_prefix, CardFilter};
+use crate::{Board, List, Task};
+
+/// Renders a whole board: one section per list (hidden lists skipped when the
+/// filter hides them), each card that passes `filter` as a compact bullet.
+pub fn render_board(board: &Board, filter: &CardFilter, now_iso: &str) -> String {
+    let mut out = format!("# Board: {} (id={})\n\n", board.name, board.id);
+    push_export_header(&mut out, now_iso, filter);
+    if let Some(description) = &board.description {
+        if !description.trim().is_empty() {
+            out.push_str(description.trim());
+            out.push_str("\n\n");
+        }
+    }
+    for list in &board.lists {
+        if filter.hide_hidden && list.hidden {
+            continue;
+        }
+        push_list_section(&mut out, board, list, filter, now_iso);
+    }
+    out
+}
+
+/// Renders a single list of `board` with the same card bullets as
+/// [`render_board`].
+pub fn render_list(board: &Board, list: &List, filter: &CardFilter, now_iso: &str) -> String {
+    let mut out = format!("# List: {} (id={})\n\n", list.name, list.id);
+    push_export_header(&mut out, now_iso, filter);
+    out.push_str(&format!("Board: **{}** (id={})\n\n", board.name, board.id));
+    if !filter.hide_hidden || !list.hidden {
+        push_list_section(&mut out, board, list, filter, now_iso);
+    } else {
+        out.push_str("_This list is hidden and the export filter skips hidden lists._\n");
+    }
+    out
+}
+
+/// One `## List:` section: header with match count, then a bullet per card
+/// that passes the filter. Lists without matches keep their header so the
+/// board structure stays visible in the file.
+fn push_list_section(out: &mut String, board: &Board, list: &List, filter: &CardFilter, now_iso: &str) {
+    let matching: Vec<&Task> = list.tasks.iter().filter(|t| filter.matches(t, now_iso)).collect();
+    out.push_str(&format!(
+        "## List: {} (id={}) — board '{}' (id={})\n\n",
+        list.name, list.id, board.name, board.id
+    ));
+    if matching.is_empty() {
+        let total = if list.task_total > 0 { list.task_total } else { list.tasks.len() as i64 };
+        out.push_str(&format!("_No cards match the current filter ({} card(s) in this list)._\n\n", total));
+        return;
+    }
+    for task in &matching {
+        push_card_bullet(out, task);
+    }
+    out.push('\n');
+}
+
+/// `>` header block with export timestamp and the active filter summary
+/// (self-describing files: a reader knows exactly what was filtered out).
+fn push_export_header(out: &mut String, now_iso: &str, filter: &CardFilter) {
+    match filter.describe() {
+        Some(description) => out.push_str(&format!("> Exported from Taskitty at `{now_iso}` · filters: {description}\n\n")),
+        None => out.push_str(&format!("> Exported from Taskitty at `{now_iso}` (no filters applied)\n\n")),
+    }
+}
+
+/// One compact bullet per card for board/list scope: checkbox state, name,
+/// id, workflow flags, dates, tags, members and checklist progress. Done
+/// cards additionally carry their completion note (the latest comment after
+/// `done_datetime`) so finished work stays readable in the export.
+fn push_card_bullet(out: &mut String, t: &Task) {
+    let mut line = format!("- [{}] **{}** (id={})", if t.done { "x" } else { " " }, inline(&t.name), t.id);
+    let mut meta: Vec<String> = Vec::new();
+    if t.doing {
+        meta.push("doing".into());
+    }
+    if t.on_hold {
+        meta.push("on hold".into());
+    }
+    if t.released {
+        meta.push("released".into());
+    }
+    if t.hidden {
+        meta.push("hidden".into());
+    }
+    if t.has_start_date {
+        if let Some(start) = &t.start_datetime {
+            meta.push(format!("start {}", day_prefix(start)));
+        }
+    }
+    if t.has_due_date {
+        if let Some(due) = &t.due_datetime {
+            meta.push(format!("due {}", day_prefix(due)));
+        }
+    }
+    if !t.tags.is_empty() {
+        meta.push(format!("tags: {}", t.tags.iter().map(|tag| tag.name.clone()).collect::<Vec<_>>().join(", ")));
+    }
+    if !t.members.is_empty() {
+        meta.push(format!("@{}", t.members.iter().map(|member| member.name.clone()).collect::<Vec<_>>().join(", @")));
+    }
+    let (done_todos, total_todos): (usize, usize) = t
+        .checklists
+        .iter()
+        .fold((0, 0), |(d, tot), checklist| (d + checklist.todos.iter().filter(|todo| todo.done).count(), tot + checklist.todos.len()));
+    if total_todos > 0 {
+        meta.push(format!("☑ {done_todos}/{total_todos}"));
+    }
+    if !meta.is_empty() {
+        line.push_str(&format!(" — {}", meta.join(" · ")));
+    }
+    out.push_str(&line);
+    if t.done {
+        if let Some(note) = t.completion_note() {
+            let text: String = note.message.chars().take(500).collect();
+            let truncated = note.message.chars().count() > 500;
+            let flat = text.replace('\n', " ");
+            out.push_str(&format!("\n  > Completion note: {}{}", flat, if truncated { "…" } else { "" }));
+        }
+    }
+    out.push('\n');
+}
+
+/// Collapses whitespace runs of a value into single spaces so it stays on one
+/// Markdown line (names/titles must not break the bullet layout).
+fn inline(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+/// Renders one task in full detail: state, dates, tags, members, milestones,
+/// description, checklists and every comment (with author + timestamp). Used
+/// by the per-card "Export task as markdown" action; filters do not apply to
+/// an explicitly requested single card.
+pub fn render_task(task: &Task, list_name: Option<&str>, now_iso: &str) -> String {
+    let mut out = format!("# Task: {} (id={})\n\n", task.name, task.id);
+    out.push_str(&format!("> Exported from Taskitty at `{now_iso}`.\n\n"));
+
+    let mut state: Vec<&str> = Vec::new();
+    if task.done {
+        state.push("done");
+    }
+    if task.doing {
+        state.push("doing");
+    }
+    if task.on_hold {
+        state.push("on hold");
+    }
+    if task.released {
+        state.push("released");
+    }
+    if task.hidden {
+        state.push("hidden");
+    }
+    out.push_str(&format!(
+        "- **State:** {}\n",
+        if state.is_empty() { "open".to_string() } else { state.join(", ") }
+    ));
+    match list_name {
+        Some(name) => out.push_str(&format!("- **List:** {} (id={})\n", name, task.list_id)),
+        None => out.push_str(&format!("- **List:** id={}\n", task.list_id)),
+    }
+    if !task.added_datetime.is_empty() {
+        out.push_str(&format!("- **Added:** {}\n", task.added_datetime));
+    }
+    if task.has_start_date {
+        if let Some(start) = &task.start_datetime {
+            out.push_str(&format!("- **Start:** {}\n", start));
+        }
+    }
+    if task.has_due_date {
+        if let Some(due) = &task.due_datetime {
+            out.push_str(&format!("- **Due:** {}\n", due));
+        }
+    }
+    if !task.tags.is_empty() {
+        out.push_str(&format!(
+            "- **Tags:** {}\n",
+            task.tags.iter().map(|tag| tag.name.clone()).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if !task.members.is_empty() {
+        out.push_str(&format!(
+            "- **Members:** {}\n",
+            task.members.iter().map(|member| format!("@{}", member.name)).collect::<Vec<_>>().join(" ")
+        ));
+    }
+    if !task.milestones.is_empty() {
+        out.push_str(&format!(
+            "- **Milestones:** {}\n",
+            task.milestones.iter().map(|ms| ms.name.clone()).collect::<Vec<_>>().join(", ")
+        ));
+    }
+
+    out.push_str("\n## Description\n\n");
+    match &task.description {
+        Some(description) if !description.trim().is_empty() => {
+            out.push_str(description.trim());
+            out.push_str("\n");
+        }
+        _ => out.push_str("_No description._\n"),
+    }
+
+    if !task.checklists.is_empty() {
+        out.push_str("\n## Checklists\n\n");
+        for checklist in &task.checklists {
+            out.push_str(&format!("### {} (id={})\n\n", inline(&checklist.name), checklist.id));
+            for todo in &checklist.todos {
+                out.push_str(&format!("- [{}] {}\n", if todo.done { "x" } else { " " }, inline(&todo.name)));
+            }
+            out.push('\n');
+        }
+    }
+
+    out.push_str(&format!("\n## Comments ({})\n\n", task.comments.len()));
+    if task.comments.is_empty() {
+        out.push_str("_No comments._\n");
+    } else {
+        for comment in &task.comments {
+            let author = comment.author_name.clone().unwrap_or_else(|| "unknown".into());
+            out.push_str(&format!("> **{}** — {}\n", inline(&author), comment.added_datetime));
+            for line in comment.message.lines() {
+                out.push_str(&format!("> {}\n", line));
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+/// The scope of one export request. Shared by the Tauri command, the local
+/// API and the CLI so every surface accepts the same values (`"board"`,
+/// `"list"`, `"task"`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportScope {
+    /// Every list of the board with its matching cards.
+    Board,
+    /// One list (its cards are filtered like in [`render_board`]).
+    List,
+    /// One card with full detail; filters do not apply to an explicitly
+    /// requested single card.
+    Task,
+}
+
+impl std::fmt::Display for ExportScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            ExportScope::Board => "board",
+            ExportScope::List => "list",
+            ExportScope::Task => "task",
+        };
+        f.write_str(name)
+    }
+}
+
+impl std::str::FromStr for ExportScope {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "board" => Ok(ExportScope::Board),
+            "list" => Ok(ExportScope::List),
+            "task" => Ok(ExportScope::Task),
+            other => Err(format!("unknown export scope '{other}' (expected board, list or task)")),
+        }
+    }
+}
+
+/// Renders the requested `scope` from a fully loaded board graph.
+///
+/// - [`ExportScope::Board`] → [`render_board`] with `filter`.
+/// - [`ExportScope::List`] → requires `list_id`; that list's cards are filtered.
+/// - [`ExportScope::Task`] → requires `task_id`; full card detail, no filter.
+pub fn render_scope(
+    board: &Board,
+    scope: ExportScope,
+    list_id: Option<i64>,
+    task_id: Option<i64>,
+    filter: &CardFilter,
+    now_iso: &str,
+) -> Result<String, String> {
+    match scope {
+        ExportScope::Board => Ok(render_board(board, filter, now_iso)),
+        ExportScope::List => {
+            let id = list_id.ok_or_else(|| "scope 'list' requires a list_id".to_string())?;
+            let list = board
+                .lists
+                .iter()
+                .find(|l| l.id == id)
+                .ok_or_else(|| format!("list {id} not found on board '{}' (id={})", board.name, board.id))?;
+            Ok(render_list(board, list, filter, now_iso))
+        }
+        ExportScope::Task => {
+            let id = task_id.ok_or_else(|| "scope 'task' requires a task_id".to_string())?;
+            for list in &board.lists {
+                if let Some(task) = list.tasks.iter().find(|t| t.id == id) {
+                    return Ok(render_task(task, Some(&list.name), now_iso));
+                }
+            }
+            Err(format!("task {id} not found on board '{}' (id={})", board.name, board.id))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Checklist, Comment, Member, Tag, Todo};
+
+    const NOW: &str = "2026-09-07T18:35:00.000Z";
+
+    fn task(id: i64, name: &str) -> Task {
+        let mut t = Task::default();
+        t.id = id;
+        t.name = name.into();
+        t.added_datetime = "2026-09-01T08:00:00.000Z".into();
+        t
+    }
+
+    fn board_with_cards() -> Board {
+        let mut board = Board::default();
+        board.id = 3;
+        board.name = "General".into();
+        board.description = Some("Project board".into());
+
+        let mut list = List::default();
+        list.id = 6;
+        list.board_id = 3;
+        list.name = "Doing".into();
+        list.task_total = 2;
+
+        let mut open = task(92, "Stretch calendar");
+        open.doing = true;
+        open.has_due_date = true;
+        open.due_datetime = Some("2026-09-08T18:34:00.000Z".into());
+        let mut tag = Tag::default();
+        tag.id = 144;
+        tag.name = "Feature".into();
+        open.tags.push(tag);
+        list.tasks.push(open);
+
+        let mut done_card = task(91, "Fix calendar stretch");
+        done_card.done = true;
+        done_card.done_datetime = Some("2026-09-07T10:00:00.000Z".into());
+        let note = Comment {
+            id: 5,
+            card_id: 91,
+            message: "Root cause was the viewport clamp.\nFixed with min-height: 0.".into(),
+            added_datetime: "2026-09-07T10:05:00.000Z".into(),
+            author_name: Some("Rainer".into()),
+            ..Default::default()
+        };
+        done_card.comments.push(note);
+        list.tasks.push(done_card);
+        board.lists.push(list);
+
+        let mut hidden_list = List::default();
+        hidden_list.id = 11;
+        hidden_list.board_id = 3;
+        hidden_list.name = "On Hold".into();
+        hidden_list.hidden = true;
+        hidden_list.tasks.push(task(80, "Parked idea"));
+        board.lists.push(hidden_list);
+
+        board
+    }
+
+    #[test]
+    fn board_export_lists_every_section_and_matching_cards() {
+        let md = render_board(&board_with_cards(), &CardFilter::default(), NOW);
+        assert!(md.starts_with("# Board: General (id=3)\n\n"));
+        assert!(md.contains("> Exported from Taskitty at `2026-09-07T18:35:00.000Z` (no filters applied)"));
+        assert!(md.contains("## List: Doing (id=6) — board 'General' (id=3)"));
+        assert!(md.contains("- [ ] **Stretch calendar** (id=92) — doing · due 2026-09-08 · tags: Feature"));
+        assert!(md.contains("- [x] **Fix calendar stretch** (id=91)"));
+        // Completion note of the done card is included, flattened to one line.
+        assert!(md.contains("> Completion note: Root cause was the viewport clamp. Fixed with min-height: 0."));
+        // Hidden lists are shown by default (the toggle is off).
+        assert!(md.contains("## List: On Hold (id=11)"));
+    }
+
+    #[test]
+    fn board_export_hides_hidden_lists_and_applies_filters() {
+        let filter = CardFilter { hide_hidden: true, ..Default::default() };
+        let md = render_board(&board_with_cards(), &filter, NOW);
+        assert!(!md.contains("On Hold"), "hidden list must be skipped");
+        assert!(md.contains("filters: hide-hidden"));
+
+        // Tag filter keeps only the tagged card; the other list section stays with a no-match note.
+        let by_tag = CardFilter { tags: vec![144], ..Default::default() };
+        let md = render_board(&board_with_cards(), &by_tag, NOW);
+        assert!(md.contains("Stretch calendar"));
+        assert!(!md.contains("**Fix calendar stretch**"));
+        assert!(md.contains("_No cards match the current filter (1 card(s) in this list)._"));
+    }
+
+    #[test]
+    fn task_export_carries_full_detail() {
+        let mut t = task(92, "Stretch calendar");
+        t.doing = true;
+        t.has_due_date = true;
+        t.due_datetime = Some("2026-09-08T18:34:00.000Z".into());
+        let mut tag = Tag::default();
+        tag.id = 144;
+        tag.name = "Feature".into();
+        t.tags.push(tag);
+        let mut member = Member::default();
+        member.id = 1;
+        member.name = "Rainer".into();
+        t.members.push(member);
+        t.description = Some("Make the grid stretch.\n\nWith details.".into());
+
+        let mut checklist = Checklist::default();
+        checklist.id = 7;
+        checklist.name = "Steps".into();
+        let mut todo = Todo::default();
+        todo.id = 1;
+        todo.name = "Measure cell".into();
+        todo.done = true;
+        checklist.todos.push(todo);
+        t.checklists.push(checklist);
+
+        let comment = Comment {
+            id: 5,
+            card_id: 92,
+            message: "line one\nline two".into(),
+            added_datetime: "2026-09-07T18:40:00.000Z".into(),
+            author_name: Some("Rainer".into()),
+            ..Default::default()
+        };
+        t.comments.push(comment);
+
+        let md = render_task(&t, Some("Doing"), NOW);
+        assert!(md.starts_with("# Task: Stretch calendar (id=92)\n\n"));
+        assert!(md.contains("- **State:** doing"));
+        assert!(md.contains("- **List:** Doing (id="));
+        assert!(md.contains("- **Due:** 2026-09-08T18:34:00.000Z"));
+        assert!(md.contains("- **Tags:** Feature"));
+        assert!(md.contains("- **Members:** @Rainer"));
+        assert!(md.contains("## Description\n\nMake the grid stretch.\n\nWith details."));
+        assert!(md.contains("### Steps (id=7)"));
+        assert!(md.contains("- [x] Measure cell"));
+        assert!(md.contains("## Comments (1)"));
+        assert!(md.contains("> **Rainer** — 2026-09-07T18:40:00.000Z"));
+        assert!(md.contains("> line one\n> line two"));
+    }
+
+    #[test]
+    fn task_export_handles_empty_card() {
+        let t = task(1, "Bare");
+        let md = render_task(&t, None, NOW);
+        assert!(md.contains("- **State:** open"));
+        assert!(md.contains("_No description._"));
+        assert!(!md.contains("## Checklists"), "no checklist section when empty");
+        assert!(md.contains("## Comments (0)"));
+        assert!(md.contains("_No comments._"));
+    }
+
+    #[test]
+    fn list_export_covers_one_list_with_board_context() {
+        let board = board_with_cards();
+        let list = &board.lists[0];
+        let md = render_list(&board, list, &CardFilter::default(), NOW);
+        assert!(md.starts_with("# List: Doing (id=6)\n\n"));
+        assert!(md.contains("Board: **General** (id=3)"));
+        assert!(md.contains("- [ ] **Stretch calendar** (id=92)"));
+        assert!(!md.contains("Parked idea"), "other lists must not leak in");
+    }
+
+    #[test]
+    fn render_scope_dispatches_and_reports_missing_targets() {
+        let board = board_with_cards();
+
+        // Board scope equals render_board.
+        let via_scope = render_scope(&board, ExportScope::Board, None, None, &CardFilter::default(), NOW).unwrap();
+        assert_eq!(via_scope, render_board(&board, &CardFilter::default(), NOW));
+
+        // List scope finds the list by id and includes its board context.
+        let via_list = render_scope(&board, ExportScope::List, Some(6), None, &CardFilter::default(), NOW).unwrap();
+        assert!(via_list.starts_with("# List: Doing (id=6)\n\n"));
+
+        // Task scope finds the card in whichever list holds it.
+        let via_task = render_scope(&board, ExportScope::Task, None, Some(92), &CardFilter::default(), NOW).unwrap();
+        assert!(via_task.starts_with("# Task: Stretch calendar (id=92)\n\n"));
+        assert!(via_task.contains("- **List:** Doing (id="));
+
+        // Missing ids produce actionable errors.
+        let err = render_scope(&board, ExportScope::List, None, None, &CardFilter::default(), NOW).unwrap_err();
+        assert!(err.contains("requires a list_id"), "{err}");
+        let err = render_scope(&board, ExportScope::List, Some(999), None, &CardFilter::default(), NOW).unwrap_err();
+        assert!(err.contains("list 999 not found"), "{err}");
+        let err = render_scope(&board, ExportScope::Task, None, Some(424242), &CardFilter::default(), NOW).unwrap_err();
+        assert!(err.contains("task 424242 not found"), "{err}");
+
+        // Scope strings round-trip for API/CLI clients.
+        assert_eq!("list".parse::<ExportScope>().unwrap(), ExportScope::List);
+        assert!("bogus".parse::<ExportScope>().is_err());
+    }
+}
+

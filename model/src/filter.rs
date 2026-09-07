@@ -1,0 +1,346 @@
+//! Card filters shared by every surface that shows or exports a board.
+//!
+//! v1 of Unity's six filter popups (board / date-time / member / milestone /
+//! tag / version), condensed into one panel with a section each for due date,
+//! tags, members, milestones and versions plus a hidden-cards toggle. The
+//! struct lives in the model crate so the desktop UI, the Tauri IPC export
+//! command, the local API and the CLI all apply *identical* matching logic —
+//! see [`crate::markdown`] for the Markdown exports that consume it.
+
+use serde::{Deserialize, Serialize};
+
+use crate::Task;
+
+/// Due-date quick filter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DueMode {
+    /// No due-date restriction (default).
+    #[default]
+    Any,
+    /// Only cards with a due date in the past.
+    Overdue,
+    /// Only cards whose due date falls on today's UTC day.
+    Today,
+}
+
+/// Which id-list section of a [`CardFilter`] an option belongs to.
+#[derive(Clone, Copy)]
+pub enum FilterSection {
+    Tag,
+    Member,
+    Milestone,
+}
+
+/// Active card filters for the open board. A card is visible when it passes
+/// *every* enabled section; each id-list section uses "any-of" semantics and
+/// an empty selection disables that section (Trello-style filtering).
+///
+/// Every field deserializes with a default so API/CLI clients may send partial
+/// filter objects (e.g. `{"due":"overdue"}`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CardFilter {
+    /// Tag ids the card must carry at least one of (empty = off).
+    #[serde(default)]
+    pub tags: Vec<i64>,
+    /// Member ids assigned to the card (any-of; empty = off).
+    #[serde(default)]
+    pub members: Vec<i64>,
+    /// Milestone ids linked to the card (any-of; empty = off).
+    #[serde(default)]
+    pub milestones: Vec<i64>,
+    /// Any card version (added, done or released) to include (empty = off).
+    #[serde(default)]
+    pub versions: Vec<String>,
+    /// Due-date quick filter.
+    #[serde(default)]
+    pub due: DueMode,
+    /// Also hide cards and lists flagged `hidden` in the database.
+    #[serde(default)]
+    pub hide_hidden: bool,
+}
+
+impl CardFilter {
+    fn vec_for(&mut self, section: FilterSection) -> &mut Vec<i64> {
+        match section {
+            FilterSection::Tag => &mut self.tags,
+            FilterSection::Member => &mut self.members,
+            FilterSection::Milestone => &mut self.milestones,
+        }
+    }
+
+    /// Ids currently selected in `section` (drives chip highlighting).
+    pub fn ids_of(&self, section: FilterSection) -> &[i64] {
+        match section {
+            FilterSection::Tag => &self.tags,
+            FilterSection::Member => &self.members,
+            FilterSection::Milestone => &self.milestones,
+        }
+    }
+
+    /// Toggles `id` in the given section.
+    pub fn toggle_id(&mut self, section: FilterSection, id: i64) {
+        let ids = self.vec_for(section);
+        if let Some(pos) = ids.iter().position(|x| *x == id) {
+            ids.remove(pos);
+        } else {
+            ids.push(id);
+        }
+    }
+
+    /// How many sections are active (drives the badge on the Filter button).
+    pub fn active_count(&self) -> usize {
+        let mut n = 0;
+        if !self.tags.is_empty() {
+            n += 1;
+        }
+        if !self.members.is_empty() {
+            n += 1;
+        }
+        if !self.milestones.is_empty() {
+            n += 1;
+        }
+        if !self.versions.is_empty() {
+            n += 1;
+        }
+        if self.due != DueMode::Any {
+            n += 1;
+        }
+        if self.hide_hidden {
+            n += 1;
+        }
+        n
+    }
+
+
+    /// Whether `t` is visible under this filter.
+    ///
+    /// `now_iso` is a UTC ISO-8601 timestamp (see the app's `now_utc`); the due
+    /// checks compare strings, which is safe because ISO-8601 sorts
+    /// chronologically.
+    pub fn matches(&self, t: &Task, now_iso: &str) -> bool {
+        if self.hide_hidden && t.hidden {
+            return false;
+        }
+        if !self.tags.is_empty() && !t.tags.iter().any(|tag| self.tags.contains(&tag.id)) {
+            return false;
+        }
+        if !self.members.is_empty() && !t.members.iter().any(|mem| self.members.contains(&mem.id)) {
+            return false;
+        }
+        if !self.milestones.is_empty() && !t.milestones.iter().any(|ms| self.milestones.contains(&ms.id)) {
+            return false;
+        }
+        if !self.versions.is_empty()
+            && ![t.added_in_version.as_ref(), t.done_in_version.as_ref(), t.released_in_version.as_ref()]
+                .into_iter().flatten().any(|version| self.versions.contains(version)) {
+            return false;
+        }
+        match self.due {
+            DueMode::Any => {}
+            DueMode::Overdue => {
+                let Some(due) = t.due_datetime.as_deref() else {
+                    return false;
+                };
+                if !t.has_due_date || due >= now_iso {
+                    return false;
+                }
+            }
+            DueMode::Today => {
+                let Some(due) = t.due_datetime.as_deref() else {
+                    return false;
+                };
+                if !t.has_due_date || day_prefix(due) != day_prefix(now_iso) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Human-readable summary of the enabled sections, for export headers.
+    /// `None` when no section is active (the default filter).
+    pub fn describe(&self) -> Option<String> {
+        let ids = |values: &[i64]| values.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",");
+        let mut parts: Vec<String> = Vec::new();
+        if !self.tags.is_empty() {
+            parts.push(format!("tags=[{}]", ids(&self.tags)));
+        }
+        if !self.members.is_empty() {
+            parts.push(format!("members=[{}]", ids(&self.members)));
+        }
+        if !self.milestones.is_empty() {
+            parts.push(format!("milestones=[{}]", ids(&self.milestones)));
+        }
+        if !self.versions.is_empty() {
+            parts.push(format!("versions=[{}]", self.versions.join(", ")));
+        }
+        match self.due {
+            DueMode::Any => {}
+            DueMode::Overdue => parts.push("due=overdue".into()),
+            DueMode::Today => parts.push("due=today".into()),
+        }
+        if self.hide_hidden {
+            parts.push("hide-hidden".into());
+        }
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
+}
+
+/// First 10 chars of an ISO-8601 timestamp (`YYYY-MM-DD`).
+pub fn day_prefix(iso: &str) -> String {
+    iso.chars().take(10).collect()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Member, Milestone, Tag};
+
+    const NOW: &str = "2026-08-27T12:00:00Z";
+
+    fn base_task() -> Task {
+        let mut t = Task::default();
+        t.id = 1;
+        t.name = "Base task".into();
+        t
+    }
+
+    fn tag_with(id: i64) -> Tag {
+        let mut t = Tag::default();
+        t.id = id;
+        t.name = format!("tag{id}");
+        t
+    }
+
+    #[test]
+    fn no_filter_shows_everything() {
+        let f = CardFilter::default();
+        assert!(f.matches(&base_task(), NOW));
+        assert_eq!(f.active_count(), 0);
+        assert!(f.describe().is_none());
+    }
+
+    #[test]
+    fn tag_filter_is_any_of_and_toggles() {
+        let mut t = base_task();
+        t.tags.push(tag_with(1));
+        t.tags.push(tag_with(2));
+        let bare = base_task();
+
+        let mut f = CardFilter::default();
+        f.toggle_id(FilterSection::Tag, 2);
+        assert!(f.matches(&t, NOW));
+        assert!(!f.matches(&bare, NOW));
+        assert_eq!(f.active_count(), 1);
+
+        // Second selected tag: any-of still matches.
+        f.toggle_id(FilterSection::Tag, 3);
+        assert!(f.matches(&t, NOW));
+        // Toggling the same id again removes it (back to tag[2] only).
+        f.toggle_id(FilterSection::Tag, 2);
+        assert_eq!(f.tags, vec![3]);
+    }
+
+    #[test]
+    fn member_and_milestone_filters() {
+        let mut t = base_task();
+        let mut mem = Member::default();
+        mem.id = 7;
+        mem.name = "Rita".into();
+        t.members.push(mem);
+        let mut ms = Milestone::default();
+        ms.id = 9;
+        ms.name = "v1.0".into();
+        t.milestones.push(ms);
+
+        let by_member = CardFilter { members: vec![7], ..Default::default() };
+        assert!(by_member.matches(&t, NOW));
+        let other_member = CardFilter { members: vec![8], ..Default::default() };
+        assert!(!other_member.matches(&t, NOW));
+
+        let by_ms = CardFilter { milestones: vec![9], ..Default::default() };
+        assert!(by_ms.matches(&t, NOW));
+    }
+
+    #[test]
+    fn overdue_filter_needs_past_due_date() {
+        let mut past = base_task();
+        past.has_due_date = true;
+        past.due_datetime = Some("2026-08-27T11:59:59Z".into());
+        let mut future = base_task();
+        future.has_due_date = true;
+        future.due_datetime = Some("2026-08-27T12:00:01Z".into());
+
+        let f = CardFilter { due: DueMode::Overdue, ..Default::default() };
+        assert!(f.matches(&past, NOW));
+        assert!(!f.matches(&future, NOW));
+        assert!(!f.matches(&base_task(), NOW), "no due date at all");
+    }
+
+    #[test]
+    fn today_filter_uses_utc_day_prefix() {
+        let mut same_day = base_task();
+        same_day.has_due_date = true;
+        same_day.due_datetime = Some("2026-08-27T23:59:59Z".into());
+        let mut other_day = base_task();
+        other_day.has_due_date = true;
+        other_day.due_datetime = Some("2026-08-26T23:59:59Z".into());
+
+        let f = CardFilter { due: DueMode::Today, ..Default::default() };
+        assert!(f.matches(&same_day, NOW));
+        assert!(!f.matches(&other_day, NOW));
+    }
+
+    #[test]
+    fn hide_hidden_only_affects_flagged_cards() {
+        let mut hidden = base_task();
+        hidden.hidden = true;
+        let visible = base_task();
+
+        let on = CardFilter { hide_hidden: true, ..Default::default() };
+        assert!(!on.matches(&hidden, NOW));
+        assert!(on.matches(&visible, NOW));
+        assert_eq!(on.active_count(), 1);
+
+        assert!(CardFilter::default().matches(&hidden, NOW));
+    }
+
+    #[test]
+    fn sections_combine_with_and() {
+        let mut t = base_task();
+        t.tags.push(tag_with(1));
+        t.has_due_date = true;
+        t.due_datetime = Some("2026-08-27T09:00:00Z".into()); // overdue, due today
+
+        let both_ok = CardFilter { tags: vec![1], due: DueMode::Overdue, ..Default::default() };
+        assert!(both_ok.matches(&t, NOW));
+
+        // Tag section fails even though the due section passes.
+        let tag_fails = CardFilter { tags: vec![2], due: DueMode::Overdue, ..Default::default() };
+        assert!(!tag_fails.matches(&t, NOW));
+    }
+
+    #[test]
+    fn describe_lists_only_active_sections() {
+        let f = CardFilter {
+            tags: vec![1, 2],
+            due: DueMode::Overdue,
+            hide_hidden: true,
+            ..Default::default()
+        };
+        assert_eq!(f.describe().as_deref(), Some("tags=[1,2], due=overdue, hide-hidden"));
+
+        let versions = CardFilter { versions: vec!["0.9.0".into()], ..Default::default() };
+        assert_eq!(versions.describe().as_deref(), Some("versions=[0.9.0]"));
+    }
+
+    #[test]
+    fn due_mode_serde_is_lowercase_for_api_clients() {
+        let f: CardFilter = serde_json::from_str(r#"{"due":"overdue"}"#).unwrap();
+        assert_eq!(f.due, DueMode::Overdue);
+        let json = serde_json::to_string(&CardFilter { due: DueMode::Today, ..Default::default() }).unwrap();
+        assert!(json.contains(r#""due":"today""#), "{json}");
+    }
+}
+
+

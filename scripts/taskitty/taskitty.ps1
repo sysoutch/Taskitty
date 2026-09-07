@@ -15,6 +15,8 @@
 #   .\scripts\taskitty\taskitty.ps1 comment <task_id> "text" (or @file)
 #   .\scripts\taskitty\taskitty.ps1 attach <task_id> <image-file>
 #   .\scripts\taskitty\taskitty.ps1 comment-attach <comment_id> <image-file>
+#   .\scripts\taskitty\taskitty.ps1 export-markdown <board_id> [-Scope board|list|task] [-ListId N|-TaskId N] [-Out file.md]
+#       (filters like the GUI: -Tags id,id -Members id,id -Milestones id,id -Versions v1,v2 -Due any|overdue|today -HideHidden)
 #   .\scripts\taskitty\taskitty.ps1 tags ["<board_id>"] | create-tag ["<board_id>"] "name" [#rrggbb]
 #   .\scripts\taskitty\taskitty.ps1 tag-task <task_id> <tag_id> | untag-task <task_id> <tag_id>
 #   .\scripts\taskitty\taskitty.ps1 members | create-member "name" [description]
@@ -54,7 +56,22 @@ param(
     [string]$BoardName = "",
     # Named-only (project-config): default author recorded in the generated config.
     [int]$AuthorId = 0,
-    [string]$AuthorName = ""
+    [string]$AuthorName = "",
+    # Named-only (export-markdown): export scope and target ids.
+    [ValidateSet("board", "list", "task")]
+    [string]$Scope = "board",
+    [int]$ListId = 0,
+    [int]$TaskId = 0,
+    # Named-only (export-markdown): destination file; empty prints to stdout.
+    [string]$Out = "",
+    # Named-only (export-markdown): card filters, same semantics as the GUI filter panel.
+    [string]$Tags = "",
+    [string]$Members = "",
+    [string]$Milestones = "",
+    [string]$Versions = "",
+    [ValidateSet("any", "overdue", "today")]
+    [string]$Due = "any",
+    [switch]$HideHidden = $false
 )
 
 $ErrorActionPreference = "Stop"
@@ -391,6 +408,22 @@ function Get-ConfigAuthorId {
     return 0
 }
 
+# Shared body for start-date/due-date: set or clear one of the card's date fields.
+# (PowerShell switch clauses cannot carry comma-separated labels, so both actions
+# funnel through this helper.)
+function Set-TaskDate {
+    param([string]$Kind)
+    $label = if ($Kind -eq 'start') { 'start-date' } else { 'due-date' }
+    if (-not $Arg1 -or -not $Arg2) {
+        Write-Error "Usage: taskitty $label <task_id> `"<ISO-8601 datetime>`" | clear"
+        exit 1
+    }
+    $field = if ($Kind -eq 'start') { 'start_datetime' } else { 'due_datetime' }
+    $value = if ($Arg2 -ieq 'clear') { '' } else { Resolve-Payload $Arg2 }
+    $result = Invoke-Taskitty -Method Patch -Path "/v1/tasks/$Arg1" -Body @{ $field = $value }
+    if ($value) { Write-Output "Set $Kind date for task $($result.id) to $value" } else { Write-Output "Cleared $Kind date for task $($result.id)" }
+}
+
 switch ($Action) {
     "configure" {
         if (-not $Arg1) {
@@ -622,6 +655,35 @@ switch ($Action) {
         Write-Output "Deleted task $($result.id)"
     }
 
+    "export-markdown" {
+        if (-not $Arg1) {
+            Write-Error 'Usage: taskitty.ps1 export-markdown <board_id> [-Scope board|list|task] [-ListId N] [-TaskId N] [-Out file.md] [-Tags id,id] [-Members id,id] [-Milestones id,id] [-Versions v1,v2] [-Due any|overdue|today] [-HideHidden]'
+            exit 1
+        }
+        $body = @{ board_id = [int]$Arg1; scope = $Scope }
+        if ($ListId -gt 0) { $body.list_id = $ListId }
+        if ($TaskId -gt 0) { $body.task_id = $TaskId }
+        # Same filter fields as the GUI panel: empty selection = section off.
+        $filter = @{}
+        if ($Tags) { $filter.tags = @($Tags -split ',' | ForEach-Object { [int]$_.Trim() }) }
+        if ($Members) { $filter.members = @($Members -split ',' | ForEach-Object { [int]$_.Trim() }) }
+        if ($Milestones) { $filter.milestones = @($Milestones -split ',' | ForEach-Object { [int]$_.Trim() }) }
+        if ($Versions) { $filter.versions = @($Versions -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+        if ($Due -ne 'any') { $filter.due = $Due }
+        if ($HideHidden) { $filter.hide_hidden = $true }
+        if ($filter.Count -gt 0) { $body.filter = $filter }
+        $result = Invoke-Taskitty -Method Post -Path "/v1/export/markdown" -Body $body
+        $markdown = [string]$result.markdown
+        if (-not $markdown) { Write-Error "export returned no markdown for board $Arg1"; exit 1 }
+        if ($Out) {
+            $target = Join-Path (Get-Location).Path $Out
+            Set-Content -Path $target -Value $markdown -NoNewline -Encoding utf8
+            Write-Output "Wrote $target ($($markdown.Length) chars, scope=$Scope)"
+        } else {
+            Write-Output $markdown
+        }
+    }
+
     "description" {
         if (-not $Arg1 -or -not $Arg2) {
             Write-Error 'Usage: taskitty description <task_id> "Description markdown"'
@@ -631,16 +693,9 @@ switch ($Action) {
         Write-Output "Set description for task $($result.id)"
     }
 
-    "start-date", "due-date" {
-        if (-not $Arg1 -or -not $Arg2) {
-            Write-Error "Usage: taskitty $Action <task_id> `"<ISO-8601 datetime>`" | clear"
-            exit 1
-        }
-        $field = if ($Action -eq 'start-date') { 'start_datetime' } else { 'due_datetime' }
-        $value = if ($Arg2 -ieq 'clear') { '' } else { Resolve-Payload $Arg2 }
-        $result = Invoke-Taskitty -Method Patch -Path "/v1/tasks/$Arg1" -Body @{ $field = $value }
-        if ($value) { Write-Output "Set $($Action.Split('-')[0]) date for task $($result.id) to $value" } else { Write-Output "Cleared $($Action.Split('-')[0]) date for task $($result.id)" }
-    }
+    "start-date" { Set-TaskDate "start" }
+
+    "due-date" { Set-TaskDate "due" }
 
     "list-tasks" {
         if (-not $Arg1) {
@@ -865,7 +920,7 @@ switch ($Action) {
 
     default {
         Write-Error "Unknown action: $Action"
-        Write-Output "Available actions: configure, configure-url, which, token, start-api (start), stop-api (stop), status, health, boards, create-board, create-list, delete-board, project-config, board, add, done, undone, doing, on_hold, off_doing, off_on_hold, rename, description, start-date, due-date, list-tasks, task, comment, edit_comment, delete_comment, attach, comment-attach, tags, create-tag, tag-task, untag-task, members, create-member, member-task, unassign-member, board-member, unassign-board-member, delete"
+        Write-Output "Available actions: configure, configure-url, which, token, start-api (start), stop-api (stop), status, health, boards, create-board, create-list, delete-board, project-config, board, add, done, undone, doing, on_hold, off_doing, off_on_hold, rename, description, start-date, due-date, list-tasks, task, comment, edit_comment, delete_comment, attach, comment-attach, tags, create-tag, tag-task, untag-task, members, create-member, member-task, unassign-member, board-member, unassign-board-member, delete, export-markdown"
         exit 1
     }
 }

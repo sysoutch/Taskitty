@@ -6,6 +6,8 @@ Trello-style kanban board app originally written in Unity/C#. The goal is full
 `taskitty.sqlite` files as the original, so you can switch between the two at
 any time.
 
+![Taskitty](docs/images/taskitty.png)
+
 ## Workspace layout
 
 | Crate | Path | Purpose |

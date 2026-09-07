@@ -617,6 +617,49 @@ async function cmdDelete(args) {
   console.log(`Deleted task ${args[0]}`);
 }
 
+async function cmdExportMarkdown(args) {
+  const usage = 'Usage: taskitty export-markdown ["<board_id>"] [--scope board|list|task] [--list-id N] [--task-id N] [--out file.md]\n' +
+    '            filters (same semantics as the GUI): --tags id,id --members id,id --milestones id,id\n' +
+    '            --versions v1,v2 --due any|overdue|today --hide-hidden';
+  let explicitBoard = null;
+  const body = { scope: 'board' };
+  const filter = {};
+  let outPath = null;
+  const ids = (v) => String(v).split(',').map((s) => Number(s.trim())).filter(Number.isInteger);
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (/^\d+$/.test(a.trim())) {
+      if (explicitBoard !== null) fail(`${usage}\nonly one board id`);
+      explicitBoard = a.trim();
+    } else if (a === '--scope') {
+      const v = String(args[++i] ?? '');
+      if (!['board', 'list', 'task'].includes(v)) fail(`${usage}: --scope must be board, list or task`);
+      body.scope = v;
+    } else if (a === '--list-id' && args[i + 1] !== undefined) body.list_id = Number(args[++i]);
+    else if (a === '--task-id' && args[i + 1] !== undefined) body.task_id = Number(args[++i]);
+    else if (a === '--tags' && args[i + 1] !== undefined) filter.tags = ids(args[++i]);
+    else if (a === '--members' && args[i + 1] !== undefined) filter.members = ids(args[++i]);
+    else if (a === '--milestones' && args[i + 1] !== undefined) filter.milestones = ids(args[++i]);
+    else if (a === '--versions' && args[i + 1] !== undefined) filter.versions = String(args[++i]).split(',').map((s) => s.trim()).filter(Boolean);
+    else if (a === '--due') {
+      const v = String(args[++i] ?? '');
+      if (!['any', 'overdue', 'today'].includes(v)) fail(`${usage}: --due must be any, overdue or today`);
+      filter.due = v;
+    } else if (a === '--hide-hidden') filter.hide_hidden = true;
+    else if (a === '--out' && args[i + 1] !== undefined) outPath = path.resolve(process.cwd(), args[++i]);
+    else fail(`${usage}\nUnknown argument: ${a}`);
+  }
+  const boardId = resolveBoardId(explicitBoard, 'export-markdown ["<board_id>"]');
+  body.board_id = boardId;
+  if (Object.keys(filter).length > 0) body.filter = filter;
+  const r = await api('POST', '/v1/export/markdown', body);
+  const markdown = typeof r === 'string' ? r : r.markdown;
+  if (!markdown) fail(`export returned no markdown for board ${boardId}`);
+  const text = markdown.endsWith('\n') ? markdown : `${markdown}\n`;
+  if (outPath) { fs.writeFileSync(outPath, text); console.log(`Wrote ${path.basename(outPath)} (${text.length} chars, scope=${body.scope})`); }
+  else process.stdout.write(text);
+}
+
 function excerpt(value, max) {
   const s = String(value ?? '').trim();
   return s.length > max ? `${s.slice(0, max)}...` : s;
@@ -742,6 +785,7 @@ switch (action) {
   case 'board-member': run(() => cmdBoardMember(rest)); break;
   case 'unassign-board-member': run(() => cmdUnassignBoardMember(rest)); break;
   case 'delete': run(() => cmdDelete(rest)); break;
+  case 'export-markdown': run(() => cmdExportMarkdown(rest)); break;
   default:
     console.log(`Taskitty API CLI - endpoint ${API_URL} (override with TASKITTY_API_URL)`);
     console.log('Lifecycle : configure <taskitty-api path> | configure-url <http://host:port> | which | start | stop | status | health | token');
@@ -759,6 +803,8 @@ switch (action) {
     console.log('Comments  : comment <task_id> "text" | edit_comment <comment_id> "new text" (both accept @file)');
     console.log('            delete_comment <comment_id> - ids come from `task` or the board graph');
     console.log('Files     : attach <task_id> <file> sets the card cover | comment-attach <comment_id> <file>');
+    console.log('Export    : export-markdown ["<board_id>"] [--scope board|list|task] [--list-id N|--task-id N] [--out file.md]');
+    console.log('            filters like the GUI: --tags id,id --members id,id --milestones id,id --versions v1,v2 --due any|overdue|today --hide-hidden');
     console.log('Workspace : --workspace <path> on any task action; otherwise ./taskitty.json "databasePath" (cwd); else the API active workspace');
     console.log('Board id  : omitted board ids default to ./taskitty.json "boardId" when that config selected the workspace; an explicit number always wins');
     console.log('Author    : add/comment attribute tasks/comments to ./taskitty.json "authorId" when that config selected the workspace (per-workspace member id)');

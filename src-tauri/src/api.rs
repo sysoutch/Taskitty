@@ -16,7 +16,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use getrandom::fill;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use taskitty_model::{Board, List, Member, Tag, Task};
+use taskitty_model::{Board, CardFilter, ExportScope, List, Member, Tag, Task};
 
 use crate::{db::AppDb, mutate, query, workspace};
 
@@ -90,6 +90,19 @@ struct CreateMember { name: String, description: Option<String>, workspace: Opti
 struct TaskMember { member_id: i64, workspace: Option<String> }
 #[derive(Deserialize)]
 struct UploadAttachment { name: String, data_base64: String, workspace: Option<String> }
+
+/// Markdown export request. `scope` is `"board"`, `"list"` or `"task"`; the
+/// matching id (`list_id` / `task_id`) must be present for list/task scope.
+/// `filter` accepts any subset of the GUI filter fields (missing = off).
+#[derive(Deserialize)]
+struct ExportMarkdown {
+    board_id: i64,
+    scope: ExportScope,
+    list_id: Option<i64>,
+    task_id: Option<i64>,
+    filter: Option<CardFilter>,
+    workspace: Option<String>,
+}
 
 fn authorize(headers: &HeaderMap, state: &ApiState) -> Result<(), ApiError> {
     let value = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or_default();
@@ -218,6 +231,17 @@ async fn delete_list(headers: HeaderMap, State(state): State<ApiState>, Path(id)
 async fn list_tasks(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<List>, ApiError> {
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
     Ok(Json(db.with_conn(|conn| query::list_page(conn, id, 0, i64::MAX)).map_err(ApiError::from)?))
+}
+
+/// Renders a Markdown export of the requested scope from the full database
+/// graph (never the lazy-loaded UI state), applying the same `CardFilter`
+/// semantics as the GUI. The rendered text comes back in `markdown`.
+async fn export_markdown(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<ExportMarkdown>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    let filter = req.filter.unwrap_or_default();
+    let markdown = db.with_conn(|conn| query::markdown_export(conn, req.board_id, req.scope, req.list_id, req.task_id, &filter))
+        .map_err(ApiError::bad)?;
+    Ok(Json(json!({ "board_id": req.board_id, "scope": req.scope.to_string(), "markdown": markdown })))
 }
 
 async fn create_task(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<CreateTask>) -> Result<Json<Value>, ApiError> {
@@ -433,6 +457,7 @@ pub async fn serve(port: u16) -> Result<(), String> {
         .route("/v1/tasks/{id}/members/{member_id}", axum::routing::delete(remove_task_member))
         .route("/v1/boards/{id}/members", post(add_board_member))
         .route("/v1/boards/{id}/members/{member_id}", axum::routing::delete(remove_board_member))
+        .route("/v1/export/markdown", post(export_markdown))
         .with_state(state);
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     eprintln!("Taskitty local API listening at http://{addr}");

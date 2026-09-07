@@ -13,7 +13,7 @@
 use js_sys::{Function, Object};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
-use taskitty_model::{Attachment, Board, CalendarTask, List, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task};
+use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, List, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task};
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_futures::JsFuture;
 
@@ -158,6 +158,30 @@ pub async fn task_detail(task_id: i64) -> Result<Task, String> {
     invoke("task_detail", one("taskId", serde_json::json!(task_id))).await
 }
 
+/// `export_markdown(boardId, scope, listId?, taskId?, filter)` → rendered
+/// Markdown for the requested scope. The native side loads the *full* board
+/// graph from SQLite (never the lazy-loaded UI state) and applies the same
+/// [`CardFilter`] as the GUI, so exports match what the filters show.
+pub async fn export_markdown(board_id: i64, scope: &str, list_id: Option<i64>, task_id: Option<i64>, filter: &CardFilter) -> Result<String, String> {
+    if !is_tauri() {
+        let mut body = serde_json::json!({ "scope": scope });
+        if let Some(id) = list_id { body["list_id"] = serde_json::json!(id); }
+        if let Some(id) = task_id { body["task_id"] = serde_json::json!(id); }
+        body["filter"] = serde_json::to_value(filter).map_err(|e| e.to_string())?;
+        #[derive(serde::Deserialize)]
+        struct ExportResponse { markdown: String }
+        return browser_post::<ExportResponse>(&format!("/browser-api/boards/{board_id}/export-markdown"), body)
+            .await.map(|res| res.markdown);
+    }
+    let mut args = Map::new();
+    args.insert("boardId".into(), serde_json::json!(board_id));
+    args.insert("scope".into(), Value::String(scope.to_string()));
+    if let Some(id) = list_id { args.insert("listId".into(), serde_json::json!(id)); }
+    if let Some(id) = task_id { args.insert("taskId".into(), serde_json::json!(id)); }
+    args.insert("filter".into(), serde_json::to_value(filter).map_err(|e| e.to_string())?);
+    invoke("export_markdown", args).await
+}
+
 pub async fn create_board(name: String, description: Option<String>) -> Result<i64, String> {
     if !is_tauri() {
         return browser_post(
@@ -270,6 +294,17 @@ pub async fn save_task(task: &Task) -> Result<(), String> {
     invoke::<()>("save_task", one("task", v)).await
 }
 
+/// `set_card_date(taskId, field, value)` — partial start/due update used by the
+/// calendar drag-reschedule; only the given field changes. Desktop-only (there is
+/// no browser-api route for task edits).
+pub async fn set_card_date(task_id: i64, field: &str, value: String) -> Result<(), String> {
+    let mut args = Map::new();
+    args.insert("taskId".into(), serde_json::json!(task_id));
+    args.insert("field".into(), Value::String(field.to_string()));
+    args.insert("value".into(), Value::String(value));
+    invoke::<()>("set_card_date", args).await
+}
+
 pub async fn delete_task(task_id: i64) -> Result<(), String> {
     invoke::<()>("delete_task", one("taskId", serde_json::json!(task_id))).await
 }
@@ -282,6 +317,9 @@ pub async fn start_window_drag() -> Result<(), String> { invoke("start_window_dr
 pub async fn toggle_window_maximized() -> Result<bool, String> { invoke("toggle_window_maximized", Map::new()).await }
 pub async fn window_is_maximized() -> Result<bool, String> { invoke("window_is_maximized", Map::new()).await }
 pub async fn close_window() -> Result<(), String> { invoke("close_window", Map::new()).await }
+
+/// `open_external_url(url)` → opens a validated http(s) link in the system browser.
+pub async fn open_external(url: String) -> Result<(), String> { invoke("open_external_url", one("url", Value::String(url))).await }
 
 // ---------------------------------------------------------------------------
 // Local automation API (settings overlay)

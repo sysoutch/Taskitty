@@ -558,6 +558,21 @@ fn attach_task_details(conn: &Connection, tasks: &mut [Task]) -> Result<(), Erro
     Ok(())
 }
 
+/// Loads the full board graph and renders a Markdown export for `scope`.
+/// Shared by the Tauri command, the local API route and the dev server so a
+/// GUI, API or CLI export of the same scope + filter is byte-identical.
+pub fn markdown_export(
+    conn: &Connection,
+    board_id: i64,
+    scope: ExportScope,
+    list_id: Option<i64>,
+    task_id: Option<i64>,
+    filter: &CardFilter,
+) -> Result<String, String> {
+    let board = load_board(conn, board_id).map_err(|e| e.to_string())?;
+    taskitty_model::markdown::render_scope(&board, scope, list_id, task_id, filter, &crate::db::now_utc())
+}
+
 /// Board layout metadata: the board row, its lists in display order (each with
 /// an authoritative `task_total` but no tasks) and its tag definitions. This is
 /// what a lazy open fetches first — small even for boards with thousands of

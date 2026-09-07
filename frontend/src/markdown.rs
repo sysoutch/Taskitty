@@ -1,6 +1,34 @@
-//! Safe CommonMark rendering for generated reports and other text previews.
+//! Safe CommonMark rendering for generated reports and task card content.
 
-use pulldown_cmark::{html, Options, Parser};
+use pulldown_cmark::{html, Event, Options, Parser, Tag, TagEnd};
+
+/// Extensions used for task titles/descriptions: GFM tables, strikethrough,
+/// task lists and blockquote tags. Smart punctuation is deliberately left off
+/// so card text keeps its literal characters. (A fn, not a const: bitflags'
+/// `BitOr` impl is not `const_fn`.)
+fn rich_options() -> Options {
+    Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_GFM
+        | Options::ENABLE_SUPERSCRIPT
+        | Options::ENABLE_SUBSCRIPT
+}
+
+/// Renders task titles/descriptions with full CommonMark + GFM formatting and
+/// **sanitised** raw-HTML passthrough: allowlisted tags (links, emphasis,
+/// images with http(s) sources, …) survive, everything else — scripts, event
+/// handlers, `javascript:` URLs, iframes — is stripped or escaped. Block-level
+/// output (paragraphs, lists, code blocks).
+pub fn render_rich(source: &str) -> String {
+    render_with(source, false)
+}
+
+/// Like [`render_rich`] but without paragraph/heading wrappers and with line
+/// breaks collapsed to spaces — for single-line surfaces such as card titles.
+pub fn render_rich_inline(source: &str) -> String {
+    render_with(source, true)
+}
 
 /// Converts Markdown to display HTML while treating input HTML as plain text.
 /// Report text includes card titles, so escaping first is essential: a title
@@ -10,4 +38,723 @@ pub fn render(source: &str) -> String {
     let mut output = String::new();
     html::push_html(&mut output, Parser::new_ext(&escaped, Options::all()));
     output
+}
+
+fn render_with(source: &str, inline: bool) -> String {
+    let mut out = String::new();
+    // Raw HTML inside an `HtmlBlock` arrives line by line; buffer it so a tag
+    // split across lines is sanitised as one fragment.
+    let mut html_block: Option<String> = None;
+    // Image state: keep the destination while collecting, or suppress inner
+    // text entirely when the URL was rejected (alt is dropped for simplicity).
+    enum Img {
+        None,
+        Keep(String),
+        Skip,
+    }
+    let mut img = Img::None;
+    // Inside a drop-content tag (script/style/…) across fragments: its body is
+    // suppressed until the matching close tag arrives in a later fragment.
+    let mut dropped_html: Option<String> = None;
+
+    for event in Parser::new_ext(source, rich_options()) {
+        match event {
+            Event::Start(tag) => match tag {
+                Tag::Paragraph if !inline => out.push_str("<p>"),
+                Tag::Heading { level, .. } if !inline => out.push_str(&format!("<h{}>", level as u8)),
+                Tag::BlockQuote(_) => out.push_str("<blockquote>"),
+                Tag::CodeBlock(kind) => {
+                    out.push_str("<pre><code");
+                    if let pulldown_cmark::CodeBlockKind::Fenced(info) = &kind {
+                        if !info.is_empty() {
+                            out.push_str(&format!(" class=\"language{}\"", escape_html(info)));
+                        }
+                    }
+                    out.push('>');
+                }
+                Tag::HtmlBlock => html_block = Some(String::new()),
+                Tag::List(start) => match start {
+                    Some(n) if n != 1 => out.push_str(&format!("<ol start=\"{n}\">")),
+                    _ => out.push_str(if start.is_some() { "<ol>" } else { "<ul>" }),
+                },
+                Tag::Item => out.push_str("<li>"),
+                Tag::Table(_) => out.push_str("<table>"),
+                Tag::TableHead => out.push_str("<thead><tr>"),
+                Tag::TableRow => out.push_str("<tr>"),
+                Tag::TableCell => out.push_str("<td>"),
+                Tag::Emphasis => out.push_str("<em>"),
+                Tag::Strong => out.push_str("<strong>"),
+                Tag::Strikethrough => out.push_str("<del>"),
+                Tag::Superscript => out.push_str("<sup>"),
+                Tag::Subscript => out.push_str("<sub>"),
+                Tag::Link { dest_url, .. } => match safe_web_url(&dest_url) {
+                    Some(url) => out.push_str(&format!(
+                        "<a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">",
+                        escape_html(&url)
+                    )),
+                    None => {} // unsafe destination: render the label as plain text
+                },
+                Tag::Image { dest_url, .. } => match safe_web_url(&dest_url) {
+                    Some(url) => img = Img::Keep(escape_html(&url)),
+                    None => img = Img::Skip,
+                },
+                _ => {} // footnotes / metadata blocks are not enabled
+            },
+            Event::End(end) => match end {
+                TagEnd::Paragraph if !inline => out.push_str("</p>"),
+                TagEnd::Heading(level) if !inline => out.push_str(&format!("</h{}>", level as u8)),
+                TagEnd::BlockQuote(_) => out.push_str("</blockquote>"),
+                TagEnd::CodeBlock => out.push_str("</code></pre>"),
+                TagEnd::HtmlBlock => {
+                    if let Some(raw) = html_block.take() {
+                        let clean = sanitize_with_state(&raw, &mut dropped_html);
+                        if !clean.trim().is_empty() {
+                            out.push_str(&clean);
+                        }
+                    }
+                }
+                TagEnd::List(ordered) => out.push_str(if ordered { "</ol>" } else { "</ul>" }),
+                TagEnd::Item => out.push_str("</li>"),
+                TagEnd::Table => out.push_str("</table>"),
+                TagEnd::TableHead => out.push_str("</thead><tbody>"),
+                TagEnd::TableRow => out.push_str("</tr>"),
+                TagEnd::TableCell => out.push_str("</td>"),
+                TagEnd::Emphasis => out.push_str("</em>"),
+                TagEnd::Strong => out.push_str("</strong>"),
+                TagEnd::Strikethrough => out.push_str("</del>"),
+                TagEnd::Superscript => out.push_str("</sup>"),
+                TagEnd::Subscript => out.push_str("</sub>"),
+                TagEnd::Link => out.push_str("</a>"),
+                TagEnd::Image => match std::mem::replace(&mut img, Img::None) {
+                    Img::Keep(src) => out.push_str(&format!("<img src=\"{src}\" alt=\"\" />")),
+                    _ => {}
+                },
+                _ => {}
+            },
+            Event::Text(text) => {
+                // Image inner text is not rendered; text inside a dropped
+                // container (script/style/…) is suppressed entirely.
+                if dropped_html.is_none() && matches!(&img, Img::None) {
+                    push_text(&mut out, &text, inline);
+                }
+            }
+            Event::Code(code) => {
+                if dropped_html.is_some() {
+                    // code inside a dropped container is suppressed too
+                } else {
+                    out.push_str("<code>");
+                    escape_html_into(&code, &mut out);
+                    out.push_str("</code>");
+                }
+            }
+            Event::Html(raw) | Event::InlineHtml(raw) => match &mut html_block {
+                Some(buf) => buf.push_str(&raw), // flushed at TagEnd::HtmlBlock
+                None => {
+                    let clean = sanitize_with_state(&raw, &mut dropped_html);
+                    if !clean.trim().is_empty() {
+                        out.push_str(&clean);
+                    }
+                }
+            },
+            Event::SoftBreak => {
+                if inline {
+                    out.push(' ');
+                } else {
+                    out.push('\n');
+                }
+            }
+            Event::HardBreak => out.push_str("<br />"),
+            Event::Rule => out.push_str("<hr />"),
+            Event::TaskListMarker(done) => out.push_str(&format!(
+                "<input type=\"checkbox\" disabled{}",
+                if done { " checked" } else { "" }
+            )),
+            _ => {} // math / footnotes are not enabled for task text
+        }
+    }
+    out
+}
+
+fn push_text(out: &mut String, text: &str, inline: bool) {
+    if !inline {
+        escape_html_into(text, out);
+        return;
+    }
+    // Inline surface (card titles): collapse newlines so the title stays one line.
+    for ch in text.chars() {
+        if ch == '\n' || ch == '\r' {
+            if !out.ends_with(' ') && !out.is_empty() {
+                out.push(' ');
+            }
+        } else {
+            escape_char(ch, out);
+        }
+    }
+}
+
+/// Escapes the five HTML-significant characters.
+fn escape_html(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    escape_html_into(value, &mut out);
+    out
+}
+
+fn escape_html_into(value: &str, out: &mut String) {
+    for ch in value.chars() {
+        escape_char(ch, out);
+    }
+}
+
+fn escape_char(ch: char, out: &mut String) {
+    match ch {
+        '&' => out.push_str("&amp;"),
+        '<' => out.push_str("&lt;"),
+        '>' => out.push_str("&gt;"),
+        '"' => out.push_str("&quot;"),
+        _ => out.push(ch),
+    }
+}
+
+/// Accepts only absolute web URLs (`http://` / `https://`, case-insensitive)
+/// without control characters — the schemes a task link may point at.
+fn safe_web_url(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return None;
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Raw-HTML fragment sanitiser (allowlist)
+// ---------------------------------------------------------------------------
+
+/// Elements that may survive raw HTML in task titles/descriptions.
+const ALLOWED_TAGS: &[&str] = &[
+    "a", "b", "i", "u", "s", "em", "strong", "mark", "code", "span", "br", "sub", "sup", "small",
+    "del", "ins", "p", "div", "hr", "img",
+];
+
+/// Void elements: legal without a closing tag.
+const VOID_TAGS: &[&str] = &["br", "hr", "img"];
+
+/// Elements whose *content* must be dropped as well (script bodies, embedded
+/// objects, …) — skipping to the matching close tag keeps their payload out of
+/// the output entirely. The state survives across fragments so inline
+/// `<script>…</script>` pairs split over events are still suppressed.
+const DROP_CONTENT_TAGS: &[&str] = &[
+    "script", "style", "iframe", "object", "embed", "noscript", "template", "svg", "math", "form",
+    "link", "meta", "base", "frame", "frameset", "head", "body",
+];
+
+/// Sanitises one raw-HTML fragment with fresh state (single-shot convenience).
+#[cfg(test)]
+fn sanitize_html_fragment(raw: &str) -> String {
+    let mut dropped = None;
+    sanitize_with_state(raw, &mut dropped)
+}
+
+/// Stateful variant used by the event walker: `dropped` carries an open
+/// drop-content tag between fragments so its body is suppressed until closed.
+fn sanitize_with_state(raw: &str, dropped: &mut Option<String>) -> String {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut out = String::with_capacity(raw.len());
+    let mut i = 0;
+
+    // If a previous fragment opened a drop-content container, look for its
+    // close tag here and skip everything up to (and including) it.
+    if let Some(tag) = dropped.take() {
+        let close = format!("</{tag}");
+        match find_ignore_case(&chars, 0, &close) {
+            Some(pos) => i = skip_tag_end(&chars, pos).unwrap_or(chars.len()),
+            None => {
+                *dropped = Some(tag); // still inside: emit nothing at all
+                return String::new();
+            }
+        }
+    }
+
+    while i < chars.len() {
+        if chars[i] != '<' {
+            escape_char(chars[i], &mut out);
+            i += 1;
+            continue;
+        }
+        match parse_tag(&chars, i) {
+            TagParse::Comment | TagParse::Declaration => {
+                // Comments / doctypes / processing instructions: drop silently.
+                if let Some(end) = skip_to_gt(&chars, i) {
+                    i = end;
+                } else {
+                    break;
+                }
+            }
+            TagParse::Close(name) => {
+                if ALLOWED_TAGS.contains(&name.as_str()) && !VOID_TAGS.contains(&name.as_str()) {
+                    out.push_str("</");
+                    out.push_str(&name);
+                    out.push('>');
+                }
+                i = skip_tag_end(&chars, i).unwrap_or(chars.len());
+            }
+            TagParse::Open(name, attrs) => {
+                if DROP_CONTENT_TAGS.contains(&name.as_str()) {
+                    // Drop the element *and* everything up to its close tag.
+                    let close = format!("</{name}");
+                    match find_ignore_case(&chars, i + 1, &close) {
+                        Some(pos) => {
+                            i = skip_tag_end(&chars, pos).unwrap_or(chars.len());
+                            continue;
+                        }
+                        None => {
+                            *dropped = Some(name); // body continues in later fragments
+                            break;
+                        }
+                    }
+                }
+                if ALLOWED_TAGS.contains(&name.as_str()) {
+                    // Attributes are buffered so an image without a safe http(s)
+                    // source can be dropped entirely instead of leaving a bare
+                    // `<img>` behind.
+                    let mut attrs_out = String::new();
+                    if push_filtered_attrs(&name, &attrs, &mut attrs_out) {
+                        out.push('<');
+                        out.push_str(&name);
+                        out.push_str(&attrs_out);
+                        out.push('>');
+                    }
+                }
+                i = skip_tag_end(&chars, i).unwrap_or(chars.len());
+            }
+            TagParse::None => {
+                escape_char('<', &mut out);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+enum TagParse {
+    /// `<` is not the start of a tag — emit it as escaped text.
+    None,
+    /// `<!-- … -->`.
+    Comment,
+    /// `<!…>` or `<?…?>` (doctypes / processing instructions).
+    Declaration,
+    Close(String),
+    Open(String, String), // name + raw attribute area
+}
+
+/// Parses the tag starting at `chars[i] == '<'`; for open tags also returns
+/// the raw attribute area between the name and the closing `>`.
+fn parse_tag(chars: &[char], i: usize) -> TagParse {
+    if i + 1 >= chars.len() {
+        return TagParse::None;
+    }
+    match chars[i + 1] {
+        '!' => {
+            let is_comment = chars.get(i + 2) == Some(&'-') && chars.get(i + 3) == Some(&'-');
+            if is_comment {
+                TagParse::Comment
+            } else {
+                TagParse::Declaration
+            }
+        }
+        '?' => TagParse::Declaration,
+        '/' => match read_name(chars, i + 2) {
+            Some(name) if !name.is_empty() => TagParse::Close(name),
+            _ => TagParse::None,
+        },
+        c if c.is_ascii_alphabetic() => {
+            let name = read_name(chars, i + 1).unwrap_or_default();
+            if name.is_empty() {
+                return TagParse::None;
+            }
+            // The attribute area runs to the first unquoted `>`; an unterminated
+            // quote or a missing `>` means this is not a tag we can trust.
+            let mut j = i + 1 + name.len();
+            while j < chars.len() {
+                match chars[j] {
+                    '"' | '\'' => match skip_quoted(chars, j) {
+                        Some(end) => j = end,
+                        None => return TagParse::None,
+                    },
+                    '>' => break,
+                    _ => j += 1,
+                }
+            }
+            if j >= chars.len() {
+                return TagParse::None; // no closing `>`: treat as text
+            }
+            let attrs: String = chars[i + 1 + name.len()..j].iter().collect();
+            TagParse::Open(name, attrs)
+        }
+        _ => TagParse::None,
+    }
+}
+
+/// Reads an XML-ish name (`[A-Za-z][A-Za-z0-9:-]*`) starting at `start`,
+/// lowercased; `None` when the position does not start a name.
+fn read_name(chars: &[char], start: usize) -> Option<String> {
+    let first = *chars.get(start)?;
+    if !first.is_ascii_alphabetic() {
+        return None;
+    }
+    let mut end = start + 1;
+    while let Some(c) = chars.get(end) {
+        if c.is_ascii_alphanumeric() || *c == '-' || *c == ':' {
+            end += 1;
+        } else {
+            break;
+        }
+    }
+    Some(chars[start..end].iter().collect::<String>().to_ascii_lowercase())
+}
+
+/// Skips a quoted string starting at `chars[i]` (the opening quote itself);
+/// returns the index just past the closing quote.
+fn skip_quoted(chars: &[char], i: usize) -> Option<usize> {
+    let quote = chars[i];
+    let mut j = i + 1;
+    while j < chars.len() {
+        if chars[j] == quote {
+            return Some(j + 1);
+        }
+        j += 1;
+    }
+    None
+}
+
+/// Index just past the `>` that closes the tag starting at `i` (quote-aware).
+fn skip_tag_end(chars: &[char], i: usize) -> Option<usize> {
+    let mut j = i + 1;
+    while j < chars.len() {
+        match chars[j] {
+            '"' | '\'' => j = skip_quoted(chars, j)?,
+            '>' => return Some(j + 1),
+            _ => j += 1,
+        }
+    }
+    None
+}
+
+/// First index at/after `from` where the character sequence equals `needle`
+/// (case-insensitive); `None` when absent.
+fn find_ignore_case(chars: &[char], from: usize, needle: &str) -> Option<usize> {
+    let n = needle.chars().count();
+    if chars.len() < from + n {
+        return None;
+    }
+    for start in from..=chars.len() - n {
+        if chars[start..start + n].iter().collect::<String>().eq_ignore_ascii_case(needle) {
+            return Some(start);
+        }
+    }
+    None
+}
+
+/// Index just past the first `>` at/after `from` (used to skip comments etc.).
+fn skip_to_gt(chars: &[char], from: usize) -> Option<usize> {
+    for j in from..chars.len() {
+        if chars[j] == '>' {
+            return Some(j + 1);
+        }
+    }
+    None
+}
+
+/// Emits the filtered attribute list for an allowlisted tag into `out`. Only
+/// explicit, per-tag attributes survive; everything else (event handlers,
+/// `style`, …) is dropped. Returns `false` — writing nothing — when an image
+/// has no safe http(s) source, so the element itself can be suppressed.
+fn push_filtered_attrs(tag: &str, raw_attrs: &str, out: &mut String) -> bool {
+    let attrs = parse_attr_list(raw_attrs);
+    match tag {
+        "a" => {
+            let mut has_href = false;
+            for (name, value) in &attrs {
+                if name == "href" {
+                    if let Some(v) = value.as_deref().and_then(safe_web_url) {
+                        out.push_str(&format!(" href=\"{}\"", escape_html(&v)));
+                        has_href = true;
+                    }
+                } else if name == "target" && value.as_deref() == Some("_blank") {
+                    out.push_str(" target=\"_blank\"");
+                }
+            }
+            if has_href {
+                // Never let a task link navigate the app window away.
+                out.push_str(" rel=\"noopener noreferrer\"");
+            }
+        }
+        "img" => {
+            // An image only earns its tag when a safe http(s) `src` survives;
+            // otherwise drop it entirely (a bare `<img>` is just noise).
+            let mut src = None;
+            let mut extra = String::new();
+            for (name, value) in &attrs {
+                match name.as_str() {
+                    "src" => src = value.as_deref().and_then(safe_web_url),
+                    "alt" | "title" => {
+                        if let Some(v) = value {
+                            extra.push_str(&format!(" {}=\"{}\"", name, escape_html(v)));
+                        } else {
+                            extra.push_str(&format!(" {}", name));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            match src {
+                Some(v) => out.push_str(&format!(" src=\"{}\"{}", escape_html(&v), extra)),
+                None => return false,
+            }
+        }
+        "span" | "div" | "p" | "code" | "b" | "i" | "u" | "s" | "em" | "strong" | "mark"
+        | "sub" | "sup" | "small" | "del" | "ins" => {
+            for (name, value) in &attrs {
+                if name == "class" || name == "id" {
+                    let v = match value {
+                        Some(v) if is_plain_identifier(v) => v.clone(),
+                        _ => continue,
+                    };
+                    out.push_str(&format!(" {}=\"{}\"", name, escape_html(&v)));
+                }
+            }
+        }
+        "br" | "hr" => {} // void elements take no attributes here
+        _ => {} // unknown tag names never reach the allowlist above
+    }
+    true
+}
+
+/// True for a plain CSS-ish identifier (letters/digits/`-`/`_`, not starting
+/// with a digit) — the only shape accepted for `class` / `id`.
+fn is_plain_identifier(value: &str) -> bool {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && !value.is_empty()
+}
+
+/// Splits a raw attribute area into `(name, value)` pairs. Values may be
+/// double-quoted, single-quoted, or absent; malformed input simply yields
+/// fewer attributes (the tag itself is still allowlisted by name).
+fn parse_attr_list(raw: &str) -> Vec<(String, Option<String>)> {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut attrs = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        if i >= chars.len() {
+            break;
+        }
+        // Attribute name: letters/digits/`-`/`_`/`.`/`:`.
+        let start = i;
+        while i < chars.len()
+            && (chars[i].is_ascii_alphanumeric() || matches!(chars[i], '-' | '_' | '.' | ':'))
+        {
+            i += 1;
+        }
+        if i == start {
+            i += 1; // stray character: skip it and keep parsing
+            continue;
+        }
+        let name: String = chars[start..i].iter().collect::<String>().to_ascii_lowercase();
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        if i >= chars.len() || chars[i] != '=' {
+            attrs.push((name, None)); // bare attribute (e.g. `disabled`)
+            continue;
+        }
+        i += 1; // consume '='
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        if i >= chars.len() {
+            attrs.push((name, None));
+            break;
+        }
+        match chars[i] {
+            '"' | '\'' => {
+                let quote = chars[i];
+                let vstart = i + 1;
+                let mut j = vstart;
+                while j < chars.len() && chars[j] != quote {
+                    j += 1;
+                }
+                if j >= chars.len() {
+                    attrs.push((name, None)); // unterminated quote: drop value
+                    break;
+                }
+                let value: String = chars[vstart..j].iter().collect();
+                attrs.push((name, Some(value)));
+                i = j + 1;
+            }
+            _ => {
+                // Unquoted value: runs to whitespace.
+                let vstart = i;
+                while i < chars.len() && !chars[i].is_whitespace() {
+                    i += 1;
+                }
+                let value: String = chars[vstart..i].iter().collect();
+                attrs.push((name, Some(value)));
+            }
+        }
+    }
+    attrs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_text_is_escaped() {
+        assert_eq!(render_rich_inline("a < b & c > d"), "a &lt; b &amp; c &gt; d");
+    }
+
+    #[test]
+    fn markdown_formatting_renders() {
+        let html = render_rich("# Title\n\nSome **bold** and *italic* text.");
+        assert!(html.contains("<h1>Title</h1>"), "{html}");
+        assert!(html.contains("<strong>bold</strong>"), "{html}");
+        assert!(html.contains("<em>italic</em>"), "{html}");
+    }
+
+    #[test]
+    fn inline_mode_drops_block_wrappers() {
+        assert_eq!(render_rich_inline("hello **world**"), "hello <strong>world</strong>");
+        assert_eq!(render_rich_inline("# heading text"), "heading text");
+        assert_eq!(render_rich_inline("line one\nline two"), "line one line two");
+    }
+
+    #[test]
+    fn markdown_links_render_with_safe_rel() {
+        let html = render_rich("[urage](https://urage.net/)");
+        assert!(
+            html.contains("<a href=\"https://urage.net/\" target=\"_blank\" rel=\"noopener noreferrer\">"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn unsafe_markdown_link_destinations_are_not_linked() {
+        let html = render_rich("[x](javascript:alert(1)) and [y](file:///etc/passwd)");
+        assert!(!html.contains("<a "), "{html}");
+        assert!(html.contains("x"), "{html}");
+    }
+
+    #[test]
+    fn raw_anchor_with_blank_target_survives() {
+        let html = render_rich_inline(r#"<a href="https://urage.net/" target="_blank">https://urage.net/</a>"#);
+        assert!(
+            html.contains("<a href=\"https://urage.net/\" target=\"_blank\" rel=\"noopener noreferrer\">"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn raw_anchor_with_javascript_href_loses_its_href() {
+        let html = render_rich_inline(r#"<a href="javascript:alert(1)">click</a>"#);
+        assert!(!html.contains("javascript:"), "{html}");
+        assert!(html.contains(">click</a>"), "{html}");
+    }
+
+    #[test]
+    fn event_handlers_and_unknown_tags_are_stripped() {
+        let html = render_rich_inline(r#"<div onclick="alert(1)" class="x">text <b bold="yes"><i>ok</i></b></div>"#);
+        assert!(!html.contains("onclick"), "{html}");
+        assert!(html.contains("<b><i>ok</i></b>"), "{html}");
+    }
+
+    #[test]
+    fn script_content_is_dropped_entirely() {
+        let html = render_rich("before<script>alert('x')</script>after");
+        assert!(!html.contains("alert"), "{html}");
+        assert!(html.contains("before"), "{html}");
+        assert!(html.contains("after"), "{html}");
+    }
+
+    #[test]
+    fn iframe_and_style_blocks_are_dropped() {
+        let html = render_rich("<iframe src=\"https://evil.example\"></iframe><style>body{display:none}</style>kept");
+        assert!(!html.contains("iframe"), "{html}");
+        assert!(!html.contains("style"), "{html}");
+        assert!(html.contains("kept"), "{html}");
+    }
+
+    #[test]
+    fn comments_are_dropped() {
+        let html = render_rich_inline("a<!-- secret -->b");
+        assert!(!html.contains("secret"), "{html}");
+        assert!(html.contains("ab"), "{html}");
+    }
+
+    #[test]
+    fn images_keep_http_sources_only() {
+        let ok = render_rich_inline(r#"<img src="https://x.example/a.png" alt="pic">"#);
+        assert!(ok.contains("<img src=\"https://x.example/a.png\" alt=\"pic\">"), "{ok}");
+
+        // No safe http(s) source: the whole element is dropped, not just its attrs.
+        let bad = render_rich_inline(r#"<img src="data:image/png;base64,AAAA">"#);
+        assert!(!bad.contains("<img"), "{bad}");
+        assert!(!bad.contains("data:"), "{bad}");
+
+        // Event handlers and non-web sources are stripped; the tag itself goes too.
+        let hostile = render_rich_inline(r#"<img src=x onerror=alert(2)>"#);
+        assert_eq!(hostile, "");
+
+        let md = render_rich("![pic](https://x.example/a.png)");
+        assert!(md.contains("<img src=\"https://x.example/a.png\" alt=\"\" />"), "{md}");
+    }
+
+    #[test]
+    fn lone_less_than_sign_is_escaped() {
+        assert_eq!(sanitize_html_fragment("3 < 4"), "3 &lt; 4");
+    }
+
+    #[test]
+    fn unterminated_tag_falls_back_to_text() {
+        let html = sanitize_html_fragment("<b never closed");
+        assert!(!html.contains("<b "), "{html}");
+        assert!(html.contains("&lt;b"), "{html}");
+    }
+
+    #[test]
+    fn gfm_extras_render() {
+        let html = render_rich("~~gone~~\n\n- [x] done item");
+        assert!(html.contains("<del>gone</del>"), "{html}");
+        assert!(html.contains(r#"type="checkbox" disabled checked"#), "{html}");
+    }
+
+    #[test]
+    fn existing_escaped_render_still_neutralises_raw_html() {
+        let html = render("<script>alert('x')</script>");
+        assert!(!html.contains("<script"), "{html}");
+        assert!(html.contains("&lt;script&gt;"), "{html}");
+    }
+
+    #[test]
+    fn safe_web_url_accepts_only_http_s() {
+        assert!(safe_web_url("https://urage.net/").is_some());
+        assert!(safe_web_url("http://localhost:8080/x").is_some());
+        assert!(safe_web_url("HTTPS://UPPER.NET/").is_some());
+        assert!(safe_web_url("javascript:alert(1)").is_none());
+        assert!(safe_web_url("file:///etc/passwd").is_none());
+        assert!(safe_web_url("data:text/html,hi").is_none());
+        assert!(safe_web_url("//evil.example/x").is_none());
+        // control characters are not allowed in task links
+        assert!(safe_web_url("https://ok.net/\u{1}").is_none());
+    }
 }

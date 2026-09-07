@@ -13,7 +13,7 @@ pub mod workspace;
 
 use rusqlite::Connection;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
-use taskitty_model::{Attachment, Board, CalendarTask, List, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Task};
+use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, ExportScope, List, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Task};
 
 use crate::db::AppDb;
 
@@ -131,6 +131,24 @@ fn open_board(board_id: i64, state: State<'_, AppState>) -> Result<Board, String
         eprintln!("[debug ipc]   ERR: {:?}", res);
     }
     res
+}
+
+/// Renders a Markdown export of the requested scope from the *full* board
+/// graph in SQLite (not the lazy-loaded UI state), so exports always cover
+/// every list and card. `filter` uses the same [`CardFilter`] as the GUI, so
+/// "what you see is what you export". Returns the rendered Markdown text; the
+/// frontend decides how to deliver it (download).
+#[tauri::command]
+fn export_markdown(
+    board_id: i64,
+    scope: ExportScope,
+    list_id: Option<i64>,
+    task_id: Option<i64>,
+    filter: CardFilter,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    db.with_conn(|conn| query::markdown_export(conn, board_id, scope, list_id, task_id, &filter))
 }
 
 #[tauri::command]
@@ -251,6 +269,79 @@ fn window_is_maximized(window: tauri::WebviewWindow) -> Result<bool, String> { w
 #[tauri::command]
 fn close_window(window: tauri::WebviewWindow) -> Result<(), String> { window.close().map_err(|e| e.to_string()) }
 
+/// Opens an http(s) link in the system default browser. Only absolute web URLs
+/// are accepted — anything else is rejected before touching the process API, so
+/// a rendered Markdown card can never launch local programs or file handlers.
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let url = validate_external_url(&url)?;
+    #[cfg(windows)]
+    std::process::Command::new("explorer.exe")
+        .arg(&url)
+        .spawn()
+        .map_err(|e| format!("could not open browser: {e}"))?;
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("open")
+        .arg(&url)
+        .spawn()
+        .map_err(|e| format!("could not open browser: {e}"))?;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    std::process::Command::new("xdg-open")
+        .arg(&url)
+        .spawn()
+        .map_err(|e| format!("could not open browser: {e}"))?;
+    Ok(())
+}
+
+/// Accepts only absolute http/https URLs (case-insensitive scheme, no control
+/// characters). Returns the trimmed URL on success.
+fn validate_external_url(url: &str) -> Result<String, String> {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return Err(format!("only http(s) links can be opened externally: {trimmed}"));
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err("link contains control characters".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+#[cfg(test)]
+mod external_url_tests {
+    use super::validate_external_url;
+
+    #[test]
+    fn accepts_http_and_https() {
+        assert!(validate_external_url("https://urage.net/").is_ok());
+        assert!(validate_external_url("HTTP://Example.COM/x?y=1").is_ok());
+        assert_eq!(
+            validate_external_url("  https://a.b/c  ").unwrap(),
+            "https://a.b/c"
+        );
+    }
+
+    #[test]
+    fn rejects_other_schemes_and_garbage() {
+        for bad in [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "ftp://x.example/file",
+            "data:text/html,<script>alert(1)</script>",
+            "mailto:x@example.com",
+            "",
+            "https:",
+        ] {
+            assert!(validate_external_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn rejects_control_characters() {
+        assert!(validate_external_url("https://a.b/\u{1b}[31m").is_err());
+    }
+}
+
 #[tauri::command]
 fn add_task(list_id: i64, name: String, state: State<'_, AppState>) -> Result<i64, String> {
     eprintln!("[debug ipc] add_task list_id={list_id} name={name:?}");
@@ -264,6 +355,25 @@ fn add_task(list_id: i64, name: String, state: State<'_, AppState>) -> Result<i6
 #[tauri::command]
 fn save_task(task: Task, state: State<'_, AppState>) -> Result<(), String> {
     with_db(&state, |conn| mutate::save_task(conn, &task)).map_err(|e| e.to_string())
+}
+
+/// Partial date update for calendar drag-rescheduling: only the given start/due
+/// field changes — the card is reloaded from the DB first so concurrent edits to
+/// other fields are never clobbered. An empty value clears that date.
+#[tauri::command]
+fn set_card_date(task_id: i64, field: String, value: String, state: State<'_, AppState>) -> Result<(), String> {
+    if field != "start" && field != "due" { return Err(format!("unknown date field {field}")); }
+    with_db(&state, |conn| {
+        let mut task = query::task_detail(conn, task_id)?;
+        if field == "start" {
+            task.has_start_date = !value.is_empty();
+            task.start_datetime = (!value.is_empty()).then_some(value);
+        } else {
+            task.has_due_date = !value.is_empty();
+            task.due_datetime = (!value.is_empty()).then_some(value);
+        }
+        mutate::save_task(conn, &task)
+    }).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1026,10 +1136,10 @@ pub fn run() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             dbg_log,
-            list_boards, open_board, board_lists, list_page, task_detail, create_board, rename_board, save_board_description, save_board_workflow_rules, remove_board,
+            list_boards, open_board, board_lists, list_page, task_detail, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, remove_board,
             list_notes, create_note, save_note, remove_note,
-            add_list, rename_list, remove_list, set_list_hidden, move_all_tasks, minimize_window, start_window_drag, toggle_window_maximized, window_is_maximized, close_window,
-            add_task, save_task, delete_task, copy_task, remove_all_checklists, remove_all_tags_from_card, set_task_hidden, toggle_done, toggle_doing, toggle_on_hold, toggle_released, move_task,
+            add_list, rename_list, remove_list, set_list_hidden, move_all_tasks, minimize_window, start_window_drag, toggle_window_maximized, window_is_maximized, close_window, open_external_url,
+            add_task, save_task, set_card_date, delete_task, copy_task, remove_all_checklists, remove_all_tags_from_card, set_task_hidden, toggle_done, toggle_doing, toggle_on_hold, toggle_released, move_task,
             card_attachments, card_cover, add_attachment, remove_attachment, save_attachment_metadata, set_card_cover,
             add_checklist, rename_checklist, remove_checklist,
             add_todo, toggle_todo, remove_todo,

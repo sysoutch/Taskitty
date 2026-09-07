@@ -30,6 +30,8 @@ web-sys = {
         "Document",
         "Element",
         "DomRect",
+        # calendar chip drag: hit-test the hovered day cell's class list
+        "DomTokenList",
         "Blob",
         "File",
         "FileList",

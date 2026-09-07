@@ -2,7 +2,7 @@
 //! Roadmap text from one IPC snapshot, with report-local filters.
 
 use std::collections::BTreeMap;
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 use leptos::prelude::*;
 use taskitty_model::ReportTask;
 use crate::app::{event_target_value, set_status, AppModel};
@@ -29,13 +29,23 @@ enum RoadmapOrder { OldestFirst, NewestFirst }
 impl RoadmapOrder { fn label(self) -> &'static str { match self { Self::OldestFirst => "Oldest first", Self::NewestFirst => "Newest first" } } }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RoadmapPeriod { Day, Week, Month, Quarter }
+enum RoadmapPeriod { Hour, Day, Week, Month, Quarter }
 impl RoadmapPeriod {
-    fn label(self) -> &'static str { match self { Self::Day => "Day", Self::Week => "Week", Self::Month => "Month", Self::Quarter => "Quarter" } }
+    fn label(self) -> &'static str { match self { Self::Hour => "Hour", Self::Day => "Day", Self::Week => "Week", Self::Month => "Month", Self::Quarter => "Quarter" } }
     fn key(self, date: Option<&str>) -> String {
-        let Some(date) = date.and_then(|value| value.get(..10)) else { return "Unscheduled".into(); };
+        let Some(raw) = date else { return "Unscheduled".into(); };
+        if self == Self::Hour {
+            for fmt in ["%Y-%m-%dT%H:%M:%S%.f%Z", "%Y-%m-%d %H:%M:%S%.f"] {
+                if let Ok(dt) = NaiveDateTime::parse_from_str(raw, fmt) {
+                    return format!("{:04}-{:02}-{:02} {:02}:00", dt.year(), dt.month(), dt.day(), dt.hour());
+                }
+            }
+            return raw.get(..13).map(|s| s.replace('T', " ")).unwrap_or_else(|| raw.to_string());
+        }
+        let Some(date) = raw.get(..10) else { return "Unscheduled".into(); };
         let Ok(date) = NaiveDate::parse_from_str(date, "%Y-%m-%d") else { return date.into(); };
         match self {
+            Self::Hour => unreachable!("hour keys are returned above"),
             Self::Day => format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day()),
             Self::Week => { let week = date.iso_week(); format!("{} W{:02}", week.year(), week.week()) }
             Self::Month => format!("{:04}-{:02}", date.year(), date.month()),
@@ -153,7 +163,7 @@ pub fn ReportArea(m: AppModel) -> impl IntoView {
     </main> }
 }
 fn RoadmapControls(date: RwSignal<RoadmapDate>, lane_period: RwSignal<RoadmapPeriod>, task_period: RwSignal<RoadmapPeriod>, order: RwSignal<RoadmapOrder>) -> AnyView {
-    view! { <div class="roadmap-controls"><span class="muted">"Date:"</span>{[RoadmapDate::Added, RoadmapDate::Done, RoadmapDate::Released].into_iter().map(|value| view! { <button class="chip" class:active=move || date.get() == value type="button" on:click=move |_| date.set(value)>{value.label()}</button> }).collect::<Vec<_>>()}<span class="muted">"Timeline:"</span>{[RoadmapPeriod::Week, RoadmapPeriod::Month, RoadmapPeriod::Quarter].into_iter().map(|value| view! { <button class="chip" class:active=move || lane_period.get() == value type="button" on:click=move |_| lane_period.set(value)>{value.label()}</button> }).collect::<Vec<_>>()}<span class="muted">"Tasks:"</span>{[RoadmapPeriod::Week, RoadmapPeriod::Month, RoadmapPeriod::Quarter].into_iter().map(|value| view! { <button class="chip" class:active=move || task_period.get() == value type="button" on:click=move |_| task_period.set(value)>{value.label()}</button> }).collect::<Vec<_>>()}<span class="muted">"Order:"</span>{[RoadmapOrder::OldestFirst, RoadmapOrder::NewestFirst].into_iter().map(|value| view! { <button class="chip" class:active=move || order.get() == value type="button" on:click=move |_| order.set(value)>{value.label()}</button> }).collect::<Vec<_>>()}</div> }.into_any()
+    view! { <div class="roadmap-controls"><span class="muted">"Date:"</span>{[RoadmapDate::Added, RoadmapDate::Done, RoadmapDate::Released].into_iter().map(|value| view! { <button class="chip" class:active=move || date.get() == value type="button" on:click=move |_| date.set(value)>{value.label()}</button> }).collect::<Vec<_>>()}<span class="muted">"Timeline:"</span>{[RoadmapPeriod::Hour, RoadmapPeriod::Day, RoadmapPeriod::Week, RoadmapPeriod::Month, RoadmapPeriod::Quarter].into_iter().map(|value| view! { <button class="chip" class:active=move || lane_period.get() == value type="button" on:click=move |_| lane_period.set(value)>{value.label()}</button> }).collect::<Vec<_>>()}<span class="muted">"Tasks:"</span>{[RoadmapPeriod::Hour, RoadmapPeriod::Day, RoadmapPeriod::Week, RoadmapPeriod::Month, RoadmapPeriod::Quarter].into_iter().map(|value| view! { <button class="chip" class:active=move || task_period.get() == value type="button" on:click=move |_| task_period.set(value)>{value.label()}</button> }).collect::<Vec<_>>()}<span class="muted">"Order:"</span>{[RoadmapOrder::OldestFirst, RoadmapOrder::NewestFirst].into_iter().map(|value| view! { <button class="chip" class:active=move || order.get() == value type="button" on:click=move |_| order.set(value)>{value.label()}</button> }).collect::<Vec<_>>()}</div> }.into_any()
 }
 fn kind_button(kind: RwSignal<ReportKind>, value: ReportKind) -> impl IntoView { view! { <button class=move || if kind.get() == value { "btn rep-tab active" } else { "btn quiet rep-tab" } type="button" on:click=move |_| kind.set(value)>{value.label()}</button> } }
 fn ReportFilters(filter: RwSignal<ReportFilter>, rows: Vec<ReportTask>) -> AnyView {
@@ -219,5 +229,24 @@ mod tests {
         let week_groups = roadmap_time_groups(vec![first, second, third], RoadmapDate::Done, RoadmapPeriod::Week);
         assert_eq!(week_groups["2026 W06"].len(), 2);
         assert_eq!(week_groups["2026 W07"].len(), 1);
+    }
+
+    #[test]
+    fn roadmap_period_keys_group_by_day_and_hour() {
+        let morning = Some("2026-02-02T08:15:00.000Z");
+        let same_hour = Some("2026-02-02T08:59:59.000Z");
+        let next_hour = Some("2026-02-02T09:00:00.000Z");
+        let next_day = Some("2026-02-03T08:15:00.000Z");
+        assert_eq!(RoadmapPeriod::Hour.key(morning), "2026-02-02 08:00");
+        assert_eq!(RoadmapPeriod::Hour.key(same_hour), RoadmapPeriod::Hour.key(morning));
+        assert_ne!(RoadmapPeriod::Hour.key(next_hour), RoadmapPeriod::Hour.key(morning));
+        assert_eq!(RoadmapPeriod::Day.key(morning), "2026-02-02");
+        assert_eq!(RoadmapPeriod::Day.key(next_day), "2026-02-03");
+        let mut first = task(1); first.done_datetime = Some("2026-02-02T08:15:00.000Z".into());
+        let mut second = task(2); second.done_datetime = Some("2026-02-02T08:59:00.000Z".into());
+        let mut third = task(3); third.done_datetime = Some("2026-02-02T09:15:00.000Z".into());
+        let hour_groups = roadmap_time_groups(vec![first, second, third], RoadmapDate::Done, RoadmapPeriod::Hour);
+        assert_eq!(hour_groups["2026-02-02 08:00"].len(), 2);
+        assert_eq!(hour_groups["2026-02-02 09:00"].len(), 1);
     }
 }

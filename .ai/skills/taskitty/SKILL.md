@@ -9,6 +9,7 @@ Use the section that matches what you're doing:
 - Starting, stopping, tokenizing, or using the local API → **Local API (`taskitty-api`)**
 - Creating, updating, commenting on, or deleting tasks in Taskitty → **Task management via the Taskitty CLI**
 - User asks to record completed work as a Taskitty task → **Recording completed work as a Taskitty task**
+- Exporting board/list/task state as Markdown, or using exports as session context → **Markdown export and memory-bank**
 
 ## Locating the Taskitty CLI
 
@@ -35,6 +36,7 @@ Rules that apply to every session:
 - Set **both a start date and a due date** (`start-date` / `due-date`) on every new card at creation time, unless there is an explicit reason not to (e.g. a pure backlog/idea card with no planned work window — say so in its description). Use ISO-8601 UTC datetimes; pick dates that reflect the real plan rather than placeholders.
 - Record **follow-up tasks** as well: when a prompt implies possible or likely follow-up work (next steps, deferred parts, things that depend on what you are doing now), create cards for those too and mention them alongside the main task(s) so the user sees the full scope. Put speculative ones in an ideas/backlog-style list if the board has one (ask which list otherwise), and note dependencies between related cards in their descriptions.
 - While working, use **normal comments** (`comment`) for progress updates; when you finish, update each task by adding a **finishing comment** — see *Recording completed work as a Taskitty task* for what it must cover.
+- Before starting work in a project that keeps a `memory-bank/`, read the exported board/list Markdown under `memory-bank/exports/` (refresh with `export-markdown --out ...` when stale) so you start from current board state instead of re-deriving it; keep hand-written memory-bank notes for context that cannot be derived from the board itself — see **Markdown export and memory-bank**.
 - If the task is done but needs to be verified, add a tag like `needs-verification` or `needs-review` and mention it in the finishing comment.
 - If the local API is not running, start it with `start` before recording work. Use `tags`, `create-tag`, `tag-task`, `untag-task`, `members`, `create-member`, `member-task`, and `unassign-member` through the CLI; do not skip tags or members because a command is missing—implement the scoped command first.
 
@@ -166,6 +168,26 @@ For a prompt that contains several pieces of work, create one card per piece (se
 7. Set both dates: `start-date <task_id> "<ISO-8601 datetime>"` and `due-date <task_id> "<ISO-8601 datetime>"`. Every card should carry a start date and a due date from the moment it exists, unless there is an explicit reason not to (see **Session workflow**).
 
 All update actions are covered by the command list above (done/doing/on-hold flags, rename, description, tags via `tag-task` / `untag-task`, members via `member-task` / `unassign-member`, dates via `start-date` / `due-date`, delete). Keep a card's tags, members and dates current as its scope changes. For comments: add one with `comment`; edit or delete it with `edit_comment` / `delete_comment`, getting comment ids from `task <task_id>` or the board graph.
+
+## Markdown export and memory-bank
+
+Exported Markdown is a self-describing snapshot of board state: the header carries an export timestamp plus the active-filter summary, lists keep their board order, cards carry state/dates/tags/members/versions, and task-level exports add description, checklists and comments. Exports are rendered **natively from the full database graph** (not the lazy-loaded GUI view), so they always contain every card — including ones the UI has not loaded yet.
+
+### Exporting
+
+```powershell
+# <t> = your Taskitty CLI entry point (see Locating the Taskitty CLI)
+<t> export-markdown ["<board_id>"] [--scope board|list|task] [--list-id N] [--task-id N] [--out file.md]
+# PowerShell client: -Scope/-ListId/-TaskId/-Out; filters: -Tags id,id -Members id,id -Milestones id,id -Versions v1,v2 -Due any|overdue|today -HideHidden
+```
+
+- `--scope board` (default) renders the whole board; `list` needs `--list-id`; `task` needs `--task-id`. Without `--out`, Markdown goes to stdout.
+- Filter flags apply the **same semantics as the GUI filter panel** (empty selection = section off): tags/members/milestones keep cards carrying any of the given ids, versions match card version labels, `--due overdue|today` filters by due date, and `--hide-hidden` skips hidden lists/cards. The desktop app exposes the same export from its board Export popover ("Export markdown"), list context menu, and card context menu — all surfaces share one native renderer, so results are identical.
+- Omitted board ids default to `./taskitty.json`'s "boardId" like every other action (see **Local API → Workspaces**).
+
+### Memory-bank convention
+
+Projects that keep a `memory-bank/` store exported snapshots under `memory-bank/exports/` (e.g. `exports/board-3.md`, `exports/list-6.md`). At session start, read the exports relevant to the work instead of re-querying or guessing board state; refresh them with `export-markdown --out ...` when you need a current view or before writing context-dependent notes. Hand-written memory-bank files should cover only what cannot be derived from the board itself (decisions, rationale, external constraints) — never duplicate card content that an export already provides.
 
 ## Recording completed work as a Taskitty task
 
