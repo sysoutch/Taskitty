@@ -582,6 +582,10 @@ select:focus {
   opacity: 1;
 }
 
+.board-row:not(:hover):not(.selected) .icon-btn {
+  display: none;
+}
+
 input.rename {
   min-width: 0;
   padding: 4px 7px;

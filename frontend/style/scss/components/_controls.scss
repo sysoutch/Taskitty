@@ -105,6 +105,13 @@ select:focus {
     opacity: 1;
 }
 
+// Idle board rows must not reserve space for the hidden action buttons —
+// a long name should only truncate at the actual edge of the row. On hover
+// (or when selected) the buttons reappear and the name truncates earlier.
+.board-row:not(:hover):not(.selected) .icon-btn {
+    display: none;
+}
+
 input.rename {
     min-width: 0;
     padding: 4px 7px;
