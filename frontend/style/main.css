@@ -8481,6 +8481,112 @@ textarea {
   background: #fff;
   border-color: var(--line-strong);
 }
+:root[data-theme=honey] {
+  /* Selection/active states and the remaining legacy dark chips: warm
+     orange-ish surfaces instead of the hardcoded near-black literals, so
+     nothing reads as a black chip on the honey shell (see reference
+     mockup artifacts/ui-review/board_taskitty_theme.png). */
+}
+:root[data-theme=honey] .board-row {
+  color: var(--text-soft);
+}
+:root[data-theme=honey] .board-row:hover {
+  color: var(--text);
+  background: #f5e9a6;
+}
+:root[data-theme=honey] .board-row.selected {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 18%, #fff);
+}
+:root[data-theme=honey] .app-rail {
+  border-right-color: var(--line);
+}
+:root[data-theme=honey] .rail-btn {
+  color: var(--muted);
+}
+:root[data-theme=honey] .rail-btn:hover {
+  color: var(--text);
+  background: #f5e9a6;
+}
+:root[data-theme=honey] .rail-btn.active {
+  color: var(--accent-hover);
+  background: color-mix(in srgb, var(--accent) 18%, #fff);
+}
+:root[data-theme=honey] .user-avatar {
+  border-color: var(--line-strong);
+}
+:root[data-theme=honey] .board-search {
+  color: var(--muted);
+  background: #fff;
+  border-color: var(--line-strong);
+}
+:root[data-theme=honey] .btn {
+  color: var(--text-soft);
+  background: #fff;
+  border-color: var(--line-strong);
+}
+:root[data-theme=honey] .btn:hover {
+  color: var(--text);
+  background: #f5e9a6;
+}
+:root[data-theme=honey] .icon-btn:hover,
+:root[data-theme=honey] .star-btn:hover,
+:root[data-theme=honey] .modal-close:hover,
+:root[data-theme=honey] .status-close:hover {
+  color: var(--text);
+  background: #f5e9a6;
+}
+:root[data-theme=honey] .board-summary span {
+  color: var(--text-soft);
+  background: #efdf85;
+  border-color: var(--line-strong);
+}
+:root[data-theme=honey] .add-card-btn {
+  color: var(--accent);
+  background: #fff;
+  border-color: var(--line-strong);
+  border-radius: 50%;
+}
+:root[data-theme=honey] .add-card-btn:hover {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+:root[data-theme=honey] .workflow-settings {
+  background: #fffdf2;
+  border-color: var(--line-strong);
+}
+:root[data-theme=honey] .board-action-tools .workflow-settings summary {
+  color: var(--text-soft);
+}
+:root[data-theme=honey] {
+  /* Orange play marker like the reference mockup. */
+}
+:root[data-theme=honey] .board-action-tools .workflow-settings summary::marker,
+:root[data-theme=honey] .board-action-tools .workflow-settings summary::-webkit-details-marker {
+  color: var(--accent);
+}
+:root[data-theme=honey] .status {
+  color: var(--text);
+  background: #fffdf2;
+}
+:root[data-theme=honey] {
+  /* Warm scrollbars instead of the dark neutral literals. */
+}
+:root[data-theme=honey] * {
+  scrollbar-color: #cdbb55 transparent;
+}
+:root[data-theme=honey] ::-webkit-scrollbar-track,
+:root[data-theme=honey] ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+:root[data-theme=honey] ::-webkit-scrollbar-thumb {
+  background: #d3c264;
+  border: 3px solid transparent;
+}
+:root[data-theme=honey] ::-webkit-scrollbar-thumb:hover {
+  background: #bfae4f;
+}
 
 /* Compact, predictable headers from the 800px window minimum upward. */
 @media (min-width: 1280px) {

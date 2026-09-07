@@ -127,4 +127,127 @@
         background: #fff;
         border-color: var(--line-strong);
     }
+
+    /* Selection/active states and the remaining legacy dark chips: warm
+       orange-ish surfaces instead of the hardcoded near-black literals, so
+       nothing reads as a black chip on the honey shell (see reference
+       mockup artifacts/ui-review/board_taskitty_theme.png). */
+    .board-row {
+        color: var(--text-soft);
+    }
+
+    .board-row:hover {
+        color: var(--text);
+        background: #f5e9a6;
+    }
+
+    .board-row.selected {
+        color: var(--text);
+        background: color-mix(in srgb, var(--accent) 18%, #fff);
+    }
+
+    .app-rail {
+        border-right-color: var(--line);
+    }
+
+    .rail-btn {
+        color: var(--muted);
+    }
+
+    .rail-btn:hover {
+        color: var(--text);
+        background: #f5e9a6;
+    }
+
+    .rail-btn.active {
+        color: var(--accent-hover);
+        background: color-mix(in srgb, var(--accent) 18%, #fff);
+    }
+
+    .user-avatar {
+        border-color: var(--line-strong);
+    }
+
+    .board-search {
+        color: var(--muted);
+        background: #fff;
+        border-color: var(--line-strong);
+    }
+
+    .btn {
+        color: var(--text-soft);
+        background: #fff;
+        border-color: var(--line-strong);
+    }
+
+    .btn:hover {
+        color: var(--text);
+        background: #f5e9a6;
+    }
+
+    .icon-btn:hover,
+    .star-btn:hover,
+    .modal-close:hover,
+    .status-close:hover {
+        color: var(--text);
+        background: #f5e9a6;
+    }
+
+    .board-summary span {
+        color: var(--text-soft);
+        background: #efdf85;
+        border-color: var(--line-strong);
+    }
+
+    .add-card-btn {
+        color: var(--accent);
+        background: #fff;
+        border-color: var(--line-strong);
+        border-radius: 50%;
+    }
+
+    .add-card-btn:hover {
+        color: #fff;
+        background: var(--accent);
+        border-color: var(--accent);
+    }
+
+    .workflow-settings {
+        background: #fffdf2;
+        border-color: var(--line-strong);
+    }
+
+    .board-action-tools .workflow-settings summary {
+        color: var(--text-soft);
+    }
+
+    /* Orange play marker like the reference mockup. */
+    .board-action-tools .workflow-settings summary::marker,
+    .board-action-tools .workflow-settings summary::-webkit-details-marker {
+        color: var(--accent);
+    }
+
+    .status {
+        color: var(--text);
+        background: #fffdf2;
+    }
+
+    /* Warm scrollbars instead of the dark neutral literals. */
+    * {
+        scrollbar-color: #cdbb55 transparent;
+    }
+
+    ::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-corner {
+        background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+        background: #d3c264;
+        border: 3px solid transparent;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+        background: #bfae4f;
+    }
 }
