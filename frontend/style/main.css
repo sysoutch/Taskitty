@@ -82,6 +82,30 @@
   --success: #26834a;
 }
 
+/* Honey: the warm Taskitty yellow. Light theme with a saturated honey shell,
+   cream rail/sidebar, white cards and orange action accents (see
+   artifacts/ui-review/board_taskitty_theme.png). */
+:root[data-theme=honey],
+.app[data-theme=honey] {
+  --shell: #f7e94d;
+  --rail: #fdf8dc;
+  --sidebar: #fbf3bd;
+  --surface: #fff;
+  --surface-raised: #fffdf2;
+  --surface-hover: #f7ecab;
+  --line: #e5d67c;
+  --line-strong: #cdbb55;
+  --text: #2d2609;
+  --text-soft: #5d5426;
+  --muted: #8f8145;
+  --accent: #f97316;
+  --accent-hover: #e25f06;
+  --accent-gradient-start: #fb9a3c;
+  --accent-gradient-end: #dd6408;
+  --danger: #d6455c;
+  --success: #2f9e44;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -5162,7 +5186,7 @@ textarea {
 
 .theme-card-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
   gap: 12px;
 }
 
@@ -5275,6 +5299,24 @@ textarea {
 
 .theme-preview.midnight i {
   background: #8d78ff;
+}
+
+.theme-preview.honey {
+  background: #f7e94d;
+}
+
+.theme-preview.honey::before {
+  background: #fbf3bd;
+}
+
+.theme-preview.honey i,
+.theme-preview.honey b,
+.theme-preview.honey em {
+  background: #dccf7a;
+}
+
+.theme-preview.honey i {
+  background: #f97316;
 }
 
 .settings-context-row {
@@ -8324,6 +8366,117 @@ textarea {
 :root[data-theme=paper] input,
 :root[data-theme=paper] textarea,
 :root[data-theme=paper] select {
+  color: var(--text);
+  background: #fff;
+  border-color: var(--line-strong);
+}
+
+/* Honey is a complete light theme (Taskitty yellow). Like Paper, a few older
+   feature views intentionally used dark literal panels; remap those final
+   surfaces instead of leaving dark-on-dark text when the root palette changes. */
+:root[data-theme=honey] {
+  color-scheme: light;
+}
+:root[data-theme=honey] .window-chrome {
+  color: var(--text-soft);
+  background: #fdf8dc;
+  border-bottom-color: var(--line);
+}
+:root[data-theme=honey] .window-control:hover,
+:root[data-theme=honey] .context-menu summary:hover,
+:root[data-theme=honey] .card-quick-actions button:hover {
+  color: var(--text);
+  background: #f5e9a6;
+}
+:root[data-theme=honey] .theme-select {
+  color: var(--text);
+  background: #fff;
+}
+:root[data-theme=honey] .list,
+:root[data-theme=honey] .cal-cell,
+:root[data-theme=honey] .ms-cat,
+:root[data-theme=honey] .rep-filters,
+:root[data-theme=honey] .rep-document,
+:root[data-theme=honey] .roadmap-quarter,
+:root[data-theme=honey] .notes-list,
+:root[data-theme=honey] .note-markdown,
+:root[data-theme=honey] .ws-row,
+:root[data-theme=honey] .ws-pathbar,
+:root[data-theme=honey] .ws-browse-list,
+:root[data-theme=honey] .ws-picked,
+:root[data-theme=honey] .list-ops-menu,
+:root[data-theme=honey] .context-popover {
+  color: var(--text);
+  background: #fdf7d8;
+  border-color: var(--line);
+}
+:root[data-theme=honey] .card,
+:root[data-theme=honey] .ms-row,
+:root[data-theme=honey] .rep-row,
+:root[data-theme=honey] .roadmap-task {
+  color: var(--text);
+  background: #fff;
+  border-color: var(--line);
+}
+:root[data-theme=honey] .list {
+  background: #fcf4c0;
+}
+:root[data-theme=honey] .count {
+  color: var(--text-soft);
+  background: #efe293;
+}
+:root[data-theme=honey] .cal-cell.other {
+  background: transparent;
+}
+:root[data-theme=honey] .cal-daynum,
+:root[data-theme=honey] .card-meta,
+:root[data-theme=honey] .badge.due {
+  color: var(--muted);
+}
+:root[data-theme=honey] .ms-progress {
+  background: #eadf9d;
+}
+:root[data-theme=honey] .ms-add input {
+  background: #fff;
+}
+:root[data-theme=honey] .roadmap-task.released {
+  background: color-mix(in srgb, var(--accent) 12%, #fff);
+}
+:root[data-theme=honey] .notes-list .note-item,
+:root[data-theme=honey] .ws-entry {
+  color: var(--text-soft);
+}
+:root[data-theme=honey] .notes-list .note-item:hover,
+:root[data-theme=honey] .ws-entry:hover {
+  background: #f5e9a6;
+}
+:root[data-theme=honey] .notes-list .note-item.active,
+:root[data-theme=honey] .ws-entry.selected {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 16%, #fff);
+}
+:root[data-theme=honey] .context-popover button {
+  color: var(--text-soft);
+}
+:root[data-theme=honey] .context-popover button:hover {
+  color: var(--text);
+  background: #f5e9a6;
+}
+:root[data-theme=honey] .rep-document pre,
+:root[data-theme=honey] .rep-editor,
+:root[data-theme=honey] .markdown-preview {
+  color: var(--text-soft);
+}
+:root[data-theme=honey] .btn.quiet,
+:root[data-theme=honey] .chip,
+:root[data-theme=honey] .rep-tab {
+  color: var(--text-soft);
+  background: #fdf7d8;
+  border-color: var(--line-strong);
+}
+:root[data-theme=honey] input,
+:root[data-theme=honey] textarea,
+:root[data-theme=honey] select {
   color: var(--text);
   background: #fff;
   border-color: var(--line-strong);

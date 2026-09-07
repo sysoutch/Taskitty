@@ -1253,7 +1253,7 @@ pub fn App() -> impl IntoView {
     let saved_theme = web_sys::window()
         .and_then(|window| window.local_storage().ok().flatten())
         .and_then(|storage| storage.get_item("taskitty.theme").ok().flatten())
-        .filter(|theme| matches!(theme.as_str(), "midnight" | "ocean" | "forest" | "paper"))
+        .filter(|theme| matches!(theme.as_str(), "midnight" | "ocean" | "forest" | "paper" | "honey"))
         .unwrap_or_else(|| "midnight".to_string());
     let m = AppModel {
         boards: RwSignal::new(Vec::new()),
@@ -1777,14 +1777,14 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                             <section class="settings-section settings-appearance">
                                 <header><div><h3>"Theme"</h3><p class="muted">"Choose the palette used across every Taskitty workspace."</p></div><span class="settings-live-badge">"Live preview"</span></header>
                                 <div class="theme-card-grid">
-                                    {[("midnight", "Midnight"), ("ocean", "Ocean"), ("forest", "Forest"), ("paper", "Paper")].into_iter().map(|(key, label)| {
+                                    {[("midnight", "Midnight"), ("ocean", "Ocean"), ("forest", "Forest"), ("paper", "Paper"), ("honey", "Honey")].into_iter().map(|(key, label)| {
                                         let selected_key = key.to_string();
                                         let click_key = selected_key.clone();
                                         view! {
                                             <button class="theme-card" class:active=move || m.theme.get() == selected_key type="button" on:click=move |_| m.theme.set(click_key.clone())>
                                                 <span class=format!("theme-preview {key}")><i></i><b></b><em></em></span>
                                                 <strong>{label}</strong>
-                                                <small>{if key == "paper" { "Bright and crisp" } else { "Low-light focused" }}</small>
+                                                <small>{match key { "honey" => "Warm and sunny", "paper" => "Bright and crisp", _ => "Low-light focused" }}</small>
                                             </button>
                                         }
                                     }).collect_view()}
@@ -1843,7 +1843,7 @@ fn WindowChrome(m: AppModel) -> impl IntoView {
     view! { <header class="window-chrome" on:mousedown=start_drag on:dblclick=toggle>
         <div class="window-title"><span class="window-mark">"T"</span><span>"Taskitty"</span></div>
         <div class="window-controls" on:mousedown=move |ev| ev.stop_propagation()>
-            <select class="theme-select" title="Theme" aria-label="Theme" prop:value=move || m.theme.get() on:input=move |ev| { let theme = event_target_value(&ev); if matches!(theme.as_str(), "midnight" | "ocean" | "forest" | "paper") { m.theme.set(theme); } } on:change=move |ev| { let theme = event_target_value(&ev); if matches!(theme.as_str(), "midnight" | "ocean" | "forest" | "paper") { m.theme.set(theme); } }><option value="midnight">Midnight</option><option value="ocean">Ocean</option><option value="forest">Forest</option><option value="paper">Paper</option></select>
+            <select class="theme-select" title="Theme" aria-label="Theme" prop:value=move || m.theme.get() on:input=move |ev| { let theme = event_target_value(&ev); if matches!(theme.as_str(), "midnight" | "ocean" | "forest" | "paper" | "honey") { m.theme.set(theme); } } on:change=move |ev| { let theme = event_target_value(&ev); if matches!(theme.as_str(), "midnight" | "ocean" | "forest" | "paper" | "honey") { m.theme.set(theme); } }><option value="midnight">Midnight</option><option value="ocean">Ocean</option><option value="forest">Forest</option><option value="paper">Paper</option><option value="honey">Honey</option></select>
             <button class="window-control" type="button" title="Minimize" aria-label="Minimize" on:click=move |_| { leptos::task::spawn_local(async move { let _ = crate::ipc::minimize_window().await; }); }><Minus size=15 /></button>
             <button class="window-control" type="button" title=move || if m.window_maximized.get() { "Restore" } else { "Maximize" } aria-label=move || if m.window_maximized.get() { "Restore" } else { "Maximize" } on:click=toggle>{move || if m.window_maximized.get() { view! { <Copy size=14 /> }.into_any() } else { view! { <Maximize size=14 /> }.into_any() }}</button>
             <button class="window-control close" type="button" title="Close" aria-label="Close" on:click=move |_| { leptos::task::spawn_local(async move { let _ = crate::ipc::close_window().await; }); }><X size=17 /></button>

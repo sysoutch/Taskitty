@@ -1,0 +1,130 @@
+/* Honey is a complete light theme (Taskitty yellow). Like Paper, a few older
+   feature views intentionally used dark literal panels; remap those final
+   surfaces instead of leaving dark-on-dark text when the root palette changes. */
+:root[data-theme="honey"] {
+    color-scheme: light;
+
+    .window-chrome {
+        color: var(--text-soft);
+        background: #fdf8dc;
+        border-bottom-color: var(--line);
+    }
+
+    .window-control:hover,
+    .context-menu summary:hover,
+    .card-quick-actions button:hover {
+        color: var(--text);
+        background: #f5e9a6;
+    }
+
+    .theme-select {
+        color: var(--text);
+        background: #fff;
+    }
+
+    .list,
+    .cal-cell,
+    .ms-cat,
+    .rep-filters,
+    .rep-document,
+    .roadmap-quarter,
+    .notes-list,
+    .note-markdown,
+    .ws-row,
+    .ws-pathbar,
+    .ws-browse-list,
+    .ws-picked,
+    .list-ops-menu,
+    .context-popover {
+        color: var(--text);
+        background: #fdf7d8;
+        border-color: var(--line);
+    }
+
+    .card,
+    .ms-row,
+    .rep-row,
+    .roadmap-task {
+        color: var(--text);
+        background: #fff;
+        border-color: var(--line);
+    }
+
+    .list {
+        background: #fcf4c0;
+    }
+
+    .count {
+        color: var(--text-soft);
+        background: #efe293;
+    }
+
+    .cal-cell.other {
+        background: transparent;
+    }
+
+    .cal-daynum,
+    .card-meta,
+    .badge.due {
+        color: var(--muted);
+    }
+
+    .ms-progress {
+        background: #eadf9d;
+    }
+
+    .ms-add input {
+        background: #fff;
+    }
+
+    .roadmap-task.released {
+        background: color-mix(in srgb, var(--accent) 12%, #fff);
+    }
+
+    .notes-list .note-item,
+    .ws-entry {
+        color: var(--text-soft);
+    }
+
+    .notes-list .note-item:hover,
+    .ws-entry:hover {
+        background: #f5e9a6;
+    }
+
+    .notes-list .note-item.active,
+    .ws-entry.selected {
+        color: var(--text);
+        background: color-mix(in srgb, var(--accent) 16%, #fff);
+    }
+
+    .context-popover button {
+        color: var(--text-soft);
+    }
+
+    .context-popover button:hover {
+        color: var(--text);
+        background: #f5e9a6;
+    }
+
+    .rep-document pre,
+    .rep-editor,
+    .markdown-preview {
+        color: var(--text-soft);
+    }
+
+    .btn.quiet,
+    .chip,
+    .rep-tab {
+        color: var(--text-soft);
+        background: #fdf7d8;
+        border-color: var(--line-strong);
+    }
+
+    input,
+    textarea,
+    select {
+        color: var(--text);
+        background: #fff;
+        border-color: var(--line-strong);
+    }
+}

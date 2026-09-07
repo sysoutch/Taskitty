@@ -370,7 +370,7 @@
 
 .theme-card-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
   gap: 12px;
 }
 
@@ -483,6 +483,24 @@
 
 .theme-preview.midnight i {
   background: #8d78ff;
+}
+
+.theme-preview.honey {
+  background: #f7e94d;
+}
+
+.theme-preview.honey::before {
+  background: #fbf3bd;
+}
+
+.theme-preview.honey i,
+.theme-preview.honey b,
+.theme-preview.honey em {
+  background: #dccf7a;
+}
+
+.theme-preview.honey i {
+  background: #f97316;
 }
 
 .settings-context-row {
