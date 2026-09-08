@@ -7,11 +7,12 @@
  *  past the app's highest overlay at 210). Inlining follows the codebase's
  *  compile-time embedding pattern (wordmarks/sidekitty are base64 data URLs
  *  too), so no static asset pipeline is needed and it renders identically
- *  under `trunk serve` and in the embedded dist bundle. The paws are light
- *  gray, so they read as a soft texture on the dark shells (midnight/ocean/
- *  forest) while staying nearly invisible over white cards; on the light-shell
- *  themes (paper + Taskitty family) the layer is inverted via CSS `filter` so
- *  the paws become dark and stay visible. Tune OPACITY below to taste. */
+ *  under `trunk serve` and in the embedded dist bundle. Two tiles share one
+ *  scatter layout: the light-gray paws read as a soft texture on the dark
+ *  shells (midnight/ocean/forest) while staying nearly invisible over white
+ *  cards; the light-shell themes (paper + Taskitty family) swap to the
+ *  dedicated `-light-theme` paw artwork so the paws stay visible without an
+ *  invert filter. Tune OPACITY below to taste. */
 const fs = require("fs");
 const path = require("path");
 
@@ -21,11 +22,14 @@ const outPath = path.join(feRoot, "style", "scss", "base", "_paw-background.scss
 
 const TILE = 720; // px — one repeating tile (matches background-size)
 const CELLS = 4; // 4x4 grid -> 16 paws per tile (~57 on a 1920x1080 screen)
-const POPS = ["paw.png", "paw2.png", "paw3.png"];
+// Dark-shell paws and their light-theme counterparts: the light tile reuses
+// the exact same scatter layout, only the artwork differs.
+const POPS_DARK = ["paw.png", "paw2.png", "paw3.png"];
+const POPS_LIGHT = ["paw-light-theme.png", "paw2-light-theme.png", "paw3-light-theme.png"];
 const OPACITY = 0.4;
 // Light-shell themes: the light-gray tile has no contrast on these bright
-// backgrounds, so the layer is inverted (dark paws) there. Kept in sync with
-// THEME_OPTIONS in frontend/src/app.rs — add new light themes here too.
+// backgrounds, so they get the dark `-light-theme` paws instead. Kept in sync
+// with THEME_OPTIONS in frontend/src/app.rs — add new light themes here too.
 const LIGHT_THEMES = ["paper", "taskitty", "taskitty-blue", "taskitty2", "taskitty2-blue"];
 
 // Deterministic PRNG (mulberry32): the scatter must be stable across builds,
@@ -40,39 +44,56 @@ function mulberry32(seed) {
     };
 }
 
-function build() {
+/** One paw placement: which silhouette (index into POPS_*) and where it sits. */
+function layout() {
     const rand = mulberry32(0xc0ffee);
+    const cell = TILE / CELLS;
+    const placements = [];
+    for (let gy = 0; gy < CELLS; gy++) {
+        for (let gx = 0; gx < CELLS; gx++) {
+            // Jittered grid: one paw per cell, offset from the center so the
+            // scatter looks random without clumping or overlapping.
+            placements.push({
+                i: Math.floor(rand() * POPS_DARK.length),
+                cx: (gx * cell + cell / 2 + (rand() - 0.5) * cell * 0.7).toFixed(1),
+                cy: (gy * cell + cell / 2 + (rand() - 0.5) * cell * 0.7).toFixed(1),
+                rot: Math.round((rand() - 0.5) * 120), // -60..60 deg
+                scale: (0.8 + rand() * 1.1).toFixed(2), // 51..122 px from the 64px source
+            });
+        }
+    }
+    return placements;
+}
+
+/** Renders one SVG tile for a set of paw files, stamping the shared layout. */
+function renderTile(pops, placements) {
     const b64 = {};
-    for (const name of POPS) {
+    for (const name of pops) {
         b64[name] = fs.readFileSync(path.join(resDir, name)).toString("base64");
     }
 
     // Each paw is defined once in <defs> (centered on the origin so rotate/
     // scale pivot around its middle) and stamped 16 times via <use>.
-    const defs = POPS.map((name) => {
+    const defs = pops.map((name) => {
         const id = name.replace(".png", "");
         return `      <g id="${id}"><image href="data:image/png;base64,${b64[name]}" x="-32" y="-32" width="64" height="64"/></g>`;
     }).join("\n");
 
-    const cell = TILE / CELLS;
-    let uses = "";
-    for (let gy = 0; gy < CELLS; gy++) {
-        for (let gx = 0; gx < CELLS; gx++) {
-            const id = POPS[Math.floor(rand() * POPS.length)].replace(".png", "");
-            // Jittered grid: one paw per cell, offset from the center so the
-            // scatter looks random without clumping or overlapping.
-            const cx = (gx * cell + cell / 2 + (rand() - 0.5) * cell * 0.7).toFixed(1);
-            const cy = (gy * cell + cell / 2 + (rand() - 0.5) * cell * 0.7).toFixed(1);
-            const rot = Math.round((rand() - 0.5) * 120); // -60..60 deg
-            const scale = (0.8 + rand() * 1.1).toFixed(2); // 51..122 px from the 64px source
-            uses += `    <use href="#${id}" transform="translate(${cx} ${cy}) rotate(${rot}) scale(${scale})"/>\n`;
-        }
-    }
+    const uses = placements.map((p) => {
+        const id = pops[p.i].replace(".png", "");
+        return `    <use href="#${id}" transform="translate(${p.cx} ${p.cy}) rotate(${p.rot}) scale(${p.scale})"/>`;
+    }).join("\n");
 
     const svg =
         `<svg xmlns="http://www.w3.org/2000/svg" width="${TILE}" height="${TILE}" viewBox="0 0 ${TILE} ${TILE}">\n` +
-        `  <defs>\n${defs}\n  </defs>\n${uses}</svg>`;
-    const uri = "data:image/svg+xml;base64," + Buffer.from(svg).toString("base64");
+        `  <defs>\n${defs}\n  </defs>\n${uses}\n</svg>`;
+    return "data:image/svg+xml;base64," + Buffer.from(svg).toString("base64");
+}
+
+function build() {
+    const placements = layout();
+    const darkUri = renderTile(POPS_DARK, placements);
+    const lightUri = renderTile(POPS_LIGHT, placements);
 
     const css =
         `/* GENERATED by scripts/build-paw-tile.js (runs before every sass compile via\n` +
@@ -85,15 +106,15 @@ function build() {
         `    inset: 0;\n` +
         `    z-index: 999;\n` +
         `    pointer-events: none;\n` +
-        `    background-image: url("${uri}");\n` +
+        `    background-image: url("${darkUri}");\n` +
         `    background-size: ${TILE}px ${TILE}px;\n` +
         `    opacity: ${OPACITY};\n` +
         `}\n` +
-        `/* Light-shell themes need dark paws for contrast — invert the\n` +
-        `   light-gray tile (alpha is untouched, only RGB flips). Themes are\n` +
-        `   applied as data-theme on <html> by app.rs. */\n` +
+        `/* Light-shell themes swap in the dedicated dark -light-theme paw\n` +
+        `   artwork (same scatter layout, no invert filter). Themes are applied\n` +
+        `   as data-theme on <html> by app.rs. */\n` +
         LIGHT_THEMES.map((t) => `:root[data-theme=${t}] body::after`).join(",\n") +
-        ` {\n    filter: invert(1);\n}\n`;
+        ` {\n    background-image: url("${lightUri}");\n}\n`;
 
     fs.writeFileSync(outPath, css);
     console.log(`build-paw-tile: wrote ${path.relative(process.cwd(), outPath)} (${(css.length / 1024).toFixed(1)} KB)`);
