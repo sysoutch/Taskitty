@@ -541,6 +541,108 @@
   background: #1678f9;
 }
 
+.theme-preview.taskitty-orange {
+  background: #f6a13c;
+}
+
+.theme-preview.taskitty-orange::before {
+  background: #fbe7c2;
+}
+
+.theme-preview.taskitty-orange i,
+.theme-preview.taskitty-orange b,
+.theme-preview.taskitty-orange em {
+  background: #e2b873;
+}
+
+.theme-preview.taskitty-orange i {
+  background: #1678f9;
+}
+
+.theme-preview.taskitty-purple {
+  background: #a273f7;
+}
+
+.theme-preview.taskitty-purple::before {
+  background: #e9dbfb;
+}
+
+.theme-preview.taskitty-purple i,
+.theme-preview.taskitty-purple b,
+.theme-preview.taskitty-purple em {
+  background: #c6a4ea;
+}
+
+.theme-preview.taskitty-purple i {
+  background: #ffe600;
+}
+
+.theme-preview.taskitty-green {
+  background: #4cd97a;
+}
+
+.theme-preview.taskitty-green::before {
+  background: #c9f5da;
+}
+
+.theme-preview.taskitty-green i,
+.theme-preview.taskitty-green b,
+.theme-preview.taskitty-green em {
+  background: #7cd39c;
+}
+
+.theme-preview.taskitty-green i {
+  background: #f97316;
+}
+
+/* Wordmark variant picker (Settings → Appearance). */
+.wordmark-picker {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.wordmark-option {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text-soft);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.wordmark-option:hover,
+.wordmark-option.active {
+  border-color: var(--accent);
+}
+
+.wordmark-option.active {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 17%, transparent);
+}
+
+.wordmark-preview {
+  display: grid;
+  place-items: center;
+  width: 86px;
+  height: 30px;
+  border-radius: 6px;
+  background: #626c7a;
+}
+
+.wordmark-preview img {
+  width: 74px;
+  height: auto;
+}
+
+.wordmark-option>strong {
+  color: var(--text);
+  font-size: 11px;
+}
+
 /* Per-theme accent override picker (Settings → Appearance). */
 .accent-picker {
   display: flex;

@@ -30,7 +30,7 @@ const OPACITY = 0.4;
 // Light-shell themes: the light-gray tile has no contrast on these bright
 // backgrounds, so they get the dark `-light-theme` paws instead. Kept in sync
 // with THEME_OPTIONS in frontend/src/app.rs — add new light themes here too.
-const LIGHT_THEMES = ["paper", "taskitty", "taskitty-blue", "taskitty2", "taskitty2-blue"];
+const LIGHT_THEMES = ["paper", "taskitty", "taskitty-blue", "taskitty2", "taskitty2-blue", "taskitty-orange", "taskitty-purple", "taskitty-green"];
 
 // Deterministic PRNG (mulberry32): the scatter must be stable across builds,
 // otherwise the background would reshuffle on every `npm run css`.

@@ -267,3 +267,18 @@
     @include taskitty-light-surfaces(#dcfbfd, #c6effa, #ecfafd, #d2f3fc, #b5e9f6, #c8eff8, #bfeaf7);
 }
 
+/* Warm orange variant. */
+:root[data-theme="taskitty-orange"] {
+    @include taskitty-light-surfaces(#fdf3e0, #f7dfb5, #fdf6e8, #fcf0d2, #f3dfa8, #efdc9f, #f1dd9c);
+}
+
+/* Soft violet variant. */
+:root[data-theme="taskitty-purple"] {
+    @include taskitty-light-surfaces(#f4edfd, #e3d2fa, #f7f1fe, #efe5fb, #dcc6f5, #d8c2f3, #dbc7f4);
+}
+
+/* Fresh green variant. */
+:root[data-theme="taskitty-green"] {
+    @include taskitty-light-surfaces(#e4fbec, #bdf0cf, #effbf4, #ddf7e6, #bcefd0, #b5edcb, #baeed2);
+}
+

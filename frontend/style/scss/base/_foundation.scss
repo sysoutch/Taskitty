@@ -171,6 +171,73 @@
     --success: #2f9e44;
 }
 
+/* Taskitty color variants: the same light family as above, but each carries its
+   own shell hue and a contrasting accent — orange shell with blue action
+   color, violet shell with yellow, green shell with brand orange. */
+
+:root[data-theme="taskitty-orange"],
+.app[data-theme="taskitty-orange"] {
+    --shell: #f6a13c;
+    --rail: #fdf3e0;
+    --sidebar: #fbe7c2;
+    --surface: #fff;
+    --surface-raised: #fffaf0;
+    --surface-hover: #f9ddb0;
+    --line: #eec98a;
+    --line-strong: #d5a05a;
+    --text: #2d2609;
+    --text-soft: #5d5426;
+    --muted: #8f8145;
+    --accent: #1678f9;
+    --accent-hover: #066de2;
+    --accent-gradient-start: #3c88fb;
+    --accent-gradient-end: #0841dd;
+    --danger: #d6455c;
+    --success: #2f9e44;
+}
+
+:root[data-theme="taskitty-purple"],
+.app[data-theme="taskitty-purple"] {
+    --shell: #a273f7;
+    --rail: #f4edfd;
+    --sidebar: #e9dbfb;
+    --surface: #fff;
+    --surface-raised: #fdfaff;
+    --surface-hover: #e0ccf8;
+    --line: #d5bdf0;
+    --line-strong: #b18ade;
+    --text: #2d2609;
+    --text-soft: #5d5426;
+    --muted: #8f8145;
+    --accent: #ffe600;
+    --accent-hover: #ecc904;
+    --accent-gradient-start: #faf605;
+    --accent-gradient-end: #e9bf04;
+    --danger: #d6455c;
+    --success: #2f9e44;
+}
+
+:root[data-theme="taskitty-green"],
+.app[data-theme="taskitty-green"] {
+    --shell: #4cd97a;
+    --rail: #e4fbec;
+    --sidebar: #c9f5da;
+    --surface: #fff;
+    --surface-raised: #fafffc;
+    --surface-hover: #b8efcc;
+    --line: #93e2ae;
+    --line-strong: #5cc488;
+    --text: #2d2609;
+    --text-soft: #5d5426;
+    --muted: #8f8145;
+    --accent: #f97316;
+    --accent-hover: #e25f06;
+    --accent-gradient-start: #fb9a3c;
+    --accent-gradient-end: #dd6408;
+    --danger: #d6455c;
+    --success: #2f9e44;
+}
+
 * {
     box-sizing: border-box;
 }

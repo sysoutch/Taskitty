@@ -171,6 +171,72 @@
   --success: #2f9e44;
 }
 
+/* Taskitty color variants: the same light family as above, but each carries its
+   own shell hue and a contrasting accent — orange shell with blue action
+   color, violet shell with yellow, green shell with brand orange. */
+:root[data-theme=taskitty-orange],
+.app[data-theme=taskitty-orange] {
+  --shell: #f6a13c;
+  --rail: #fdf3e0;
+  --sidebar: #fbe7c2;
+  --surface: #fff;
+  --surface-raised: #fffaf0;
+  --surface-hover: #f9ddb0;
+  --line: #eec98a;
+  --line-strong: #d5a05a;
+  --text: #2d2609;
+  --text-soft: #5d5426;
+  --muted: #8f8145;
+  --accent: #1678f9;
+  --accent-hover: #066de2;
+  --accent-gradient-start: #3c88fb;
+  --accent-gradient-end: #0841dd;
+  --danger: #d6455c;
+  --success: #2f9e44;
+}
+
+:root[data-theme=taskitty-purple],
+.app[data-theme=taskitty-purple] {
+  --shell: #a273f7;
+  --rail: #f4edfd;
+  --sidebar: #e9dbfb;
+  --surface: #fff;
+  --surface-raised: #fdfaff;
+  --surface-hover: #e0ccf8;
+  --line: #d5bdf0;
+  --line-strong: #b18ade;
+  --text: #2d2609;
+  --text-soft: #5d5426;
+  --muted: #8f8145;
+  --accent: #ffe600;
+  --accent-hover: #ecc904;
+  --accent-gradient-start: #faf605;
+  --accent-gradient-end: #e9bf04;
+  --danger: #d6455c;
+  --success: #2f9e44;
+}
+
+:root[data-theme=taskitty-green],
+.app[data-theme=taskitty-green] {
+  --shell: #4cd97a;
+  --rail: #e4fbec;
+  --sidebar: #c9f5da;
+  --surface: #fff;
+  --surface-raised: #fafffc;
+  --surface-hover: #b8efcc;
+  --line: #93e2ae;
+  --line-strong: #5cc488;
+  --text: #2d2609;
+  --text-soft: #5d5426;
+  --muted: #8f8145;
+  --accent: #f97316;
+  --accent-hover: #e25f06;
+  --accent-gradient-start: #fb9a3c;
+  --accent-gradient-end: #dd6408;
+  --danger: #d6455c;
+  --success: #2f9e44;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -5566,6 +5632,108 @@ textarea {
   background: #1678f9;
 }
 
+.theme-preview.taskitty-orange {
+  background: #f6a13c;
+}
+
+.theme-preview.taskitty-orange::before {
+  background: #fbe7c2;
+}
+
+.theme-preview.taskitty-orange i,
+.theme-preview.taskitty-orange b,
+.theme-preview.taskitty-orange em {
+  background: #e2b873;
+}
+
+.theme-preview.taskitty-orange i {
+  background: #1678f9;
+}
+
+.theme-preview.taskitty-purple {
+  background: #a273f7;
+}
+
+.theme-preview.taskitty-purple::before {
+  background: #e9dbfb;
+}
+
+.theme-preview.taskitty-purple i,
+.theme-preview.taskitty-purple b,
+.theme-preview.taskitty-purple em {
+  background: #c6a4ea;
+}
+
+.theme-preview.taskitty-purple i {
+  background: #ffe600;
+}
+
+.theme-preview.taskitty-green {
+  background: #4cd97a;
+}
+
+.theme-preview.taskitty-green::before {
+  background: #c9f5da;
+}
+
+.theme-preview.taskitty-green i,
+.theme-preview.taskitty-green b,
+.theme-preview.taskitty-green em {
+  background: #7cd39c;
+}
+
+.theme-preview.taskitty-green i {
+  background: #f97316;
+}
+
+/* Wordmark variant picker (Settings → Appearance). */
+.wordmark-picker {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.wordmark-option {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text-soft);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.wordmark-option:hover,
+.wordmark-option.active {
+  border-color: var(--accent);
+}
+
+.wordmark-option.active {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 17%, transparent);
+}
+
+.wordmark-preview {
+  display: grid;
+  place-items: center;
+  width: 86px;
+  height: 30px;
+  border-radius: 6px;
+  background: #626c7a;
+}
+
+.wordmark-preview img {
+  width: 74px;
+  height: auto;
+}
+
+.wordmark-option > strong {
+  color: var(--text);
+  font-size: 11px;
+}
+
 /* Per-theme accent override picker (Settings → Appearance). */
 .accent-picker {
   display: flex;
@@ -9272,6 +9440,651 @@ textarea {
   background: color-mix(in srgb, var(--line-strong) 85%, black);
 }
 
+/* Warm orange variant. */
+:root[data-theme=taskitty-orange] {
+  color-scheme: light;
+}
+:root[data-theme=taskitty-orange] .window-chrome {
+  color: var(--text-soft);
+  background: #fdf3e0;
+  border-bottom-color: var(--line);
+}
+:root[data-theme=taskitty-orange] .window-control:hover,
+:root[data-theme=taskitty-orange] .context-menu summary:hover,
+:root[data-theme=taskitty-orange] .card-quick-actions button:hover {
+  color: var(--text);
+  background: #f7dfb5;
+}
+:root[data-theme=taskitty-orange] .theme-select {
+  color: var(--text);
+  background: #fff;
+}
+:root[data-theme=taskitty-orange] .list,
+:root[data-theme=taskitty-orange] .cal-cell,
+:root[data-theme=taskitty-orange] .ms-cat,
+:root[data-theme=taskitty-orange] .rep-filters,
+:root[data-theme=taskitty-orange] .rep-document,
+:root[data-theme=taskitty-orange] .roadmap-quarter,
+:root[data-theme=taskitty-orange] .notes-list,
+:root[data-theme=taskitty-orange] .note-markdown,
+:root[data-theme=taskitty-orange] .ws-row,
+:root[data-theme=taskitty-orange] .ws-pathbar,
+:root[data-theme=taskitty-orange] .ws-browse-list,
+:root[data-theme=taskitty-orange] .ws-picked,
+:root[data-theme=taskitty-orange] .list-ops-menu,
+:root[data-theme=taskitty-orange] .context-popover {
+  color: var(--text);
+  background: #fdf6e8;
+  border-color: var(--line);
+}
+:root[data-theme=taskitty-orange] .card,
+:root[data-theme=taskitty-orange] .ms-row,
+:root[data-theme=taskitty-orange] .rep-row,
+:root[data-theme=taskitty-orange] .roadmap-task {
+  color: var(--text);
+  background: #fff;
+  border-color: var(--line);
+}
+:root[data-theme=taskitty-orange] .list {
+  background: #fcf0d2;
+}
+:root[data-theme=taskitty-orange] .count {
+  color: var(--text-soft);
+  background: #f3dfa8;
+}
+:root[data-theme=taskitty-orange] .cal-cell.other {
+  background: transparent;
+}
+:root[data-theme=taskitty-orange] .cal-daynum,
+:root[data-theme=taskitty-orange] .card-meta,
+:root[data-theme=taskitty-orange] .badge.due {
+  color: var(--muted);
+}
+:root[data-theme=taskitty-orange] .ms-progress {
+  background: #efdc9f;
+}
+:root[data-theme=taskitty-orange] .ms-add input {
+  background: #fff;
+}
+:root[data-theme=taskitty-orange] .roadmap-task.released {
+  background: color-mix(in srgb, var(--accent) 12%, #fff);
+}
+:root[data-theme=taskitty-orange] .notes-list .note-item,
+:root[data-theme=taskitty-orange] .ws-entry {
+  color: var(--text-soft);
+}
+:root[data-theme=taskitty-orange] .notes-list .note-item:hover,
+:root[data-theme=taskitty-orange] .ws-entry:hover {
+  background: #f7dfb5;
+}
+:root[data-theme=taskitty-orange] .notes-list .note-item.active,
+:root[data-theme=taskitty-orange] .ws-entry.selected {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 16%, #fff);
+}
+:root[data-theme=taskitty-orange] .context-popover button {
+  color: var(--text-soft);
+}
+:root[data-theme=taskitty-orange] .context-popover button:hover {
+  color: var(--text);
+  background: #f7dfb5;
+}
+:root[data-theme=taskitty-orange] .rep-document pre,
+:root[data-theme=taskitty-orange] .rep-editor,
+:root[data-theme=taskitty-orange] .markdown-preview {
+  color: var(--text-soft);
+}
+:root[data-theme=taskitty-orange] .btn.quiet,
+:root[data-theme=taskitty-orange] .chip,
+:root[data-theme=taskitty-orange] .rep-tab {
+  color: var(--text-soft);
+  background: #fdf6e8;
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-orange] input,
+:root[data-theme=taskitty-orange] textarea,
+:root[data-theme=taskitty-orange] select {
+  color: var(--text);
+  background: #fff;
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-orange] {
+  /* Selection/active states and the remaining legacy dark chips: tinted
+     surfaces instead of the hardcoded near-black literals, so nothing reads
+     as a black chip on the Taskitty shell (see reference mockup
+     artifacts/ui-review/board_taskitty_theme.png). */
+}
+:root[data-theme=taskitty-orange] .board-row {
+  color: var(--text-soft);
+}
+:root[data-theme=taskitty-orange] .board-row:hover {
+  color: var(--text);
+  background: #f7dfb5;
+}
+:root[data-theme=taskitty-orange] .board-row.selected {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 18%, #fff);
+}
+:root[data-theme=taskitty-orange] .app-rail {
+  border-right-color: var(--line);
+}
+:root[data-theme=taskitty-orange] .rail-btn {
+  color: var(--muted);
+}
+:root[data-theme=taskitty-orange] .rail-btn:hover {
+  color: var(--text);
+  background: #f7dfb5;
+}
+:root[data-theme=taskitty-orange] .rail-btn.active {
+  color: var(--accent-hover);
+  background: color-mix(in srgb, var(--accent) 18%, #fff);
+}
+:root[data-theme=taskitty-orange] .user-avatar {
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-orange] .board-search {
+  color: var(--muted);
+  background: #fff;
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-orange] .btn {
+  color: var(--text-soft);
+  background: #fff;
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-orange] .btn:hover {
+  color: var(--text);
+  background: #f7dfb5;
+}
+:root[data-theme=taskitty-orange] .icon-btn:hover,
+:root[data-theme=taskitty-orange] .star-btn:hover,
+:root[data-theme=taskitty-orange] .modal-close:hover,
+:root[data-theme=taskitty-orange] .status-close:hover {
+  color: var(--text);
+  background: #f7dfb5;
+}
+:root[data-theme=taskitty-orange] .board-summary span {
+  color: var(--text-soft);
+  background: #f1dd9c;
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-orange] .add-card-btn {
+  color: var(--accent);
+  background: #fff;
+  border-color: var(--line-strong);
+  border-radius: 50%;
+}
+:root[data-theme=taskitty-orange] .add-card-btn:hover {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+:root[data-theme=taskitty-orange] .workflow-settings {
+  background: var(--surface-raised);
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-orange] .board-action-tools .workflow-settings summary {
+  color: var(--text-soft);
+}
+:root[data-theme=taskitty-orange] {
+  /* Play marker tinted with the active accent. */
+}
+:root[data-theme=taskitty-orange] .board-action-tools .workflow-settings summary::marker,
+:root[data-theme=taskitty-orange] .board-action-tools .workflow-settings summary::-webkit-details-marker {
+  color: var(--accent);
+}
+:root[data-theme=taskitty-orange] .status {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+:root[data-theme=taskitty-orange] {
+  /* Tinted scrollbars instead of the dark neutral literals. */
+}
+:root[data-theme=taskitty-orange] * {
+  scrollbar-color: var(--line-strong) transparent;
+}
+:root[data-theme=taskitty-orange] ::-webkit-scrollbar-track,
+:root[data-theme=taskitty-orange] ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+:root[data-theme=taskitty-orange] ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--line-strong) 80%, white);
+  border: 3px solid transparent;
+}
+:root[data-theme=taskitty-orange] ::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--line-strong) 85%, black);
+}
+
+/* Soft violet variant. */
+:root[data-theme=taskitty-purple] {
+  color-scheme: light;
+}
+:root[data-theme=taskitty-purple] .window-chrome {
+  color: var(--text-soft);
+  background: #f4edfd;
+  border-bottom-color: var(--line);
+}
+:root[data-theme=taskitty-purple] .window-control:hover,
+:root[data-theme=taskitty-purple] .context-menu summary:hover,
+:root[data-theme=taskitty-purple] .card-quick-actions button:hover {
+  color: var(--text);
+  background: #e3d2fa;
+}
+:root[data-theme=taskitty-purple] .theme-select {
+  color: var(--text);
+  background: #fff;
+}
+:root[data-theme=taskitty-purple] .list,
+:root[data-theme=taskitty-purple] .cal-cell,
+:root[data-theme=taskitty-purple] .ms-cat,
+:root[data-theme=taskitty-purple] .rep-filters,
+:root[data-theme=taskitty-purple] .rep-document,
+:root[data-theme=taskitty-purple] .roadmap-quarter,
+:root[data-theme=taskitty-purple] .notes-list,
+:root[data-theme=taskitty-purple] .note-markdown,
+:root[data-theme=taskitty-purple] .ws-row,
+:root[data-theme=taskitty-purple] .ws-pathbar,
+:root[data-theme=taskitty-purple] .ws-browse-list,
+:root[data-theme=taskitty-purple] .ws-picked,
+:root[data-theme=taskitty-purple] .list-ops-menu,
+:root[data-theme=taskitty-purple] .context-popover {
+  color: var(--text);
+  background: #f7f1fe;
+  border-color: var(--line);
+}
+:root[data-theme=taskitty-purple] .card,
+:root[data-theme=taskitty-purple] .ms-row,
+:root[data-theme=taskitty-purple] .rep-row,
+:root[data-theme=taskitty-purple] .roadmap-task {
+  color: var(--text);
+  background: #fff;
+  border-color: var(--line);
+}
+:root[data-theme=taskitty-purple] .list {
+  background: #efe5fb;
+}
+:root[data-theme=taskitty-purple] .count {
+  color: var(--text-soft);
+  background: #dcc6f5;
+}
+:root[data-theme=taskitty-purple] .cal-cell.other {
+  background: transparent;
+}
+:root[data-theme=taskitty-purple] .cal-daynum,
+:root[data-theme=taskitty-purple] .card-meta,
+:root[data-theme=taskitty-purple] .badge.due {
+  color: var(--muted);
+}
+:root[data-theme=taskitty-purple] .ms-progress {
+  background: #d8c2f3;
+}
+:root[data-theme=taskitty-purple] .ms-add input {
+  background: #fff;
+}
+:root[data-theme=taskitty-purple] .roadmap-task.released {
+  background: color-mix(in srgb, var(--accent) 12%, #fff);
+}
+:root[data-theme=taskitty-purple] .notes-list .note-item,
+:root[data-theme=taskitty-purple] .ws-entry {
+  color: var(--text-soft);
+}
+:root[data-theme=taskitty-purple] .notes-list .note-item:hover,
+:root[data-theme=taskitty-purple] .ws-entry:hover {
+  background: #e3d2fa;
+}
+:root[data-theme=taskitty-purple] .notes-list .note-item.active,
+:root[data-theme=taskitty-purple] .ws-entry.selected {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 16%, #fff);
+}
+:root[data-theme=taskitty-purple] .context-popover button {
+  color: var(--text-soft);
+}
+:root[data-theme=taskitty-purple] .context-popover button:hover {
+  color: var(--text);
+  background: #e3d2fa;
+}
+:root[data-theme=taskitty-purple] .rep-document pre,
+:root[data-theme=taskitty-purple] .rep-editor,
+:root[data-theme=taskitty-purple] .markdown-preview {
+  color: var(--text-soft);
+}
+:root[data-theme=taskitty-purple] .btn.quiet,
+:root[data-theme=taskitty-purple] .chip,
+:root[data-theme=taskitty-purple] .rep-tab {
+  color: var(--text-soft);
+  background: #f7f1fe;
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-purple] input,
+:root[data-theme=taskitty-purple] textarea,
+:root[data-theme=taskitty-purple] select {
+  color: var(--text);
+  background: #fff;
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-purple] {
+  /* Selection/active states and the remaining legacy dark chips: tinted
+     surfaces instead of the hardcoded near-black literals, so nothing reads
+     as a black chip on the Taskitty shell (see reference mockup
+     artifacts/ui-review/board_taskitty_theme.png). */
+}
+:root[data-theme=taskitty-purple] .board-row {
+  color: var(--text-soft);
+}
+:root[data-theme=taskitty-purple] .board-row:hover {
+  color: var(--text);
+  background: #e3d2fa;
+}
+:root[data-theme=taskitty-purple] .board-row.selected {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 18%, #fff);
+}
+:root[data-theme=taskitty-purple] .app-rail {
+  border-right-color: var(--line);
+}
+:root[data-theme=taskitty-purple] .rail-btn {
+  color: var(--muted);
+}
+:root[data-theme=taskitty-purple] .rail-btn:hover {
+  color: var(--text);
+  background: #e3d2fa;
+}
+:root[data-theme=taskitty-purple] .rail-btn.active {
+  color: var(--accent-hover);
+  background: color-mix(in srgb, var(--accent) 18%, #fff);
+}
+:root[data-theme=taskitty-purple] .user-avatar {
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-purple] .board-search {
+  color: var(--muted);
+  background: #fff;
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-purple] .btn {
+  color: var(--text-soft);
+  background: #fff;
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-purple] .btn:hover {
+  color: var(--text);
+  background: #e3d2fa;
+}
+:root[data-theme=taskitty-purple] .icon-btn:hover,
+:root[data-theme=taskitty-purple] .star-btn:hover,
+:root[data-theme=taskitty-purple] .modal-close:hover,
+:root[data-theme=taskitty-purple] .status-close:hover {
+  color: var(--text);
+  background: #e3d2fa;
+}
+:root[data-theme=taskitty-purple] .board-summary span {
+  color: var(--text-soft);
+  background: #dbc7f4;
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-purple] .add-card-btn {
+  color: var(--accent);
+  background: #fff;
+  border-color: var(--line-strong);
+  border-radius: 50%;
+}
+:root[data-theme=taskitty-purple] .add-card-btn:hover {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+:root[data-theme=taskitty-purple] .workflow-settings {
+  background: var(--surface-raised);
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-purple] .board-action-tools .workflow-settings summary {
+  color: var(--text-soft);
+}
+:root[data-theme=taskitty-purple] {
+  /* Play marker tinted with the active accent. */
+}
+:root[data-theme=taskitty-purple] .board-action-tools .workflow-settings summary::marker,
+:root[data-theme=taskitty-purple] .board-action-tools .workflow-settings summary::-webkit-details-marker {
+  color: var(--accent);
+}
+:root[data-theme=taskitty-purple] .status {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+:root[data-theme=taskitty-purple] {
+  /* Tinted scrollbars instead of the dark neutral literals. */
+}
+:root[data-theme=taskitty-purple] * {
+  scrollbar-color: var(--line-strong) transparent;
+}
+:root[data-theme=taskitty-purple] ::-webkit-scrollbar-track,
+:root[data-theme=taskitty-purple] ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+:root[data-theme=taskitty-purple] ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--line-strong) 80%, white);
+  border: 3px solid transparent;
+}
+:root[data-theme=taskitty-purple] ::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--line-strong) 85%, black);
+}
+
+/* Fresh green variant. */
+:root[data-theme=taskitty-green] {
+  color-scheme: light;
+}
+:root[data-theme=taskitty-green] .window-chrome {
+  color: var(--text-soft);
+  background: #e4fbec;
+  border-bottom-color: var(--line);
+}
+:root[data-theme=taskitty-green] .window-control:hover,
+:root[data-theme=taskitty-green] .context-menu summary:hover,
+:root[data-theme=taskitty-green] .card-quick-actions button:hover {
+  color: var(--text);
+  background: #bdf0cf;
+}
+:root[data-theme=taskitty-green] .theme-select {
+  color: var(--text);
+  background: #fff;
+}
+:root[data-theme=taskitty-green] .list,
+:root[data-theme=taskitty-green] .cal-cell,
+:root[data-theme=taskitty-green] .ms-cat,
+:root[data-theme=taskitty-green] .rep-filters,
+:root[data-theme=taskitty-green] .rep-document,
+:root[data-theme=taskitty-green] .roadmap-quarter,
+:root[data-theme=taskitty-green] .notes-list,
+:root[data-theme=taskitty-green] .note-markdown,
+:root[data-theme=taskitty-green] .ws-row,
+:root[data-theme=taskitty-green] .ws-pathbar,
+:root[data-theme=taskitty-green] .ws-browse-list,
+:root[data-theme=taskitty-green] .ws-picked,
+:root[data-theme=taskitty-green] .list-ops-menu,
+:root[data-theme=taskitty-green] .context-popover {
+  color: var(--text);
+  background: #effbf4;
+  border-color: var(--line);
+}
+:root[data-theme=taskitty-green] .card,
+:root[data-theme=taskitty-green] .ms-row,
+:root[data-theme=taskitty-green] .rep-row,
+:root[data-theme=taskitty-green] .roadmap-task {
+  color: var(--text);
+  background: #fff;
+  border-color: var(--line);
+}
+:root[data-theme=taskitty-green] .list {
+  background: #ddf7e6;
+}
+:root[data-theme=taskitty-green] .count {
+  color: var(--text-soft);
+  background: #bcefd0;
+}
+:root[data-theme=taskitty-green] .cal-cell.other {
+  background: transparent;
+}
+:root[data-theme=taskitty-green] .cal-daynum,
+:root[data-theme=taskitty-green] .card-meta,
+:root[data-theme=taskitty-green] .badge.due {
+  color: var(--muted);
+}
+:root[data-theme=taskitty-green] .ms-progress {
+  background: #b5edcb;
+}
+:root[data-theme=taskitty-green] .ms-add input {
+  background: #fff;
+}
+:root[data-theme=taskitty-green] .roadmap-task.released {
+  background: color-mix(in srgb, var(--accent) 12%, #fff);
+}
+:root[data-theme=taskitty-green] .notes-list .note-item,
+:root[data-theme=taskitty-green] .ws-entry {
+  color: var(--text-soft);
+}
+:root[data-theme=taskitty-green] .notes-list .note-item:hover,
+:root[data-theme=taskitty-green] .ws-entry:hover {
+  background: #bdf0cf;
+}
+:root[data-theme=taskitty-green] .notes-list .note-item.active,
+:root[data-theme=taskitty-green] .ws-entry.selected {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 16%, #fff);
+}
+:root[data-theme=taskitty-green] .context-popover button {
+  color: var(--text-soft);
+}
+:root[data-theme=taskitty-green] .context-popover button:hover {
+  color: var(--text);
+  background: #bdf0cf;
+}
+:root[data-theme=taskitty-green] .rep-document pre,
+:root[data-theme=taskitty-green] .rep-editor,
+:root[data-theme=taskitty-green] .markdown-preview {
+  color: var(--text-soft);
+}
+:root[data-theme=taskitty-green] .btn.quiet,
+:root[data-theme=taskitty-green] .chip,
+:root[data-theme=taskitty-green] .rep-tab {
+  color: var(--text-soft);
+  background: #effbf4;
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-green] input,
+:root[data-theme=taskitty-green] textarea,
+:root[data-theme=taskitty-green] select {
+  color: var(--text);
+  background: #fff;
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-green] {
+  /* Selection/active states and the remaining legacy dark chips: tinted
+     surfaces instead of the hardcoded near-black literals, so nothing reads
+     as a black chip on the Taskitty shell (see reference mockup
+     artifacts/ui-review/board_taskitty_theme.png). */
+}
+:root[data-theme=taskitty-green] .board-row {
+  color: var(--text-soft);
+}
+:root[data-theme=taskitty-green] .board-row:hover {
+  color: var(--text);
+  background: #bdf0cf;
+}
+:root[data-theme=taskitty-green] .board-row.selected {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 18%, #fff);
+}
+:root[data-theme=taskitty-green] .app-rail {
+  border-right-color: var(--line);
+}
+:root[data-theme=taskitty-green] .rail-btn {
+  color: var(--muted);
+}
+:root[data-theme=taskitty-green] .rail-btn:hover {
+  color: var(--text);
+  background: #bdf0cf;
+}
+:root[data-theme=taskitty-green] .rail-btn.active {
+  color: var(--accent-hover);
+  background: color-mix(in srgb, var(--accent) 18%, #fff);
+}
+:root[data-theme=taskitty-green] .user-avatar {
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-green] .board-search {
+  color: var(--muted);
+  background: #fff;
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-green] .btn {
+  color: var(--text-soft);
+  background: #fff;
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-green] .btn:hover {
+  color: var(--text);
+  background: #bdf0cf;
+}
+:root[data-theme=taskitty-green] .icon-btn:hover,
+:root[data-theme=taskitty-green] .star-btn:hover,
+:root[data-theme=taskitty-green] .modal-close:hover,
+:root[data-theme=taskitty-green] .status-close:hover {
+  color: var(--text);
+  background: #bdf0cf;
+}
+:root[data-theme=taskitty-green] .board-summary span {
+  color: var(--text-soft);
+  background: #baeed2;
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-green] .add-card-btn {
+  color: var(--accent);
+  background: #fff;
+  border-color: var(--line-strong);
+  border-radius: 50%;
+}
+:root[data-theme=taskitty-green] .add-card-btn:hover {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+:root[data-theme=taskitty-green] .workflow-settings {
+  background: var(--surface-raised);
+  border-color: var(--line-strong);
+}
+:root[data-theme=taskitty-green] .board-action-tools .workflow-settings summary {
+  color: var(--text-soft);
+}
+:root[data-theme=taskitty-green] {
+  /* Play marker tinted with the active accent. */
+}
+:root[data-theme=taskitty-green] .board-action-tools .workflow-settings summary::marker,
+:root[data-theme=taskitty-green] .board-action-tools .workflow-settings summary::-webkit-details-marker {
+  color: var(--accent);
+}
+:root[data-theme=taskitty-green] .status {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+:root[data-theme=taskitty-green] {
+  /* Tinted scrollbars instead of the dark neutral literals. */
+}
+:root[data-theme=taskitty-green] * {
+  scrollbar-color: var(--line-strong) transparent;
+}
+:root[data-theme=taskitty-green] ::-webkit-scrollbar-track,
+:root[data-theme=taskitty-green] ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+:root[data-theme=taskitty-green] ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--line-strong) 80%, white);
+  border: 3px solid transparent;
+}
+:root[data-theme=taskitty-green] ::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--line-strong) 85%, black);
+}
+
 /* Compact, predictable headers from the 800px window minimum upward. */
 @media (min-width: 1280px) {
   .board-header,
@@ -9482,6 +10295,9 @@ body::after {
 :root[data-theme=taskitty] body::after,
 :root[data-theme=taskitty-blue] body::after,
 :root[data-theme=taskitty2] body::after,
-:root[data-theme=taskitty2-blue] body::after {
+:root[data-theme=taskitty2-blue] body::after,
+:root[data-theme=taskitty-orange] body::after,
+:root[data-theme=taskitty-purple] body::after,
+:root[data-theme=taskitty-green] body::after {
   background-image: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI3MjAiIGhlaWdodD0iNzIwIiB2aWV3Qm94PSIwIDAgNzIwIDcyMCI+CiAgPGRlZnM+CiAgICAgIDxnIGlkPSJwYXctbGlnaHQtdGhlbWUiPjxpbWFnZSBocmVmPSJkYXRhOmltYWdlL3BuZztiYXNlNjQsaVZCT1J3MEtHZ29BQUFBTlNVaEVVZ0FBQUVBQUFBQkFDQVlBQUFDcWFYSGVBQUFIbDNwVVdIUlNZWGNnY0hKdlptbHNaU0IwZVhCbElHVjRhV1lBQUhqYXBWalpsY1FvRFB4WEZCdUNPUVhoY0w2M0dXejRXd0xzNlhhN3J4bjdqZkVBQXFFcUhXNXEvLzNiNlI5Y3hocEwxbkh3MGZzTmw0MDI2b1NYc00wcmphZmE3SGlPeTY0aC9IL1hUOGVBUnBkQmErYS93YS81ZTc4NkZwaE53cHU3V1NpVU5aRHZCK0xhUVlmVFFtc2pJeHBwdk5TMVVGd0xHVDBIMUZvZ3pXTnRQZ2ErUFVKdXM2MzdTY0w4STNuMDNTWThtL1AvbG1HOTZyQ1AwYm9aWlRZOGpiRlRBU04vbGt6Q2k4TlRtWUNKR3lha01aalF1OXNFQnJteTAzRkZhTlRiZ3VKeDBoMHF4NXU2N3FjeldsYXZLZVprWkgrMGwvMmszRFVxdy9TMy9BbnJUZC8zcTdLVnFkSEorc1A0dllZK3pveFRKT3RoYXI4T2RWaHRnTkpyeGhheWRTQ281b0dPQjRjQ1dya2o3Z0JXRjFDaFlyK011NmlvTk9EcXlxcXFrdXFxamJhb0FoV3RicVFaTDFvWGJVWm5NS3lqTGtCTmlRY1pxN3BtRTAwMUFWaVdDYnZSaHk1cWJCdTNRbU8zZ0oycndsU3RzSmlDeU5jM2ZTdlF1OWhXcVMwY3RvSmVXb3V4b1lZZ0owOU1BeUtxTDZPNlllRDlQbCtDcXdHQ1Rxd3NMaEpoMkR5WHlFNzlSQUl6Z0RhWTZOQk9IMVJjMXdJd0ViWjJVRVlaSUFEVWxISEtxNDIxWnFWZ3lBQ0FFbFNIQStrTUJKUnp1a0pKYlkzeHdBYWVoSzBod21wTTFVNmptOUNQWUFZa25QR0dnVTAwQ1dCWjY4QWZ0Z0VjU3M0NDY1enpqbDF3MFNWdnZQWE9lODllZ21KaXc1YllzV2Ztd0pGVE1NRUdGM3pnRUVJTUtlcG9FRFJkOUpGamlER21oRDBUVms2UVRwaVFVdGJaWkpzZFpaODVoeHh6S3FCUHNjVVZYN2lFRWt1cXVwcUsrRkY5NVJwcXJLbXBCaW8xMjF6empWdG9zYVVPcW5WRDNYYlhmZWNlZXV6cFFHM0IrbkIvZ1pwYXFPbUJsRXprQXpYME11OUxLQWtuVGpBRFlKcXNBdUlzRUlEUVdqRGJnckpXQzNLQzJSWTF2TUpwS09rRXM2b0VNU0JvbTlLdXF4MDcwaE5SUWU1UHVCSGJPOXowYjVFamdlNUw1QjV4dTBLdFNob3FBN0hwaFdMVXpjRDdNTjVDMGlGSnNudG82ZG5BdCszZkY4cHNlbE9LYXUrd1dZZnFKVEJPeGhndjVoaXZNakltakdGa1dFNzd3SjBjZlNDSTRaZktEQms2Q1oxWFBXbjdkRE9rbzVlQ1Q1VjVhT2xxSUhVUHZqQjMwRExtbml1STRyM3BBZm1rTks3Z1NBb1ZOQXFZQTBMaHNaSHAxWWZOZ09ybjFVSURnOWRxYmwrTjEycG1yTllkVXA4cUNMR09HQTVmRGJZMXZhUmVXNC9RQWU4bUZHOVU2NjNENVpCOVpma01OYUVybGxETlk0UkxyakhBS0ZDVFRBU3JQVlNvRmV0WlNKYmVEWGZPemZ0ZXVHOG9pRUxwY2tMWHJvM1VWSUtOYXBGWTBFdk9lQ0F1SmVkVmxjb05hcnZQVzFRanRWVGVxalRQcHlGZWhaQmgySXJINW5yVmVXdkF1bGpYdTI2QWV5VEkzcUlMakJEbzdwRVFJSllBckNnK0x0UkFKRzRaTnM3NWRqZTYzZDdCL3N4R21xL1BSaERQc1UyMkluUjFGS0s5TzJFaUNtT1RZeEllZ0ZVb21CYXIwczZxUEZtVkJ3L29mbW1IZUttcTVaME5sUmNiM0dRRDZJRkRCVGRJTm1qZ3VMVU1HbEJFdU5KWTJBU0VONStRYzRWa20zTU5iSEJxc0FHQkRYeHdpdy9LVHo0dytLQU92ZWt6eGQvclRZK0syeHRRYnpDZGlxb25yU2ZnakxJUDRFcnNGb052OGtUMHRnOUU0TjFWdExRRk5WZXdNaVcyUEhpazFSQjFUV1l1d2ovbE95QWVla1lNVmpOQ1RyTVdKVEJsbVNFK1BHWWM0Mk1VazhUZWw0S0gzUEI2eTlRemJESU54dG1JdmNUR1lxOHFiaitQOGNienhmRnBlTDZBRHJ5Um9LZjM2N3g3ZjEvZXo4UDcxVS9ZRTV5NVQ1eU40VVlDTkNaNkFib2g3aDJudkR5T3VqNCtUa212QlljZGR2WmN1WklrNFJIdDZSenVhNzBQV29JeVBqVitjQmFRMFFPUW9RczRqUW1DTDkwQWpMRFQ2alBHclpDRjVtN1VNYUtxaEdvUzBPcUkxUUJOSVZZTGFBWTJyeTduQlJUY2NRS0ZtUU1vdUlGRWFFbURhZElqVU1PQlRJWGUxb2hWNmxUcUl1eWd3cG9pbHhJSXRTT1pTRngvazN2eTlqTGZrQ1FjOGRRanI0a0I0U1hTZkZPVzBDNGVmR3FTOEY1SE5WZlNPT1p1NGg4TDA5bkU5bTIyenJnZmRhSjNTamNVdE85VGNjNEVnN3lmT295NEd3LytPNE53M2ZvTXdhNlZRaEtEUlcySndVNEllMFN1K3hZMThrOFF2d2poSkRFY2xiYmtNbkU3a1BkZ3pPZE9DNStnOWxKd2hNVVJZTlpaSk1ETXMvUjFGSmFqT0FYNDU2RmYxeUV2enJ4YWVqYndZeHd3YklSSHlZalQ2NUFScDlmcDZYV285eE9oTEpxQmNlbWRsOTQ0YXB1YTkreFl4OTErc0tVZm1VZFNscFc0SWpZeEVvL3FxaXk4MnNmeEFTMHpaRnpxVnlIN2crQXVCNjVEVnhSYU1yQThOZTJlbXFlbjVsRnp2c2lMNnNaVDZGa3drbHQ5VWd5K0tvOC9iVE5JdW1jZWVwWjZoS1NqVmxnK25uYkZ6VkpjRFJkSGNaekdRZWxWWlhEVGppcG5nVHVQS2VES01hZC93VVhBYit6K1pRMzcyTko5aHlTSnozUHUyMitSdll5VjRraW9KR1VzU3FROVE0NzhLRC9HamZ3MmFuMVViQy9kNDR0MkxtUzJmRldsaVFwYXp5VHRrYVJCZmZ2c3k0c3V2N0RDNFB0dHNYRlZhNGp2SGJqU1crQS9hTUVsVCtKd0gvamJXd3JjRk93WDN5SHNWNzZ6YmVTN21jVm1jYWRXY1dla3VKT1VMYjl2L08zalB3dFVkTWFLUDgyMkQ5OXJIenJCdTA4S210OFVUWXB2K2JLTGRYekphODFTMktFb0UrVnJtVlhiTVdFTUM2dkRJVWUvRlR6TDBXOEZ6M0wwVzhHekhQM1ZOcnNjZlNZNGY1WllYM1dYRGtCdk1zN0hMZjExZ1hjTG9YNnBrZjRITXZvRHFyQktnY2NBQUFHRmFVTkRVRWxEUXlCd2NtOW1hV3hsQUFCNG5IMlJQVWpEUUJ6RlgxT0xJaFVSQzRvNFpLaE9kbEVSd2FWVXNRZ1dTbHVoVlFlVFM3K2dTVU9TNHVJb3VCWWMvRmlzT3JnNDYrcmdLZ2lDSHlET0RrNktMbExpLzVKQ2l4Z1BqdnZ4N3Q3ajdoMGdOQ3BNTmJ1aWdLcFpSaW9lRTdPNVZiSDdGUUVNWUFnQzVpUm02b24wWWdhZTQrc2VQcjdlUlhpVzk3ay9SNStTTnhuZ0U0bWpURGNzNGczaW1VMUw1N3hQSEdJbFNTRStKNTR3NklMRWoxeVhYWDdqWEhSWTRKa2hJNU9hSnc0Umk4VU9sanVZbFF5VmVKbzRyS2dhNVF0Wmx4WE9XNXpWU28yMTdzbGZHTXhySzJtdTB4eEZIRXRJSUFrUk1tb29vd0lMRVZvMVVreWthRC9tNFI5eC9FbHl5ZVFxZzVGakFWV29rQncvK0IvODd0WXNURTI2U2NFWUVIaXg3WTh4b0hzWGFOWnQrL3ZZdHBzbmdQOFp1TkxhL21vRG1QMGt2ZDdXd2tkQS96WndjZDNXNUQzZ2NnY1lmdElsUTNJa1AwMmhVQURleitpYmNzRGdMZEM3NXZiVzJzZnBBNUNocnBadmdJTkRZTHhJMmVzZTcrN3A3TzNmTTYzK2ZnREdiSExJYStCc3FRQUFEWFpwVkZoMFdFMU1PbU52YlM1aFpHOWlaUzU0YlhBQUFBQUFBRHcvZUhCaFkydGxkQ0JpWldkcGJqMGk3N3UvSWlCcFpEMGlWelZOTUUxd1EyVm9hVWg2Y21WVGVrNVVZM3ByWXpsa0lqOCtDang0T25odGNHMWxkR0VnZUcxc2JuTTZlRDBpWVdSdlltVTZibk02YldWMFlTOGlJSGc2ZUcxd2RHczlJbGhOVUNCRGIzSmxJRFF1TkM0d0xVVjRhWFl5SWo0S0lEeHlaR1k2VWtSR0lIaHRiRzV6T25Ka1pqMGlhSFIwY0RvdkwzZDNkeTUzTXk1dmNtY3ZNVGs1T1M4d01pOHlNaTF5WkdZdGMzbHVkR0Y0TFc1ekl5SStDaUFnUEhKa1pqcEVaWE5qY21sd2RHbHZiaUJ5WkdZNllXSnZkWFE5SWlJS0lDQWdJSGh0Ykc1ek9uaHRjRTFOUFNKb2RIUndPaTh2Ym5NdVlXUnZZbVV1WTI5dEwzaGhjQzh4TGpBdmJXMHZJZ29nSUNBZ2VHMXNibk02YzNSRmRuUTlJbWgwZEhBNkx5OXVjeTVoWkc5aVpTNWpiMjB2ZUdGd0x6RXVNQzl6Vkhsd1pTOVNaWE52ZFhKalpVVjJaVzUwSXlJS0lDQWdJSGh0Ykc1ek9tUmpQU0pvZEhSd09pOHZjSFZ5YkM1dmNtY3ZaR012Wld4bGJXVnVkSE12TVM0eEx5SUtJQ0FnSUhodGJHNXpPa2RKVFZBOUltaDBkSEE2THk5M2QzY3VaMmx0Y0M1dmNtY3ZlRzF3THlJS0lDQWdJSGh0Ykc1ek9uUnBabVk5SW1oMGRIQTZMeTl1Y3k1aFpHOWlaUzVqYjIwdmRHbG1aaTh4TGpBdklnb2dJQ0FnZUcxc2JuTTZlRzF3UFNKb2RIUndPaTh2Ym5NdVlXUnZZbVV1WTI5dEwzaGhjQzh4TGpBdklnb2dJQ0I0YlhCTlRUcEViMk4xYldWdWRFbEVQU0puYVcxd09tUnZZMmxrT21kcGJYQTZObUU0WlRsa056VXRZalE0TUMwME1HTXlMV0l3TWpZdE1HUm1OekJpTXpBMFkyRTFJZ29nSUNCNGJYQk5UVHBKYm5OMFlXNWpaVWxFUFNKNGJYQXVhV2xrT21Ka01HRXdOV0V6TFRnMFptRXROREZsTVMwNU5XRmhMVEJtTXpJNFlqVmhaREF4WVNJS0lDQWdlRzF3VFUwNlQzSnBaMmx1WVd4RWIyTjFiV1Z1ZEVsRVBTSjRiWEF1Wkdsa09tSTNOMkUxTnpWaExXWmxOR0V0TkdZMFpTMWhOVFk1TFRRNU56QTFPR00wTURkaU5pSUtJQ0FnWkdNNlJtOXliV0YwUFNKcGJXRm5aUzl3Ym1jaUNpQWdJRWRKVFZBNlFWQkpQU0l5TGpBaUNpQWdJRWRKVFZBNlVHeGhkR1p2Y20wOUlsZHBibVJ2ZDNNaUNpQWdJRWRKVFZBNlZHbHRaVk4wWVcxd1BTSXhOekUxT1RrMU1qVXdOak0xTmpjeklnb2dJQ0JIU1UxUU9sWmxjbk5wYjI0OUlqSXVNVEF1TXpRaUNpQWdJSFJwWm1ZNlQzSnBaVzUwWVhScGIyNDlJakVpQ2lBZ0lIaHRjRHBEY21WaGRHOXlWRzl2YkQwaVIwbE5VQ0F5TGpFd0lnb2dJQ0I0YlhBNlRXVjBZV1JoZEdGRVlYUmxQU0l5TURJME9qQTFPakU0VkRBek9qSXdPalV3S3pBeU9qQXdJZ29nSUNCNGJYQTZUVzlrYVdaNVJHRjBaVDBpTWpBeU5Eb3dOVG94T0ZRd016b3lNRG8xTUNzd01qb3dNQ0krQ2lBZ0lEeDRiWEJOVFRwSWFYTjBiM0o1UGdvZ0lDQWdQSEprWmpwVFpYRStDaUFnSUNBZ1BISmtaanBzYVFvZ0lDQWdJQ0J6ZEVWMmREcGhZM1JwYjI0OUluTmhkbVZrSWdvZ0lDQWdJQ0J6ZEVWMmREcGphR0Z1WjJWa1BTSXZJZ29nSUNBZ0lDQnpkRVYyZERwcGJuTjBZVzVqWlVsRVBTSjRiWEF1YVdsa09qazVNekpsWXpJMExXVXpZV1F0TkRKbVpTMDRZems1TFRBM01tTTBNak0yWTJabFpTSUtJQ0FnSUNBZ2MzUkZkblE2YzI5bWRIZGhjbVZCWjJWdWREMGlSMmx0Y0NBeUxqRXdJQ2hYYVc1a2IzZHpLU0lLSUNBZ0lDQWdjM1JGZG5RNmQyaGxiajBpTWpBeU5DMHdOUzB4T0ZRd016b3lNRG8xTUNJdlBnb2dJQ0FnUEM5eVpHWTZVMlZ4UGdvZ0lDQThMM2h0Y0UxTk9raHBjM1J2Y25rK0NpQWdQQzl5WkdZNlJHVnpZM0pwY0hScGIyNCtDaUE4TDNKa1pqcFNSRVkrQ2p3dmVEcDRiWEJ0WlhSaFBnb2dJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdDaUFnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FLSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUFvZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0NpQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQUtJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQW9nSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnQ2lBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBS0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lBb2dJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdDaUFnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FLSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUFvZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0NpQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQUtJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQW9nSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnQ2lBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBS0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lBb2dJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdDaUFnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FLSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnSUNBZ0lDQWdJQ0FnQ2p3L2VIQmhZMnRsZENCbGJtUTlJbmNpUHo3c2hrRVJBQUFBQm1KTFIwUUEvd0QvQVArZ3ZhZVRBQUFBQ1hCSVdYTUFBQTNYQUFBTjF3RkNLSnQ0QUFBQUIzUkpUVVVINkFVU0FSUXk0NGpQeVFBQUF4aEpSRUZVZU5ydFdsMjJzeUFNSEZEYmJvS0ZzUDhITnNJaXJsWHdlNG5uK0hGdGdmakhiWmx6K3FUU3pKQkFFZ0FxS2lvcUtpcStGbUt2Z2JUV0VrQUhRQzdHOVFCR1k4eklITE1GME5LWUFERFJtSU14eGhjamdOYjZSb2ErZ2dmUUcyT214UEVFZ1B1QytCcEdZOHh6cSszTkR1VHZFZkt6MEsxU3lsbHJVOGcvSXVRQlFDcWxwTFhXYmJGZmJpVGZab2dvQU53UzNydGxlR1pETmx3alFNTE1yeGtzSSt0SWM3QU4rd2hBcmlwM0RqdE9TRXF5NVhRUDRINHJEbGlVTHhGZ3dnZmdDZ0U4ODlraGs4RVdnUFowanNHTytleWxhS241eFJHN3dKRDUvdmpPV0hvMkhtekRmZ0lZWTF5R0FUN3gzU0hEc3dheTRicE0wRnJybFZLeHNSeUFaNHFyV211aGxISTBPVEpDZnRocXYzaVRrTWhGakVWbmhQYmlPVE1VaThMRmNXZEphOTNRZUhJeHBvdUZVZzRQRVh6UUVRbXhzc29PM0tydWJGQjYzS1h3RUVGUkV3c0paNHpwQ3llZnhhUEorR2l1d01UV0N1eEE4ckd5L0ZjbEtTak83cG4vOWNOcFNBUXhMVmQyQ2ZhYVFmSCt5UHlzYjVuVlZBdmd1VU5NaGx1eUJOQnFyVGxyRG90SHk4d0ZaTWFNNTlUMy8vVU9hRkYrSm5vRWkwZkxyS1JFd3BaNDJ5SFBFQUR1V3V1UlBHTGF1U0lVa2xsSVRCSHlqejJTck1DOUgrK2FLVndla2xuUStNaENKTEEvWm0rUU8xYVNYaktLRDZ4OWN6RDVwUWl2UElIRlE5SUNrNk9lQzdmQVJSdjdMTnpETmhqWjVESjV1Rm5KUGxFRUgyYUNpNWdYSndvd2UwSW9RaktQZVJ0djVnck1XanNxcGQ0MU9vZTFnd2lsVk93QTQwZ1JmcDBMRUk5MzFlbG9qT25uOHdueFloVVBxeWozSnNHNTRWbzgxeEttTlI1cjNTTzIyMTdrK3ErMnZ4OXVXMnlMNjNZRmtKOG5zVHUxSmJab2ZwU0NsbnM0SWpmTWZtbm96aFNnTFZDQTVoUUJxTUlyRVlKam16eEw2Vks5NE5NRWtHY0lJTDVXZ0MzbjhHY2gxMGI1UWJQUHNsSGl5NUVyd0YrNEZERWRKc0NXYy9pemtHc2pKd1Jjd2Z6ZDBTRlFCZmcwQWJLek9yckFVR0pHeUxvdHd0b0c2V2FHTDRpODU5NFcyWklIOUlXSTRNbVc4MnJvUlNnNHlyeXVTcWhHSk40OU9qUzFYYmtmSklMRUpQejVJR2tSQzQ4VUs3L2xXUE05Z3ZFdjVDVVZGUlVWRlJVRjR4OUdNbGVVaTk0QjVRQUFBQUJKUlU1RXJrSmdnZz09IiB4PSItMzIiIHk9Ii0zMiIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ii8+PC9nPgogICAgICA8ZyBpZD0icGF3Mi1saWdodC10aGVtZSI+PGltYWdlIGhyZWY9ImRhdGE6aW1hZ2UvcG5nO2Jhc2U2NCxpVkJPUncwS0dnb0FBQUFOU1VoRVVnQUFBRUFBQUFCQUNBWUFBQUNxYVhIZUFBQUJoV2xEUTFCSlEwTWdjSEp2Wm1sc1pRQUFLSkY5a1QxSXcwQWN4VjlUaXlJVkVRdUtPR1NvVG5aUkVjR2xWTEVJRmtwYm9WVUhrMHUvb0VsRGt1TGlLTGdXSFB4WXJEcTRPT3ZxNENvSWdoOGd6ZzVPaWk1UzR2K1NRb3NZRDQ3NzhlN2U0KzRkSURRcVREVzdvb0NxV1VZcUhoT3p1Vld4K3hVQkRHQUlBdVlrWnVxSjlHSUdudVBySGo2KzNrVjRsdmU1UDBlZmtqY1o0Qk9KbzB3M0xPSU40cGxOUytlOFR4eGlKVWtoUGllZU1PaUN4STljbDExKzQxeDBXT0NaSVNPVG1pY09FWXZGRHBZN21KVU1sWGlhT0t5b0d1VUxXWmNWemx1YzFVcU50ZTdKWHhqTWF5dHBydE1jUlJ4TFNDQUpFVEpxS0tNQ0N4RmFOVkpNcEdnLzV1RWZjZnhKY3Nua0tvT1JZd0ZWcUpBY1AvZ2YvTzdXTEV4TnVrbkJHQkI0c2UyUE1hQjdGMmpXYmZ2NzJMYWJKNEQvR2JqUzJ2NXFBNWo5SkwzZTFzSkhRUDgyY0hIZDF1UTk0SElIR0g3U0pVTnlKRDlOb1ZBQTNzL29tM0xBNEMzUXUrYjIxdHJINlFPUW9hNldiNENEUTJDOFNObnJIdS91NmV6dDN6T3QvbjRBeG14eXlHTXpwbTRBQUFBR1lrdEhSQUQvQVA4QS82QzlwNU1BQUFBSmNFaFpjd0FBRGRjQUFBM1hBVUlvbTNnQUFBQUhkRWxOUlFmb0JSSUJCRFJBS1hpdEFBQUVDa2xFUVZSNDJ0MWJRWmJiSUF3VllEdVpRM0FRM1gvQlJYU0hHY2NHdWhpNUpZbGpBd2FIVk85MTAzbjFvSyt2THlGUkFTY2FJaW9BNkFCQUFvQUFBQThBRmdBbVk0eUhONWc0eVhFQkFCZDIvSlhkakRIejJRQ29FNXlYQUhEZGNSNEFRR210SFJHZHlnUjVVdVJqbVRhY3pRQlorZnREWXBvSlJPeitDd0JZOEZTTGFYa1dBL3BHV1hsblhXUWVDd0R3c2FXS2hTL1hFZEVFQUp5TGZYZ2dSUFJjcytlV2FGd2NBRVM4dkhCQ0FNQ0FpTW9ZTTFhaWNTekxCSjlSQlVGeUFEQWJZMXgydmlIaUVCRkJ4U0RWb0xHTGNINEFnQyt1TW9yOWtCelFLLzg4SFlDZ1ZZMVNhMFRzSzdEU2JVVWRFYThSWit4aVFaQUhsYnRuS3BhMGVZUHkxNFQwNmxpTTR3RGdYeUFMNllqTGRONXVWSnBMUm1wMUtReklWVzVWRUlEcFJmVDd6T0NvRkFCeWxYdnQzOWtjNTlmVW01bVpxelZpTDBWbENlVit6RFdtOFpSSS9hbHdSM2xxMi9rRUhqc1V3NFI1cDZjNDFGVHRkYTh5dFFGSi9PWGpCaE1jQUl6R21Oc09zNDVVbVYyZnVrSUErQTBRSmtTY2cyYkZBNENMN05hT2xsaWJBb0E5a0c4K2dvWTJReHlyQXlDRFE3cE1GcmgzRFRUM2dtS01pUWRncXdzN2luTHRpOUVMdXlWWEFWWnVuM2pBbXBQY0l4MmxUUVlnQmJtZ2VhbEdmLzcybkFIYTdaREk4SzN3RXVGOFZMUEQ1VXl0bE4zZFNBV1hJQkhwL0pnU0ZMRno2R0dGSlI1K2x4ZzJ3bkhGbFVYdXBOSG1sSW5Qc25jWmlnNUlVcGtKYm9raW9YNHZRNHN1TVcvSG5YTjAvQ2VjQUZudUpyTlNzZmdBTW5JTmxnVkNEVk9GblZjSitib3F5bHBySUNKM0ZnQ2lvUE45d1p2YmR5NmxnMVJaMG5iWlFxOE9URVdocUErRjB5bFowRmdvK3doV1d4Wnh2enN5ZWloZnNwWnV2RWpOcVJMN2xoTC84eEtBQkRUZlBxZlkyR0ZzZmg4UmUyUE1KRGVFN0szYm5aaHBjNmJ6ZHpkaG1kRUJOaUhRdkxvN0VpU0JpRUt1MUc5b0hRQSthNG5IRkNKa3dBQ2ZZNlVlVVhqNW9QYWZZaVhPNm8weFhoWkd0TGtxc1dGeitLRVdveTl5cTBNU0FNRUxrSStJY3FFQnpOOU9VRGJxL0I3TmoxeVc1bkQyc016cG13Umc0OG5jZk1ENVcya3hxV25EMm82ZkkyZ3phUDgwSzFSRUJGcHIxWEFxS0syMUphSzd2eVFpcTdXT0VmQVpmdWVFYnF1aGNBMnpZZW42eGhVbUxHdTNEcDRIcmc2MkgxejhLelhCZythV3JjcHJjc2xJT3FpNzRTbGhWZDRKaExTNU5Wd1JsdHRiVncwQXpwVmI0eXhRTlJrQXZPd1lHd1pBVnY4Z2cvQnpzTnQ2eTVDa0dLV0l5QlBSckxYMnJiWExSRFNkbGxORTVCZ0lHMFRnbldCNElwcmZTcW5nbGJhRSszSDVHVFp2UGFyS3NlU3k4cml6RHdEcFRnREROaTBxWEtkcnpSYTlNZWE3NmJMQ3JlcDNwUW95MVVDMW1xQWRYRm84RFVDTU1UOGYwVmdFYkJnTGRaYStabk5XZFJoS1JJNUxhRzR2WVNIeHpVOHpLYkNTRWlscjlOai9uZlk1QUFSQVNGaC93QkFPTVU2N212OEJKcWU2WDJ4Wm9sc0FBQUFBU1VWT1JLNUNZSUk9IiB4PSItMzIiIHk9Ii0zMiIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ii8+PC9nPgogICAgICA8ZyBpZD0icGF3My1saWdodC10aGVtZSI+PGltYWdlIGhyZWY9ImRhdGE6aW1hZ2UvcG5nO2Jhc2U2NCxpVkJPUncwS0dnb0FBQUFOU1VoRVVnQUFBRUFBQUFCQUNBWUFBQUNxYVhIZUFBQUJoV2xEUTFCSlEwTWdjSEp2Wm1sc1pRQUFLSkY5a1QxSXcwQWN4VjlUaXlJVkVRdUtPR1NvVG5aUkVjR2xWTEVJRmtwYm9WVUhrMHUvb0VsRGt1TGlLTGdXSFB4WXJEcTRPT3ZxNENvSWdoOGd6ZzVPaWk1UzR2K1NRb3NZRDQ3NzhlN2U0KzRkSURRcVREVzdvb0NxV1VZcUhoT3p1Vld4K3hVQkRHQUlBdVlrWnVxSjlHSUdudVBySGo2KzNrVjRsdmU1UDBlZmtqY1o0Qk9KbzB3M0xPSU40cGxOUytlOFR4eGlKVWtoUGllZU1PaUN4STljbDExKzQxeDBXT0NaSVNPVG1pY09FWXZGRHBZN21KVU1sWGlhT0t5b0d1VUxXWmNWemx1YzFVcU50ZTdKWHhqTWF5dHBydE1jUlJ4TFNDQUpFVEpxS0tNQ0N4RmFOVkpNcEdnLzV1RWZjZnhKY3Nua0tvT1JZd0ZWcUpBY1AvZ2YvTzdXTEV4TnVrbkJHQkI0c2UyUE1hQjdGMmpXYmZ2NzJMYWJKNEQvR2JqUzJ2NXFBNWo5SkwzZTFzSkhRUDgyY0hIZDF1UTk0SElIR0g3U0pVTnlKRDlOb1ZBQTNzL29tM0xBNEMzUXUrYjIxdHJINlFPUW9hNldiNENEUTJDOFNObnJIdS91NmV6dDN6T3QvbjRBeG14eXlHTXpwbTRBQUFBR1lrdEhSQUQvQVA4QS82QzlwNU1BQUFBSmNFaFpjd0FBRGRjQUFBM1hBVUlvbTNnQUFBQUhkRWxOUlFmb0JSSUJEZ2lWcWV5Z0FBQUQ3RWxFUVZSNDJ1MWJXM0xySUF3VkR6dkpJbGdJKy85Z0kreWhUUnpnZmxTMFhOZU9qWGpFbVVZeitZbGprQTZTa0E0RTRDMS9XMWlOUWJUV0RBQkVNbDRBQUdlTUNVY2ZuMVZRYmdDQVllWHhIUUFtcXFKbytBQUFjdVVuTjJQTXZVUi8wZEI0QUFBT0FGSXA1YTIxSVhOc0RnRG5EUjJGVWdxc3RiNDdBRnByQ1FEalRpOFRPU0NnOGFlZEhpcVVVb0VLQWk5d2dDRXoxRTdvMG52Yy9wUVpuZ1BWQ0Y2dytveVFiNGFkeG1TUGpUcDE4d0JxNkVoMDcwZXVMM3ZxMUJ1QUxYY2RDc2J0QThDZU9ONVM5TUVZcGJzUzYrRUJOWW9udnFDOHFEQnVGd0JxVkhlaTl1cDMyd1VxbGJlODhwWk1YaHplYTZJZHJsb2NXcFRGb1FMZ0R3aUE2N2tOdWdiaEdQNFNBS0VCZ1AwQXdGZ3JBY0ZYRGlzeU4xQ1NlYWZLcStXZW9Rc1pBR09NUjhMajJRRGNVWmZ5Ykl6TlNPekdHTWFxdzBuQ1N2bDV6Z1J5TXNaTVJJTGxWOWdZWXo0ZmxNVVNmcWkwZ0o4cEJZd25MNHdKQThQeHBRaklCWjh2eVRVamZ2MmE4ZWhWVTg1WU9QZVM4U01BWEZEMzFCWUJBT2ZVRnBIMDkxdkljNldVVUVvNWErMzNsOVphVUVvNW5JQnZLWnkrdXlRNGx0aW9DeHg4OFlGaHZ1cEtxUzBhTGRvU3JMV2VvYXRjTWpQNGRTa2tzS0dSTXdVQ2hsQldvc0p3bUJNdk1SemRBeVlwSnh3L0pJR0E0UERGQlY0WFhOakZaQlpiVStyMmhJQk5HZU9NaEtRdUdTR0piU2F6M2tKSW50L2V6QXRxOEtFQ09WTERlQVowSm9tVkFBQkE1KzlxU29rT2pEOXg4aU1BQUx5d01XR1ZxQ3lxKzR0Q0R3NjhRbS9QbjdqNnBYTjdYcUcxZldVQW5Ld0FBTXQwVzU1VWV1bHh0OGRTMmJlYWV4RUFZMHpRV2p1Z3M3Sjd6L3ZrUW1XMzlOdUFYZWE5MXYyQ1J4eUNUUHBwS2dDaGNwRVM5L1ZCYTExMHYyQVBoOEFyOVBaK3pkV3h5aXc1N3BMWXZZbWN1WE00QkQ1RGhJSzBXMW4xTTlSSmtQRm9mYWhFb29TVVFXSUxzWHJPU0M3QkdQTXhlMytFZHFjOHY5cGdyZlVsUjEvc1pQM2lOb0lEWHpNODRiWUFYc3ZDU01Edml4WTNxdkd3cEt5MU51d2tPRzZ4THlkNFRtbEl5RWpNb0w1aEEzaTN4bUZzYlVseHowNTVOWjhta2M3R3oxZjBNeHFWWEs3Z2E3cFdMeVNJTEV4TldXV25lcFdTSXp5L0ZCNUxrMG9KQzNPRWRwaVgzQldrM2hMamhRVk9iUmtlWGI1cUVRSWpIRTlPWFVJQXp4RGtBUUZnbEZEZ21jYXpnN24rVWlpd2xpRkF1U0hhSFlTV0FBeHdmSkU1WHNBejNGL0E2d2h2NFFHdkJJQjRBOUFBQVBaQ0FOVE5BVWM0QXlRMmFzMmJvWmVYWFFBMHBxZWJ5RjZkYzByYWU0VVNPRjY2OHZnSlNjeEdCcXIwdkMvcUNyVUJtSWpLZWRpNGFRWS83RTNhYlZKN2p2OVkzNnFaZmNjZkdlZEd1NUk3ZkVuekpYWnViZGtIS1l5b1ZIVFo5RDVoZ0MrYTNMZUthL1FNTnN0ZGNWNEhiM2xMdHZ3RDFtNmg2ajR4UnBRQUFBQUFTVVZPUks1Q1lJST0iIHg9Ii0zMiIgeT0iLTMyIiB3aWR0aD0iNjQiIGhlaWdodD0iNjQiLz48L2c+CiAgPC9kZWZzPgogICAgPHVzZSBocmVmPSIjcGF3LWxpZ2h0LXRoZW1lIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxMTAuOSAxMjUuMykgcm90YXRlKDI5KSBzY2FsZSgwLjkyKSIvPgogICAgPHVzZSBocmVmPSIjcGF3Mi1saWdodC10aGVtZSIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMjI1LjQgNzIuOCkgcm90YXRlKDMzKSBzY2FsZSgxLjEzKSIvPgogICAgPHVzZSBocmVmPSIjcGF3Mi1saWdodC10aGVtZSIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMzkzLjMgMTM1LjApIHJvdGF0ZSg2KSBzY2FsZSgxLjA1KSIvPgogICAgPHVzZSBocmVmPSIjcGF3Mi1saWdodC10aGVtZSIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNjMxLjcgMTIzLjgpIHJvdGF0ZSgtMjgpIHNjYWxlKDEuMjYpIi8+CiAgICA8dXNlIGhyZWY9IiNwYXcyLWxpZ2h0LXRoZW1lIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxMjcuMiAyNjAuNykgcm90YXRlKDkpIHNjYWxlKDEuODUpIi8+CiAgICA8dXNlIGhyZWY9IiNwYXctbGlnaHQtdGhlbWUiIHRyYW5zZm9ybT0idHJhbnNsYXRlKDI5MC42IDI0Mi4yKSByb3RhdGUoLTMxKSBzY2FsZSgxLjU1KSIvPgogICAgPHVzZSBocmVmPSIjcGF3LWxpZ2h0LXRoZW1lIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSg0MTIuOSAyNDIuNSkgcm90YXRlKDIwKSBzY2FsZSgxLjUxKSIvPgogICAgPHVzZSBocmVmPSIjcGF3Mi1saWdodC10aGVtZSIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNjQ0LjEgMjEwLjMpIHJvdGF0ZSgyMCkgc2NhbGUoMS4zOSkiLz4KICAgIDx1c2UgaHJlZj0iI3Bhdy1saWdodC10aGVtZSIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNzguMiA0NjEuMCkgcm90YXRlKC0yNSkgc2NhbGUoMS4yOSkiLz4KICAgIDx1c2UgaHJlZj0iI3BhdzItbGlnaHQtdGhlbWUiIHRyYW5zZm9ybT0idHJhbnNsYXRlKDMyNi4zIDQ4MC45KSByb3RhdGUoNDgpIHNjYWxlKDEuNjgpIi8+CiAgICA8dXNlIGhyZWY9IiNwYXcyLWxpZ2h0LXRoZW1lIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSg0MjAuNyA1MDQuNCkgcm90YXRlKC0xNCkgc2NhbGUoMS4xNykiLz4KICAgIDx1c2UgaHJlZj0iI3Bhdy1saWdodC10aGVtZSIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNTgxLjMgNDQyLjkpIHJvdGF0ZSgtNTYpIHNjYWxlKDEuNTIpIi8+CiAgICA8dXNlIGhyZWY9IiNwYXctbGlnaHQtdGhlbWUiIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEwNy4zIDYwMC4zKSByb3RhdGUoNikgc2NhbGUoMS4wOSkiLz4KICAgIDx1c2UgaHJlZj0iI3Bhdy1saWdodC10aGVtZSIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMjU4LjIgNjIzLjcpIHJvdGF0ZSg1NSkgc2NhbGUoMS43NCkiLz4KICAgIDx1c2UgaHJlZj0iI3BhdzMtbGlnaHQtdGhlbWUiIHRyYW5zZm9ybT0idHJhbnNsYXRlKDQwOC4zIDYzMS43KSByb3RhdGUoLTIzKSBzY2FsZSgxLjE1KSIvPgogICAgPHVzZSBocmVmPSIjcGF3LWxpZ2h0LXRoZW1lIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSg1OTkuMyA2NzUuMykgcm90YXRlKC02KSBzY2FsZSgxLjg4KSIvPgo8L3N2Zz4=");
 }

@@ -276,6 +276,9 @@ pub struct AppModel {
     pub active_workspace_name: RwSignal<String>,
     /// User-selected visual theme; persisted locally by the browser shell later.
     pub theme: RwSignal<String>,
+    /// Wordmark variant from Settings → Appearance (`auto`/`blue`/`yellow`/
+    /// `green`); persisted to localStorage.
+    pub wordmark: RwSignal<String>,
     /// Per-theme accent overrides (`theme id` → `#rrggbb`) from Settings →
     /// Appearance; persisted to localStorage as JSON and applied on `<html>`.
     pub accent_overrides: RwSignal<HashMap<String, String>>,
@@ -1261,21 +1264,41 @@ fn cat_logo_src() -> String {
 /// time embedding as [`cat_logo_src`]: no static asset pipeline needed, renders
 /// identically under `trunk serve` and in the embedded dist bundle.
 ///
-/// Two variants ship: `res/taskitty-text.png` (blue "TASK") for the warm yellow
-/// Taskitty family and `res/taskitty-text2.png` (yellow "TASK") for the cyan
-/// Taskitty 2 family and every dark theme.
-fn taskitty_wordmark_src(theme: &str) -> String {
+/// Three variants ship: `res/taskitty-text.png` (blue "TASK"),
+/// `res/taskitty-text2.png` (yellow "TASK") and `res/taskitty-text3.png`
+/// (green "TASK"). An explicit [`WORDMARK_OPTIONS`] choice wins; `"auto"`
+/// follows the active theme — blue for the warm Taskitty family, green for
+/// Taskitty Green, yellow everywhere else.
+fn taskitty_wordmark_src(theme: &str, wordmark: &str) -> String {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
-    let bytes: &[u8] = if theme == "taskitty" || theme == "taskitty-blue" {
-        include_bytes!("../res/taskitty-text.png")
-    } else {
-        include_bytes!("../res/taskitty-text2.png")
+    let bytes: &[u8] = match wordmark {
+        "blue" => include_bytes!("../res/taskitty-text.png"),
+        "yellow" => include_bytes!("../res/taskitty-text2.png"),
+        "green" => include_bytes!("../res/taskitty-text3.png"),
+        _ => match theme {
+            "taskitty" | "taskitty-blue" | "taskitty-orange" => include_bytes!("../res/taskitty-text.png"),
+            "taskitty-green" => include_bytes!("../res/taskitty-text3.png"),
+            _ => include_bytes!("../res/taskitty-text2.png"),
+        },
     };
     format!("data:image/png;base64,{}", STANDARD.encode(bytes))
 }
 
+/// Wordmark variants offered in Settings → Appearance: `(stored value, label)`.
+/// `"auto"` keeps the per-theme default from [`taskitty_wordmark_src`].
+const WORDMARK_OPTIONS: [(&str, &str); 4] = [
+    ("auto", "Auto"),
+    ("blue", "Blue"),
+    ("yellow", "Yellow"),
+    ("green", "Green"),
+];
+
+fn is_known_wordmark(wordmark: &str) -> bool {
+    WORDMARK_OPTIONS.iter().any(|(key, _)| *key == wordmark)
+}
+
 /// Every selectable theme in display order: `(data-theme value, label)`.
-const THEME_OPTIONS: [(&str, &str); 8] = [
+const THEME_OPTIONS: [(&str, &str); 11] = [
     ("midnight", "Midnight"),
     ("ocean", "Ocean"),
     ("forest", "Forest"),
@@ -1284,6 +1307,9 @@ const THEME_OPTIONS: [(&str, &str); 8] = [
     ("taskitty-blue", "Taskitty Blue"),
     ("taskitty2", "Taskitty 2"),
     ("taskitty2-blue", "Taskitty 2 Blue"),
+    ("taskitty-orange", "Taskitty Orange"),
+    ("taskitty-purple", "Taskitty Purple"),
+    ("taskitty-green", "Taskitty Green"),
 ];
 
 fn is_known_theme(theme: &str) -> bool {
@@ -1312,6 +1338,9 @@ fn theme_default_accent(theme: &str) -> &'static str {
         "paper" => "#6055c9",
         "taskitty-blue" | "taskitty2-blue" => "#1678f9",
         "midnight" => "#8470ff",
+        "taskitty-orange" => "#1678f9",
+        "taskitty-purple" => "#ffe600",
+        "taskitty-green" => "#f97316",
         _ => "#f97316", // taskitty, taskitty2 and any unknown fallback
     }
 }
@@ -1406,6 +1435,11 @@ pub fn App() -> impl IntoView {
         .and_then(|storage| storage.get_item("taskitty.theme").ok().flatten())
         .and_then(|theme| normalize_saved_theme(&theme))
         .unwrap_or_else(|| "midnight".to_string());
+    let saved_wordmark = web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item("taskitty.wordmark").ok().flatten())
+        .filter(|wordmark| is_known_wordmark(wordmark))
+        .unwrap_or_else(|| "auto".to_string());
     let m = AppModel {
         boards: RwSignal::new(Vec::new()),
         notes: RwSignal::new(Vec::new()),
@@ -1478,6 +1512,7 @@ pub fn App() -> impl IntoView {
         workspaces: RwSignal::new(Vec::new()),
         active_workspace_name: RwSignal::new("My workspace".to_string()),
         theme: RwSignal::new(saved_theme),
+        wordmark: RwSignal::new(saved_wordmark),
         accent_overrides: RwSignal::new(load_accent_overrides()),
         column_space: RwSignal::new(Vec::new()),
     };
@@ -1512,6 +1547,18 @@ pub fn App() -> impl IntoView {
             }
             if let Ok(Some(storage)) = window.local_storage() {
                 let _ = storage.set_item("taskitty.theme", &theme);
+            }
+        }
+    });
+
+    // The wordmark variant is browser-shell state like the theme; persist it so
+    // the sidebar logo survives reloads. No DOM attribute needed — the sidebar
+    // <img> re-renders reactively from the signal.
+    Effect::new(move |_| {
+        let wordmark = m.wordmark.get();
+        if let Some(window) = web_sys::window() {
+            if let Ok(Some(storage)) = window.local_storage() {
+                let _ = storage.set_item("taskitty.wordmark", &wordmark);
             }
         }
     });
@@ -2078,7 +2125,23 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                             <button class="theme-card" class:active=move || m.theme.get() == selected_key type="button" on:click=move |_| m.theme.set(click_key.clone())>
                                                 <span class=format!("theme-preview {}", *key)><i></i><b></b><em></em></span>
                                                 <strong>{(*label).to_string()}</strong>
-                                                <small>{match *key { "taskitty" => "Warm and sunny", "taskitty-blue" => "Sunny, cool accent", "taskitty2" => "Fresh and airy", "taskitty2-blue" => "Airy, cool accent", "paper" => "Bright and crisp", _ => "Low-light focused" }}</small>
+                                                <small>{match *key { "taskitty" => "Warm and sunny", "taskitty-blue" => "Sunny, cool accent", "taskitty2" => "Fresh and airy", "taskitty2-blue" => "Airy, cool accent", "paper" => "Bright and crisp", "taskitty-orange" => "Bold and warm", "taskitty-purple" => "Soft and dreamy", "taskitty-green" => "Fresh and lively", _ => "Low-light focused" }}</small>
+                                            </button>
+                                        }
+                                    }).collect_view()}
+                                </div>
+                            </section>
+                            <section class="settings-section settings-wordmark">
+                                <header><div><h3>"Wordmark"</h3><p class="muted">"Choose which Taskitty logo appears in the sidebar. Auto follows the active theme."</p></div></header>
+                                <div class="wordmark-picker">
+                                    {WORDMARK_OPTIONS.iter().map(|(key, label)| {
+                                        let selected_key = (*key).to_string();
+                                        let click_key = selected_key.clone();
+                                        let preview_key = (*key).to_string();
+                                        view! {
+                                            <button class="wordmark-option" class:active=move || m.wordmark.get() == selected_key type="button" on:click=move |_| m.wordmark.set(click_key.clone())>
+                                                <span class="wordmark-preview"><img alt="" src=move || if preview_key == "auto" { taskitty_wordmark_src(&m.theme.get(), "auto") } else { taskitty_wordmark_src("midnight", &preview_key) } /></span>
+                                                <strong>{(*label).to_string()}</strong>
                                             </button>
                                         }
                                     }).collect_view()}
@@ -2205,7 +2268,7 @@ fn Sidebar(m: AppModel) -> impl IntoView {
     let new_name = RwSignal::new(String::new());
     view! {
         <aside class="sidebar">
-            <div class="sidebar-brand"><img class="brand-wordmark" src=move || taskitty_wordmark_src(&m.theme.get()) alt="Taskitty" /></div>
+            <div class="sidebar-brand"><img class="brand-wordmark" src=move || taskitty_wordmark_src(&m.theme.get(), &m.wordmark.get()) alt="Taskitty" /></div>
             <label class="board-search">
                 <span aria-hidden="true">{ "⌕" }</span>
                 <input type="search" placeholder="Search boards…" />
