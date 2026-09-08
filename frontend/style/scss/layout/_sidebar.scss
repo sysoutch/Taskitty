@@ -12,14 +12,16 @@
 .sidebar-brand {
     display: flex;
     align-items: center;
-    gap: 10px;
     padding: 0 2px 20px;
 }
 
-.sidebar h1 {
-    margin: 0;
-    font-size: 20px;
-    letter-spacing: -.035em;
+/* The Taskitty wordmark replaces the old logo tile + "Taskitty" text. Two PNG
+   variants ship (see `taskitty_wordmark_src` in app.rs): blue "TASK" for the
+   yellow Taskitty family, yellow "TASK" for Taskitty 2 and the dark themes. */
+.brand-wordmark {
+    display: block;
+    width: 100%;
+    height: auto;
 }
 
 .board-search {
@@ -75,6 +77,22 @@
     justify-content: space-between;
     padding: 0 5px 9px;
 }
+
+/* The active view wrapper fills the remaining sidebar height so `.boards` can
+   scroll internally (its flex:1 only works inside a flex column) and the
+   sidekitty footer below always stays fully visible. */
+.boards-only,
+.notes-only {
+    flex: 1;
+    min-height: 0;
+}
+
+.boards-only:not([hidden]),
+.notes-only:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+}
+
 
 .boards {
     flex: 1;
@@ -149,4 +167,19 @@
 
 .new-board-btn {
     width: 100%;
+}
+
+/* The sidekitty sticker (res/sidekitty.png) sits in the sidebar's bottom empty
+   space; margin-top:auto pins it to the bottom whenever the list above is short. */
+.sidekitty-foot {
+    display: flex;
+    justify-content: center;
+    padding-top: 16px;
+    margin-top: auto;
+}
+
+.sidekitty-foot img {
+    display: block;
+    width: 104px;
+    height: auto;
 }

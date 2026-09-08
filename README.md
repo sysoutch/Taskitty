@@ -42,11 +42,11 @@ requires a generated bearer token stored at `%APPDATA%\taskitty\api-token`.
 An optional `workspace` request field is accepted only for a database already
 registered in Taskitty's `workspaces.json`; this prevents it from becoming a
 generic arbitrary-file SQLite API. The launcher and npm scripts make that
-selection first-class: any task action accepts `--workspace <path>` (`-Workspace <path>` in `scripts/taskitty/taskitty.ps1`), and without the flag they fall back to a `taskitty.json` with `"databasePath"` in the current directory — so each project can declare which Taskitty database documents its work. Without either, calls use the active workspace.
+selection first-class: any task action accepts `--workspace <path>` (`-Workspace <path>` in `.agents/skills/taskitty/scripts/taskitty.ps1`), and without the flag they fall back to a `taskitty.json` with `"databasePath"` in the current directory — so each project can declare which Taskitty database documents its work. Without either, calls use the active workspace.
 
 The same tooling generates that config itself: `project-config [directory]` (`npm run taskitty:project-config`) asks the API to write a registry-validated `taskitty.json` into an existing folder (default: the current directory), optionally recording a default documentation board with `--board-id N --board-name "name"` and opting into replacement of an existing file with `--replace`.
 
-Release-user API tooling lives in `scripts/taskitty/`: the cross-platform
+Release-user API tooling lives in `.agents/skills/taskitty/scripts/`: the cross-platform
 Node launcher (`taskitty-launcher.cjs`, wrapped by `taskitty.bat` /
 `taskitty.sh`) and, on Windows, a fully self-contained Node-free client —
 `taskitty.ps1` (+ its `taskitty.bat` wrapper). `npm run build` copies these
@@ -54,7 +54,7 @@ clients flat beside the release executables in `target/release/`, so a machine
 with only the final build can drive every API operation from PowerShell — no
 Node, npm, Cargo, or source checkout needed; the clients find `taskitty-api`
 beside themselves. The agent skill doc (`SKILL.md`) is deliberately not
-bundled: `.ai/skills` ships as its own repository that users download
+bundled: `.agents/skills` ships as its own repository that users download
 separately. It is also a full task CLI (boards, add, done, …), so every Taskitty API operation works
 from any project with no Cargo or Taskitty source checkout; the PowerShell
 client needs nothing installed beyond Windows itself.
@@ -71,7 +71,7 @@ file is skipped; environment values always take precedence over saved paths.
 # One-time setup for a portable/release install (usually unnecessary once installed).
 npm run taskitty:configure-api -- "C:\Program Files\Taskitty\taskitty-api.exe"
 # Node-free alternative.
-.\scripts\taskitty\taskitty.ps1 configure "C:\Program Files\Taskitty\taskitty-api.exe"
+.\.agents\skills\taskitty\scripts\taskitty.ps1 configure "C:\Program Files\Taskitty\taskitty-api.exe"
 ```
 
 ```powershell
@@ -90,22 +90,22 @@ $env:TASKITTY_API_URL = "http://taskitty-host:38473"
 
 # From any other project (requires Node): absolute path into this repo. Task actions target the
 # project's own DB when its root holds a taskitty.json ("databasePath"); --workspace <path> overrides.
-node C:/path/to/taskitty-rust/scripts/taskitty/taskitty-launcher.cjs start|stop|status|token
-node C:/path/to/taskitty-rust/scripts/taskitty/taskitty-launcher.cjs boards | board <id>
-node C:/path/to/taskitty-rust/scripts/taskitty/taskitty-launcher.cjs create-board "Project board" "Optional description"
-node C:/path/to/taskitty-rust/scripts/taskitty/taskitty-launcher.cjs create-list <board_id> "Backlog"
-node C:/path/to/taskitty-rust/scripts/taskitty/taskitty-launcher.cjs project-config [directory] [--replace]
-node C:/path/to/taskitty-rust/scripts/taskitty/taskitty-launcher.cjs delete-board <board_id>
-node C:/path/to/taskitty-rust/scripts/taskitty/taskitty-launcher.cjs add <list_id> "Task name"
+node C:/path/to/.agents/skills/taskitty/scripts/taskitty-launcher.cjs start|stop|status|token
+node C:/path/to/.agents/skills/taskitty/scripts/taskitty-launcher.cjs boards | board <id>
+node C:/path/to/.agents/skills/taskitty/scripts/taskitty-launcher.cjs create-board "Project board" "Optional description"
+node C:/path/to/.agents/skills/taskitty/scripts/taskitty-launcher.cjs create-list <board_id> "Backlog"
+node C:/path/to/.agents/skills/taskitty/scripts/taskitty-launcher.cjs project-config [directory] [--replace]
+node C:/path/to/.agents/skills/taskitty/scripts/taskitty-launcher.cjs delete-board <board_id>
+node C:/path/to/.agents/skills/taskitty/scripts/taskitty-launcher.cjs add <list_id> "Task name"
 # … or run `help` for the full action list (done/undone/doing/off_doing/on_hold/
 # off_on_hold, rename, description, comment/edit_comment/delete_comment, delete)
 # Free-text args accept @file to read quotes/newlines from disk.
 ```
 
-The wrappers (`scripts/taskitty/taskitty.bat` on Windows,
-`scripts/taskitty/taskitty.sh` on Linux/macOS) forward any action to their
+The wrappers (`.agents/skills/taskitty/scripts/taskitty.bat` on Windows,
+`.agents/skills/taskitty/scripts/taskitty.sh` on Linux/macOS) forward any action to their
 platform launcher; on Windows the same actions also run without Node via
-`scripts\taskitty\taskitty.bat`. The server PID is recorded in
+`.agents\skills\taskitty\scripts\taskitty.bat`. The server PID is recorded in
 `%APPDATA%\taskitty\api.pid` (or `~/.config/taskitty/`) and output appends to
 `api-server.log`. Developers can still point the scripts at a built sidecar
 from `target/release`; they never compile or launch Cargo automatically.
@@ -139,8 +139,8 @@ executes `taskitty-api`; obtain a missing token from the desktop Settings surfac
 or by starting the local API first:
 
 ```powershell
-node C:/path/to/taskitty-rust/scripts/taskitty/taskitty-launcher.cjs token
-# On Windows without Node: scripts\taskitty\taskitty.bat token
+node C:/path/to/.agents/skills/taskitty/scripts/taskitty-launcher.cjs token
+# On Windows without Node: .agents\skills\taskitty\scripts\taskitty.bat token
 ```
 
 The API intentionally has no CORS configuration and no public-network bind.

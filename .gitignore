@@ -17,6 +17,9 @@ src-tauri/gen/
 .tmp-*
 .v_*.txt
 
+# Shared skills repo (separate git repository: github.com/sysoutch/skills)
+.agents/
+
 # Trunk (frontend) build output
 frontend/dist/
 

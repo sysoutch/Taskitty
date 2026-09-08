@@ -14,7 +14,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
-const srcDir = path.join(root, "scripts", "taskitty");
+const srcDir = path.join(root, ".agents", "skills", "taskitty", "scripts");
 const destDir = path.join(root, "target", "release");
 
 if (!fs.existsSync(path.join(destDir, process.platform === "win32" ? "taskitty.exe" : "taskitty"))) {

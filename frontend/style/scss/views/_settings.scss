@@ -485,22 +485,116 @@
   background: #8d78ff;
 }
 
-.theme-preview.honey {
+/* Taskitty family previews: shell color + rail strip + surface bars, and an
+   accent dot showing each variant's action color. */
+.theme-preview.taskitty,
+.theme-preview.taskitty-blue {
   background: #f7e94d;
 }
 
-.theme-preview.honey::before {
+.theme-preview.taskitty::before,
+.theme-preview.taskitty-blue::before {
   background: #fbf3bd;
 }
 
-.theme-preview.honey i,
-.theme-preview.honey b,
-.theme-preview.honey em {
+.theme-preview.taskitty i,
+.theme-preview.taskitty b,
+.theme-preview.taskitty em,
+.theme-preview.taskitty-blue i,
+.theme-preview.taskitty-blue b,
+.theme-preview.taskitty-blue em {
   background: #dccf7a;
 }
 
-.theme-preview.honey i {
+.theme-preview.taskitty i {
   background: #f97316;
+}
+
+.theme-preview.taskitty-blue i {
+  background: #1678f9;
+}
+
+.theme-preview.taskitty2,
+.theme-preview.taskitty2-blue {
+  background: #4dcff7;
+}
+
+.theme-preview.taskitty2::before,
+.theme-preview.taskitty2-blue::before {
+  background: #bde9fb;
+}
+
+.theme-preview.taskitty2 i,
+.theme-preview.taskitty2 b,
+.theme-preview.taskitty2 em,
+.theme-preview.taskitty2-blue i,
+.theme-preview.taskitty2-blue b,
+.theme-preview.taskitty2-blue em {
+  background: #a5dcec;
+}
+
+.theme-preview.taskitty2 i {
+  background: #f97316;
+}
+
+.theme-preview.taskitty2-blue i {
+  background: #1678f9;
+}
+
+/* Per-theme accent override picker (Settings → Appearance). */
+.accent-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.accent-swatch {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .18);
+  cursor: pointer;
+}
+
+.accent-swatch:hover {
+  transform: scale(1.08);
+}
+
+.accent-swatch.active {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px currentColor;
+}
+
+.accent-default,
+.accent-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  color: var(--text-soft);
+  background: var(--surface-hover);
+  border: 1px solid var(--line-strong);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.accent-default.active {
+  color: var(--text);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 17%, transparent);
+}
+
+.accent-custom input[type="color"] {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
 }
 
 .settings-context-row {

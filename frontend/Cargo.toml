@@ -29,6 +29,8 @@ web-sys = {
         "DataTransfer",
         "Document",
         "Element",
+        # per-theme accent overrides: read/write inline custom properties on <html>
+        "CssStyleDeclaration",
         "DomRect",
         # calendar chip drag: hit-test the hovered day cell's class list
         "DomTokenList",

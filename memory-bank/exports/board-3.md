@@ -1,6 +1,6 @@
 # Board: General (id=3)
 
-> Exported from Taskitty at `2026-09-07T21:25:53.552Z` (no filters applied)
+> Exported from Taskitty at `2026-09-07T22:47:39.331Z` (no filters applied)
 
 ## List: Done (id=12) — board 'General' (id=3)
 
@@ -13,7 +13,9 @@
 - [x] **Add intro-post preset Markdown that the Blog studio reads and loads as an example blog post** (id=10) — tags: Feature
 - [x] **Fix completion-note overlay not appearing when marking tasks done from board cards** (id=11) — tags: Bug
 - [x] **Mark completion notes in board cards, editor activity, and comments surfaces** (id=12) — tags: Feature
-  > Completion note: **Outcome:** Completion-note comments are now visually marked as such in all three surfaces — board cards, the editor's Activity section, and the comments surface. A shared convention decides which comment is "the" completion note (latest comment at/after done_datetime), exactly mirroring Progress Report's done-message query, so UI highlights always match what reports use. No schema change: no new column, Unity DB format untouched.  - Board card: green-tinted "Completion note" line under the t…
+  > Completion note: **Outcome:** Completion-note comments are now visually marked as such in all three surfaces — board cards, the editor's Activity section, and the comments surface. A shared convention decides which comment is "the" completion note (latest comment at/after done_datetime), exactly mirroring Progress Report's done-message query, so UI highlights always match what reports use. No schema change: no new column, Unity DB format untouched.
+ 
+ - Board card: green-tinted "Completion note" line under the t…
 - [x] **Include the board id in generated taskitty.json project configs** (id=14) — tags: Docs
   > Completion note: Generated taskitty.json configs now carry the project's default documentation board. write_project_config accepts optional boardId/boardName and writes them alongside databasePath; Workspaces → Link this project gained a Default board selector (defaults to the first available board, empty workspaces get no field) that is threaded through the confirm dialog into the config. This repo's taskitty.json now pins board 3 ("Taskitty-Rust"), and its howToUse plus SKILL.md/README tell scripts to use that…
 - [x] **Default board-scoped launcher commands to the project's boardId** (id=15) — tags: Automation API
@@ -33,7 +35,7 @@
 - [x] **Create a workspace directory dashboard** (id=38) — tags: UI review
 - [x] **Refine Flowchart workflow canvas** (id=39) — tags: UI review
 - [x] **Replace Board Flow with standalone Flow Chart editor** (id=40) — tags: UI review
-- [x] **Generate and save taskitty.json through the local API** (id=43) — tags: Automation API
+- [x] **Generate and save taskitty.json through the local API** (id=43) — tags: Automation API.agents
 - [x] **Ship CLI client with final build so skill works without the repo** (id=44) — tags: Automation API
   > Completion note: **Correction to the finishing comment above:** SKILL.md is no longer copied into `target/release/` — `.ai/skills` ships as its own repository that users download separately, so bundling it was wrong. `scripts/copy-cli-to-release.js` now copies only the four CLI clients (`taskitty-launcher.cjs`, `taskitty.ps1`, `taskitty.bat`, `taskitty.sh`). SKILL.md itself was also stripped of every reference to the taskitty-rust repository (npm-alias mentions removed, dev-only build/test/screenshot appendix dr…
 - [x] **SKILL.md: add names-with-ids reporting rule; fix start/stop action names** (id=45) — tags: Docs · @Rainer
@@ -49,6 +51,11 @@
   > Completion note: **Follow-up (UI):** Board export options moved out of the standalone "Export" popover into the shared board context menu ("…" → Export section): "Export markdown" (native full-graph render honouring the active filter), "Export text", and "Export HTML". Removed the `.board-export` details element and its CSS; added close-on-click to the board menu for consistency with the list/card menus. Verified in a real browser via Playwright: all three items present under the Export section label, downloads …
 - [x] **Memory-bank workflow: read exported board markdown before starting work; update SKILL.md** (id=93) — doing · start 2026-09-07 · due 2026-09-08 · tags: Docs
 - [x] **in sidebar, when board isnt hovered, it should cut at the end of the div** (id=87) — doing · tags: Bug · @Rainer
+  > Completion note: Fixed — idle board rows no longer reserve space for the hidden action buttons.
+ 
+ Change: `.board-row:not(:hover):not(.selected) .icon-btn { display: none }` in `frontend/style/scss/components/_controls.scss`. The rename/delete/settings buttons are now fully out of the layout while a row is neither hovered nor selected, so `.row-name` (flex:1 + ellipsis) extends to the actual edge of the row and only truncates there. On hover — or while selected — the buttons reappear and the name truncates earl…
+- [x] **add new taskitty theme with yellow-ish colors. references: - artifacts\ui-review\calendar_taskitty_theme.png - artifacts\ui-review\board_taskitty_theme.png** (id=94) — doing
+- [x] **Make Honey theme hardcoded dark chips orange-ish** (id=95) — doing · start 2026-09-07 · due 2026-09-08 · tags: UI review, Improvement
 
 ## List: Doing (id=6) — board 'General' (id=3)
 

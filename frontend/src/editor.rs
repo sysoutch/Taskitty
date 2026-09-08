@@ -550,7 +550,7 @@ async fn toggle_done_flow(m: AppModel, task_id: i64) {
             m.edit_done.set(done);
             crate::app::reconcile_task(m, task_id).await; // workflow routing may have moved the card
             reopen_editor(m, task_id).await; // fresh snapshot from resident/cache state (done_datetime stamped)
-            if done { m.done_note_draft.set(String::new()); m.done_note_task.set(Some(task_id)); }
+            if done { m.done_note_task.set(Some(task_id)); }
         }
         Err(e) => set_status(m, format!("could not toggle done: {e}")),
     }

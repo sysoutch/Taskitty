@@ -7,13 +7,24 @@ members = ["model", "frontend", "server", "src-tauri"]
 # `build.frontendDist`. The axum crate in `server` serves that same directory
 # for browser-only layout work.
 
-# The release profile is only really aimed at the wasm build (small binary).
+# Native desktop builds (`npm run build` -> cargo build --release -p taskitty) use the
+# stock release profile: no LTO and default codegen units, so an incremental rebuild only
+# recompiles the crates that changed instead of re-running whole-graph fat LTO over all
+# ~465 dependency crates on every edit. The wasm bundle keeps its size-optimized settings
+# in [profile.wasm] (Trunk is pointed at it via --cargo-profile in package.json).
 [profile.release]
-codegen-units = 1
-lto = true
-opt-level = "z"
 panic = "abort"
 strip = "debuginfo"
+
+# Size-optimized profile for the Trunk/wasm bundle only: fat LTO + single codegen unit +
+# size optimization shrink the .wasm, at the cost of a slow compile — acceptable for the
+# browser build, painful for the native desktop tree. (These used to live in
+# [profile.release], which made every native rebuild pay the wasm-sized tax.)
+[profile.wasm]
+inherits = "release"
+codegen-units = 1
+lto = false
+opt-level = "z"
 
 [workspace.dependencies]
 leptos = { version = "0.8.5" }
@@ -54,6 +65,9 @@ lucide-leptos = { version = "3.34.0", features = ["account", "arrows", "charts",
 
 
 # Trunk build settings for the frontend crate (read from this workspace manifest).
+# NOTE: the key must be `cargo_profile` — a bare `profile` key is silently ignored by
+# Trunk 0.21. We deliberately do NOT set it here: plain `trunk build` (npm run wasm, dev
+# loop) then uses cargo's fast debug profile, while release builds pass --cargo-profile
+# wasm explicitly (see package.json "wasm:release").
 [workspace.metadata.trunk]
 target = "wasm32-unknown-unknown"
-profile = "release"

@@ -1,12 +1,16 @@
-/* Honey is a complete light theme (Taskitty yellow). Like Paper, a few older
-   feature views intentionally used dark literal panels; remap those final
-   surfaces instead of leaving dark-on-dark text when the root palette changes. */
-:root[data-theme="honey"] {
+/* The Taskitty family (taskitty / taskitty-blue / taskitty2 / taskitty2-blue)
+   is a complete light theme. Like Paper, a few older feature views
+   intentionally used dark literal panels; remap those final surfaces instead
+   of leaving dark-on-dark text when the root palette changes. The shared
+   mixin takes the tint literals so each shell family (warm yellow vs fresh
+   cyan) keeps its own hue while every rule stays identical. */
+
+@mixin taskitty-light-surfaces($chrome-bg, $hover, $panel, $list-bg, $count-bg, $progress-bg, $summary-bg) {
     color-scheme: light;
 
     .window-chrome {
         color: var(--text-soft);
-        background: #fdf8dc;
+        background: #{$chrome-bg};
         border-bottom-color: var(--line);
     }
 
@@ -14,7 +18,7 @@
     .context-menu summary:hover,
     .card-quick-actions button:hover {
         color: var(--text);
-        background: #f5e9a6;
+        background: #{$hover};
     }
 
     .theme-select {
@@ -37,7 +41,7 @@
     .list-ops-menu,
     .context-popover {
         color: var(--text);
-        background: #fdf7d8;
+        background: #{$panel};
         border-color: var(--line);
     }
 
@@ -51,12 +55,12 @@
     }
 
     .list {
-        background: #fcf4c0;
+        background: #{$list-bg};
     }
 
     .count {
         color: var(--text-soft);
-        background: #efe293;
+        background: #{$count-bg};
     }
 
     .cal-cell.other {
@@ -70,7 +74,7 @@
     }
 
     .ms-progress {
-        background: #eadf9d;
+        background: #{$progress-bg};
     }
 
     .ms-add input {
@@ -88,7 +92,7 @@
 
     .notes-list .note-item:hover,
     .ws-entry:hover {
-        background: #f5e9a6;
+        background: #{$hover};
     }
 
     .notes-list .note-item.active,
@@ -103,9 +107,8 @@
 
     .context-popover button:hover {
         color: var(--text);
-        background: #f5e9a6;
+        background: #{$hover};
     }
-
     .rep-document pre,
     .rep-editor,
     .markdown-preview {
@@ -116,7 +119,7 @@
     .chip,
     .rep-tab {
         color: var(--text-soft);
-        background: #fdf7d8;
+        background: #{$panel};
         border-color: var(--line-strong);
     }
 
@@ -128,17 +131,17 @@
         border-color: var(--line-strong);
     }
 
-    /* Selection/active states and the remaining legacy dark chips: warm
-       orange-ish surfaces instead of the hardcoded near-black literals, so
-       nothing reads as a black chip on the honey shell (see reference
-       mockup artifacts/ui-review/board_taskitty_theme.png). */
+    /* Selection/active states and the remaining legacy dark chips: tinted
+       surfaces instead of the hardcoded near-black literals, so nothing reads
+       as a black chip on the Taskitty shell (see reference mockup
+       artifacts/ui-review/board_taskitty_theme.png). */
     .board-row {
         color: var(--text-soft);
     }
 
     .board-row:hover {
         color: var(--text);
-        background: #f5e9a6;
+        background: #{$hover};
     }
 
     .board-row.selected {
@@ -156,7 +159,7 @@
 
     .rail-btn:hover {
         color: var(--text);
-        background: #f5e9a6;
+        background: #{$hover};
     }
 
     .rail-btn.active {
@@ -182,7 +185,7 @@
 
     .btn:hover {
         color: var(--text);
-        background: #f5e9a6;
+        background: #{$hover};
     }
 
     .icon-btn:hover,
@@ -190,12 +193,12 @@
     .modal-close:hover,
     .status-close:hover {
         color: var(--text);
-        background: #f5e9a6;
+        background: #{$hover};
     }
 
     .board-summary span {
         color: var(--text-soft);
-        background: #efdf85;
+        background: #{$summary-bg};
         border-color: var(--line-strong);
     }
 
@@ -213,7 +216,7 @@
     }
 
     .workflow-settings {
-        background: #fffdf2;
+        background: var(--surface-raised);
         border-color: var(--line-strong);
     }
 
@@ -221,7 +224,7 @@
         color: var(--text-soft);
     }
 
-    /* Orange play marker like the reference mockup. */
+    /* Play marker tinted with the active accent. */
     .board-action-tools .workflow-settings summary::marker,
     .board-action-tools .workflow-settings summary::-webkit-details-marker {
         color: var(--accent);
@@ -229,12 +232,12 @@
 
     .status {
         color: var(--text);
-        background: #fffdf2;
+        background: var(--surface-raised);
     }
 
-    /* Warm scrollbars instead of the dark neutral literals. */
+    /* Tinted scrollbars instead of the dark neutral literals. */
     * {
-        scrollbar-color: #cdbb55 transparent;
+        scrollbar-color: var(--line-strong) transparent;
     }
 
     ::-webkit-scrollbar-track,
@@ -243,11 +246,24 @@
     }
 
     ::-webkit-scrollbar-thumb {
-        background: #d3c264;
+        background: color-mix(in srgb, var(--line-strong) 80%, white);
         border: 3px solid transparent;
     }
 
     ::-webkit-scrollbar-thumb:hover {
-        background: #bfae4f;
+        background: color-mix(in srgb, var(--line-strong) 85%, black);
     }
 }
+
+/* Warm yellow family (Taskitty / Taskitty Blue). */
+:root[data-theme="taskitty"],
+:root[data-theme="taskitty-blue"] {
+    @include taskitty-light-surfaces(#fdf8dc, #f5e9a6, #fdf7d8, #fcf4c0, #efe293, #eadf9d, #efdf85);
+}
+
+/* Fresh cyan family (Taskitty 2 / Taskitty 2 Blue). */
+:root[data-theme="taskitty2"],
+:root[data-theme="taskitty2-blue"] {
+    @include taskitty-light-surfaces(#dcfbfd, #c6effa, #ecfafd, #d2f3fc, #b5e9f6, #c8eff8, #bfeaf7);
+}
+

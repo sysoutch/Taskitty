@@ -1105,6 +1105,80 @@
   justify-content: flex-end;
 }
 
+/* Reflections variant of the completion note overlay (Unity port): an accordion
+   of prompt sections plus blog-post / follow-up options. */
+.done-note-overlay.reflections {
+  width: min(520px, calc(100vw - 32px));
+  max-height: min(78vh, 640px);
+  display: flex;
+  flex-direction: column;
+
+  > p.muted {
+    margin-bottom: 10px;
+  }
+}
+
+.refl-section {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  margin-bottom: 8px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--surface-raised) 55%, transparent);
+
+  &.open {
+    border-color: var(--line-strong);
+    background: var(--surface-raised);
+  }
+}
+
+.refl-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+
+  .refl-title {
+    font-weight: 600;
+  }
+}
+
+.refl-covered {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 10px 12px 6px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.done-note-overlay.reflections textarea {
+  min-height: 84px;
+  margin: 0 12px 12px;
+}
+
+.done-note-overlay.reflections .refl-toggles {
+  justify-content: flex-start;
+  gap: 16px;
+  margin-bottom: 14px;
+  color: var(--text-soft);
+  font-size: 13px;
+
+  label {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+  }
+}
+
 .entity-overlay {
   position: fixed;
   inset: 0;

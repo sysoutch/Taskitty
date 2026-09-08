@@ -902,7 +902,7 @@ fn write_project_config(
 // builds and portable folders ship both side by side; installers use Tauri's
 // externalBin), spawns it detached so the server survives app exit, and tracks
 // liveness through the loopback port. PID/log files live in `workspace::data_dir()` —
-// the same paths scripts/taskitty/taskitty-launcher.cjs uses, so both management surfaces
+// the same paths .agents/skills/taskitty/scripts/taskitty-launcher.cjs uses, so both management surfaces
 // interoperate (a server started by either is visible to the other).
 // ---------------------------------------------------------------------------
 
@@ -941,7 +941,7 @@ fn api_process_status(port: u16, pid_file: &std::path::Path) -> ApiStatus {
 /// Best-effort kill of a PID we started; a "no such process" outcome is fine —
 /// callers re-check the port and escalate (Unix) if it is still listening. A
 /// recycled PID would be killed too: the same accepted assumption as
-/// scripts/taskitty/taskitty-launcher.cjs makes with its pid file.
+/// .agents/skills/taskitty/scripts/taskitty-launcher.cjs makes with its pid file.
 #[cfg(windows)]
 fn api_kill_pid(pid: u32) {
     let _ = std::process::Command::new("taskkill")

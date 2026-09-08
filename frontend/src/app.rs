@@ -106,6 +106,16 @@ pub struct CoverEntry {
     pub url: String,
 }
 
+/// Milliseconds on a clock that works on every target this crate compiles for.
+/// `std::time::Instant`/`SystemTime` are *unimplemented* on `wasm32-unknown-unknown`
+/// (they panic at runtime), so the browser clock is used there instead.
+pub fn now_ms() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    { js_sys::Date::now() as u64 }
+    #[cfg(not(target_arch = "wasm32"))]
+    { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
+}
+
 #[derive(Clone, Copy)]
 pub struct AppModel {
     /// Sidebar summaries from `list_boards`.
@@ -129,6 +139,10 @@ pub struct AppModel {
     pub drag_hover_list: RwSignal<Option<i64>>,
     pub drag_hover_task: RwSignal<Option<i64>>,
     pub drag_hover_board: RwSignal<Option<i64>>,
+    /// Last time (ms, see [`now_ms`]) the pointer was over a sidebar board row or the move-overlay panel itself.
+    /// Keeps `drag_hover_board` alive for a short grace period so a drag can cross the gap
+    /// between a row and the floating list picker without it unmounting mid-approach.
+    pub drag_hover_match_at: RwSignal<u64>,
     /// `(pointer_x, scroll_left, maximum_scroll_left)` while grabbing otherwise
     /// empty board space. Keeping the bounds here avoids a forced layout read on
     /// every pointer move.
@@ -165,7 +179,6 @@ pub struct AppModel {
     pub edit_done: RwSignal<bool>,
     /// Newly completed task awaiting an optional completion note.
     pub done_note_task: RwSignal<Option<i64>>,
-    pub done_note_draft: RwSignal<String>,
     /// Doing / on-hold workflow flags of the card being edited.
     pub edit_doing: RwSignal<bool>,
     pub edit_onhold: RwSignal<bool>,
@@ -263,6 +276,9 @@ pub struct AppModel {
     pub active_workspace_name: RwSignal<String>,
     /// User-selected visual theme; persisted locally by the browser shell later.
     pub theme: RwSignal<String>,
+    /// Per-theme accent overrides (`theme id` → `#rrggbb`) from Settings →
+    /// Appearance; persisted to localStorage as JSON and applied on `<html>`.
+    pub accent_overrides: RwSignal<HashMap<String, String>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1241,6 +1257,141 @@ fn cat_logo_src() -> String {
     format!("data:image/svg+xml;base64,{}", STANDARD.encode(bytes))
 }
 
+/// The Taskitty wordmark as a data URL for an `<img>` element. Same compile-
+/// time embedding as [`cat_logo_src`]: no static asset pipeline needed, renders
+/// identically under `trunk serve` and in the embedded dist bundle.
+///
+/// Two variants ship: `res/taskitty-text.png` (blue "TASK") for the warm yellow
+/// Taskitty family and `res/taskitty-text2.png` (yellow "TASK") for the cyan
+/// Taskitty 2 family and every dark theme.
+fn taskitty_wordmark_src(theme: &str) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let bytes: &[u8] = if theme == "taskitty" || theme == "taskitty-blue" {
+        include_bytes!("../res/taskitty-text.png")
+    } else {
+        include_bytes!("../res/taskitty-text2.png")
+    };
+    format!("data:image/png;base64,{}", STANDARD.encode(bytes))
+}
+
+/// Every selectable theme in display order: `(data-theme value, label)`.
+const THEME_OPTIONS: [(&str, &str); 8] = [
+    ("midnight", "Midnight"),
+    ("ocean", "Ocean"),
+    ("forest", "Forest"),
+    ("paper", "Paper"),
+    ("taskitty", "Taskitty"),
+    ("taskitty-blue", "Taskitty Blue"),
+    ("taskitty2", "Taskitty 2"),
+    ("taskitty2-blue", "Taskitty 2 Blue"),
+];
+
+fn is_known_theme(theme: &str) -> bool {
+    THEME_OPTIONS.iter().any(|(key, _)| *key == theme)
+}
+
+/// Maps legacy saved values (the old `honey*` ids from before the Taskitty
+/// family rename) onto their new names; passes valid current ids through.
+fn normalize_saved_theme(raw: &str) -> Option<String> {
+    let mapped = match raw {
+        "honey" => "taskitty",
+        "honey-blue" => "taskitty-blue",
+        "honey2" => "taskitty2",
+        "honey2-blue" => "taskitty2-blue",
+        other => other,
+    };
+    is_known_theme(mapped).then(|| mapped.to_string())
+}
+
+/// The theme's built-in accent (mirrors the SCSS `--accent` values) — used as
+/// the fallback shown by the per-theme accent override picker.
+fn theme_default_accent(theme: &str) -> &'static str {
+    match theme {
+        "ocean" => "#41a7e8",
+        "forest" => "#9bcf55",
+        "paper" => "#6055c9",
+        "taskitty-blue" | "taskitty2-blue" => "#1678f9",
+        "midnight" => "#8470ff",
+        _ => "#f97316", // taskitty, taskitty2 and any unknown fallback
+    }
+}
+
+/// Curated accent presets offered in Settings → Appearance.
+const ACCENT_PRESETS: [(&str, &str); 6] = [
+    ("#f97316", "Orange"),
+    ("#1678f9", "Blue"),
+    ("#8470ff", "Violet"),
+    ("#2fbf8f", "Green"),
+    ("#e5484d", "Red"),
+    ("#ec4899", "Pink"),
+];
+
+/// The accent currently in effect for a theme: its saved override, else the
+/// built-in default.
+fn effective_accent(theme: &str, overrides: &HashMap<String, String>) -> String {
+    overrides.get(theme).cloned().unwrap_or_else(|| theme_default_accent(theme).to_string())
+}
+
+fn set_accent_override(m: AppModel, color: String) {
+    let mut next = m.accent_overrides.get();
+    next.insert(m.theme.get(), color);
+    m.accent_overrides.set(next);
+}
+
+fn clear_accent_override(m: AppModel) {
+    let mut next = m.accent_overrides.get();
+    next.remove(&m.theme.get());
+    m.accent_overrides.set(next);
+}
+
+/// Applies (or clears) the per-theme accent override on `<html>`. Inline custom
+/// properties beat every `data-theme` rule, so overriding these four variables
+/// re-skins buttons, links and highlights for the active theme. Hover/gradient
+/// shades are derived with `color-mix`, matching how the SCSS themes relate
+/// their accent variants to each other.
+fn apply_accent_override(_theme: &str, color: Option<&str>) {
+    let Some(window) = web_sys::window() else { return };
+    // `document_element()` returns a generic `Element`; the inline `style` getter is
+    // only generated on `HtmlElement`, so downcast before touching custom properties.
+    let Some(root) = window
+        .document()
+        .and_then(|document| document.document_element())
+        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+    else { return };
+    let style = root.style();
+    match color {
+        Some(c) => {
+            let _ = style.set_property("--accent", c);
+            let _ = style.set_property("--accent-hover", &format!("color-mix(in srgb, {c} 82%, white)"));
+            let _ = style.set_property("--accent-gradient-start", &format!("color-mix(in srgb, {c} 76%, white)"));
+            let _ = style.set_property("--accent-gradient-end", &format!("color-mix(in srgb, {c} 82%, black)"));
+        }
+        None => {
+            for prop in ["--accent", "--accent-hover", "--accent-gradient-start", "--accent-gradient-end"] {
+                let _ = style.remove_property(prop);
+            }
+        }
+    }
+}
+
+/// Per-theme accent overrides loaded from localStorage (JSON map of theme id →
+/// `#rrggbb`). Corrupt or missing entries simply fall back to the defaults.
+fn load_accent_overrides() -> HashMap<String, String> {
+    web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item("taskitty.accent-overrides").ok().flatten())
+        .and_then(|raw| serde_json::from_str::<HashMap<String, String>>(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// The sidekitty sticker (`res/sidekitty.png`) shown in the sidebar's bottom
+/// empty space. Embedded like [`cat_logo_src`].
+fn sidekitty_src() -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let bytes = include_bytes!("../res/sidekitty.png");
+    format!("data:image/png;base64,{}", STANDARD.encode(bytes))
+}
+
 // ---------------------------------------------------------------------------
 // Root component
 // ---------------------------------------------------------------------------
@@ -1253,7 +1404,7 @@ pub fn App() -> impl IntoView {
     let saved_theme = web_sys::window()
         .and_then(|window| window.local_storage().ok().flatten())
         .and_then(|storage| storage.get_item("taskitty.theme").ok().flatten())
-        .filter(|theme| matches!(theme.as_str(), "midnight" | "ocean" | "forest" | "paper" | "honey"))
+        .and_then(|theme| normalize_saved_theme(&theme))
         .unwrap_or_else(|| "midnight".to_string());
     let m = AppModel {
         boards: RwSignal::new(Vec::new()),
@@ -1269,6 +1420,7 @@ pub fn App() -> impl IntoView {
         drag_hover_list: RwSignal::new(None),
         drag_hover_task: RwSignal::new(None),
         drag_hover_board: RwSignal::new(None),
+        drag_hover_match_at: RwSignal::new(now_ms()),
         board_pan: RwSignal::new(None),
         board_pan_viewport: RwSignal::new(None),
         suppress_card_click: RwSignal::new(false),
@@ -1288,7 +1440,6 @@ pub fn App() -> impl IntoView {
         edit_start: RwSignal::new(String::new()),
         edit_done: RwSignal::new(false),
         done_note_task: RwSignal::new(None),
-        done_note_draft: RwSignal::new(String::new()),
         edit_doing: RwSignal::new(false),
         edit_onhold: RwSignal::new(false),
         edit_released: RwSignal::new(false),
@@ -1327,6 +1478,7 @@ pub fn App() -> impl IntoView {
         workspaces: RwSignal::new(Vec::new()),
         active_workspace_name: RwSignal::new("My workspace".to_string()),
         theme: RwSignal::new(saved_theme),
+        accent_overrides: RwSignal::new(load_accent_overrides()),
         column_space: RwSignal::new(Vec::new()),
     };
 
@@ -1362,6 +1514,21 @@ pub fn App() -> impl IntoView {
                 let _ = storage.set_item("taskitty.theme", &theme);
             }
         }
+    });
+
+    // Per-theme accent overrides: persist the map and mirror the active theme's
+    // choice onto <html> as inline custom properties (see apply_accent_override).
+    Effect::new(move |_| {
+        let theme = m.theme.get();
+        let overrides = m.accent_overrides.get();
+        if let Some(window) = web_sys::window() {
+            if let Ok(Some(storage)) = window.local_storage() {
+                if let Ok(json) = serde_json::to_string(&overrides) {
+                    let _ = storage.set_item("taskitty.accent-overrides", &json);
+                }
+            }
+        }
+        apply_accent_override(&theme, overrides.get(&theme).map(|color| color.as_str()));
     });
 
     // Windows snap/maximize and restore can happen outside our buttons. A
@@ -1462,6 +1629,7 @@ pub fn App() -> impl IntoView {
             on:pointercancel=move |_| crate::board::pointer_drag_cancel(m)
         >
             {crate::board::DragGhost(m)}
+            {crate::board::TaskMoveOverlay(m)}
             { if let Some((task_id, _)) = detached_comments {
                 m.comments_task_id.set(Some(task_id));
                 view! { <div class="detached-comments">{crate::comments::CommentsSurface(m, true)}</div> }.into_any()
@@ -1504,17 +1672,143 @@ pub fn App() -> impl IntoView {
     }
 }
 
+/// Unity "Reflections" section order and prompts, shown when a task is marked done.
+const REFLECTION_SECTIONS: [(&str, &str); 6] = [
+    ("Cause", "What was the reason that led to this task?"),
+    ("Solution", "What did you do to solve it?"),
+    ("Troubles", "What things did you struggle with the most?"),
+    ("Findings", "What were the pitfalls and lessons you learned?"),
+    ("Todos", "What could still be improved?"),
+    ("Other", "Anything else?"),
+];
+
+/// Composes the completion note from filled reflection sections. Sections marked
+/// as already covered in the task are skipped; no usable input yields `None`.
+fn compose_reflection_note(entries: impl IntoIterator<Item = (&'static str, String, bool)>) -> Option<String> {
+    let parts: Vec<String> = entries
+        .into_iter()
+        .filter(|(_, text, covered)| !covered && !text.trim().is_empty())
+        .map(|(title, text, _)| format!("{title}: {}", text.trim()))
+        .collect();
+    if parts.is_empty() { None } else { Some(parts.join("\n")) }
+}
+
+/// Persists everything the Reflections panel collected: the completion note as a
+/// task comment (Progress Report convention), an optional follow-up card in the
+/// same list, and an optional blog draft saved to Notes.
+async fn save_reflections(m: AppModel, task_id: i64, note: Option<String>, follow_up_description: Option<String>, create_blog_post: bool, create_follow_up_task: bool) {
+    let Some(source) = crate::ipc::task_detail(task_id).await.ok() else { return };
+    if let Some(note_text) = &note {
+        match crate::ipc::add_comment(task_id, note_text.clone()).await {
+            Ok(_) => refresh_task_details(m.clone(), task_id).await,
+            Err(e) => set_status(m.clone(), format!("could not save completion note: {e}")),
+        }
+    }
+    if create_follow_up_task {
+        let name = format!("Follow-up: {}", source.name);
+        match crate::ipc::add_task(source.list_id, name).await {
+            Ok(new_id) => {
+                if let Some(description) = &follow_up_description {
+                    if let Ok(mut follow_up) = crate::ipc::task_detail(new_id).await {
+                        follow_up.description = Some(description.clone());
+                        let _ = crate::ipc::save_task(&follow_up).await;
+                    }
+                }
+                let _ = refresh_boards(m.clone()).await; // sidebar card counts change
+                refresh_board(m.clone()).await; // the new card may sit in the open board
+                set_status(m, "Follow-up task created");
+            }
+            Err(e) => set_status(m, format!("could not create follow-up task: {e}")),
+        }
+    }
+    if create_blog_post {
+        if let Some(note_text) = &note {
+            match crate::ipc::create_note(format!("{} — blog draft", source.name), Some(note_text.clone())).await {
+                Ok(_) => set_status(m, "Blog post draft saved to Notes"),
+                Err(e) => set_status(m, format!("could not save blog draft: {e}")),
+            }
+        }
+    }
+}
+
 fn DoneNoteOverlay(m: AppModel) -> AnyView {
     view! { {move || m.done_note_task.get().map(|task_id| { view! {
         <div class="modal-backdrop" on:click=move |_| m.done_note_task.set(None)>
-            <section class="done-note-overlay" on:click=move |ev| ev.stop_propagation()>
-                <span class="eyebrow">{"Completed"}</span><h3>{"What did you finish?"}</h3>
-                <p class="muted">{"Add a concise completion note. It is saved as a task comment and can be used by Progress Report."}</p>
-                <textarea autofocus placeholder="Implemented…, fixed…, verified…" prop:value=move || m.done_note_draft.get() on:input=move |ev| m.done_note_draft.set(event_target_value(&ev))></textarea>
-                <div class="row"><button class="btn quiet" type="button" on:click=move |_| m.done_note_task.set(None)>{"Skip"}</button><button class="btn primary" type="button" on:click=move |_| { let note=m.done_note_draft.get().trim().to_string(); m.done_note_task.set(None); m.done_note_draft.set(String::new()); if !note.is_empty() { let m2=m; leptos::task::spawn_local(async move { match crate::ipc::add_comment(task_id, note).await { Ok(_) => refresh_task_details(m2, task_id).await, Err(e) => set_status(m2, format!("could not save completion note: {e}")), } }); } }>{"Save note"}</button></div>
-            </section>
+            {reflection_panel(m.clone(), task_id)}
         </div>
     }.into_any() }).unwrap_or_else(|| view! {}.into_any())} }.into_any()
+}
+
+/// The Reflections panel body (Unity `UR_TkReflectionsEditorWindow` port): an
+/// accordion of six prompt sections, each with a "covered in the task" toggle,
+/// plus blog-post / follow-up-task options and Save + Close.
+fn reflection_panel(m: AppModel, task_id: i64) -> AnyView {
+    let texts: Vec<RwSignal<String>> = (0..REFLECTION_SECTIONS.len()).map(|_| RwSignal::new(String::new())).collect();
+    let covered: Vec<RwSignal<bool>> = (0..REFLECTION_SECTIONS.len()).map(|_| RwSignal::new(false)).collect();
+    // Accordion like Unity's foldouts: opening a section closes the others; Cause starts open.
+    let open_section = RwSignal::new(Some(0usize));
+    let create_blog_post = RwSignal::new(true);
+    let create_follow_up_task = RwSignal::new(false);
+    let task_name = RwSignal::new(String::new());
+    leptos::task::spawn_local(async move {
+        if let Ok(task) = crate::ipc::task_detail(task_id).await {
+            task_name.set(task.name);
+        }
+    });
+    // Handle-vector clones for the reactive row builder below (RwSignal handles are cheap Arcs);
+    // the originals stay available to the Save handler.
+    let texts_ui = texts.clone();
+    let covered_ui = covered.clone();
+    view! {
+        <section class="done-note-overlay reflections" on:click=move |ev| ev.stop_propagation()>
+            <span class="eyebrow">{"Completed"}</span>
+            <h3>{move || format!("Finished: {}", task_name.get())}</h3>
+            <p class="muted">{"Reflect on the finished task to improve Progress Reports. Filled sections are saved as the completion note."}</p>
+            { move || (0..REFLECTION_SECTIONS.len()).map(|i| {
+                let (title, prompt) = REFLECTION_SECTIONS[i];
+                let text = texts_ui[i].clone();
+                let covered_flag = covered_ui[i].clone();
+                view! {
+                    <div class="refl-section" class:open=move || open_section.get() == Some(i)>
+                        <button class="refl-summary" type="button" on:click=move |_| {
+                            let current = open_section.get();
+                            open_section.set(if current == Some(i) { None } else { Some(i) });
+                        }>
+                            <span class="refl-title">{title.to_string()}</span>
+                            <span class="muted small">{"— "}{prompt.to_string()}</span>
+                        </button>
+                        { move || if open_section.get() == Some(i) {
+                            view! {
+                                <label class="refl-covered"><input type="checkbox" prop:checked=move || covered_flag.get() on:change=move |ev| { if let Some(input) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) { covered_flag.set(input.checked()); } } />{"I've already covered this in the task"}</label>
+                                <textarea placeholder=prompt.to_string() prop:value=move || text.get() on:input=move |ev| text.set(event_target_value(&ev))></textarea>
+                            }.into_any()
+                        } else { view! {}.into_any() }}
+                    </div>
+                }
+            }).collect_view() }
+            <div class="row refl-toggles">
+                <label><input type="checkbox" prop:checked=move || create_blog_post.get() on:change=move |ev| { if let Some(input) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) { create_blog_post.set(input.checked()); } } />{"Create a Blog Post (draft in Notes)"}</label>
+                <label><input type="checkbox" prop:checked=move || create_follow_up_task.get() on:change=move |ev| { if let Some(input) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) { create_follow_up_task.set(input.checked()); } } />{"Create a Follow-up Task"}</label>
+            </div>
+            <div class="row">
+                <button class="btn quiet" type="button" on:click=move |_| m.done_note_task.set(None)>{"Skip"}</button>
+                <button class="btn primary" type="button" on:click=move |_| {
+                    let entries = (0..REFLECTION_SECTIONS.len()).map(|i| (REFLECTION_SECTIONS[i].0, texts[i].get(), covered[i].get())).collect::<Vec<_>>();
+                    let note = compose_reflection_note(entries.iter().map(|(t, s, c)| (*t, s.clone(), *c)));
+                    // Follow-up cards carry the Todos section (or Other as fallback) as their description.
+                    let follow_up_description = if !covered[4].get() && !texts[4].get().trim().is_empty() { Some(texts[4].get()) }
+                        else if !covered[5].get() && !texts[5].get().trim().is_empty() { Some(texts[5].get()) }
+                        else { None };
+                    let blog = create_blog_post.get();
+                    let follow_up = create_follow_up_task.get();
+                    m.done_note_task.set(None);
+                    let m2 = m;
+                    leptos::task::spawn_local(async move { save_reflections(m2, task_id, note, follow_up_description, blog, follow_up).await });
+                }>{"Save + Close"}</button>
+            </div>
+        </section>
+    }
+    .into_any()
 }
 
 /// Reusable overlay behavior: click-away dismissal, pinning, close control,
@@ -1777,17 +2071,32 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                             <section class="settings-section settings-appearance">
                                 <header><div><h3>"Theme"</h3><p class="muted">"Choose the palette used across every Taskitty workspace."</p></div><span class="settings-live-badge">"Live preview"</span></header>
                                 <div class="theme-card-grid">
-                                    {[("midnight", "Midnight"), ("ocean", "Ocean"), ("forest", "Forest"), ("paper", "Paper"), ("honey", "Honey")].into_iter().map(|(key, label)| {
-                                        let selected_key = key.to_string();
+                                    {THEME_OPTIONS.iter().map(|(key, label)| {
+                                        let selected_key = (*key).to_string();
                                         let click_key = selected_key.clone();
                                         view! {
                                             <button class="theme-card" class:active=move || m.theme.get() == selected_key type="button" on:click=move |_| m.theme.set(click_key.clone())>
-                                                <span class=format!("theme-preview {key}")><i></i><b></b><em></em></span>
-                                                <strong>{label}</strong>
-                                                <small>{match key { "honey" => "Warm and sunny", "paper" => "Bright and crisp", _ => "Low-light focused" }}</small>
+                                                <span class=format!("theme-preview {}", *key)><i></i><b></b><em></em></span>
+                                                <strong>{(*label).to_string()}</strong>
+                                                <small>{match *key { "taskitty" => "Warm and sunny", "taskitty-blue" => "Sunny, cool accent", "taskitty2" => "Fresh and airy", "taskitty2-blue" => "Airy, cool accent", "paper" => "Bright and crisp", _ => "Low-light focused" }}</small>
                                             </button>
                                         }
                                     }).collect_view()}
+                                </div>
+                            </section>
+                            <section class="settings-section settings-accent">
+                                <header><div><h3>"Accent color"</h3><p class="muted">"Override the action color for the current theme. Each theme remembers its own choice."</p></div></header>
+                                <div class="accent-picker">
+                                    {ACCENT_PRESETS.iter().map(|(color, name)| {
+                                        let preset = (*color).to_string();
+                                        let preset_name = (*name).to_string();
+                                        let active_preset = preset.clone();
+                                        view! {
+                                            <button type="button" title={preset_name.clone()} aria-label=format!("Accent color: {preset_name}") style=format!("background:{preset};color:{preset}") class:active=move || m.accent_overrides.get().get(&m.theme.get()).map(|c| c.to_lowercase()) == Some(active_preset.to_lowercase()) on:click=move |_| set_accent_override(m, preset.clone()) />
+                                        }
+                                    }).collect_view()}
+                                    <button class=move || if m.accent_overrides.get().contains_key(&m.theme.get()) { "accent-default" } else { "accent-default active" } type="button" title="Use the theme's built-in accent" on:click=move |_| clear_accent_override(m)>"Default"</button>
+                                    <label class="accent-custom"><input type="color" prop:value=move || effective_accent(&m.theme.get(), &m.accent_overrides.get()) on:change=move |ev| { let color = event_target_value(&ev); if color.starts_with('#') && color.len() == 7 { set_accent_override(m, color.to_lowercase()); } } /><span>"Custom"</span></label>
                                 </div>
                             </section>
                             <section class="settings-section settings-context">
@@ -1843,7 +2152,7 @@ fn WindowChrome(m: AppModel) -> impl IntoView {
     view! { <header class="window-chrome" on:mousedown=start_drag on:dblclick=toggle>
         <div class="window-title"><span class="window-mark">"T"</span><span>"Taskitty"</span></div>
         <div class="window-controls" on:mousedown=move |ev| ev.stop_propagation()>
-            <select class="theme-select" title="Theme" aria-label="Theme" prop:value=move || m.theme.get() on:input=move |ev| { let theme = event_target_value(&ev); if matches!(theme.as_str(), "midnight" | "ocean" | "forest" | "paper" | "honey") { m.theme.set(theme); } } on:change=move |ev| { let theme = event_target_value(&ev); if matches!(theme.as_str(), "midnight" | "ocean" | "forest" | "paper" | "honey") { m.theme.set(theme); } }><option value="midnight">Midnight</option><option value="ocean">Ocean</option><option value="forest">Forest</option><option value="paper">Paper</option><option value="honey">Honey</option></select>
+            <select class="theme-select" title="Theme" aria-label="Theme" prop:value=move || m.theme.get() on:input=move |ev| { let theme = event_target_value(&ev); if is_known_theme(&theme) { m.theme.set(theme); } } on:change=move |ev| { let theme = event_target_value(&ev); if is_known_theme(&theme) { m.theme.set(theme); } }>{THEME_OPTIONS.iter().map(|(key, label)| view! { <option value=(*key).to_string()>{(*label).to_string()}</option> }).collect_view()}</select>
             <button class="window-control" type="button" title="Minimize" aria-label="Minimize" on:click=move |_| { leptos::task::spawn_local(async move { let _ = crate::ipc::minimize_window().await; }); }><Minus size=15 /></button>
             <button class="window-control" type="button" title=move || if m.window_maximized.get() { "Restore" } else { "Maximize" } aria-label=move || if m.window_maximized.get() { "Restore" } else { "Maximize" } on:click=toggle>{move || if m.window_maximized.get() { view! { <Copy size=14 /> }.into_any() } else { view! { <Maximize size=14 /> }.into_any() }}</button>
             <button class="window-control close" type="button" title="Close" aria-label="Close" on:click=move |_| { leptos::task::spawn_local(async move { let _ = crate::ipc::close_window().await; }); }><X size=17 /></button>
@@ -1896,7 +2205,7 @@ fn Sidebar(m: AppModel) -> impl IntoView {
     let new_name = RwSignal::new(String::new());
     view! {
         <aside class="sidebar">
-            <div class="sidebar-brand"><span class="brand-mini"><img src={cat_logo_src()} alt="" /></span><h1>Taskitty</h1></div>
+            <div class="sidebar-brand"><img class="brand-wordmark" src=move || taskitty_wordmark_src(&m.theme.get()) alt="Taskitty" /></div>
             <label class="board-search">
                 <span aria-hidden="true">{ "⌕" }</span>
                 <input type="search" placeholder="Search boards…" />
@@ -1942,6 +2251,8 @@ fn Sidebar(m: AppModel) -> impl IntoView {
                 <div class="sidebar-section-title"><span>{"Notes"}</span><span>{move || m.notes.get().len()}</span></div>
                 <div class="boards">{move || m.notes.get().into_iter().map(|note| { let id=note.id; let title=if note.title.is_empty(){"Untitled note".to_string()}else{note.title}; view!{<button class="note-item" class:active=move || m.selected_note.get()==Some(id) on:click=move |_| m.selected_note.set(Some(id))>{title}</button>} }).collect_view()}</div>
             </div>
+            <div class="sidekitty-foot"><img src={sidekitty_src()} alt="" aria-hidden="true" /></div>
+
         </aside>
     }
 }
@@ -2029,5 +2340,36 @@ fn board_row(m: AppModel, b: Board) -> impl IntoView {
             }}
             <button class="icon-btn board-settings-btn" title="Board settings" on:click=move |ev| { stop_propagation(&ev); m.board_settings_pinned.set(false); m.board_settings_id.set(Some(bid)); }><Settings size=14 /></button>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reflection_note_joins_filled_sections_in_order() {
+        let note = compose_reflection_note([
+            ("Cause", "  Needed for the release ".to_string(), false),
+            ("Solution", String::new(), false),
+            ("Todos", "Polish it later".to_string(), false),
+        ])
+        .unwrap();
+        assert_eq!(note, "Cause: Needed for the release\nTodos: Polish it later");
+    }
+
+    #[test]
+    fn reflection_note_skips_covered_and_blank_sections() {
+        let note = compose_reflection_note([
+            ("Cause", "covered elsewhere".to_string(), true),
+            ("Other", "   ".to_string(), false),
+        ]);
+        assert_eq!(note, None);
+    }
+
+    #[test]
+    fn reflection_note_trims_whitespace() {
+        let note = compose_reflection_note([("Findings", "\n  Pitfall found.  \n".to_string(), false)]).unwrap();
+        assert_eq!(note, "Findings: Pitfall found.");
     }
 }
