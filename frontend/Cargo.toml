@@ -26,6 +26,8 @@ web-sys = {
     workspace = true,
     features = [
         "Event",
+        # paste-image flows (card 89): read image files out of the clipboard
+        "ClipboardEvent",
         "DataTransfer",
         "Document",
         "Element",

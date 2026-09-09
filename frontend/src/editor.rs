@@ -110,7 +110,13 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
     let attachments_loaded = RwSignal::new(false);
     view! {
         <div class="overlay" on:click=move |_| m.editing.set(None)>
-            <div class="editor" on:click=move |ev| ev.stop_propagation()>
+            <div class="editor" on:click=move |ev| ev.stop_propagation() on:paste=move |ev| {
+                // Pasting an image anywhere in the editor attaches it to the card (card 89).
+                let Some(file) = crate::board::pasted_image_file(&ev) else { return };
+                ev.prevent_default();
+                let m2 = m.clone();
+                leptos::task::spawn_local(async move { paste_image_flow(m2, id, file).await });
+            }>
                 <header class="editor-head">
                     <div><span class="eyebrow">Task details</span><h3>Edit task</h3></div>
                     <button class="modal-close" title="Close" on:click=move |_| m.editing.set(None)>{ "×" }</button>
@@ -337,12 +343,17 @@ fn tag_section(m: AppModel, task: &Task) -> AnyView {
     let assigned = task.tags.clone();
     let assigned_ids = assigned.iter().map(|tag| tag.id).collect::<Vec<_>>();
     let available = m.board.get().map(|board| board.tags.into_iter().filter(|tag| !assigned_ids.contains(&tag.id)).collect::<Vec<_>>()).unwrap_or_default();
+    // Auto-suggest (card 103): unassigned board tags whose name appears in the card's
+    // name or description, so a matching tag can be applied with one click.
+    let haystack = format!("{} {}", task.name, task.description.as_deref().unwrap_or("")).to_lowercase();
+    let suggested: Vec<Tag> = available.iter().filter(|tag| !tag.name.is_empty() && haystack.contains(&tag.name.to_lowercase())).cloned().collect();
     let new_tag = RwSignal::new(String::new());
     view! {
         <section class="tag-editor">
             <h4>"Tags and estimates"</h4>
             <p class="muted small">"Use a duration-bearing tag to include this card in Project Outlook."</p>
             <div class="tag-editor-rows">{assigned.into_iter().map(|tag| tag_row(m, card_id, tag)).collect::<Vec<_>>()}</div>
+            {if suggested.is_empty() { view! {}.into_any() } else { view! { <div class="tag-editor-suggested"><span class="muted small">"Suggested from text:"</span>{suggested.into_iter().map(|tag| { let tag_id = tag.id; let name = tag.name.clone(); view! { <button class="chip suggested" type="button" title="Tag name found in this card's text — click to assign" on:click=move |_| { let m2 = m; leptos::task::spawn_local(async move { assign_tag_flow(m2, card_id, tag_id).await; }); }>{name}</button> } }).collect::<Vec<_>>()}</div> }.into_any() }}
             {if available.is_empty() { view! {}.into_any() } else { view! { <div class="tag-editor-available"><span class="muted small">"Add existing:"</span>{available.into_iter().map(|tag| { let tag_id = tag.id; let name = tag.name.clone(); view! { <button class="chip" type="button" on:click=move |_| { let m2 = m; leptos::task::spawn_local(async move { assign_tag_flow(m2, card_id, tag_id).await; }); }>{name}</button> } }).collect::<Vec<_>>()}</div> }.into_any() }}
             <div class="row tag-editor-create"><input class="text" placeholder="New tag…" prop:value=move || new_tag.get() on:input=move |ev| new_tag.set(crate::app::event_target_value(&ev))/><button class="btn" type="button" on:click=move |_| { let name = new_tag.get().trim().to_string(); if name.is_empty() || board_id == 0 { return; } new_tag.set(String::new()); let m2 = m; leptos::task::spawn_local(async move { create_and_assign_tag_flow(m2, card_id, board_id, name).await; }); }>{"Create and add"}</button></div>
         </section>
@@ -400,7 +411,7 @@ fn member_manage_row(m: AppModel, card_id: i64, member: Member) -> AnyView {
     let avatar_preview = member.avatar.as_deref().and_then(image_data_url);
     let name = RwSignal::new(member.name);
     let description = RwSignal::new(member.description.unwrap_or_default());
-    view! { <article class="member-manage-row"><label class="member-avatar-upload" title="Choose an avatar image">{match avatar_preview { Some(url) => view! { <img src=url alt="" /> }.into_any(), None => view! { <span>{initial}</span> }.into_any() }}<input type="file" accept="image/*" style="display:none" on:change=move |ev| { let Some(target) = ev.target() else { return }; let Some(input) = target.dyn_ref::<web_sys::HtmlInputElement>() else { return }; if let Some(file) = input.files().and_then(|files| files.item(0)) { let m2=m; leptos::task::spawn_local(async move { upload_member_avatar_flow(m2, card_id, member_id, file).await; }); } let _ = input.set_value(""); }/></label><input class="text" aria-label="Member name" prop:value=move || name.get() on:input=move |ev| name.set(crate::app::event_target_value(&ev))/><input class="text" aria-label="Member role or description" placeholder="Role or description" prop:value=move || description.get() on:input=move |ev| description.set(crate::app::event_target_value(&ev))/><button class="btn" type="button" on:click=move |_| { let trimmed = name.get().trim().to_string(); if trimmed.is_empty() { set_status(m, "member name cannot be empty"); return; } let role = description.get().trim().to_string(); let m2=m; leptos::task::spawn_local(async move { save_member_flow(m2, card_id, member_id, trimmed, role).await; }); }>{"Save"}</button><button class="icon-btn danger" type="button" title="Delete member from every card" on:click=move |_| { if confirm("Delete this member from every assigned card?") { let m2=m; leptos::task::spawn_local(async move { delete_member_flow(m2, card_id, member_id).await; }); } }>{"×"}</button></article> }.into_any()
+    view! { <article class="member-manage-row"><label class="member-avatar-upload" title="Choose an avatar image">{match avatar_preview { Some(url) => view! { <img src=url alt="" /> }.into_any(), None => view! { <span>{initial}</span> }.into_any() }}<input type="file" accept="image/*" style="display:none" on:change=move |ev| { let Some(target) = ev.target() else { return }; let Some(input) = target.dyn_ref::<web_sys::HtmlInputElement>() else { return }; if let Some(file) = input.files().and_then(|files| files.item(0)) { let m2=m; leptos::task::spawn_local(async move { upload_member_avatar_flow(m2, card_id, member_id, file).await; }); } let _ = input.set_value(""); }/></label><input class="text" aria-label="Member name" prop:value=move || name.get() on:input=move |ev| name.set(crate::app::event_target_value(&ev))/><input class="text" aria-label="Member role or description" placeholder="Role or description" prop:value=move || description.get() on:input=move |ev| description.set(crate::app::event_target_value(&ev))/><button class="btn" type="button" on:click=move |_| { let trimmed = name.get().trim().to_string(); if trimmed.is_empty() { set_status(m, "member name cannot be empty"); return; } let role = description.get().trim().to_string(); let m2=m; leptos::task::spawn_local(async move { save_member_flow(m2, card_id, member_id, trimmed, role).await; }); }>{"Save"}</button><button class="icon-btn danger" type="button" title="Delete member from every task" on:click=move |_| { if confirm("Delete this member from every assigned card?") { let m2=m; leptos::task::spawn_local(async move { delete_member_flow(m2, card_id, member_id).await; }); } }>{"×"}</button></article> }.into_any()
 }
 
 async fn refresh_editor_after_member_change(m: AppModel, card_id: i64) {
@@ -678,6 +689,22 @@ fn format_size(n: usize) -> String {
         format!("{} KB", n / 1024)
     } else {
         format!("{n} B")
+    }
+}
+
+/// Attaches an image pasted into the editor to the card (card 89): reads the
+/// clipboard file, then reuses the regular attachment upload flow.
+async fn paste_image_flow(m: AppModel, task_id: i64, file: web_sys::File) {
+    let mime = if file.type_().is_empty() { "image/png".to_string() } else { file.type_().to_string() };
+    match crate::app::read_file_as_data_url(&file).await {
+        Ok(data_url) => {
+            let Some((_, b64)) = crate::app::split_data_url(&data_url) else {
+                set_status(m, "could not read pasted image");
+                return;
+            };
+            upload_attachment_flow(m, task_id, crate::app::pasted_image_name(&mime), b64).await;
+        }
+        Err(e) => set_status(m, format!("could not read pasted image: {e}")),
     }
 }
 

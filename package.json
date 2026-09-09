@@ -29,6 +29,7 @@
     "taskitty:boards": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs boards",
     "taskitty:create-board": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs create-board",
     "taskitty:create-list": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs create-list",
+    "taskitty:delete-list": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs delete-list",
     "taskitty:project-config": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs project-config",
     "taskitty:delete-board": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs delete-board",
     "taskitty:board": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs board",

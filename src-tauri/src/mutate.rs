@@ -118,6 +118,10 @@ pub fn move_all_tasks(conn: &mut Connection, from_list_id: i64, to_list_id: i64)
     };
     for id in &ids { tx.execute("UPDATE card SET list_id = ?, position = ? WHERE id = ?", params![to_list_id, position, id])?; position += 1; }
     tx.commit()?;
+
+    // Unity's MoveAllTasks also updates workflow statuses on the moved cards — apply
+    // the same per-list rules as a single-card move (keyed on the destination list).
+    for id in &ids { check_task_state_on_moving_to_list(conn, *id, from_list_id, to_list_id)?; }
     Ok(ids.len())
 }
 
@@ -379,6 +383,76 @@ pub fn move_task(conn: &mut Connection, task_id: i64, to_list_id: i64, position:
     }
 
     tx.commit()?;
+
+    // Unity's CheckTaskStateOnMovingToList: a cross-list move also updates the card's
+    // workflow status from the board's routing rules. Pure reordering (same list) never
+    // touches status, mirroring Unity's early return in MoveTask.
+    if from_list_id != to_list_id {
+        check_task_state_on_moving_to_list(conn, task_id, from_list_id, to_list_id)?;
+    }
+    Ok(())
+}
+
+/// Port of Unity's `CheckTaskStateOnMovingToList` (UR_TkWorkspace.cs): moving a card
+/// into a configured workflow target list also changes its status — into the Done
+/// target it marks done (stamping `done_datetime`, clearing doing/on-hold), into the
+/// Doing target it marks doing and clears on-hold, leaving the Doing target clears
+/// doing, and into the On-Hold target it swaps doing for on-hold. Driven by the same
+/// `moveCardOnMark*` board columns as the mark-to-move rules, so no schema change is
+/// needed. A card already done keeps its done flag when routed to Doing (Unity leaves
+/// it untouched too); Unity's hidden-flag bookkeeping has no equivalent here and is
+/// intentionally omitted.
+pub fn check_task_state_on_moving_to_list(conn: &Connection, task_id: i64, from_list_id: i64, to_list_id: i64) -> Result<(), Error> {
+    let (mark_done, done_list, mark_doing, doing_list, mark_hold, hold_list): (bool, i64, bool, i64, bool, i64) = conn.query_row(
+        "SELECT b.moveCardOnMarkDone, b.moveCardOnMarkDoneToListId, \
+                b.moveCardOnMarkDoing, b.moveCardOnMarkDoingToListId, \
+                b.moveCardOnMarkOnHold, b.moveCardOnMarkOnHoldToListId \
+         FROM board AS b JOIN list AS l ON l.board_id = b.id WHERE l.id = ?",
+        params![to_list_id],
+        |r| Ok((
+            r.get::<_, i64>(0)? != 0, r.get(1)?,
+            r.get::<_, i64>(2)? != 0, r.get(3)?,
+            r.get::<_, i64>(4)? != 0, r.get(5)?,
+        )),
+    )?;
+
+    if mark_done && to_list_id == done_list {
+        // Moving into the Done target list.
+        let (is_done, is_doing, is_hold): (bool, bool, bool) = conn.query_row(
+            "SELECT done, doing, onhold FROM card WHERE id = ? AND deleted = 0", params![task_id],
+            |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, i64>(1)? != 0, r.get::<_, i64>(2)? != 0)),
+        )?;
+        if !is_done {
+            // MarkTaskAsDone: done + stamp, clears doing/on-hold (Unity's MarkTasksAsDone).
+            let now = now_utc();
+            conn.execute(
+                "UPDATE card SET done = 1, done_datetime = ?, doing = 0, onhold = 0, last_activity_datetime = ? WHERE id = ?",
+                params![now.clone(), now, task_id],
+            )?;
+        } else if is_doing || is_hold {
+            conn.execute("UPDATE card SET doing = 0, onhold = 0 WHERE id = ?", params![task_id])?;
+        }
+    } else if mark_doing && to_list_id == doing_list {
+        // Moving into the Doing target list: mark doing (unless already done — Unity
+        // leaves a done card untouched) and clear on-hold.
+        let (is_done, is_doing): (bool, bool) = conn.query_row(
+            "SELECT done, doing FROM card WHERE id = ? AND deleted = 0", params![task_id],
+            |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, i64>(1)? != 0)),
+        )?;
+        if !is_doing && !is_done {
+            conn.execute("UPDATE card SET doing = 1 WHERE id = ?", params![task_id])?;
+        }
+        conn.execute("UPDATE card SET onhold = 0 WHERE id = ?", params![task_id])?;
+    } else {
+        // Moving elsewhere: leaving the Doing target clears doing, and entering the
+        // On-Hold target swaps doing for on-hold.
+        if mark_doing && from_list_id == doing_list {
+            conn.execute("UPDATE card SET doing = 0 WHERE id = ? AND doing = 1", params![task_id])?;
+        }
+        if mark_hold && to_list_id == hold_list {
+            conn.execute("UPDATE card SET doing = 0, onhold = 1 WHERE id = ?", params![task_id])?;
+        }
+    }
     Ok(())
 }
 

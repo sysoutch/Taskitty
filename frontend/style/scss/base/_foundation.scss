@@ -20,8 +20,7 @@
     --radius: 10px;
 }
 
-:root[data-theme="ocean"],
-.app[data-theme="ocean"] {
+:root[data-theme="ocean"] {
     --shell: #07131e;
     --rail: #040b12;
     --sidebar: #102432;
@@ -40,8 +39,7 @@
     --success: #70d6a2;
 }
 
-:root[data-theme="forest"],
-.app[data-theme="forest"] {
+:root[data-theme="forest"] {
     --shell: #0b1510;
     --rail: #060b08;
     --sidebar: #14231a;
@@ -60,8 +58,7 @@
     --success: #84da84;
 }
 
-:root[data-theme="paper"],
-.app[data-theme="paper"] {
+:root[data-theme="paper"] {
     --shell: #edf0f3;
     --rail: #dfe5e9;
     --sidebar: #f6f8fa;
@@ -87,8 +84,7 @@
    `taskitty2-blue` (cyan shell, blue accent). Each keeps cream rail/sidebar,
    white cards and dark warm text. */
 
-:root[data-theme="taskitty"],
-.app[data-theme="taskitty"] {
+:root[data-theme="taskitty"] {
     --shell: #f7e94d;
     --rail: #fdf8dc;
     --sidebar: #fbf3bd;
@@ -108,8 +104,7 @@
     --success: #2f9e44;
 }
 
-:root[data-theme="taskitty-blue"],
-.app[data-theme="taskitty-blue"] {
+:root[data-theme="taskitty-blue"] {
     --shell: #f7e94d;
     --rail: #fdf8dc;
     --sidebar: #fbf3bd;
@@ -129,8 +124,7 @@
     --success: #2f9e44;
 }
 
-:root[data-theme="taskitty2"],
-.app[data-theme="taskitty2"] {
+:root[data-theme="taskitty2"] {
     --shell: #4dcff7;
     --rail: #dcfbfd;
     --sidebar: #bde9fb;
@@ -150,8 +144,7 @@
     --success: #2f9e44;
 }
 
-:root[data-theme="taskitty2-blue"],
-.app[data-theme="taskitty2-blue"] {
+:root[data-theme="taskitty2-blue"] {
     --shell: #4dcff7;
     --rail: #dcfbfd;
     --sidebar: #bde9fb;
@@ -175,8 +168,7 @@
    own shell hue and a contrasting accent — orange shell with blue action
    color, violet shell with yellow, green shell with brand orange. */
 
-:root[data-theme="taskitty-orange"],
-.app[data-theme="taskitty-orange"] {
+:root[data-theme="taskitty-orange"] {
     --shell: #f6a13c;
     --rail: #fdf3e0;
     --sidebar: #fbe7c2;
@@ -196,8 +188,7 @@
     --success: #2f9e44;
 }
 
-:root[data-theme="taskitty-purple"],
-.app[data-theme="taskitty-purple"] {
+:root[data-theme="taskitty-purple"] {
     --shell: #a273f7;
     --rail: #f4edfd;
     --sidebar: #e9dbfb;
@@ -217,8 +208,7 @@
     --success: #2f9e44;
 }
 
-:root[data-theme="taskitty-green"],
-.app[data-theme="taskitty-green"] {
+:root[data-theme="taskitty-green"] {
     --shell: #4cd97a;
     --rail: #e4fbec;
     --sidebar: #c9f5da;
@@ -238,6 +228,45 @@
     --success: #2f9e44;
 }
 
+/* Text tokens for elements rendered directly on the saturated --shell (board
+   and view header titles, subtitles, star button). The defaults follow each
+   theme's regular text colors, which is right for the dark shells and paper.
+   Each bright light shell instead gets a deep shade of its own hue so the
+   headers read as themed rather than generic black/white (the olive --muted
+   also nearly vanishes on cyan/orange/green).
+
+   NOTE: every token block in this file targets :root only — never .app. The
+   app sets data-theme on both <html> and .app, but a re-declaration on .app
+   would shadow the inline --accent / --shell-text overrides that Settings →
+   Appearance writes onto <html> (inline styles beat these rules, but an
+   element's own declaration beats inherited values). Keep it :root-only. */
+:root {
+    --shell-text: var(--text);
+    --shell-soft: var(--muted);
+}
+
+:root[data-theme="taskitty"],
+:root[data-theme="taskitty-blue"],
+:root[data-theme="taskitty2"],
+:root[data-theme="taskitty2-blue"] {
+    --shell-soft: #5d5426;
+}
+
+:root[data-theme="taskitty-orange"] {
+    --shell-text: #7c2d12;
+    --shell-soft: rgba(124, 45, 18, .78);
+}
+
+:root[data-theme="taskitty-purple"] {
+    --shell-text: #2e1065;
+    --shell-soft: rgba(46, 16, 101, .78);
+}
+
+:root[data-theme="taskitty-green"] {
+    --shell-text: #14532d;
+    --shell-soft: rgba(20, 83, 45, .78);
+}
+
 * {
     box-sizing: border-box;
 }
@@ -253,7 +282,9 @@ body {
     overflow: hidden;
     color: var(--text);
     background: var(--shell);
-    font: 14px/1.45 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    // Quicksand is bundled via the generated _fonts.scss partial (card 104);
+    // the rest of the stack only matters if the font file ever goes missing.
+    font: 14px/1.45 "Quicksand", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
     -webkit-font-smoothing: antialiased;
 }
 
@@ -262,6 +293,29 @@ input,
 textarea,
 select {
     font: inherit;
+}
+
+// Stylized display face (card 104, completed on every view header in card 115):
+// Luckiest Guy on the prominent headings — board title, all rail-view headers
+// (calendar/milestones/reports/outlook/notes/workspaces/blog/mind map), the
+// FlowChart document-title input, settings dialog title and kanban column
+// titles. Falls back to Quicksand/system if the bundled font is unavailable;
+// body text stays on the Quicksand UI face above.
+$font-display: "Luckiest Guy", "Quicksand", ui-sans-serif, system-ui, sans-serif;
+
+.board-title-row h2,
+.cal-head h2,
+.ms-head h2,
+.rep-head h2,
+.outlook-head h2,
+.notes-head h2,
+.ws-head h3,
+.blog-head h2,
+.mind-map-head h2,
+.flow-title-block input,
+.settings-head h2,
+.list-head .row-name {
+    font-family: $font-display;
 }
 
 /* Keep native scrolling legible in the neutral Taskitty theme. */

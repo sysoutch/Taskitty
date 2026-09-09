@@ -127,4 +127,31 @@
         background: #fff;
         border-color: var(--line-strong);
     }
+
+    /* Selected filter chips keep dark text on the pale accent tint. */
+    .chip.active {
+        color: var(--text);
+    }
+
+    /* Light scrollbars instead of the near-black neutral literals in
+       _foundation.scss (the Taskitty family gets its tinted pair in
+       _taskitty-surfaces.scss). Muted slate reads clearly on both the white
+       surfaces and the pale shell. */
+    * {
+        scrollbar-color: var(--muted) transparent;
+    }
+
+    ::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-corner {
+        background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+        background: color-mix(in srgb, var(--muted) 80%, white);
+        border: 3px solid transparent;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+        background: color-mix(in srgb, var(--muted) 85%, black);
+    }
 }

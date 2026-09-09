@@ -15,13 +15,14 @@
 
 .ws-head h3 {
     margin: 3px 0 0;
+    color: var(--shell-text);
     font-size: 22px;
     letter-spacing: -.025em;
 }
 
 .ws-head p {
     margin: 7px 0 0;
-    color: var(--muted);
+    color: var(--shell-soft);
     font-size: 13px;
     max-width: 480px;
 }
@@ -419,13 +420,14 @@
 
 .notes-head h2 {
     margin: 0;
+    color: var(--shell-text);
     font-size: 26px;
     letter-spacing: -.035em;
 }
 
 .notes-head p {
     margin: 7px 0 0;
-    color: var(--muted);
+    color: var(--shell-soft);
     font-size: 13px;
 }
 

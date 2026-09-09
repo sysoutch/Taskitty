@@ -14,7 +14,7 @@
     align-items: center;
     gap: 24px;
     padding: 22px 30px;
-    border-bottom: 1px solid #222830;
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
 .board-title-block {
@@ -29,6 +29,7 @@
 
 .board-title-row h2 {
     margin: 0;
+    color: var(--shell-text);
     font-size: 26px;
     line-height: 1.2;
     letter-spacing: -.035em;
@@ -37,12 +38,13 @@
 .star-btn {
     width: 30px;
     height: 30px;
+    color: var(--shell-soft);
     font-size: 20px;
 }
 
 .board-title-block p {
     margin: 8px 0 0;
-    color: var(--muted);
+    color: var(--shell-soft);
     font-size: 13px;
 }
 
@@ -157,6 +159,11 @@
     width: 286px;
     min-width: 286px;
     height: auto;
+    /* Cap every column at the board area's height so a content-sized column can never
+       overflow below the viewport (e.g. exactly-4-card lists on tall windows, or any
+       list whose quick-add footer grows with a staged paste-image preview). Short
+       columns keep their natural height — max-height only bites when content exceeds. */
+    max-height: 100%;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -225,7 +232,7 @@
     display: grid;
     place-items: center;
     padding: 0 6px;
-    color: #b9c0ca;
+    color: var(--text-soft);
     background: #292f36;
     border-radius: 7px;
     font-size: 12px;
@@ -418,7 +425,7 @@
 }
 
 .drag-grip {
-    color: #59616d;
+    color: var(--muted);
     opacity: 0;
 }
 
@@ -501,7 +508,7 @@
 }
 
 .context-popover .danger {
-    color: #ff8282;
+    color: var(--danger);
 }
 
 .list-context {
@@ -561,7 +568,7 @@
     align-items: center;
     gap: 9px;
     margin-top: 12px;
-    color: #929aa5;
+    color: var(--muted);
     font-size: 11px;
 }
 
@@ -610,11 +617,11 @@
 }
 
 .badge.due {
-    color: #aab1bb;
+    color: var(--text-soft);
 }
 
 .badge.overdue {
-    color: #ff7575;
+    color: var(--danger);
 }
 
 .done-mark {
@@ -664,11 +671,52 @@
     display: flex;
     gap: 6px;
     padding: 6px 9px 10px;
+    /* A staged paste-image preview (card 89) spans its own row above the input. */
+    flex-wrap: wrap;
 }
 
 .add-task input {
     background: #12171c;
     border-style: dashed;
+}
+
+/* Pasted-image preview staged in a quick-add input (card 89). It is capped at a
+   fixed cover height on its own row, so a large pasted screenshot can never blow
+   up the footer or push the add-card controls out of reach. */
+.draft-image-preview {
+    position: relative;
+    flex: 1 1 100%;
+}
+
+.draft-image-preview img {
+    display: block;
+    width: 100%;
+    height: 72px;
+    object-fit: cover;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+}
+
+.draft-image-preview button {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    font-size: 13px;
+    line-height: 1;
+    color: #fff;
+    background: rgba(9, 12, 16, .58);
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.draft-image-preview button:hover {
+    background: rgba(9, 12, 16, .78);
 }
 
 .add-card-btn {
@@ -729,7 +777,7 @@
     max-width: min(300px, 48vw);
     overflow: hidden;
     padding: 9px 12px;
-    color: #fff;
+    color: var(--text);
     text-overflow: ellipsis;
     white-space: nowrap;
     pointer-events: none;
@@ -834,7 +882,7 @@
     max-width: min(560px, calc(100vw - 32px));
     padding: 8px 9px 8px 15px;
     color: var(--text-soft);
-    background: #20262d;
+    background: var(--surface-raised);
     border: 1px solid var(--line-strong);
     border-radius: 9px;
     box-shadow: 0 12px 28px rgba(0, 0, 0, .35);

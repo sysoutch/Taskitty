@@ -13,7 +13,7 @@ select {
 
 input::placeholder,
 textarea::placeholder {
-    color: #69717d;
+    color: var(--muted);
 }
 
 input:focus,
@@ -38,14 +38,14 @@ select:focus {
     border: 1px solid var(--line-strong);
     border-radius: 8px;
     color: var(--text-soft);
-    background: #20262d;
+    background: var(--surface-raised);
     cursor: pointer;
     white-space: nowrap;
 }
 
 .btn:hover {
-    color: white;
-    background: #293039;
+    color: var(--text);
+    background: var(--surface-hover);
 }
 
 .btn.primary {
@@ -64,8 +64,8 @@ select:focus {
 }
 
 .btn.danger {
-    color: #ff9aa6;
-    border-color: rgba(255, 102, 120, .35);
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 35%, transparent);
     background: transparent;
 }
 

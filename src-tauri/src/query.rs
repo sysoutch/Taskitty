@@ -86,7 +86,7 @@ pub fn list_boards(conn: &Connection) -> Result<Vec<Board>, Error> {
 // Full board load
 // ---------------------------------------------------------------------------
 
-/// Subquery matching every card that belongs to a visible list of the given
+/// Subquery matching every task that belongs to a visible list of the given
 /// board (used so join tables can be filtered by board id alone).
 const CARD_IDS: &str = "SELECT c.id FROM card c JOIN list l ON l.id = c.list_id WHERE l.board_id = ?1 AND l.deleted = 0 AND c.deleted = 0";
 

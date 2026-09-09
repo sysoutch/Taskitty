@@ -70,7 +70,7 @@
 
 .chip:hover {
    border-color: #4a5560;
-   color: white;
+   color: var(--text);
 }
 
 .chip.active {
@@ -161,14 +161,14 @@
    padding: 6px 12px;
    border-radius: 7px;
    border: 1px solid var(--line-strong);
-   background: #1d232b;
+   background: var(--surface-raised);
    color: var(--text-soft);
    font-size: 12.5px;
 }
 
 .att-add:hover {
    border-color: #4a5560;
-   color: white;
+   color: var(--text);
 }
 
 .comments {
@@ -307,7 +307,7 @@
    flex: none;
    padding: 1px 7px;
    border-radius: 99px;
-   color: #fff;
+   color: var(--text);
    background: var(--success);
    font-size: 10px;
    font-weight: 750;
@@ -608,6 +608,20 @@
    align-items: center;
    flex-wrap: wrap;
    gap: 5px;
+}
+
+/* Auto-suggested tags (card 103): board tags whose name appears in the card's
+   text — dashed accent border marks them as suggestions, click assigns. */
+.tag-editor-suggested {
+   display: flex;
+   align-items: center;
+   flex-wrap: wrap;
+   gap: 5px;
+}
+
+.tag-editor-suggested .chip.suggested {
+   border-style: dashed;
+   border-color: var(--accent);
 }
 
 .tag-editor-create input {

@@ -1280,6 +1280,49 @@ mod compatibility_tests {
     }
 
     #[test]
+    fn moving_cards_into_workflow_target_lists_updates_their_status() {
+        let dbh = open_test_db();
+        let board = dbh.with_conn(|c| mutate::create_board(c, "Flow", None)).unwrap();
+        let source = load(&dbh, board).lists[0].id; // default list
+        let done_list = dbh.with_conn(|c| mutate::add_list(c, board, "Done")).unwrap();
+        let doing_list = dbh.with_conn(|c| mutate::add_list(c, board, "Doing")).unwrap();
+        let hold_list = dbh.with_conn(|c| mutate::add_list(c, board, "On Hold")).unwrap();
+        dbh.with_conn(|c| mutate::save_board_workflow_rules(c, board, true, done_list, true, doing_list, true, hold_list)).unwrap();
+
+        let card = |id: i64| load(&dbh, board).lists.iter().flat_map(|l| l.tasks.iter()).find(|t| t.id == id).cloned().unwrap();
+
+        // Moving into the Done target marks it done and stamps done_datetime.
+        let t1 = dbh.with_conn(|c| mutate::add_task(c, source, "Ship it")).unwrap();
+        dbh.with_conn(|c| mutate::move_task(c, t1, done_list, None)).unwrap();
+        assert!(card(t1).done);
+        assert!(card(t1).done_datetime.is_some());
+
+        // Moving into the Doing target marks it doing.
+        let t2 = dbh.with_conn(|c| mutate::add_task(c, source, "Build it")).unwrap();
+        dbh.with_conn(|c| mutate::move_task(c, t2, doing_list, None)).unwrap();
+        assert!(card(t2).doing);
+
+        // Moving out of the Doing target clears doing.
+        dbh.with_conn(|c| mutate::move_task(c, t2, source, None)).unwrap();
+        let c2 = card(t2);
+        assert!(!c2.doing);
+        assert!(!c2.done);
+
+        // Marking doing auto-moves to the Doing target; moving into the On-Hold
+        // target then swaps doing for on-hold.
+        dbh.with_conn(|c| mutate::toggle_card_flag(c, t2, mutate::CardFlag::Doing)).unwrap();
+        assert!(card(t2).doing);
+        dbh.with_conn(|c| mutate::move_task(c, t2, hold_list, None)).unwrap();
+        let c3 = card(t2);
+        assert!(!c3.doing);
+        assert!(c3.on_hold);
+
+        // Reordering within a list never touches status.
+        dbh.with_conn(|c| mutate::move_task(c, t1, done_list, Some(0))).unwrap();
+        assert!(card(t1).done);
+    }
+
+    #[test]
     fn bulk_moves_keep_order_and_visibility_is_persisted() {
         let dbh = open_test_db();
         let board = dbh.with_conn(|c| mutate::create_board(c, "Bulk", None)).unwrap();

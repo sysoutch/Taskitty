@@ -15,6 +15,11 @@
 :root[data-theme="paper"] .list { background:#eef2f5; }:root[data-theme="paper"] .count { color:var(--text-soft); background:#e0e6ec; }:root[data-theme="paper"] .cal-cell.other { background:transparent; }:root[data-theme="paper"] .cal-daynum,:root[data-theme="paper"] .card-meta,:root[data-theme="paper"] .badge.due { color:var(--muted); }:root[data-theme="paper"] .ms-progress { background:#dfe5eb; }:root[data-theme="paper"] .ms-add input { background:#fff; }:root[data-theme="paper"] .roadmap-task.released { background:color-mix(in srgb,var(--accent) 12%,#fff); }
 :root[data-theme="paper"] .notes-list .note-item,:root[data-theme="paper"] .ws-entry { color:var(--text-soft); }:root[data-theme="paper"] .notes-list .note-item:hover,:root[data-theme="paper"] .ws-entry:hover { background:#e7ecf1; }:root[data-theme="paper"] .notes-list .note-item.active,:root[data-theme="paper"] .ws-entry.selected { color:var(--text); background:color-mix(in srgb,var(--accent) 16%,#fff); }
 :root[data-theme="paper"] .context-popover button { color:var(--text-soft); }:root[data-theme="paper"] .context-popover button:hover { color:var(--text); background:#e7ecf1; }:root[data-theme="paper"] .rep-document pre,:root[data-theme="paper"] .rep-editor,:root[data-theme="paper"] .markdown-preview { color:var(--text-soft); }:root[data-theme="paper"] .btn.quiet,:root[data-theme="paper"] .chip,:root[data-theme="paper"] .rep-tab { color:var(--text-soft); background:#f7f9fb; border-color:var(--line-strong); }:root[data-theme="paper"] input,:root[data-theme="paper"] textarea,:root[data-theme="paper"] select { color:var(--text); background:#fff; border-color:var(--line-strong); }
+/* Paper scrollbars: light token-based pair instead of the near-black neutral literals in main.css (card 116). */
+:root[data-theme="paper"] * { scrollbar-color:var(--muted) transparent; }
+:root[data-theme="paper"] ::-webkit-scrollbar-track,:root[data-theme="paper"] ::-webkit-scrollbar-corner { background:transparent; }
+:root[data-theme="paper"] ::-webkit-scrollbar-thumb { background:color-mix(in srgb,var(--muted) 80%,white); border:3px solid transparent; }
+:root[data-theme="paper"] ::-webkit-scrollbar-thumb:hover { background:color-mix(in srgb,var(--muted) 85%,black); }
 :root[data-theme="taskitty"] { --shell:#f7e94d; --rail:#fdf8dc; --sidebar:#fbf3bd; --surface:#fff; --surface-raised:#fffdf2; --surface-hover:#f7ecab; --line:#e5d67c; --line-strong:#cdbb55; --text:#2d2609; --text-soft:#5d5426; --muted:#8f8145; --accent:#f97316; --accent-hover:#e25f06; --danger:#d6455c; --success:#2f9e44; }
 :root[data-theme="taskitty-blue"] { --shell:#f7e94d; --rail:#fdf8dc; --sidebar:#fbf3bd; --surface:#fff; --surface-raised:#fffdf2; --surface-hover:#f7ecab; --line:#e5d67c; --line-strong:#cdbb55; --text:#2d2609; --text-soft:#5d5426; --muted:#8f8145; --accent:#1678f9; --accent-hover:#066de2; --danger:#d6455c; --success:#2f9e44; }
 :root[data-theme="taskitty2"] { --shell:#4dcff7; --rail:#dcfbfd; --sidebar:#bde9fb; --surface:#fff; --surface-raised:#fffdf2; --surface-hover:#abf7ed; --line:#7cd5e5; --line-strong:#5597cd; --text:#2d2609; --text-soft:#5d5426; --muted:#8f8145; --accent:#f97316; --accent-hover:#e25f06; --danger:#d6455c; --success:#2f9e44; }
@@ -54,6 +59,12 @@
   flex: 0 0 auto;
 }
 
+/* Quick-add paste-image preview (card 89): keep it a small cover strip so a big
+   pasted screenshot can never blow up the footer. Mirrored from _kanban.scss. */
+.draft-image-preview { position:relative; flex:1 1 100%; }
+.draft-image-preview img { display:block; width:100%; height:72px; object-fit:cover; border-radius:8px; }
+.draft-image-preview button { position:absolute; top:5px; right:5px; width:22px; height:22px; padding:0; font-size:13px; line-height:1; color:#fff; background:rgba(9,12,16,.58); border:none; border-radius:6px; cursor:pointer; }
+
 .load-more {
   margin: 0 9px 8px;
 }
@@ -87,7 +98,7 @@
 .list-drag-handle:active { cursor:grabbing; }
 .board-row.list-drop-target { outline:2px dashed var(--accent); outline-offset:-3px; background:color-mix(in srgb, var(--accent) 14%, var(--surface)); }
 .card.drop-target { border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 42%,transparent),0 8px 22px rgba(0,0,0,.28); transform:translateY(3px); }
-.drag-ghost { position:fixed; z-index:190; max-width:min(300px,48vw); overflow:hidden; padding:9px 12px; color:#fff; text-overflow:ellipsis; white-space:nowrap; pointer-events:none; background:color-mix(in srgb,var(--surface-raised) 92%,var(--accent)); border:1px solid var(--accent); border-radius:8px; box-shadow:0 14px 34px rgba(0,0,0,.42); opacity:.94; transform:rotate(1deg); }
+.drag-ghost { position:fixed; z-index:190; max-width:min(300px,48vw); overflow:hidden; padding:9px 12px; color:var(--text); text-overflow:ellipsis; white-space:nowrap; pointer-events:none; background:color-mix(in srgb,var(--surface-raised) 92%,var(--accent)); border:1px solid var(--accent); border-radius:8px; box-shadow:0 14px 34px rgba(0,0,0,.42); opacity:.94; transform:rotate(1deg); }
 .lists:has(.card.dragging),.lists:has(.list-drag-handle:active) { cursor:grabbing; user-select:none; }
 
 /* Shared content-header reflow: navigation rails remain present at the app's
@@ -138,6 +149,10 @@
 /* Keep horizontal board motion compositor-friendly while columns outside the
    viewport remain cheap to paint. */
 .lists { overscroll-behavior-x:contain; will-change:scroll-position; }
+/* Cap columns at the board area height so a content-sized column (e.g. an exactly-4-card
+   list, or one whose quick-add footer grew with a staged paste-image preview) can never
+   overflow below the viewport and clip its add-card input. */
+.list { max-height:100%; }
 .list { content-visibility:auto; contain-intrinsic-inline-size:286px; contain-intrinsic-block-size:640px; }
 @media (max-width:900px) {
   .board-header { padding:12px 16px; gap:8px 10px; }.board-title-block { flex:1 1 200px; }.board-summary { display:none; }

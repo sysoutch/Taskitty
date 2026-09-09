@@ -17,12 +17,14 @@
 
 .blog-view h2 {
     margin: 3px 0;
+    color: var(--shell-text);
     font-size: 26px;
 }
 
 .blog-head p {
     max-width: 720px;
     margin: 7px 0 0;
+    color: var(--shell-soft);
 }
 
 .blog-head-meta {

@@ -65,14 +65,18 @@ async fn call_raw(cmd: &str, args: Map<String, Value>) -> Result<JsValue, String
     let w = JsValue::from(&window);
 
     let tauri = js_sys::Reflect::get(&w, &JsValue::from_str("__TAURI__"))
-        .map_err(|e| format!("not running inside Tauri ({:?})", e))?;
+        .map_err(|e| format!("not running inside Tauri ({})", js_err_brief(&e)))?;
+    if tauri.is_undefined() || tauri.is_null() {
+        // Browser preview: the local server is managed by the desktop shell only.
+        return Err("not running inside Tauri — local server controls are desktop-only".to_string());
+    }
     let core = js_sys::Reflect::get(&tauri, &"core".into())
-        .map_err(|e| format!("Tauri IPC unavailable: {e:?}"))?;
+        .map_err(|e| format!("Tauri IPC unavailable: {}", js_err_brief(&e)))?;
     let invoke_fn: Function = match js_sys::Reflect::get(&core, &"invoke".into()) {
         Ok(v) => v
             .dyn_into::<Function>()
             .map_err(|_| "__TAURI__.core.invoke is not a function".to_string())?,
-        Err(e) => return Err(format!("Tauri IPC unavailable: {e:?}")),
+        Err(e) => return Err(format!("Tauri IPC unavailable: {}", js_err_brief(&e))),
     };
 
     let promise = invoke_fn
@@ -113,8 +117,23 @@ fn err_to_msg(e: &JsValue) -> String {
     if e.is_string() {
         e.as_string().unwrap_or_default()
     } else {
-        format!("{e:?}")
+        js_err_brief(e)
     }
+}
+
+/// One-line summary of a JS error value. `JsValue`'s Debug format embeds the full
+/// JavaScript stack trace, which is useless in UI status lines — prefer the
+/// error's own `message` when it exists.
+fn js_err_brief(e: &JsValue) -> String {
+    if let Some(s) = e.as_string() {
+        return s;
+    }
+    if let Ok(msg) = js_sys::Reflect::get(e, &"message".into()) {
+        if let Some(s) = msg.as_string().filter(|s| !s.is_empty()) {
+            return s;
+        }
+    }
+    format!("{e:?}")
 }
 
 // ---------------------------------------------------------------------------

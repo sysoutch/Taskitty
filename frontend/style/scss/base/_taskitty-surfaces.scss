@@ -131,6 +131,11 @@
         border-color: var(--line-strong);
     }
 
+    /* Selected filter chips keep dark text on the pale accent tint. */
+    .chip.active {
+        color: var(--text);
+    }
+
     /* Selection/active states and the remaining legacy dark chips: tinted
        surfaces instead of the hardcoded near-black literals, so nothing reads
        as a black chip on the Taskitty shell (see reference mockup

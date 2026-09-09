@@ -198,13 +198,18 @@ pub fn DragGhost(m: AppModel) -> impl IntoView {
 /// Cross-board move flow for drops on the sidebar list picker overlay. The
 /// destination board is not (necessarily) open, so both the sidebar summaries
 /// and the currently open board are refreshed from the backend afterwards.
-async fn cross_board_task_move(m: AppModel, task_id: i64, list_id: i64) {
+async fn cross_board_task_move(m: AppModel, task_id: i64, list_id: i64, board_id: Option<i64>) {
     m.dragging_task.set(None);
     match crate::ipc::move_task(task_id, list_id, None).await {
         Ok(()) => {
             let _ = refresh_boards(m.clone()).await; // card counts change on both boards
             refresh_board(m.clone()).await; // re-sync the open board's columns
             set_status(m, "Task moved to board");
+            // Offer a "Go there…" jump to the card's new home (card 110). Set after
+            // `set_status` because any fresh status clears a pending action.
+            if let Some(board_id) = board_id {
+                m.move_notice.set(Some(crate::app::MoveNotice { board_id, list_id }));
+            }
         }
         Err(e) => {
             let _ = refresh_boards(m.clone()).await;
@@ -271,7 +276,7 @@ pub fn TaskMoveOverlay(m: AppModel) -> impl IntoView {
         let style = format!("left:{left}px;top:{top}px");
         let board_name = m.boards.get().into_iter().find(|b| b.id == board_id).map(|b| b.name);
         view! {
-            <div class="task-move-overlay" style=style>
+            <div class="task-move-overlay" style=style data-board-id=board_id.to_string()>
                 <span class="eyebrow">{"Move task to"}</span>
                 <strong>{board_name.unwrap_or_else(|| format!("Board {board_id}"))}</strong>
                 { move || if fetched.get().filter(|(b, _)| *b == board_id).is_none() {
@@ -317,10 +322,12 @@ pub fn pointer_drag_finish(m: AppModel, x: i32, y: i32) {
     match kind {
         PointerDrag::Task(task_id) => {
             // Cross-board move: the sidebar list picker overlay sits above every
-            // column, so its rows are checked before regular `.list` targets.
+            // column, so its rows are checked before regular `.list` targets. The
+            // overlay root carries the destination board id (card 110 "Go there…").
             if let Some(list_id) = element_id(&target, ".task-move-target", "data-list-id") {
+                let board_id = element_id(&target, ".task-move-overlay", "data-board-id");
                 let m2 = m;
-                leptos::task::spawn_local(async move { cross_board_task_move(m2, task_id, list_id).await });
+                leptos::task::spawn_local(async move { cross_board_task_move(m2, task_id, list_id, board_id).await });
                 return;
             }
             let Some(list_id) = element_id(&target, ".list", "data-list-id") else { return };
@@ -333,7 +340,13 @@ pub fn pointer_drag_finish(m: AppModel, x: i32, y: i32) {
                 let m2 = m;
                 leptos::task::spawn_local(async move {
                     match crate::ipc::move_list_to_board(list_id, board_id).await {
-                        Ok(()) => { let _ = refresh_boards(m2).await; refresh_board(m2).await; set_status(m2, "List moved to board"); }
+                        Ok(()) => {
+                            let _ = refresh_boards(m2.clone()).await;
+                            refresh_board(m2.clone()).await;
+                            set_status(m2.clone(), "List moved to board");
+                            // The list keeps its id on the new board — offer a jump to it (card 110).
+                            m2.move_notice.set(Some(crate::app::MoveNotice { board_id, list_id }));
+                        }
                         Err(error) => set_status(m2, format!("could not move list to board: {error}")),
                     }
                 });
@@ -349,10 +362,49 @@ pub fn pointer_drag_finish(m: AppModel, x: i32, y: i32) {
 }
 
 /// The live `.lists` scroller of the open board, if one is rendered right now.
-fn current_lists_viewport() -> Option<web_sys::HtmlElement> {
+pub(crate) fn current_lists_viewport() -> Option<web_sys::HtmlElement> {
     web_sys::window().and_then(|w| w.document())
         .and_then(|d| d.query_selector(".lists").ok().flatten())
         .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
+}
+
+/// Centers the given list column in the board's horizontal viewport (the
+/// "Go there…" action of a card-move notification). Returns false when the
+/// scroller or the list shell is not mounted yet — callers retry on a timer.
+pub fn center_on_list(list_id: i64) -> bool {
+    let Some(viewport) = current_lists_viewport() else { return false };
+    let selector = format!(".list[data-list-id=\"{list_id}\"]");
+    let Some(el) = web_sys::window().and_then(|w| w.document())
+        .and_then(|d| d.query_selector(&selector).ok().flatten())
+    else {
+        return false;
+    };
+    // The list's position in the scroller's content coordinates, minus a shift
+    // that centers it. Browsers clamp `scrollLeft` to the max scrollable value.
+    let el_rect = el.get_bounding_client_rect();
+    let vp_rect = viewport.get_bounding_client_rect();
+    let current_left = viewport.scroll_left() as f64;
+    let list_content_left = current_left + (el_rect.left() - vp_rect.left());
+    // Centering means scrollLeft = content_left - (scroller_w/2 - col_w/2): the
+    // column's left edge must sit half a scroller-width minus half its own width
+    // to the LEFT of where it currently sits in content coordinates.
+    let center_shift = (((viewport.client_width() / 2) as f64) - el_rect.width() / 2.0).max(0.0);
+    viewport.set_scroll_left((list_content_left - center_shift).max(0.0) as i32);
+    true
+}
+
+/// Extracts the first image file from a paste event's clipboard data, if any
+/// (card 89: pasting an image into the editor or a quick-add input).
+pub fn pasted_image_file(ev: &web_sys::ClipboardEvent) -> Option<web_sys::File> {
+    let files = ev.clipboard_data()?.files()?;
+    for i in 0..files.length() {
+        if let Some(file) = files.item(i) {
+            if file.type_().starts_with("image/") {
+                return Some(file);
+            }
+        }
+    }
+    None
 }
 
 /// Recompute columns intersecting the board scroller plus one-column-like
@@ -1284,6 +1336,16 @@ fn WorkflowRules(m: AppModel, b: Board) -> impl IntoView {
                 <div class="workflow-rule"><label><input type="checkbox" prop:checked=move || done_enabled.get() on:change=move |_| done_enabled.update(|value| *value = !*value) />"Done"</label><select prop:value=move || done_target.get().to_string() on:change=move |ev| done_target.set(event_target_value(&ev).parse().unwrap_or(fallback))>{choices.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
                 <div class="workflow-rule"><label><input type="checkbox" prop:checked=move || doing_enabled.get() on:change=move |_| doing_enabled.update(|value| *value = !*value) />"Doing"</label><select prop:value=move || doing_target.get().to_string() on:change=move |ev| doing_target.set(event_target_value(&ev).parse().unwrap_or(fallback))>{choices.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
                 <div class="workflow-rule"><label><input type="checkbox" prop:checked=move || hold_enabled.get() on:change=move |_| hold_enabled.update(|value| *value = !*value) />"On hold"</label><select prop:value=move || hold_target.get().to_string() on:change=move |ev| hold_target.set(event_target_value(&ev).parse().unwrap_or(fallback))>{choices.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
+                // Display-only block (card 102): shows what happens when a card is moved
+                // into a configured target list — the backend applies these statuses on
+                // every cross-list move (mutate::check_task_state_on_moving_to_list), so
+                // each row mirrors its routing rule above.
+                <div class="workflow-move-status">
+                    <p class="muted move-status-title">"Change the status of a task when moved to a list"</p>
+                    {move_status_row(&choices, b.move_card_on_mark_done, b.move_card_on_mark_done_to_list_id, "Done")}
+                    {move_status_row(&choices, b.move_card_on_mark_doing, b.move_card_on_mark_doing_to_list_id, "Doing")}
+                    {move_status_row(&choices, b.move_card_on_mark_on_hold, b.move_card_on_mark_on_hold_to_list_id, "On hold")}
+                </div>
                 <button class="btn quiet" type="button" on:click=move |_| {
                     let m2 = m.clone();
                     leptos::task::spawn_local(async move {
@@ -1298,6 +1360,23 @@ fn WorkflowRules(m: AppModel, b: Board) -> impl IntoView {
     }
 }
 
+/// One display-only row of the move-status block: checked when the routing rule is
+/// enabled with a target list — moving a card into that list then applies the status.
+fn move_status_row(lists: &[taskitty_model::List], enabled: bool, target_id: i64, label: &'static str) -> impl IntoView {
+    let checked = enabled && target_id > 0;
+    let hint = if !enabled || target_id <= 0 {
+        "rule off".to_string()
+    } else {
+        lists.iter().find(|list| list.id == target_id).map(|list| format!("when moved to “{}”", list.name)).unwrap_or_else(|| "no target list".to_string())
+    };
+    view! {
+        <div class="workflow-rule">
+            <label><input type="checkbox" disabled prop:checked=checked />{label}</label>
+            <span class="muted move-status-hint">{hint}</span>
+        </div>
+    }
+}
+
 fn BulkOperations(m: AppModel, b: Board) -> impl IntoView {
     let lists = b.lists.clone();
     let source = RwSignal::new(lists.first().map(|list| list.id).unwrap_or_default());
@@ -1306,10 +1385,10 @@ fn BulkOperations(m: AppModel, b: Board) -> impl IntoView {
         <details class="workflow-settings bulk-operations">
             <summary>"Bulk list operations"</summary>
             <div class="workflow-popover">
-                <p class="muted">"Move every card from one list to another, or change a list’s visibility."</p>
+                <p class="muted">"Move every task from one list to another, or change a list’s visibility."</p>
                 <div class="workflow-rule"><label>"Source list"</label><select prop:value=move || source.get().to_string() on:change=move |ev| source.set(event_target_value(&ev).parse().unwrap_or_default())>{lists.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
                 <div class="workflow-rule"><label>"Destination"</label><select prop:value=move || destination.get().to_string() on:change=move |ev| destination.set(event_target_value(&ev).parse().unwrap_or_default())>{lists.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
-                <div class="row"><button class="btn quiet" type="button" on:click=move |_| { if !confirm("Move every card from the selected list to the destination?") { return; } let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::move_all_tasks(source.get(), destination.get()).await { Ok(count) => { set_status(m2.clone(), format!("Moved {count} cards")); refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not move cards: {e}")) } }); }>"Move all cards"</button><button class="btn quiet" type="button" on:click=move |_| { let m2 = m.clone(); let source_id = source.get(); let currently_hidden = b.lists.iter().find(|list| list.id == source_id).is_some_and(|list| list.hidden); leptos::task::spawn_local(async move { match crate::ipc::set_list_hidden(source_id, !currently_hidden).await { Ok(()) => { set_status(m2.clone(), if currently_hidden { "List shown" } else { "List hidden" }); refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not update list visibility: {e}")) } }); }>"Show / hide selected"</button></div>
+                <div class="row"><button class="btn quiet" type="button" on:click=move |_| { if !confirm("Move every task from the selected list to the destination?") { return; } let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::move_all_tasks(source.get(), destination.get()).await { Ok(count) => { set_status(m2.clone(), format!("Moved {count} tasks")); refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not move tasks: {e}")) } }); }>"Move all tasks"</button><button class="btn quiet" type="button" on:click=move |_| { let m2 = m.clone(); let source_id = source.get(); let currently_hidden = b.lists.iter().find(|list| list.id == source_id).is_some_and(|list| list.hidden); leptos::task::spawn_local(async move { match crate::ipc::set_list_hidden(source_id, !currently_hidden).await { Ok(()) => { set_status(m2.clone(), if currently_hidden { "List shown" } else { "List hidden" }); refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not update list visibility: {e}")) } }); }>"Show / hide selected"</button></div>
             </div>
         </details>
     }
@@ -1468,7 +1547,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                         <details class="context-menu dismiss-on-outside list-context" on:click=move |ev| { close_context_menu_peers(); stop_propagation(&ev) } on:contextmenu=move |ev| open_context_menu(&ev, ".list-context")>
                             <summary title="List options"><EllipsisVertical size=17 /></summary>
                             <div class="context-popover">
-                                <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { add_task_flow(m2, lid, "New Task".to_string()).await; }); }><Play size=14 />{"New task"}</button>
+                                <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { add_task_flow(m2, lid, "New Task".to_string(), None).await; }); }><Play size=14 />{"New task"}</button>
                                 <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { if let Some(board_id) = m2.board.get().map(|b| b.id) { match crate::ipc::export_markdown(board_id, "list", Some(lid), None, &m2.card_filter.get()).await { Ok(markdown) => { if download_text_file(&format!("taskitty-list-{lid}.md"), &markdown).is_ok() { set_status(m2, "List markdown export started"); } else { set_status(m2, "could not start list export download"); } }, Err(e) => set_status(m2, format!("could not export list: {e}")) } } }); }><FileText size=14 />{"Export as markdown"}</button>
                                 <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::set_list_hidden(lid, !column_is_hidden(&m2, lid)).await { Ok(()) => { refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not update list: {e}")) } }); }><Eye size=14 />{move || if column_is_hidden(&m, lid) { "Show list" } else { "Hide list" }}</button>
                                 <button class="danger" type="button" on:click=move |_| { if confirm("Delete this list and all its cards?") { let m2 = m.clone(); leptos::task::spawn_local(async move { remove_list_flow(m2, lid).await; }); } }><Trash2 size=14 />{"Remove list"}</button>
@@ -1529,6 +1608,12 @@ on:dragend=move |_| m.dragging_list.set(None)
             // No "Load more" button: the bottom spacer spans the unloaded tail and its bounded
             // skeleton preview keeps every list visually populated without retaining task rows.
             <footer class="add-task">
+                {move || m.draft_images.get().get(&lid).map(|url| { let url = url.clone(); view! {
+                    <div class="draft-image-preview" title="Image pasted — it will be attached when the card is added">
+                        <img src=url alt="" />
+                        <button type="button" title="Remove image" on:click=move |_| m.draft_images.update(|d| { d.remove(&lid); })>{"×"}</button>
+                    </div>
+                }.into_any() })}
                 <input
                     class="text"
                     placeholder="+ Add a card…"
@@ -1539,25 +1624,45 @@ on:dragend=move |_| m.dragging_list.set(None)
                             let _ = d.insert(lid, v);
                         });
                     }
+                    on:paste=move |ev| {
+                        // Pasting an image stages it for the card about to be created (card 89).
+                        let Some(file) = pasted_image_file(&ev) else { return };
+                        ev.prevent_default();
+                        let m2 = m.clone();
+                        leptos::task::spawn_local(async move {
+                            match crate::app::read_file_as_data_url(&file).await {
+                                Ok(data_url) => m2.draft_images.update(|d| { let _ = d.insert(lid, data_url); }),
+                                Err(e) => set_status(m2, format!("could not read pasted image: {e}")),
+                            }
+                        });
+                    }
                     on:keydown=move |ev| {
                         if ev.key() == "Enter" {
                             let m2 = m.clone();
                             let name = m.drafts.get().get(&lid).cloned().unwrap_or_default();
+                            let image = m.draft_images.get().get(&lid).cloned();
                             if !name.trim().is_empty() {
                                 m.drafts.update(|d| {
                                     let _ = d.remove(&lid);
                                 });
-                                leptos::task::spawn_local(async move { add_task_flow(m2, lid, name).await });
+                                if image.is_some() {
+                                    m.draft_images.update(|d| { d.remove(&lid); });
+                                }
+                                leptos::task::spawn_local(async move { add_task_flow(m2, lid, name, image).await });
                             }
                         }
                     }
                 />
                 <button class="btn add-card-btn" type="button" title="Add card" on:click=move |_| {
                     let name = m.drafts.get().get(&lid).cloned().unwrap_or_default();
+                    let image = m.draft_images.get().get(&lid).cloned();
                     if !name.trim().is_empty() {
                         m.drafts.update(|d| { let _ = d.remove(&lid); });
+                        if image.is_some() {
+                            m.draft_images.update(|d| { d.remove(&lid); });
+                        }
                         let m2 = m.clone();
-                        leptos::task::spawn_local(async move { add_task_flow(m2, lid, name).await });
+                        leptos::task::spawn_local(async move { add_task_flow(m2, lid, name, image).await });
                     }
                 }>+</button>
             </footer>
@@ -1566,7 +1671,7 @@ on:dragend=move |_| m.dragging_list.set(None)
     .into_any()
 }
 
-async fn add_task_flow(m: AppModel, list_id: i64, name: String) {
+async fn add_task_flow(m: AppModel, list_id: i64, name: String, image: Option<String>) {
     crate::ipc::dbg_log(&format!("add_task start list={list_id} name={name:?}")).await;
     match crate::ipc::add_task(list_id, name.clone()).await {
         Ok(task_id) => {
@@ -1589,7 +1694,21 @@ async fn add_task_flow(m: AppModel, list_id: i64, name: String) {
                 m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loaded += 1; st.total += 1; } });
                 m.board_gen.update(|g| *g = g.wrapping_add(1));
             }
-            set_status(m, "Card added");
+            // A pasted image (card 89) is attached to the freshly created card.
+            if let Some(data_url) = image {
+                match crate::app::split_data_url(&data_url) {
+                    Some((mime, b64)) => {
+                        let img_name = crate::app::pasted_image_name(&mime);
+                        match crate::ipc::add_attachment(task_id, img_name.clone(), b64).await {
+                            Ok(_) => set_status(m, format!("Card added with image ({img_name})")),
+                            Err(e) => set_status(m, format!("card added; could not attach image: {e}")),
+                        }
+                    }
+                    None => set_status(m, "card added; could not read pasted image"),
+                }
+            } else {
+                set_status(m, "Card added");
+            }
             crate::ipc::dbg_log(&format!("add_task optimistic id={task_id} list={list_id}")).await;
             refresh_board(m).await;
         }
@@ -2166,6 +2285,11 @@ async fn move_task_flow(m: AppModel, task_id: i64, list_id: i64, position: Optio
     match crate::ipc::move_task(task_id, list_id, position).await {
         Ok(()) => {
             set_status(m, "Card moved");
+            // Offer a "Go there…" jump to the card's new home (card 110). Set after
+            // `set_status` because any fresh status clears a pending action.
+            if let Some(board_id) = m.board.get_untracked().map(|b| b.id) {
+                m.move_notice.set(Some(crate::app::MoveNotice { board_id, list_id }));
+            }
             // The card now sits at its dense DB position (possibly an unloaded tail) — reconcile the row + affected lists' windows instead of a full board refetch.
             crate::app::reconcile_task(m, task_id).await;
             crate::ipc::dbg_log(&format!("move_task applied id={task_id} to_list={list_id}")).await;

@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use leptos::prelude::*;
-use lucide_leptos::{CalendarDays, ChartNoAxesColumn, Copy, FileText, FolderKanban, House, Maximize, Minus, Pin, PinOff, Settings, Share2, StickyNote, X};
+use lucide_leptos::{CalendarDays, Copy, FileText, Flag, FolderKanban, GitBranch, House, Maximize, Minus, Network, Pin, PinOff, Settings, StickyNote, TrendingUp, X};
 use taskitty_model::{Board, Member, MilestoneCategory, Note, Task};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue}; // for timers and `.dyn_ref()` downcasts
 
@@ -29,6 +29,15 @@ pub enum MainView {
     Notes,
     Blog,
     Workspaces,
+}
+
+/// Destination of a just-moved card (card 110): the status bar shows a
+/// "Go there…" action that jumps to this board/list. Cleared by any newer
+/// status message or when the user acts on it.
+#[derive(Clone, Copy)]
+pub struct MoveNotice {
+    pub board_id: i64,
+    pub list_id: i64,
 }
 
 /// Close every native details-based menu/popover. These menus are deliberately
@@ -131,6 +140,9 @@ pub struct AppModel {
     pub board: RwSignal<Option<Board>>,
     /// Draft "new card" texts per column (`list_id` → text).
     pub drafts: RwSignal<HashMap<i64, String>>,
+    /// Pasted image waiting in a quick-add input (`list_id` -> data URL); it is
+    /// attached to the card when that draft is submitted (card 89).
+    pub draft_images: RwSignal<HashMap<i64, String>>,
     /// The card currently being dragged, shared by all rendered list columns.
     pub dragging_task: RwSignal<Option<i64>>,
     pub pointer_drag: RwSignal<Option<PointerDrag>>,
@@ -190,6 +202,8 @@ pub struct AppModel {
     pub status: RwSignal<String>,
     /// Increments for every toast so an older timeout cannot hide a newer one.
     pub status_gen: RwSignal<u32>,
+    /// "Go there…" target of the latest card move (None = no pending action).
+    pub move_notice: RwSignal<Option<MoveNotice>>,
     pub window_maximized: RwSignal<bool>,
     /// Bumped whenever the board header's content may have changed (data loads, metadata edits — see
     /// [`refresh_board`]). Drives the parity wrapper in `BoardArea` so the *header* DOM subtree is fully rebuilt instead of diffed in place — tachys keeps "static" children from stale snapshots when an opaque child view is rebuilt with the same erased type. Column scrollers deliberately no longer rebuild from this: they persist for the whole open-board session and read `column_space` reactively, so loads never replace a live scroll/focus target.
@@ -282,6 +296,9 @@ pub struct AppModel {
     /// Per-theme accent overrides (`theme id` → `#rrggbb`) from Settings →
     /// Appearance; persisted to localStorage as JSON and applied on `<html>`.
     pub accent_overrides: RwSignal<HashMap<String, String>>,
+    /// Per-theme header-text overrides (`theme id` → `#rrggbb`) from Settings →
+    /// Appearance; persisted to localStorage as JSON and applied on `<html>`.
+    pub header_text_overrides: RwSignal<HashMap<String, String>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -289,6 +306,9 @@ pub struct AppModel {
 // ---------------------------------------------------------------------------
 
 pub fn set_status(m: AppModel, msg: impl Into<String>) {
+    // A fresh message replaces any pending "Go there…" action so a stale jump
+    // target can never surface next to an unrelated toast.
+    m.move_notice.set(None);
     m.status.set(msg.into());
     m.status_gen.update(|generation| *generation = generation.wrapping_add(1));
     let generation = m.status_gen.get_untracked();
@@ -303,6 +323,48 @@ pub fn set_status(m: AppModel, msg: impl Into<String>) {
             6_000,
         );
     }
+}
+
+/// Reads a file into a base64 data URL (`data:<mime>;base64,...`) for previews
+/// and upload payloads (card 89 paste-image flows).
+pub async fn read_file_as_data_url(file: &web_sys::File) -> Result<String, String> {
+    let mime = if file.type_().is_empty() {
+        "application/octet-stream".to_string()
+    } else {
+        file.type_().to_string()
+    };
+    let value = wasm_bindgen_futures::JsFuture::from(file.array_buffer())
+        .await
+        .map_err(|_| "could not read file".to_string())?;
+    let buf: js_sys::ArrayBuffer = value.unchecked_into();
+    let bytes: Vec<u8> = js_sys::Uint8Array::new(&buf).to_vec();
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
+/// Splits a `data:` URL into (mime type, base64 payload); None for anything that
+/// is not a base64 data URL.
+pub fn split_data_url(url: &str) -> Option<(String, String)> {
+    let meta = url.strip_prefix("data:")?.split_once(',')?;
+    let mime = meta.0.strip_suffix(";base64")?;
+    Some((mime.to_string(), meta.1.to_string()))
+}
+
+/// File extension for a pasted image based on its mime type (fallback "img").
+pub fn image_extension(mime: &str) -> &'static str {
+    match mime {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/bmp" => "bmp",
+        _ => "img",
+    }
+}
+
+/// A sensible file name for a pasted image — clipboard images carry no user-visible name.
+pub fn pasted_image_name(mime: &str) -> String {
+    format!("pasted-image-{}.{}", chrono::Utc::now().timestamp(), image_extension(mime))
 }
 
 /// Reloads the sidebar summaries.
@@ -656,6 +718,39 @@ pub fn select_board(m: AppModel, id: i64) {
     // from stranding the UI on "No board selected"; its in-flight lazy pages are
     // superseded by [`open_board_lazy`]'s generation bump.
     leptos::task::spawn_local(async move { open_board_lazy(m, id).await });
+}
+
+/// "Go there…" action from the card-move notification (card 110): centers the
+/// destination list in the board viewport, switching boards first when the card
+/// moved to a different one.
+pub fn go_to_moved_list(m: AppModel, notice: MoveNotice) {
+    m.move_notice.set(None);
+    // The board viewport only exists while the Boards view is active; jump back
+    // to it first so centering can find (and retry on) the column shell.
+    if m.active_view.get_untracked() != MainView::Boards {
+        m.active_view.set(MainView::Boards);
+    }
+    let same_board = m.selected.get_untracked() == notice.board_id;
+    if !same_board {
+        select_board(m, notice.board_id);
+        // The board DOM is rebuilt asynchronously by the lazy load (a fresh board
+        // may page in slowly), so retry until the destination column shell exists.
+        wait_then_center_list(m, notice.list_id, 60);
+    } else if !crate::board::center_on_list(notice.list_id) {
+        wait_then_center_list(m, notice.list_id, 25);
+    }
+}
+
+/// Retries [`crate::board::center_on_list`] on a timer — the destination column
+/// (or its scroller) may not be mounted yet right after a board switch.
+fn wait_then_center_list(m: AppModel, list_id: i64, attempts_left: u32) {
+    let Some(window) = web_sys::window() else { return };
+    let callback = Closure::once_into_js(move || {
+        if !crate::board::center_on_list(list_id) && attempts_left > 1 {
+            wait_then_center_list(m, list_id, attempts_left - 1);
+        }
+    });
+    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 120);
 }
 
 pub async fn create_new_board(m: AppModel, name: String) {
@@ -1355,6 +1450,50 @@ const ACCENT_PRESETS: [(&str, &str); 6] = [
     ("#ec4899", "Pink"),
 ];
 
+/// Curated header-text presets offered in Settings → Appearance — deep shades
+/// that stay readable on the saturated shells, plus light/dark neutrals.
+const HEADER_TEXT_PRESETS: [(&str, &str); 6] = [
+    ("#2e1065", "Deep violet"),
+    ("#7c2d12", "Burnt orange"),
+    ("#14532d", "Forest green"),
+    ("#3730a3", "Indigo"),
+    ("#ffffff", "White"),
+    ("#1f2933", "Charcoal"),
+];
+
+/// The theme's built-in header-text color (mirrors the SCSS `--shell-text`
+/// values) — used as the fallback shown by the per-theme override picker.
+fn theme_default_header_text(theme: &str) -> &'static str {
+    match theme {
+        "taskitty-purple" => "#2e1065",
+        "taskitty-orange" => "#7c2d12",
+        "taskitty-green" => "#14532d",
+        "paper" => "#1f2933",
+        "ocean" => "#edf8ff",
+        "forest" => "#f1f8ef",
+        "midnight" => "#f4f5f7",
+        _ => "#2d2609", // taskitty, taskitty-blue, taskitty2 and taskitty2-blue
+    }
+}
+
+/// The header-text color currently in effect for a theme: its saved override,
+/// else the built-in default.
+fn effective_header_text(theme: &str, overrides: &HashMap<String, String>) -> String {
+    overrides.get(theme).cloned().unwrap_or_else(|| theme_default_header_text(theme).to_string())
+}
+
+fn set_header_text_override(m: AppModel, color: String) {
+    let mut next = m.header_text_overrides.get();
+    next.insert(m.theme.get(), color);
+    m.header_text_overrides.set(next);
+}
+
+fn clear_header_text_override(m: AppModel) {
+    let mut next = m.header_text_overrides.get();
+    next.remove(&m.theme.get());
+    m.header_text_overrides.set(next);
+}
+
 /// The accent currently in effect for a theme: its saved override, else the
 /// built-in default.
 fn effective_accent(theme: &str, overrides: &HashMap<String, String>) -> String {
@@ -1413,6 +1552,43 @@ fn load_accent_overrides() -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
+/// Applies (or clears) the per-theme header-text override on `<html>`. The
+/// inline `--shell-text` beats every `data-theme` rule; `--shell-soft` is
+/// derived from the same color so subtitles and the star button stay in the
+/// chosen hue.
+fn apply_header_text_override(color: Option<&str>) {
+    let Some(window) = web_sys::window() else { return };
+    // Same downcast dance as [`apply_accent_override`]: `style()` only exists on
+    // `HtmlElement`, not the generic `Element` returned by `document_element()`.
+    let Some(root) = window
+        .document()
+        .and_then(|document| document.document_element())
+        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+    else { return };
+    let style = root.style();
+    match color {
+        Some(c) => {
+            let _ = style.set_property("--shell-text", c);
+            let _ = style.set_property("--shell-soft", &format!("color-mix(in srgb, {c} 78%, transparent)"));
+        }
+        None => {
+            for prop in ["--shell-text", "--shell-soft"] {
+                let _ = style.remove_property(prop);
+            }
+        }
+    }
+}
+
+/// Per-theme header-text overrides loaded from localStorage (JSON map of theme
+/// id → `#rrggbb`). Corrupt or missing entries simply fall back to the defaults.
+fn load_header_text_overrides() -> HashMap<String, String> {
+    web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item("taskitty.header-text").ok().flatten())
+        .and_then(|raw| serde_json::from_str::<HashMap<String, String>>(&raw).ok())
+        .unwrap_or_default()
+}
+
 /// The sidekitty sticker (`res/sidekitty.png`) shown in the sidebar's bottom
 /// empty space. Embedded like [`cat_logo_src`].
 fn sidekitty_src() -> String {
@@ -1447,6 +1623,7 @@ pub fn App() -> impl IntoView {
         selected: RwSignal::new(0),
         board: RwSignal::new(None),
         drafts: RwSignal::new(HashMap::new()),
+        draft_images: RwSignal::new(HashMap::new()),
         dragging_task: RwSignal::new(None),
         pointer_drag: RwSignal::new(None),
         pointer_drag_origin: RwSignal::new(None),
@@ -1481,6 +1658,7 @@ pub fn App() -> impl IntoView {
         new_todo_text: RwSignal::new(String::new()),
         status: RwSignal::new(String::new()),
         status_gen: RwSignal::new(0),
+        move_notice: RwSignal::new(None),
         window_maximized: RwSignal::new(false),
         board_gen: RwSignal::new(0),
         list_state: RwSignal::new(HashMap::new()),
@@ -1514,6 +1692,7 @@ pub fn App() -> impl IntoView {
         theme: RwSignal::new(saved_theme),
         wordmark: RwSignal::new(saved_wordmark),
         accent_overrides: RwSignal::new(load_accent_overrides()),
+        header_text_overrides: RwSignal::new(load_header_text_overrides()),
         column_space: RwSignal::new(Vec::new()),
     };
 
@@ -1576,6 +1755,22 @@ pub fn App() -> impl IntoView {
             }
         }
         apply_accent_override(&theme, overrides.get(&theme).map(|color| color.as_str()));
+    });
+
+    // Per-theme header-text overrides: persist the map and mirror the active
+    // theme's choice onto <html> as inline custom properties (see
+    // apply_header_text_override).
+    Effect::new(move |_| {
+        let theme = m.theme.get();
+        let overrides = m.header_text_overrides.get();
+        if let Some(window) = web_sys::window() {
+            if let Ok(Some(storage)) = window.local_storage() {
+                if let Ok(json) = serde_json::to_string(&overrides) {
+                    let _ = storage.set_item("taskitty.header-text", &json);
+                }
+            }
+        }
+        apply_header_text_override(overrides.get(&theme).map(|color| color.as_str()));
     });
 
     // Windows snap/maximize and restore can happen outside our buttons. A
@@ -1711,7 +1906,10 @@ pub fn App() -> impl IntoView {
                 view! {
                     <div class="status" role="status">
                         <span>{m.status.get()}</span>
-                        <button class="status-close" type="button" title="Dismiss notification" aria-label="Dismiss notification" on:click=move |_| m.status.set(String::new())>{"×"}</button>
+                        {move || m.move_notice.get().map(|notice| view! {
+                            <button class="status-action" type="button" title="Jump to the card's new list" on:click=move |_| go_to_moved_list(m.clone(), notice)>{"Go there…"}</button>
+                        })}
+                        <button class="status-close" type="button" title="Dismiss notification" aria-label="Dismiss notification" on:click=move |_| { m.status.set(String::new()); m.move_notice.set(None); }>{"×"}</button>
                     </div>
                 }.into_any()
             }}
@@ -2041,6 +2239,10 @@ fn detached_comments_context() -> Option<(i64, i64)> {
 fn SettingsOverlay(m: AppModel) -> impl IntoView {
     let active_tab = RwSignal::new("general");
     let status = RwSignal::new(crate::ipc::ApiStatus { running: false, url: String::new(), pid: None });
+    // Last failure of a server operation (status check / start / stop); empty when healthy.
+    // Rendered as the red "Error" state on the Local server card — errors used to only
+    // flash in the global status bar and left the pill misleadingly green-tinted.
+    let server_error = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let token = RwSignal::new(String::new());
     let token_visible = RwSignal::new(false);
@@ -2049,7 +2251,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
     leptos::task::spawn_local(async move {
         match crate::ipc::api_status().await {
             Ok(s) => status.set(s),
-            Err(e) => set_status(m, format!("could not check the API server: {e}")),
+            Err(e) => server_error.set(format!("could not check the API server: {e}")),
         }
     });
     leptos::task::spawn_local(async move {
@@ -2063,8 +2265,8 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
         busy.set(true);
         leptos::task::spawn_local(async move {
             match crate::ipc::api_start().await {
-                Ok(s) => status.set(s),
-                Err(e) => set_status(m, format!("could not start the API server: {e}")),
+                Ok(s) => { status.set(s); server_error.set(String::new()); }
+                Err(e) => server_error.set(format!("could not start the API server: {e}")),
             }
             busy.set(false);
         });
@@ -2074,8 +2276,8 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
         busy.set(true);
         leptos::task::spawn_local(async move {
             match crate::ipc::api_stop().await {
-                Ok(s) => status.set(s),
-                Err(e) => set_status(m, format!("could not stop the API server: {e}")),
+                Ok(s) => { status.set(s); server_error.set(String::new()); }
+                Err(e) => server_error.set(format!("could not stop the API server: {e}")),
             }
             busy.set(false);
         });
@@ -2155,11 +2357,26 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                         let preset_name = (*name).to_string();
                                         let active_preset = preset.clone();
                                         view! {
-                                            <button type="button" title={preset_name.clone()} aria-label=format!("Accent color: {preset_name}") style=format!("background:{preset};color:{preset}") class:active=move || m.accent_overrides.get().get(&m.theme.get()).map(|c| c.to_lowercase()) == Some(active_preset.to_lowercase()) on:click=move |_| set_accent_override(m, preset.clone()) />
+                                            <button type="button" class="accent-swatch" title={preset_name.clone()} aria-label=format!("Accent color: {preset_name}") style=format!("background:{preset};color:{preset}") class:active=move || m.accent_overrides.get().get(&m.theme.get()).map(|c| c.to_lowercase()) == Some(active_preset.to_lowercase()) on:click=move |_| set_accent_override(m, preset.clone()) />
                                         }
                                     }).collect_view()}
                                     <button class=move || if m.accent_overrides.get().contains_key(&m.theme.get()) { "accent-default" } else { "accent-default active" } type="button" title="Use the theme's built-in accent" on:click=move |_| clear_accent_override(m)>"Default"</button>
                                     <label class="accent-custom"><input type="color" prop:value=move || effective_accent(&m.theme.get(), &m.accent_overrides.get()) on:change=move |ev| { let color = event_target_value(&ev); if color.starts_with('#') && color.len() == 7 { set_accent_override(m, color.to_lowercase()); } } /><span>"Custom"</span></label>
+                                </div>
+                            </section>
+                            <section class="settings-section settings-header-text">
+                                <header><div><h3>"Header text"</h3><p class="muted">"Color of board and view titles on the colored shell. Each theme remembers its own choice."</p></div></header>
+                                <div class="accent-picker header-text-picker">
+                                    {HEADER_TEXT_PRESETS.iter().map(|(color, name)| {
+                                        let preset = (*color).to_string();
+                                        let preset_name = (*name).to_string();
+                                        let active_preset = preset.clone();
+                                        view! {
+                                            <button type="button" class="accent-swatch" title={preset_name.clone()} aria-label=format!("Header text: {preset_name}") style=format!("background:{preset};color:{preset}") class:active=move || m.header_text_overrides.get().get(&m.theme.get()).map(|c| c.to_lowercase()) == Some(active_preset.to_lowercase()) on:click=move |_| set_header_text_override(m, preset.clone()) />
+                                        }
+                                    }).collect_view()}
+                                    <button class=move || if m.header_text_overrides.get().contains_key(&m.theme.get()) { "accent-default" } else { "accent-default active" } type="button" title="Use the theme's built-in header text color" on:click=move |_| clear_header_text_override(m)>"Default"</button>
+                                    <label class="accent-custom"><input type="color" prop:value=move || effective_header_text(&m.theme.get(), &m.header_text_overrides.get()) on:change=move |ev| { let color = event_target_value(&ev); if color.starts_with('#') && color.len() == 7 { set_header_text_override(m, color.to_lowercase()); } } /><span>"Custom"</span></label>
                                 </div>
                             </section>
                             <section class="settings-section settings-context">
@@ -2170,8 +2387,8 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
 
                         <div class="settings-api-grid" class:hidden=move || active_tab.get() != "automation">
                             <section class="settings-section settings-server-card">
-                                <header><div><h3>"Local server"</h3><p class="muted">{move || format!("Loopback-only connection at {}", status.get().url)}</p></div><div class="api-status" role="status"><span class=move || if status.get().running { "api-dot on" } else { "api-dot off" } aria-hidden="true"></span><strong>{move || if status.get().running { "Connected" } else { "Stopped" }}</strong></div></header>
-                                <div class="settings-server-detail"><div><span>"STATUS"</span><strong>{move || match (status.get().running, status.get().pid) { (true, Some(pid)) => format!("Running · PID {pid}"), (true, None) => "Running".to_string(), _ => "Not running".to_string() }}</strong></div><button class="btn api-toggle" type="button" disabled=move || busy.get() on:click=move |_| if status.get().running { stop_action() } else { start_action() }>{move || if busy.get() { "Working…" } else if status.get().running { "Stop server" } else { "Start server" }}</button></div>
+                                <header><div><h3>"Local server"</h3><p class="muted">{move || if status.get().url.is_empty() { "Loopback-only connection (status unavailable)".to_string() } else { format!("Loopback-only connection at {}", status.get().url) }}</p></div><div class=move || if !server_error.get().is_empty() { "api-status error" } else if status.get().running { "api-status on" } else { "api-status off" } role="status"><span class=move || if !server_error.get().is_empty() { "api-dot err" } else if status.get().running { "api-dot on" } else { "api-dot off" } aria-hidden="true"></span><strong>{move || if !server_error.get().is_empty() { "Error".to_string() } else if status.get().running { "Connected".to_string() } else { "Stopped".to_string() }}</strong></div></header>
+                                <div class="settings-server-detail"><div><span>"STATUS"</span><strong class=move || if server_error.get().is_empty() { "" } else { "error" }>{move || if !server_error.get().is_empty() { server_error.get() } else { match (status.get().running, status.get().pid) { (true, Some(pid)) => format!("Running · PID {pid}"), (true, None) => "Running".to_string(), _ => "Not running".to_string() } }}</strong></div><button class="btn api-toggle" type="button" disabled=move || busy.get() on:click=move |_| if status.get().running { stop_action() } else { start_action() }>{move || if busy.get() { "Working…" } else if status.get().running { "Stop server" } else { "Start server" }}</button></div>
                             </section>
 
                             <section class="settings-section settings-token-card">
@@ -2246,11 +2463,11 @@ fn AppRail(m: AppModel) -> impl IntoView {
             <div class="rail-nav">
                 { rail_button(m, "Boards", view! { <House size=20 /> }.into_any(), MainView::Boards) }
                 { rail_button(m, "Calendar", view! { <CalendarDays size=20 /> }.into_any(), MainView::Calendar) }
-                { rail_button(m, "Milestones", view! { <ChartNoAxesColumn size=20 /> }.into_any(), MainView::Milestones) }
-                { rail_button(m, "Mind map", view! { <Share2 size=20 /> }.into_any(), MainView::MindMap) }
-                { rail_button(m, "Flow Chart", view! { <Share2 size=20 /> }.into_any(), MainView::Flowchart) }
+                { rail_button(m, "Milestones", view! { <Flag size=20 /> }.into_any(), MainView::Milestones) }
+                { rail_button(m, "Mind map", view! { <Network size=20 /> }.into_any(), MainView::MindMap) }
+                { rail_button(m, "Flow Chart", view! { <GitBranch size=20 /> }.into_any(), MainView::Flowchart) }
                 { rail_button(m, "Progress report", view! { <FileText size=20 /> }.into_any(), MainView::Report) }
-                { rail_button(m, "Project Outlook", view! { <ChartNoAxesColumn size=20 /> }.into_any(), MainView::Outlook) }
+                { rail_button(m, "Project Outlook", view! { <TrendingUp size=20 /> }.into_any(), MainView::Outlook) }
                 { rail_button(m, "Notes", view! { <StickyNote size=20 /> }.into_any(), MainView::Notes) }
                 { rail_button(m, "Blog posts", view! { <FileText size=20 /> }.into_any(), MainView::Blog) }
                 { rail_button(m, "Workspaces", view! { <FolderKanban size=20 /> }.into_any(), MainView::Workspaces) }
@@ -2352,9 +2569,11 @@ fn board_row(m: AppModel, b: Board) -> impl IntoView {
                     m2.dragging_list.set(None);
                     match crate::ipc::move_list_to_board(list_id, bid).await {
                         Ok(()) => {
-                            let _ = refresh_boards(m2).await;
-                            refresh_board(m2).await;
-                            set_status(m2, "List moved to board");
+                            let _ = refresh_boards(m2.clone()).await;
+                            refresh_board(m2.clone()).await;
+                            set_status(m2.clone(), "List moved to board");
+                            // The list keeps its id on the new board — offer a jump to it (card 110).
+                            m2.move_notice.set(Some(MoveNotice { board_id: bid, list_id }));
                         }
                         Err(error) => set_status(m2, format!("could not move list to board: {error}")),
                     }

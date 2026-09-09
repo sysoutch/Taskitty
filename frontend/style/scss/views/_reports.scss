@@ -68,13 +68,14 @@
   align-items: center;
   gap: 24px;
   padding: 20px 30px;
-  border-bottom: 1px solid #222830;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
 .cal-head h2,
 .ms-head h2,
 .rep-head h2 {
   margin: 0;
+  color: var(--shell-text);
   font-size: 26px;
   line-height: 1.2;
   letter-spacing: -.035em;
@@ -84,7 +85,7 @@
 .ms-head p,
 .rep-head p {
   margin: 7px 0 0;
-  color: var(--muted);
+  color: var(--shell-soft);
   font-size: 13px;
 }
 
@@ -612,7 +613,7 @@
 }
 
 .markdown-preview a {
-  color: #a99cff;
+  color: var(--accent);
 }
 
 .roadmap-controls {
@@ -750,18 +751,19 @@
   justify-content: space-between;
   gap: 18px;
   padding: 22px 30px;
-  border-bottom: 1px solid #222830;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
 .outlook-head h2 {
   margin: 0;
+  color: var(--shell-text);
   font-size: 26px;
   letter-spacing: -.035em;
 }
 
 .outlook-head p {
   margin: 7px 0 0;
-  color: var(--muted);
+  color: var(--shell-soft);
   font-size: 13px;
 }
 
@@ -1033,6 +1035,36 @@
 
 .workflow-rule select {
   min-width: 0;
+}
+
+/* Move-status display block inside the Workflow routing popover (card 102): shows
+   which statuses a cross-list move applies, mirroring the rules above. */
+.workflow-move-status {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.workflow-move-status .move-status-title {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.workflow-move-status .workflow-rule {
+  margin: 5px 0;
+}
+
+.workflow-move-status input[type="checkbox"] {
+  cursor: default;
+}
+
+.workflow-move-status .move-status-hint {
+  min-width: 0;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The report is a pane inside the app flex shell: without this it grows past

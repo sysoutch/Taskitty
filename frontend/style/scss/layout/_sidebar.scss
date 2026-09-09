@@ -31,7 +31,7 @@
     height: 40px;
     padding: 0 11px;
     color: var(--muted);
-    background: #1b2026;
+    background: var(--surface);
     border: 1px solid var(--line);
     border-radius: var(--radius);
 }
@@ -110,7 +110,7 @@
     gap: 8px;
     padding: 8px 9px;
     border-radius: 7px;
-    color: #abb1bb;
+    color: var(--text-soft);
     cursor: pointer;
     position: relative;
 }
