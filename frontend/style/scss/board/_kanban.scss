@@ -931,8 +931,8 @@
     flex-direction: column;
     gap: 15px;
     padding: 22px;
-    background: #171c22;
-    border: 1px solid #353d47;
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
     border-radius: 12px;
     box-shadow: 0 28px 80px rgba(0, 0, 0, .55);
 }
@@ -1002,7 +1002,7 @@ textarea {
     flex-direction: column;
     gap: 9px;
     padding: 14px;
-    background: #13181d;
+    background: color-mix(in srgb, var(--text) 6%, transparent);
     border: 1px solid var(--line);
     border-radius: 9px;
 }

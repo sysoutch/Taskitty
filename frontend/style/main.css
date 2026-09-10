@@ -1787,8 +1787,8 @@ input.rename {
   flex-direction: column;
   gap: 15px;
   padding: 22px;
-  background: #171c22;
-  border: 1px solid #353d47;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
   border-radius: 12px;
   box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
 }
@@ -1858,7 +1858,7 @@ textarea {
   flex-direction: column;
   gap: 9px;
   padding: 14px;
-  background: #13181d;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
   border: 1px solid var(--line);
   border-radius: 9px;
 }
@@ -3437,7 +3437,7 @@ textarea {
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  background: #141920;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
   border: 1px solid var(--line);
   border-radius: 8px;
 }
@@ -3457,7 +3457,7 @@ textarea {
   align-items: center;
   justify-content: center;
   font-size: 18px;
-  background: #1d232b;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
   border-radius: 5px;
   flex: none;
 }
@@ -3492,7 +3492,7 @@ textarea {
 }
 
 .att-add:hover {
-  border-color: #4a5560;
+  border-color: var(--line-strong);
   color: var(--text);
 }
 
@@ -3503,7 +3503,7 @@ textarea {
   padding: 14px;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: #13181d;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 
 .comments h4 {
@@ -3514,7 +3514,7 @@ textarea {
   padding: 9px 10px;
   border-left: 3px solid var(--accent);
   border-radius: 5px;
-  background: #1a2027;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
 }
 
 .comment strong {
@@ -3643,7 +3643,7 @@ textarea {
 
 .comment.done-note {
   border-left-color: var(--success);
-  background: color-mix(in srgb, var(--success) 9%, #1a2027);
+  background: color-mix(in srgb, var(--success) 9%, transparent);
 }
 
 .editor-activity .done-note-preview {
@@ -3852,7 +3852,7 @@ textarea {
   padding: 13px;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: #13181d;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 
 .tag-editor h4 {
@@ -3876,7 +3876,7 @@ textarea {
   padding: 9px 10px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: #10151a;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
 }
 
 .tag-editor-row-head {
@@ -3965,7 +3965,7 @@ textarea {
   padding: 13px;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: #13181d;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 
 .member-editor h4,
@@ -3988,7 +3988,7 @@ textarea {
   padding: 7px 9px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: #10151a;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
 }
 
 .member-editor-row > div {
@@ -4104,7 +4104,7 @@ textarea {
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: #10151a;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--text-soft);
   font-size: 12.5px;
   line-height: 1.55;
@@ -4129,14 +4129,14 @@ textarea {
 .field-preview code {
   padding: 1px 4px;
   border-radius: 4px;
-  background: #0d1218;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
   font-size: 12px;
 }
 
 .field-preview pre {
   padding: 8px;
   border-radius: 6px;
-  background: #0d1218;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
   overflow-x: auto;
 }
 
