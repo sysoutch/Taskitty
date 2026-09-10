@@ -13,7 +13,7 @@
 use js_sys::{Function, Object};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
-use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, List, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task};
+use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, List, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_futures::JsFuture;
 
@@ -612,6 +612,12 @@ pub async fn remove_milestone(milestone_id: i64) -> Result<(), String> {
     invoke::<()>("remove_milestone", one("milestoneId", serde_json::json!(milestone_id))).await
 }
 
+/// `import_milestones(categories)` → number of created milestones (default-template import).
+pub async fn import_milestones(categories: Vec<TemplateCategory>) -> Result<usize, String> {
+    let value = serde_json::to_value(&categories).map_err(|e| e.to_string())?;
+    invoke("import_milestones", one("categories", value)).await
+}
+
 // --- Card ↔ milestone links --------------------------------------------------------
 
 pub async fn link_card_to_milestone(card_id: i64, milestone_id: i64) -> Result<(), String> {
@@ -667,6 +673,18 @@ pub async fn move_list_to_board(list_id: i64, board_id: i64) -> Result<(), Strin
     args.insert("boardId".into(), serde_json::json!(board_id));
     invoke::<()>("move_list_to_board", args).await
 }
+
+/// move_board(boardId, beforeBoardId?) - insert before that board / end when None (sidebar reorder).
+pub async fn move_board(board_id: i64, before_board_id: Option<i64>) -> Result<(), String> {
+    if !is_tauri() {
+        return browser_post::<()>(&format!("/browser-api/boards/{board_id}/move"), serde_json::json!({ "before_board_id": before_board_id })).await;
+    }
+    let mut args = Map::new();
+    args.insert("boardId".into(), serde_json::json!(board_id));
+    args.insert("beforeBoardId".into(), before_board_id.map_or(Value::Null, |v| serde_json::json!(v)));
+    invoke::<()>("move_board", args).await
+}
+
 pub async fn card_cover(task_id: i64) -> Result<Option<Attachment>, String> {
     if !is_tauri() {
         return browser_get(&format!("/browser-api/tasks/{task_id}/cover")).await;

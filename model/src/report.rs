@@ -31,6 +31,9 @@ pub struct ReportTask {
     pub done: bool,
     /// C# `released` (shipped in a version).
     pub released: bool,
+    /// C# `coverAttachmentId` — when set, the report preview may show the card's cover image.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover_attachment_id: Option<i64>,
 
     /// ISO-8601 UTC or None.
     #[serde(skip_serializing_if = "Option::is_none")]

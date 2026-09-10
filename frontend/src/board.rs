@@ -109,15 +109,16 @@ pub fn pointer_drag_move(m: AppModel, x: i32, y: i32) {
     }
     let Some((start_x, start_y)) = m.pointer_drag_origin.get_untracked() else { return };
     let Some(kind) = m.pointer_drag.get_untracked() else { return };
-    if m.dragging_task.get_untracked().is_none() && m.dragging_list.get_untracked().is_none()
+    if m.dragging_task.get_untracked().is_none() && m.dragging_list.get_untracked().is_none() && m.dragging_board.get_untracked().is_none()
         && (x - start_x).abs() + (y - start_y).abs() >= 8
     {
         match kind {
             PointerDrag::Task(id) => m.dragging_task.set(Some(id)),
             PointerDrag::List(id) => m.dragging_list.set(Some(id)),
+            PointerDrag::Board(id) => m.dragging_board.set(Some(id)),
         }
     }
-    if m.dragging_task.get_untracked().is_none() && m.dragging_list.get_untracked().is_none() { return; }
+    if m.dragging_task.get_untracked().is_none() && m.dragging_list.get_untracked().is_none() && m.dragging_board.get_untracked().is_none() { return; }
     m.pointer_drag_position.set(Some((x, y)));
     if let Some(target) = pointer_target(x, y) {
         m.drag_hover_task.set(element_id(&target, ".card", "data-task-id"));
@@ -140,7 +141,10 @@ pub fn pointer_drag_move(m: AppModel, x: i32, y: i32) {
             None => m.drag_hover_board.set(None),
         }
     }
-    let Some(viewport) = current_lists_viewport() else { return };
+        // Sidebar reordering has no horizontal viewport to edge-scroll; the sidebar
+    // itself scrolls natively while the pointer stays inside it.
+    if matches!(kind, PointerDrag::Board(_)) { return; }
+let Some(viewport) = current_lists_viewport() else { return };
     let rect = viewport.get_bounding_client_rect();
     let edge = 96.0;
     if (x as f64) < rect.left() + edge {
@@ -158,6 +162,7 @@ pub fn pointer_drag_cancel(m: AppModel) {
     m.pointer_drag_origin.set(None);
     m.dragging_task.set(None);
     m.dragging_list.set(None);
+    m.dragging_board.set(None);
     m.pointer_drag_position.set(None);
     m.drag_hover_task.set(None);
     m.drag_hover_list.set(None);
@@ -189,6 +194,9 @@ pub fn DragGhost(m: AppModel) -> impl IntoView {
         } else if let Some(id) = m.dragging_list.get() {
             m.board.get().and_then(|board| board.lists.into_iter().find(|list| list.id == id).map(|list| list.name))
                 .unwrap_or_else(|| "Moving list".to_string())
+        } else if let Some(id) = m.dragging_board.get() {
+            m.boards.get().into_iter().find(|board| board.id == id).map(|board| board.name)
+                .unwrap_or_else(|| "Moving board".to_string())
         } else { return view! {}.into_any() };
         let style = format!("left:{}px;top:{}px", x + 14, y + 14);
         view! { <div class="drag-ghost" style=style>{label}</div> }.into_any()
@@ -304,6 +312,17 @@ pub fn TaskMoveOverlay(m: AppModel) -> impl IntoView {
     }
 }
 
+/// Persists a sidebar board reorder and refreshes the summaries.
+async fn reorder_board_flow(m: AppModel, board_id: i64, before_board_id: Option<i64>) {
+    match crate::ipc::move_board(board_id, before_board_id).await {
+        Ok(()) => {
+            let _ = refresh_boards(m.clone()).await;
+            set_status(m, "Board moved");
+        }
+        Err(error) => set_status(m, format!("could not reorder board: {error}")),
+    }
+}
+
 pub fn pointer_drag_finish(m: AppModel, x: i32, y: i32) {
     if m.list_scroll_drag.get_untracked().is_some() {
         pointer_drag_cancel(m);
@@ -311,7 +330,7 @@ pub fn pointer_drag_finish(m: AppModel, x: i32, y: i32) {
         return;
     }
     let kind = m.pointer_drag.get_untracked();
-    let moved = m.dragging_task.get_untracked().is_some() || m.dragging_list.get_untracked().is_some();
+    let moved = m.dragging_task.get_untracked().is_some() || m.dragging_list.get_untracked().is_some() || m.dragging_board.get_untracked().is_some();
     pointer_drag_cancel(m);
     if moved { m.suppress_card_click.set(true); }
     // A plain click (release under the 8px drag threshold) never became a drag:
@@ -356,6 +375,31 @@ pub fn pointer_drag_finish(m: AppModel, x: i32, y: i32) {
             } else if target.closest(".lists").ok().flatten().is_some() {
                 let m2 = m;
                 leptos::task::spawn_local(async move { move_list_flow(m2, list_id, None).await });
+            }
+        }
+        PointerDrag::Board(board_id) => {
+            // Reorder sidebar rows: dropping on a row inserts before/after it by the
+            // pointer's vertical position; empty sidebar space appends to the end.
+            if let Some(row) = target.closest(".board-row").ok().flatten() {
+                let Some(target_board_id) = row.get_attribute("data-board-id").and_then(|v| v.parse::<i64>().ok()) else { return };
+                if target_board_id != board_id {
+                    let rect = row.get_bounding_client_rect();
+                    let insert_before = (y as f64) < (rect.top() + rect.bottom()) / 2.0;
+                    // After needs the successor's id in the current sidebar order.
+                    let boards = m.boards.get_untracked();
+                    let before: Option<i64> = if insert_before {
+                        Some(target_board_id)
+                    } else {
+                        boards.iter().position(|b| b.id == target_board_id).and_then(|i2| boards.get(i2 + 1)).map(|b| b.id)
+                    };
+                    let m2 = m;
+                    leptos::task::spawn_local(async move { reorder_board_flow(m2, board_id, before).await });
+                }
+            } else if target.closest(".boards, .new-board").ok().flatten().is_some() {
+                // `.new-board` sits directly under the scroller and overlaps its lower
+                // edge when rows overflow — dropping there means "end of the list".
+                let m2 = m;
+                leptos::task::spawn_local(async move { reorder_board_flow(m2, board_id, None).await });
             }
         }
     }

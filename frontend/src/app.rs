@@ -69,6 +69,7 @@ fn close_transient_surfaces(m: AppModel) {
 pub enum PointerDrag {
     Task(i64),
     List(i64),
+    Board(i64),
 }
 
 impl Default for MainView {
@@ -273,6 +274,8 @@ pub struct AppModel {
     pub active_view: RwSignal<MainView>,
     /// The list currently being dragged to reorder columns (None = idle).
     pub dragging_list: RwSignal<Option<i64>>,
+    /// The board currently being dragged to reorder sidebar rows (None = idle).
+    pub dragging_board: RwSignal<Option<i64>>,
     /// All milestone categories with nested milestones (global, not per board —
     /// Unity's milestones panel spans the whole workspace).
     pub milestones: RwSignal<Vec<MilestoneCategory>>,
@@ -1682,6 +1685,7 @@ pub fn App() -> impl IntoView {
         editor_gen: RwSignal::new(0),
         active_view: RwSignal::new(MainView::Boards),
         dragging_list: RwSignal::new(None),
+        dragging_board: RwSignal::new(None),
         milestones: RwSignal::new(Vec::new()),
         members: RwSignal::new(Vec::new()),
         card_filter: RwSignal::new(crate::board::CardFilter::default()),
@@ -2553,6 +2557,7 @@ fn board_row(m: AppModel, b: Board) -> impl IntoView {
             class=row_class
             data-board-id=bid.to_string()
             class:list-drop-target=move || m.drag_hover_board.get() == Some(bid)
+            class:board-reorder-target=move || m.dragging_board.get().is_some() && m.dragging_board.get() != Some(bid) && m.drag_hover_board.get() == Some(bid)
             on:click=move |_| select_board(m.clone(), bid)
             on:dragover=move |ev| {
                 if m.dragging_list.get_untracked().is_some() {
@@ -2580,7 +2585,13 @@ fn board_row(m: AppModel, b: Board) -> impl IntoView {
                 });
             }
         >
-            { if swatch.is_empty() {
+            
+            <span class="board-drag-handle drag-handle" title="Drag to reorder board" on:pointerdown=move |ev| {
+                if ev.button() == 0 {
+                    m.pointer_drag.set(Some(PointerDrag::Board(bid)));
+                    m.pointer_drag_origin.set(Some((ev.client_x(), ev.client_y())));
+                }
+            }>{ "\u{22EE}".to_string() }</span>{ if swatch.is_empty() {
                 view! {}.into_any()
             } else {
                 view! { <span class="dot" style=swatch /> }.into_any()

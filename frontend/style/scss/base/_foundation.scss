@@ -301,7 +301,7 @@ select {
 // FlowChart document-title input, settings dialog title and kanban column
 // titles. Falls back to Quicksand/system if the bundled font is unavailable;
 // body text stays on the Quicksand UI face above.
-$font-display: "Luckiest Guy", "Quicksand", ui-sans-serif, system-ui, sans-serif;
+$font-display: "Quicksand", ui-sans-serif, system-ui, sans-serif;
 
 .board-title-row h2,
 .cal-head h2,

@@ -2,9 +2,11 @@
 //! `UR_TkDatabaseManager.InitializeDatabase()` so that files created by the
 //! Rust app stay compatible with Taskitty for Unity.
 
-/// The complete schema (20 tables).
+/// The complete schema (20 tables). One additive extension beyond Unity's DDL:
+/// `board.position` powers sidebar board reordering; existing workspaces get
+/// the column via the migration in [`crate::db::AppDb::open`].
 pub const SCHEMA: &str = r#"
-CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY, syncWithTrello BOOLEAN DEFAULT 0, trelloBoardId TEXT, lastTrelloBoardChangeCheckDateTime TEXT, name TEXT, description TEXT, hasBackgroundColor BOOLEAN DEFAULT 0, backgroundColor TEXT, backgroundImage BLOB, moveCardOnMarkDone BOOLEAN DEFAULT 0, moveCardOnMarkDoneToListId INTEGER DEFAULT 0, moveCardOnMarkDoing BOOLEAN DEFAULT 0, moveCardOnMarkDoingToListId INTEGER DEFAULT 0, moveCardOnMarkOnHold BOOLEAN DEFAULT 0, moveCardOnMarkOnHoldToListId INTEGER DEFAULT 0, deleted BOOLEAN DEFAULT 0);
+CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY, syncWithTrello BOOLEAN DEFAULT 0, trelloBoardId TEXT, lastTrelloBoardChangeCheckDateTime TEXT, name TEXT, description TEXT, hasBackgroundColor BOOLEAN DEFAULT 0, backgroundColor TEXT, backgroundImage BLOB, moveCardOnMarkDone BOOLEAN DEFAULT 0, moveCardOnMarkDoneToListId INTEGER DEFAULT 0, moveCardOnMarkDoing BOOLEAN DEFAULT 0, moveCardOnMarkDoingToListId INTEGER DEFAULT 0, moveCardOnMarkOnHold BOOLEAN DEFAULT 0, moveCardOnMarkOnHoldToListId INTEGER DEFAULT 0, position INTEGER DEFAULT 0, deleted BOOLEAN DEFAULT 0);
 CREATE TABLE IF NOT EXISTS list (id INTEGER PRIMARY KEY, trelloListId TEXT, board_id INTEGER, position INTEGER DEFAULT 0, name TEXT, hasColor BOOLEAN DEFAULT 0, color TEXT DEFAULT '#B2BEB5', hidden BOOLEAN DEFAULT 0, deleted BOOLEAN DEFAULT 0, FOREIGN KEY(board_id) REFERENCES board(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS member (id INTEGER PRIMARY KEY, trelloMemberId TEXT, name TEXT, description TEXT, avatar BLOB);
 CREATE TABLE IF NOT EXISTS milestonecategory (id INTEGER PRIMARY KEY, name TEXT, hasColor BOOLEAN DEFAULT 0, color TEXT DEFAULT '#B2BEB5');

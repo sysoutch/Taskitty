@@ -50,3 +50,26 @@ pub struct MilestoneCategory {
     /// Milestones of this category in display order (computed on load).
     pub milestones: Vec<Milestone>,
 }
+
+/// One milestone entry inside a default-milestone template file
+/// (`frontend/res/templates/milestones/*.json`). The frontend parses the
+/// embedded JSON and hands these to `import_milestones` (Serialize is needed
+/// for the Tauri IPC argument).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TemplateMilestone {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default = "template_default_order")]
+    pub order: i64,
+}
+
+/// One category inside a default-milestone template file.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TemplateCategory {
+    pub name: String,
+    #[serde(default)]
+    pub milestones: Vec<TemplateMilestone>,
+}
+
+fn template_default_order() -> i64 { 0 }

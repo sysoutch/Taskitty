@@ -74,7 +74,7 @@ fn map_board_row(row: &Row) -> Result<Board, Error> {
 /// All non-deleted boards (header only, no lists/tags) for the sidebar.
 pub fn list_boards(conn: &Connection) -> Result<Vec<Board>, Error> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {} FROM board WHERE deleted = 0 ORDER BY rowid", BOARD_COLS
+        "SELECT {} FROM board WHERE deleted = 0 ORDER BY position, rowid", BOARD_COLS
     ))?;
     let rows = stmt.query_map([], map_board_row)?;
     let mut out = Vec::new();
@@ -786,7 +786,8 @@ pub fn get_report_tasks(conn: &Connection) -> Result<Vec<ReportTask>, Error> {
     let sql = "SELECT c.id, b.id, b.name, l.name, c.name, c.description, c.hidden, l.hidden, \
                 c.done, c.released, c.added_datetime, c.doneInVersion, \
                 c.releasedInVersion, c.done_datetime, c.released_datetime, \
-                (SELECT message FROM comment co WHERE co.card_id = c.id AND co.added_datetime >= c.done_datetime ORDER BY co.added_datetime DESC LIMIT 1) \
+                (SELECT message FROM comment co WHERE co.card_id = c.id AND co.added_datetime >= c.done_datetime ORDER BY co.added_datetime DESC LIMIT 1), \
+                c.coverAttachmentId \
                FROM card c \
                JOIN list l ON l.id = c.list_id AND l.deleted = 0 \
                JOIN board b ON b.id = l.board_id AND b.deleted = 0 \
@@ -810,6 +811,7 @@ pub fn get_report_tasks(conn: &Connection) -> Result<Vec<ReportTask>, Error> {
             done_datetime: opt_str(r, 13)?,
             released_datetime: opt_str(r, 14)?,
             done_message: opt_str(r, 15)?,
+            cover_attachment_id: opt_int(r, 16)?,
             tags: Vec::new(), // filled below
         })
     })?;
@@ -840,7 +842,7 @@ pub fn get_outlook_tasks(conn: &Connection) -> Result<Vec<OutlookTask>, Error> {
         let mut st = conn.prepare(
             "SELECT c.id,b.id,b.name,l.id,l.name,c.name,c.hidden,l.hidden,c.done,c.doing,c.onhold,c.added_datetime \
              FROM card c JOIN list l ON l.id = c.list_id JOIN board b ON b.id = l.board_id \
-             WHERE c.deleted = 0 AND l.deleted = 0 AND b.deleted = 0 ORDER BY b.rowid,l.position,c.position,c.rowid"
+             WHERE c.deleted = 0 AND l.deleted = 0 AND b.deleted = 0 ORDER BY b.position,b.rowid,l.position,c.position,c.rowid"
         )?;
         let rows = st.query_map([], |r| Ok(OutlookTask {
             id: int_(r, 0)?, board_id: int_(r, 1)?, board_name: str_(r, 2)?,

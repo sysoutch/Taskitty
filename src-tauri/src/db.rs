@@ -2,7 +2,7 @@
 
 use chrono::{SecondsFormat, Utc};
 pub use crate::schema::SCHEMA;
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -26,6 +26,7 @@ impl AppDb {
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         conn.execute_batch(SCHEMA)?;
+        migrate_board_position(&conn)?;
         Ok(Self { path: path.to_path_buf(), conn: Mutex::new(conn) })
     }
 
@@ -35,6 +36,28 @@ impl AppDb {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut conn)
     }
+}
+
+/// Additive schema evolution for sidebar board reordering: workspaces created
+/// before `board.position` existed get the column added and backfilled from
+/// their current rowid order, so existing boards keep their layout. No-op when
+/// the column is already present (fresh databases create it via SCHEMA).
+fn migrate_board_position(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let has_position: i64 = conn
+        .query_row("SELECT COUNT(*) FROM pragma_table_info('board') WHERE name = 'position'", [], |r| r.get(0))?;
+    if has_position > 0 {
+        return Ok(());
+    }
+    conn.execute_batch("ALTER TABLE board ADD COLUMN position INTEGER DEFAULT 0")?;
+    let ids: Vec<i64> = {
+        let mut st = conn.prepare("SELECT id FROM board WHERE deleted = 0 ORDER BY rowid")?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for (pos, id) in ids.into_iter().enumerate() {
+        conn.execute("UPDATE board SET position = ? WHERE id = ?", params![pos as i64, id])?;
+    }
+    Ok(())
 }
 
 /// Current UTC time in the ISO-8601 format used across Taskitty

@@ -738,6 +738,53 @@
   background: rgba(132, 112, 255, .14);
 }
 
+/* Card cover thumbnails in report rows (Progress doc + Roadmap chips). The Changelog
+   stays text-only by design — covers are lazy assets, never part of the generated text. */
+.rep-cover {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: #0e1318;
+}
+
+.rep-row-line {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.rep-row-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rep-cover-list {
+  list-style: none;
+  padding-left: 2px;
+  margin: 6px 0 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.roadmap-task {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.roadmap-task > span {
+  min-width: 0;
+}
+
+.roadmap-task .rep-cover {
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+}
+
 /* Project Outlook (Unity: UR_TkOutlookEditorWindow) */
 .outlook {
   min-height: 0;

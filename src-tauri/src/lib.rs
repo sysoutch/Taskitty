@@ -13,7 +13,7 @@ pub mod workspace;
 
 use rusqlite::Connection;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
-use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, ExportScope, List, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Task};
+use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, ExportScope, List, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Task, TemplateCategory};
 
 use crate::db::AppDb;
 
@@ -674,6 +674,12 @@ fn move_list_to_board(list_id: i64, board_id: i64, state: State<'_, AppState>) -
     with_db(&state, |conn| mutate::move_list_to_board(conn, list_id, board_id)).map_err(|e| e.to_string())
 }
 
+/// Reorders sidebar boards (insert before `before_board_id`, or at the end when None).
+#[tauri::command]
+fn move_board(board_id: i64, before_board_id: Option<i64>, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::move_board(conn, board_id, before_board_id)).map_err(|e| e.to_string())
+}
+
 // --- Milestones (Unity: UR_TkMilestonesPanel) ------------------------------------
 
 #[tauri::command]
@@ -714,6 +720,13 @@ fn toggle_milestone_done(milestone_id: i64, state: State<'_, AppState>) -> Resul
 #[tauri::command]
 fn remove_milestone(milestone_id: i64, state: State<'_, AppState>) -> Result<(), String> {
     with_db(&state, |conn| mutate::remove_milestone(conn, milestone_id)).map_err(|e| e.to_string())
+}
+
+/// Imports a default-milestone template (categories + milestones) in one
+/// transaction. Returns the number of created milestones.
+#[tauri::command]
+fn import_milestones(categories: Vec<TemplateCategory>, state: State<'_, AppState>) -> Result<usize, String> {
+    with_db(&state, |conn| mutate::import_milestones(conn, &categories)).map_err(|e| e.to_string())
 }
 
 // --- Card ↔ milestone links --------------------------------------------------------
@@ -1148,10 +1161,10 @@ pub fn run() {
             list_members, create_member, save_member, remove_member, save_member_avatar,
             add_member_to_card, remove_member_from_card,
             add_member_to_board, remove_member_from_board, get_my_member, set_my_member,
-            move_list, move_list_to_board,
+            move_list, move_list_to_board, move_board,
             list_milestones, add_milestone_category, rename_milestone_category,
             remove_milestone_category, add_milestone, save_milestone,
-            toggle_milestone_done, remove_milestone,
+            toggle_milestone_done, remove_milestone, import_milestones,
             link_card_to_milestone, unlink_card_from_milestone,
             calendar_tasks, get_report_tasks, get_outlook_tasks,
             list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config,
@@ -1622,6 +1635,79 @@ mod compatibility_tests {
         // To the end (None).
         dbh.with_conn(|c| mutate::move_list(c, l1, None)).unwrap();
         assert_eq!(order(&dbh), vec![l2, l3, l1]);
+    }
+
+    #[test]
+    fn move_board_reorders_sidebar_boards() {
+        let dbh = open_test_db();
+        let b1: i64 = dbh.with_conn(|c| mutate::create_board(c, "First", None)).unwrap();
+        let b2: i64 = dbh.with_conn(|c| mutate::create_board(c, "Second", None)).unwrap();
+        let b3: i64 = dbh.with_conn(|c| mutate::create_board(c, "Third", None)).unwrap();
+        let order = |dbh: &db::AppDb| -> Vec<i64> {
+            dbh.with_conn(|c| query::list_boards(c).unwrap().into_iter().map(|b| b.id).collect())
+        };
+
+        assert_eq!(order(&dbh), vec![b1, b2, b3]);
+
+        // Insert the first board before the third.
+        dbh.with_conn(|c| mutate::move_board(c, b1, Some(b3))).unwrap();
+        let boards = dbh.with_conn(|c| query::list_boards(c).unwrap());
+        assert_eq!(boards.iter().map(|b| b.id).collect::<Vec<_>>(), vec![b2, b1, b3]);
+
+        // Dropped on itself: no-op.
+        dbh.with_conn(|c| mutate::move_board(c, b2, Some(b2))).unwrap();
+        assert_eq!(order(&dbh), vec![b2, b1, b3]);
+
+        // Back to the front.
+        dbh.with_conn(|c| mutate::move_board(c, b1, Some(b2))).unwrap();
+        assert_eq!(order(&dbh), vec![b1, b2, b3]);
+
+        // To the end (None).
+        dbh.with_conn(|c| mutate::move_board(c, b1, None)).unwrap();
+        assert_eq!(order(&dbh), vec![b2, b3, b1]);
+    }
+
+    #[test]
+    fn board_position_column_migrates_existing_workspaces() {
+        // A workspace created before sidebar reordering: the old Unity DDL has
+        // no board.position column. Opening it must add and backfill it from
+        // rowid order without touching anything else.
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("taskitty-mig-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy.sqlite");
+        let _ = std::fs::remove_file(&path);
+
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            // Old board DDL (no position column) plus the tables boards need.
+            conn.execute_batch(
+                "CREATE TABLE board (id INTEGER PRIMARY KEY, syncWithTrello BOOLEAN DEFAULT 0, trelloBoardId TEXT, \
+                 lastTrelloBoardChangeCheckDateTime TEXT, name TEXT, description TEXT, hasBackgroundColor BOOLEAN DEFAULT 0, \
+                 backgroundColor TEXT, backgroundImage BLOB, moveCardOnMarkDone BOOLEAN DEFAULT 0, \
+                 moveCardOnMarkDoneToListId INTEGER DEFAULT 0, moveCardOnMarkDoing BOOLEAN DEFAULT 0, \
+                 moveCardOnMarkDoingToListId INTEGER DEFAULT 0, moveCardOnMarkOnHold BOOLEAN DEFAULT 0, \
+                 moveCardOnMarkOnHoldToListId INTEGER DEFAULT 0, deleted BOOLEAN DEFAULT 0);",
+            )
+            .unwrap();
+            for name in ["Alpha", "Beta", "Gamma"] {
+                conn.execute("INSERT INTO board (name) VALUES (?)", rusqlite::params![name]).unwrap();
+            }
+        }
+
+        let dbh = db::AppDb::open(&path).expect("migration must apply cleanly");
+        let boards = dbh.with_conn(|c| query::list_boards(c)).unwrap();
+        assert_eq!(
+            boards.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(),
+            vec!["Alpha", "Beta", "Gamma"] // rowid order preserved by the backfill
+        );
+        // Reordering works after the migration.
+        let ids: Vec<i64> = boards.iter().map(|b| b.id).collect();
+        dbh.with_conn(|c| mutate::move_board(c, ids[0], Some(ids[2]))).unwrap();
+        assert_eq!(
+            dbh.with_conn(|c| query::list_boards(c).unwrap()).iter().map(|b| b.id).collect::<Vec<_>>(),
+            vec![ids[1], ids[0], ids[2]]
+        );
     }
 
     #[test]

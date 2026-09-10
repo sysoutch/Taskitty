@@ -84,6 +84,14 @@ async fn browser_create_task(headers: HeaderMap, State(state): State<BrowserStat
     state.db.with_conn(|conn| mutate::add_task(conn, body.list_id, &body.name)).map(Json).map_err(db_error)
 }
 
+/// Body of POST /browser-api/boards/{id}/move - same fields as the desktop move_board command.
+#[derive(serde::Deserialize)] struct MoveBoardBody { before_board_id: Option<i64> }
+
+async fn browser_move_board(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>, Json(body): Json<MoveBoardBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::move_board(conn, id, body.before_board_id)).map(|_| Json(json!(null))).map_err(db_error)
+}
+
 /// Resolve Trunk's output from this crate's manifest path rather than the
 /// process working directory. `cargo run -p server` runs from the workspace
 /// root, where a literal `../frontend/dist` pointed outside this repository
@@ -111,6 +119,7 @@ async fn main() {
         .route("/browser-api/lists", post(browser_create_list))
         .route("/browser-api/tasks", post(browser_create_task))
         .route("/browser-api/boards/{id}/export-markdown", post(browser_export_markdown))
+        .route("/browser-api/boards/{id}/move", post(browser_move_board))
         .with_state(BrowserState { db })
         .fallback_service(ServeDir::new(site_root));
 

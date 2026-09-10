@@ -42,7 +42,7 @@ pub use filter::{day_prefix, CardFilter, DueMode, FilterSection};
 pub use list::List;
 pub use markdown::{render_board, render_list, render_scope, render_task, ExportScope};
 pub use member::Member;
-pub use milestone::{Milestone, MilestoneCategory};
+pub use milestone::{Milestone, MilestoneCategory, TemplateCategory, TemplateMilestone};
 pub use note::Note;
 pub use outlook::OutlookTask;
 pub use report::ReportTask;

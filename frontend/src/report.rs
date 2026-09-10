@@ -74,6 +74,15 @@ fn tag_groups<'a>(tasks: &[&'a ReportTask]) -> BTreeMap<String, Vec<&'a ReportTa
     groups
 }
 fn task_label(task: &ReportTask, prefer_done_message: bool) -> String { if prefer_done_message { task.done_message.clone().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| task.name.clone()) } else { task.name.clone() } }
+/// Completed/released rows grouped by version string; shared by the text generator and the
+/// structured Progress preview so both stay in sync. Iterate `.rev()` for newest-first order.
+fn progress_version_groups<'a>(visible: &'a [&'a ReportTask]) -> BTreeMap<String, Vec<&'a ReportTask>> {
+    let mut versions: BTreeMap<String, Vec<&'a ReportTask>> = BTreeMap::new();
+    for task in visible.iter().copied().filter(|t| t.released || t.done) { versions.entry(version(task)).or_default().push(task); }
+    versions
+}
+/// Open rows (not done, not released) — the Progress report's "Upcoming" section.
+fn upcoming_tasks<'a>(visible: &'a [&'a ReportTask]) -> Vec<&'a ReportTask> { visible.iter().copied().filter(|t| !t.done && !t.released).collect() }
 fn report_text(kind: ReportKind, f: &ReportFilter, rows: &[ReportTask]) -> String {
     let visible = f.visible(rows);
     if visible.is_empty() { return format!("## Taskitty {}\n\n_No tasks match the current report filters._\n", kind.label()); }
@@ -86,11 +95,10 @@ fn report_text(kind: ReportKind, f: &ReportFilter, rows: &[ReportTask]) -> Strin
         return out;
     }
     if kind == ReportKind::Progress { out.push_str("Here is what has moved forward, grouped by release and area.\n"); }
-    let mut versions: BTreeMap<String, Vec<&ReportTask>> = BTreeMap::new();
-    for task in visible.iter().copied().filter(|t| t.released || t.done) { versions.entry(version(task)).or_default().push(task); }
+    let versions = progress_version_groups(&visible);
     if versions.is_empty() { out.push_str("_No completed work matches these filters yet._\n"); }
     for (v, tasks) in versions.into_iter().rev() { out.push_str(&format!("\n### {v}\n")); for (tag, items) in tag_groups(&tasks) { out.push_str(&format!("\n**{tag}**\n")); for task in items { out.push_str(&format!("- {}\n", task_label(task, f.prefer_done_message))); } } }
-    let upcoming: Vec<_> = visible.iter().copied().filter(|t| !t.done && !t.released).collect();
+    let upcoming = upcoming_tasks(&visible);
     if kind == ReportKind::Progress && f.include_upcoming && !upcoming.is_empty() { out.push_str("\n### Upcoming\n"); for (tag, items) in tag_groups(&upcoming) { out.push_str(&format!("\n**{tag}**\n")); for task in items { out.push_str(&format!("- {}\n", task_label(task, f.prefer_done_message))); } } }
     out
 }
@@ -124,6 +132,45 @@ fn MarkdownPreview(source: String) -> AnyView {
     view! { <article class="markdown-preview" inner_html=html></article> }.into_any()
 }
 
+/// Lazy card-cover thumbnail for report rows (Progress doc + Roadmap chips), mirroring the
+/// board-card pattern: bounded most-recent cache in [`crate::app`], fetched on first render.
+/// `Some("")` is the "fetched but no usable image" sentinel and renders nothing.
+fn cover_image(m: &AppModel, task_id: i64, has_cover: bool) -> impl IntoView {
+    let src = RwSignal::new(crate::app::cover_cached(m.clone(), task_id));
+    if has_cover && src.get().is_none() {
+        let m2 = m.clone();
+        leptos::task::spawn_local(async move { crate::app::load_card_cover(m2, task_id).await });
+    }
+    move || match src.get() { Some(url) if !url.is_empty() => view! { <img class="rep-cover" src=url alt="" /> }.into_any(), _ => view! {}.into_any() }
+}
+
+/// One Progress-report row: optional cover thumbnail plus the task label.
+fn ProgressRow(m: &AppModel, task_id: i64, has_cover: bool, label: String) -> AnyView {
+    view! { <li class="rep-row-line">{cover_image(m, task_id, has_cover)}<span class="rep-row-label">{label}</span></li> }.into_any()
+}
+
+/// Structured preview of the Progress report with card cover thumbnails beside each row.
+/// Mirrors [`report_text`] grouping (version → tag → task) via the shared helpers; the
+/// Changelog stays plain text by design.
+fn ProgressDoc(m: &AppModel, rows: Vec<ReportTask>, filter: ReportFilter) -> AnyView {
+    let visible = filter.visible(&rows);
+    if visible.is_empty() { return view! { <p class="muted">"No tasks match the current report filters."</p> }.into_any(); }
+    let versions = progress_version_groups(&visible);
+    let completed: Vec<_> = versions.into_iter().rev().map(|(v, tasks)| {
+        view! { <section class="rep-version"><h3>{v}</h3>{tag_groups(&tasks).into_iter().map(|(tag, items)| view! { <div class="rep-tag-block"><strong>{tag}</strong><ul class="rep-cover-list">{items.into_iter().map(|t| ProgressRow(m, t.id, t.cover_attachment_id.is_some(), task_label(t, filter.prefer_done_message))).collect::<Vec<_>>()}</ul></div> }).collect::<Vec<_>>()}</section> }
+    }).collect();
+    let upcoming = upcoming_tasks(&visible);
+    let upcoming_section: AnyView = if filter.include_upcoming && !upcoming.is_empty() {
+        view! { <section class="rep-version"><h3>"Upcoming"</h3>{tag_groups(&upcoming).into_iter().map(|(tag, items)| view! { <div class="rep-tag-block"><strong>{tag}</strong><ul class="rep-cover-list">{items.into_iter().map(|t| ProgressRow(m, t.id, t.cover_attachment_id.is_some(), task_label(t, filter.prefer_done_message))).collect::<Vec<_>>()}</ul></div> }).collect::<Vec<_>>()}</section> }.into_any()
+    } else { view! {}.into_any() };
+    let completed_block: AnyView = if completed.is_empty() {
+        view! { <p class="muted">"No completed work matches these filters yet."</p> }.into_any()
+    } else {
+        view! { <>{completed}</> }.into_any()
+    };
+    view! { <article class="markdown-preview rep-doc"><h2>"Taskitty Progress report"</h2><p>"Here is what has moved forward, grouped by release and area."</p>{completed_block}{upcoming_section}</article> }.into_any()
+}
+
 fn ReportSummary(total: usize, done: usize, released: usize, pct: f64) -> impl IntoView {
     let open = total.saturating_sub(done);
     view! {
@@ -136,13 +183,13 @@ fn ReportSummary(total: usize, done: usize, released: usize, pct: f64) -> impl I
     }
 }
 
-fn RoadmapView(filter: ReportFilter, rows: Vec<ReportTask>, date_field: RoadmapDate, lane_period: RoadmapPeriod, task_period: RoadmapPeriod, order: RoadmapOrder) -> AnyView {
+fn RoadmapView(m: &AppModel, filter: ReportFilter, rows: Vec<ReportTask>, date_field: RoadmapDate, lane_period: RoadmapPeriod, task_period: RoadmapPeriod, order: RoadmapOrder) -> AnyView {
     let mut groups: BTreeMap<String, Vec<ReportTask>> = BTreeMap::new();
     for task in filter.visible(&rows) { groups.entry(lane_period.key(date_field.date(task))).or_default().push(task.clone()); }
     if groups.is_empty() { return view! { <p class="muted">"No tasks match the current roadmap filters."</p> }.into_any(); }
     let mut lanes: Vec<_> = groups.into_iter().collect();
     if order == RoadmapOrder::NewestFirst { lanes.reverse(); }
-    view! { <section class="roadmap-canvas">{lanes.into_iter().map(|(lane_key, tasks)| { let title = roadmap_group_title(date_field, &lane_key); let mut task_groups: Vec<_> = roadmap_time_groups(tasks, date_field, task_period).into_iter().collect(); if order == RoadmapOrder::NewestFirst { task_groups.reverse(); } let task_count = task_groups.iter().map(|(_, tasks)| tasks.len()).sum::<usize>(); view! { <section class="roadmap-quarter"><header><h3>{title}</h3><span class="count">{task_count}</span></header><div class="roadmap-lane">{task_groups.into_iter().map(|(group_key, mut tasks)| { tasks.sort_by(|a, b| date_field.date(a).cmp(&date_field.date(b)).then(a.name.cmp(&b.name))); if order == RoadmapOrder::NewestFirst { tasks.reverse(); } view! { <section class="roadmap-time-group"><h4>{group_key}</h4><div class="roadmap-time-tasks">{tasks.into_iter().map(|task| { let tooltip = [task.board_name.clone(), task.list_name.clone(), date_field.date(&task).unwrap_or("No matching date").to_string()].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" / "); let state = if task.released { "released" } else if task.done { "done" } else { "planned" }; view! { <div class=format!("roadmap-task {state}") title=tooltip>{task.name}</div> }}).collect::<Vec<_>>()}</div></section> }}).collect::<Vec<_>>()}</div></section> } }).collect::<Vec<_>>()}</section> }.into_any()
+    view! { <section class="roadmap-canvas">{lanes.into_iter().map(|(lane_key, tasks)| { let title = roadmap_group_title(date_field, &lane_key); let mut task_groups: Vec<_> = roadmap_time_groups(tasks, date_field, task_period).into_iter().collect(); if order == RoadmapOrder::NewestFirst { task_groups.reverse(); } let task_count = task_groups.iter().map(|(_, tasks)| tasks.len()).sum::<usize>(); view! { <section class="roadmap-quarter"><header><h3>{title}</h3><span class="count">{task_count}</span></header><div class="roadmap-lane">{task_groups.into_iter().map(|(group_key, mut tasks)| { tasks.sort_by(|a, b| date_field.date(a).cmp(&date_field.date(b)).then(a.name.cmp(&b.name))); if order == RoadmapOrder::NewestFirst { tasks.reverse(); } view! { <section class="roadmap-time-group"><h4>{group_key}</h4><div class="roadmap-time-tasks">{tasks.into_iter().map(|task| { let tooltip = [task.board_name.clone(), task.list_name.clone(), date_field.date(&task).unwrap_or("No matching date").to_string()].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" / "); let state = if task.released { "released" } else if task.done { "done" } else { "planned" }; view! { <div class=format!("roadmap-task {state}") title=tooltip>{cover_image(m, task.id, task.cover_attachment_id.is_some())}<span>{task.name}</span></div> }}).collect::<Vec<_>>()}</div></section> }}).collect::<Vec<_>>()}</div></section> } }).collect::<Vec<_>>()}</section> }.into_any()
 }
 
 pub fn ReportArea(m: AppModel) -> impl IntoView {
@@ -159,7 +206,7 @@ pub fn ReportArea(m: AppModel) -> impl IntoView {
     leptos::task::spawn_local(async move { load(m, set_rows, set_loaded).await });
     view! { <main class="board rep">
         <header class="rep-head"><div><span class="rep-kicker">"WORKSPACE NARRATIVE"</span><h2>{move || kind.get().label()}</h2><p>"Generate a shareable summary from the current workspace."</p></div><div class="rep-actions">{kind_button(kind, ReportKind::Progress)}{kind_button(kind, ReportKind::Changelog)}{kind_button(kind, ReportKind::Roadmap)}<button class="btn quiet" type="button" on:click=move |_| source.update(|v| *v = !*v)>{move || if source.get() { "Preview" } else { "Edit text" }}</button></div><button class="btn quiet" type="button" on:click=move |_| { let copy = m; leptos::task::spawn_local(async move { load(copy, set_rows, set_loaded).await }); }>"Refresh"</button></header>
-        {move || { let now = rows.get(); if !loaded.get() && now.is_empty() { return view! { <p class="muted">"Loading report..."</p> }.into_any(); } let shown = filter.get().visible(&now); let total = shown.len(); let done = shown.iter().filter(|t| t.done).count(); let released = shown.iter().filter(|t| t.released).count(); let pct = if total == 0 { 0. } else { (done as f64 / total as f64 * 100.).round() }; let report_kind = kind.get(); let generated = report_text(report_kind, &filter.get(), &now); if !source.get() { draft.set(generated.clone()); } let roadmap_controls = if report_kind == ReportKind::Roadmap && !source.get() { RoadmapControls(roadmap_date, roadmap_lane_period, roadmap_task_period, roadmap_order) } else { view! {}.into_any() }; if source.get() { view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone())}<section class="rep-document"><textarea class="rep-editor" prop:value=move || draft.get() on:input=move |ev| draft.set(event_target_value(&ev))></textarea></section></> }.into_any() } else { let preview = if report_kind == ReportKind::Roadmap { RoadmapView(filter.get(), now.clone(), roadmap_date.get(), roadmap_lane_period.get(), roadmap_task_period.get(), roadmap_order.get()) } else { MarkdownPreview(generated) }; view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone())}{roadmap_controls}<section class="rep-document roadmap-document">{preview}</section></> }.into_any() } }}
+        {move || { let now = rows.get(); if !loaded.get() && now.is_empty() { return view! { <p class="muted">"Loading report..."</p> }.into_any(); } let shown = filter.get().visible(&now); let total = shown.len(); let done = shown.iter().filter(|t| t.done).count(); let released = shown.iter().filter(|t| t.released).count(); let pct = if total == 0 { 0. } else { (done as f64 / total as f64 * 100.).round() }; let report_kind = kind.get(); let generated = report_text(report_kind, &filter.get(), &now); if !source.get() { draft.set(generated.clone()); } let roadmap_controls = if report_kind == ReportKind::Roadmap && !source.get() { RoadmapControls(roadmap_date, roadmap_lane_period, roadmap_task_period, roadmap_order) } else { view! {}.into_any() }; if source.get() { view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone())}<section class="rep-document"><textarea class="rep-editor" prop:value=move || draft.get() on:input=move |ev| draft.set(event_target_value(&ev))></textarea></section></> }.into_any() } else { let preview = match report_kind { ReportKind::Roadmap => RoadmapView(&m, filter.get(), now.clone(), roadmap_date.get(), roadmap_lane_period.get(), roadmap_task_period.get(), roadmap_order.get()), ReportKind::Progress => ProgressDoc(&m, now.clone(), filter.get()), ReportKind::Changelog => MarkdownPreview(generated) }; view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone())}{roadmap_controls}<section class="rep-document roadmap-document">{preview}</section></> }.into_any() } }}
     </main> }
 }
 fn RoadmapControls(date: RwSignal<RoadmapDate>, lane_period: RwSignal<RoadmapPeriod>, task_period: RwSignal<RoadmapPeriod>, order: RwSignal<RoadmapOrder>) -> AnyView {

@@ -80,6 +80,18 @@ struct EditTask {
 struct CreateComment { message: String, author_id: Option<i64>, workspace: Option<String> }
 #[derive(Deserialize)]
 struct EditComment { message: String, workspace: Option<String> }
+/// Structured finishing comment — the desktop "Reflections" panel as an API payload.
+/// The six sections are optional and composed in fixed order; empty or omitted
+/// sections are skipped (the UI's "already covered in the task" toggle has no API
+/// equivalent - simply omit the section). At least one must be filled. The two
+/// toggles mirror the panel's side effects and default to false via the API.
+#[derive(Deserialize)]
+struct SaveReflections {
+    cause: Option<String>, solution: Option<String>, troubles: Option<String>,
+    findings: Option<String>, todos: Option<String>, other: Option<String>,
+    create_blog_post: Option<bool>, create_follow_up_task: Option<bool>,
+    author_id: Option<i64>, workspace: Option<String>,
+}
 #[derive(Deserialize)]
 struct CreateTag { board_id: i64, name: String, color: Option<String>, workspace: Option<String> }
 #[derive(Deserialize)]
@@ -313,6 +325,65 @@ async fn task_detail(headers: HeaderMap, State(state): State<ApiState>, Path(id)
     Ok(Json(json!({ "id": id, "board_id": board_id, "list_name": list_name, "task": task })))
 }
 
+/// Saves a structured finishing comment (the desktop Reflections panel) through the API:
+/// composes the filled sections in fixed order into `Title: text` lines and stores them as
+/// one card comment. Mirrors the panel's side effects - an optional follow-up card in the
+/// same list (description from Todos, falling back to Other) and an optional blog draft
+/// note in Notes carrying the composed text.
+async fn save_reflections(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<SaveReflections>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    // Same section order as the desktop panel (Unity "Reflections" port).
+    let sections: [(&str, Option<&str>); 6] = [
+        ("Cause", req.cause.as_deref().map(str::trim)),
+        ("Solution", req.solution.as_deref().map(str::trim)),
+        ("Troubles", req.troubles.as_deref().map(str::trim)),
+        ("Findings", req.findings.as_deref().map(str::trim)),
+        ("Todos", req.todos.as_deref().map(str::trim)),
+        ("Other", req.other.as_deref().map(str::trim)),
+    ];
+    let filled: Vec<(&str, &str)> = sections.iter()
+        .filter_map(|(title, text)| text.filter(|t| !t.is_empty()).map(|t| (*title, t)))
+        .collect();
+    if filled.is_empty() { return Err(ApiError::bad("at least one reflection section is required")); }
+    let note_text = filled.iter().map(|(title, text)| format!("{title}: {text}")).collect::<Vec<_>>().join("\n");
+
+    let db = db_for(req.workspace.as_deref())?;
+    if let Some(member_id) = req.author_id {
+        let known: i64 = db.with_conn(|conn| conn.query_row(
+            "SELECT COUNT(*) FROM member WHERE id = ?", [member_id], |r| r.get(0),
+        ))?;
+        if known == 0 { return Err(ApiError::bad(format!("unknown author_id {member_id}"))); }
+    }
+    let (comment_id, follow_up_task_id, blog_note_id) = db.with_conn(|conn| -> Result<(i64, Option<i64>, Option<i64>), ApiError> {
+        let task = loaded_task(conn, id)?;
+        // The completion note is stored as a card comment - the Progress Report convention.
+        let comment_id = mutate::add_comment_with_author(conn, id, &note_text, req.author_id)?;
+        // Optional follow-up card in the same list; its description carries Todos (or Other).
+        let mut follow_up_task_id: Option<i64> = None;
+        if req.create_follow_up_task.unwrap_or(false) {
+            let name = format!("Follow-up: {}", task.name);
+            let new_id = mutate::add_task_with_author(conn, task.list_id, &name, req.author_id)?;
+            let description = filled.iter().find(|(title, _)| *title == "Todos")
+                .or_else(|| filled.iter().find(|(title, _)| *title == "Other"))
+                .map(|(_, text)| (*text).to_string());
+            if let Some(description) = description {
+                let mut follow_up = loaded_task(conn, new_id)?;
+                follow_up.description = Some(description);
+                mutate::save_task(conn, &follow_up)?;
+            }
+            follow_up_task_id = Some(new_id);
+        }
+        // Optional blog draft saved to Notes with the composed note as content.
+        let mut blog_note_id: Option<i64> = None;
+        if req.create_blog_post.unwrap_or(false) {
+            let title = format!("{} — blog draft", task.name);
+            blog_note_id = Some(mutate::create_note(conn, &title, Some(&note_text))?);
+        }
+        Ok((comment_id, follow_up_task_id, blog_note_id))
+    })?;
+    Ok(Json(json!({ "task_id": id, "comment_id": comment_id, "follow_up_task_id": follow_up_task_id, "blog_note_id": blog_note_id })))
+}
+
 /// Adds a card comment. `author_id` names the author explicitly (e.g. from a
 /// project config); without it the first member of the database is used, same
 /// as the desktop app.
@@ -444,6 +515,7 @@ pub async fn serve(port: u16) -> Result<(), String> {
         .route("/v1/tasks", post(create_task))
         .route("/v1/tasks/{id}", post(task_detail).patch(edit_task).delete(delete_task))
         .route("/v1/tasks/{id}/comments", post(create_comment))
+        .route("/v1/tasks/{id}/reflections", post(save_reflections))
         .route("/v1/tasks/{id}/attachments", post(attach_task))
         .route("/v1/comments/{id}", patch(edit_comment).delete(delete_comment))
         .route("/v1/comments/{id}/attachments", post(attach_comment))

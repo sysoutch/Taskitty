@@ -101,6 +101,10 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+    user-select: none;
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
 }
 
 .board-row {
@@ -137,6 +141,29 @@
 }
 
 .board-row.list-drop-target {
+    outline: 2px dashed var(--accent);
+    outline-offset: -3px;
+    background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+
+/* Sidebar board reorder (card 118): grip at the row start + drop indicator. */
+.board-drag-handle {
+    flex: none;
+    width: 14px;
+    font-size: 11px;
+    line-height: 1;
+    color: var(--text-soft);
+}
+
+.board-drag-handle:hover {
+    background: rgba(255, 255, 255, .16);
+}
+
+.board-drag-handle:active {
+    cursor: grabbing;
+}
+
+.board-row.board-reorder-target {
     outline: 2px dashed var(--accent);
     outline-offset: -3px;
     background: color-mix(in srgb, var(--accent) 14%, var(--surface));

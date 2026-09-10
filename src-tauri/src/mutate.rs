@@ -174,6 +174,44 @@ pub fn move_list(conn: &mut Connection, list_id: i64, before_list_id: Option<i64
     Ok(())
 }
 
+/// Reorders sidebar boards: inserts `board_id` before `before_board_id` (or at
+/// the end when `None`) and renumbers positions densely, mirroring [`move_list`]
+/// for the board scope. No-ops on self-drops.
+pub fn move_board(conn: &mut Connection, board_id: i64, before_board_id: Option<i64>) -> Result<(), Error> {
+    let tx = conn.transaction()?;
+
+    if let Some(before) = before_board_id {
+        if before == board_id {
+            tx.rollback()?;
+            return Ok(());
+        }
+    }
+
+    let mut ids: Vec<i64> = {
+        let mut st = tx.prepare("SELECT id FROM board WHERE deleted = 0 ORDER BY position, rowid")?;
+        let rows = st.query_map([], |r| r.get::<_, i64>(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+
+    let from_pos = match ids.iter().position(|&x| x == board_id) {
+        Some(p) => p,
+        None => return Err(Error::QueryReturnedNoRows),
+    };
+    ids.remove(from_pos);
+    let to_pos = match before_board_id {
+        Some(before) => ids.iter().position(|&x| x == before).unwrap_or(ids.len()),
+        None => ids.len(),
+    };
+    ids.insert(to_pos, board_id);
+
+    for (pos, id) in ids.into_iter().enumerate() {
+        tx.execute("UPDATE board SET position = ? WHERE id = ?", params![pos as i64, id])?;
+    }
+
+    tx.commit()?;
+    Ok(())
+}
+
 /// Moves a whole list (and therefore its cards) to another board.  Lists are
 /// owned by boards while cards are owned by lists, so cards deliberately keep
 /// their `list_id`; both affected boards are renumbered densely afterwards.
@@ -750,6 +788,28 @@ pub fn toggle_milestone_done(conn: &Connection, id: i64) -> Result<bool, Error> 
 /// Removes the milestone and (via FK cascade on `card_milestone`) its card links.
 pub fn remove_milestone(conn: &Connection, id: i64) -> Result<(), Error> {
     conn.execute("DELETE FROM milestone WHERE id = ?", params![id]).map(|_| ())
+}
+
+/// Imports a full default-milestone template (categories + milestones with
+/// descriptions) in one transaction. Returns the number of created milestones.
+pub fn import_milestones(conn: &mut Connection, cats: &[taskitty_model::TemplateCategory]) -> Result<usize, Error> {
+    let tx = conn.transaction()?;
+    let mut count = 0usize;
+    for cat in cats {
+        if cat.name.trim().is_empty() || cat.milestones.is_empty() { continue; }
+        tx.execute("INSERT INTO milestonecategory (name) VALUES (?)", params![cat.name.trim()])?;
+        let cid = tx.last_insert_rowid();
+        for ms in &cat.milestones {
+            if ms.name.trim().is_empty() { continue; }
+            tx.execute(
+                "INSERT INTO milestone (category_id, name, description) VALUES (?, ?, ?)",
+                params![cid, ms.name.trim(), ms.description.as_deref()],
+            )?;
+            count += 1;
+        }
+    }
+    tx.commit()?;
+    Ok(count)
 }
 
 // --- Card ↔ milestone / member links ---------------------------------------------
