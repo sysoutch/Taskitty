@@ -1,12 +1,13 @@
-﻿# List: Doing (id=6)
+# List: Doing (id=6)
 
-> Exported from Taskitty at `2026-09-09T17:13:50.040Z` (no filters applied)
+> Exported from Taskitty at `2026-09-10T21:21:00.198Z` (no filters applied)
 
 Board: **General** (id=3)
 
-## List: Doing (id=6) â board 'General' (id=3)
+## List: Doing (id=6) — board 'General' (id=3)
 
-- [ ] **extend "finishing comment" feature** (id=57) â doing Â· start 2026-09-08 Â· due 2026-09-16 Â· tags: Improvement Â· @Rainer
-- [ ] **when moving a task, in the notification overlay show a link "Go there..." which when clicked scrolls to the list where the task was moved, or when moved to another board, it should go to that board and then scroll to the relevant list** (id=110)
-- [ ] **ctrl+v to add image from clipboard to edit task for attachment/cover** (id=89) â doing
+- [ ] **fix hardcoded dark color in task details window** (id=119) — tags: Bug
+- [ ] **bug fix hardcoded dark color in filter menu** (id=120) — tags: Bug
+- [ ] **in board and workspace settings add a new option to "Auto Assign suggested tags to Tasks" when we are saving a task. for "bug" tag it should also recomment it when "fix" appears in text. option is enabled by default** (id=121)
+- [ ] **ctrl+v to paste image should allow multiple images for preview and attachment instead of replacing the old one** (id=122) — tags: Bug
 
