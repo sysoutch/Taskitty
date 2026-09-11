@@ -40,7 +40,7 @@ pub use checklist::{Checklist, Todo};
 pub use comment::Comment;
 pub use filter::{day_prefix, CardFilter, DueMode, FilterSection};
 pub use list::List;
-pub use markdown::{render_board, render_list, render_scope, render_task, ExportScope};
+pub use markdown::{render_board, render_board_lists, render_list, render_scope, render_task, ExportFormat, ExportScope};
 pub use member::Member;
 pub use milestone::{Milestone, MilestoneCategory, TemplateCategory, TemplateMilestone};
 pub use note::Note;

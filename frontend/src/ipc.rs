@@ -181,28 +181,37 @@ pub async fn task_detail(task_id: i64) -> Result<Task, String> {
     invoke("task_detail", one("taskId", serde_json::json!(task_id))).await
 }
 
-/// `export_markdown(boardId, scope, listId?, taskId?, filter)` → rendered
-/// Markdown for the requested scope. The native side loads the *full* board
-/// graph from SQLite (never the lazy-loaded UI state) and applies the same
-/// [`CardFilter`] as the GUI, so exports match what the filters show.
-pub async fn export_markdown(board_id: i64, scope: &str, list_id: Option<i64>, task_id: Option<i64>, filter: &CardFilter) -> Result<String, String> {
+/// One file from a Markdown export: its suggested filename plus rendered text.
+#[derive(serde::Deserialize)]
+pub struct ExportFile {
+    pub filename: String,
+    pub markdown: String,
+}
+
+/// `export_markdown(boardId, scope, format, listId?, taskId?, filter)` → the
+/// files for the requested scope + format. The native side loads the *full*
+/// board graph from SQLite (never the lazy-loaded UI state) and applies the same
+/// [`CardFilter`] as the GUI, so exports match what the filters show. `format`
+/// is `"single"` (one combined file) or `"lists"` (one per visible list).
+pub async fn export_markdown(board_id: i64, scope: &str, format: &str, list_id: Option<i64>, task_id: Option<i64>, filter: &CardFilter) -> Result<Vec<ExportFile>, String> {
     if !is_tauri() {
-        let mut body = serde_json::json!({ "scope": scope });
+        let mut body = serde_json::json!({ "scope": scope, "format": format });
         if let Some(id) = list_id { body["list_id"] = serde_json::json!(id); }
         if let Some(id) = task_id { body["task_id"] = serde_json::json!(id); }
         body["filter"] = serde_json::to_value(filter).map_err(|e| e.to_string())?;
         #[derive(serde::Deserialize)]
-        struct ExportResponse { markdown: String }
+        struct ExportResponse { files: Vec<ExportFile> }
         return browser_post::<ExportResponse>(&format!("/browser-api/boards/{board_id}/export-markdown"), body)
-            .await.map(|res| res.markdown);
+            .await.map(|res| res.files);
     }
     let mut args = Map::new();
     args.insert("boardId".into(), serde_json::json!(board_id));
     args.insert("scope".into(), Value::String(scope.to_string()));
+    args.insert("format".into(), Value::String(format.to_string()));
     if let Some(id) = list_id { args.insert("listId".into(), serde_json::json!(id)); }
     if let Some(id) = task_id { args.insert("taskId".into(), serde_json::json!(id)); }
     args.insert("filter".into(), serde_json::to_value(filter).map_err(|e| e.to_string())?);
-    invoke("export_markdown", args).await
+    invoke::<Vec<ExportFile>>("export_markdown", args).await
 }
 
 pub async fn create_board(name: String, description: Option<String>) -> Result<i64, String> {

@@ -320,6 +320,51 @@ pub fn render_scope(
     }
 }
 
+/// How a board export is packaged. Shared by every surface so the GUI, API and
+/// CLI accept the same values (`"single"` or `"lists"`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportFormat {
+    /// One combined Markdown file for the whole board (the historical default).
+    Single,
+    /// One Markdown file per list; hidden lists are skipped when the filter hides them.
+    Lists,
+}
+
+impl std::fmt::Display for ExportFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            ExportFormat::Single => "single",
+            ExportFormat::Lists => "lists",
+        };
+        f.write_str(name)
+    }
+}
+
+impl std::str::FromStr for ExportFormat {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "single" => Ok(ExportFormat::Single),
+            "lists" => Ok(ExportFormat::Lists),
+            other => Err(format!("unknown export format '{other}' (expected single or lists)")),
+        }
+    }
+}
+
+/// One `(filename, markdown)` pair for a per-list board export. Filenames are
+/// stable and unique (`list-<id>.md`) so callers can write them to disk without
+/// collisions; the list name is already in each file's header.
+pub fn render_board_lists(board: &Board, filter: &CardFilter, now_iso: &str) -> Vec<(String, String)> {
+    board
+        .lists
+        .iter()
+        .filter(|list| !(filter.hide_hidden && list.hidden))
+        .map(|list| (format!("list-{}.md", list.id), render_list(board, list, filter, now_iso)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -515,6 +560,30 @@ mod tests {
         // Scope strings round-trip for API/CLI clients.
         assert_eq!("list".parse::<ExportScope>().unwrap(), ExportScope::List);
         assert!("bogus".parse::<ExportScope>().is_err());
+    }
+
+    #[test]
+    fn board_lists_export_emits_one_file_per_visible_list() {
+        let board = board_with_cards();
+        // Default filter: both lists (Doing + hidden On Hold) are included.
+        let files = render_board_lists(&board, &CardFilter::default(), NOW);
+        assert_eq!(files.len(), 2, "one file per list");
+        assert_eq!(files[0].0, "list-6.md");
+        assert!(files[0].1.starts_with("# List: Doing (id=6)\n\n"));
+        assert_eq!(files[1].0, "list-11.md");
+        assert!(files[1].1.contains("Parked idea"));
+
+        // hide_hidden drops the hidden list.
+        let filter = CardFilter { hide_hidden: true, ..Default::default() };
+        let files = render_board_lists(&board, &filter, NOW);
+        assert_eq!(files.len(), 1, "hidden list skipped");
+        assert_eq!(files[0].0, "list-6.md");
+
+        // Format strings round-trip for API/CLI clients.
+        assert_eq!("lists".parse::<ExportFormat>().unwrap(), ExportFormat::Lists);
+        assert_eq!("single".parse::<ExportFormat>().unwrap(), ExportFormat::Single);
+        assert!(matches!(ExportFormat::Lists.to_string().as_str(), "lists"));
+        assert!("bogus".parse::<ExportFormat>().is_err());
     }
 }
 

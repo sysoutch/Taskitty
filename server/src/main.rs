@@ -60,14 +60,22 @@ fn browser_write_origin(headers: &HeaderMap) -> Result<(), (StatusCode, String)>
 #[derive(serde::Deserialize)] struct NewList { board_id: i64, name: String }
 #[derive(serde::Deserialize)] struct NewTask { list_id: i64, name: String }
 /// Body of POST /browser-api/boards/{id}/export-markdown — same fields as the desktop `export_markdown` command.
-#[derive(serde::Deserialize)] struct ExportBody { scope: taskitty_model::ExportScope, list_id: Option<i64>, task_id: Option<i64>, filter: Option<taskitty_model::CardFilter> }
+#[derive(serde::Deserialize)] struct ExportBody { scope: taskitty_model::ExportScope, #[serde(default = "default_export_format")] format: taskitty_model::ExportFormat, list_id: Option<i64>, task_id: Option<i64>, filter: Option<taskitty_model::CardFilter> }
+
+fn default_export_format() -> taskitty_model::ExportFormat {
+    // Browser-mode board exports default to one file per list (card 132).
+    taskitty_model::ExportFormat::Lists
+}
 
 /// Native Markdown export for browser mode (reads the full DB graph, so it is
 /// not limited by lazy-loaded UI state). Read-only; no origin check needed.
 async fn browser_export_markdown(State(state): State<BrowserState>, Path(id): Path<i64>, Json(body): Json<ExportBody>) -> Result<Json<Value>, (StatusCode, String)> {
     let filter = body.filter.unwrap_or_default();
-    state.db.with_conn(|conn| query::markdown_export(conn, id, body.scope, body.list_id, body.task_id, &filter))
-        .map(|markdown| Json(json!({ "board_id": id, "scope": body.scope.to_string(), "markdown": markdown })))
+    state.db.with_conn(|conn| query::markdown_export(conn, id, body.scope, body.format, body.list_id, body.task_id, &filter))
+        .map(|files| {
+            let items: Vec<Value> = files.into_iter().map(|(filename, markdown)| json!({ "filename": filename, "markdown": markdown })).collect();
+            Json(json!({ "board_id": id, "scope": body.scope.to_string(), "format": body.format.to_string(), "files": items }))
+        })
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 

@@ -13,7 +13,7 @@ pub mod workspace;
 
 use rusqlite::Connection;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
-use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, ExportScope, List, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Task, TemplateCategory};
+use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, ExportFormat, ExportScope, List, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Task, TemplateCategory};
 
 use crate::db::AppDb;
 
@@ -136,19 +136,22 @@ fn open_board(board_id: i64, state: State<'_, AppState>) -> Result<Board, String
 /// Renders a Markdown export of the requested scope from the *full* board
 /// graph in SQLite (not the lazy-loaded UI state), so exports always cover
 /// every list and card. `filter` uses the same [`CardFilter`] as the GUI, so
-/// "what you see is what you export". Returns the rendered Markdown text; the
-/// frontend decides how to deliver it (download).
+/// "what you see is what you export". Returns one `(filename, markdown)` pair
+/// per file: a single combined board file for [`ExportFormat::Single`], or one
+/// file per visible list for [`ExportFormat::Lists`]. The frontend decides how
+/// to deliver them (download).
 #[tauri::command]
 fn export_markdown(
     board_id: i64,
     scope: ExportScope,
+    format: ExportFormat,
     list_id: Option<i64>,
     task_id: Option<i64>,
     filter: CardFilter,
     state: State<'_, AppState>,
-) -> Result<String, String> {
+) -> Result<Vec<(String, String)>, String> {
     let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
-    db.with_conn(|conn| query::markdown_export(conn, board_id, scope, list_id, task_id, &filter))
+    db.with_conn(|conn| query::markdown_export(conn, board_id, scope, format, list_id, task_id, &filter))
 }
 
 #[tauri::command]

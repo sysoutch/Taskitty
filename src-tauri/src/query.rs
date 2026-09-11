@@ -559,19 +559,36 @@ fn attach_task_details(conn: &Connection, tasks: &mut [Task]) -> Result<(), Erro
     Ok(())
 }
 
-/// Loads the full board graph and renders a Markdown export for `scope`.
-/// Shared by the Tauri command, the local API route and the dev server so a
-/// GUI, API or CLI export of the same scope + filter is byte-identical.
+/// Loads the full board graph and renders a Markdown export for `scope` +
+/// `format`. Shared by the Tauri command, the local API route and the dev
+/// server so a GUI, API or CLI export of the same scope + filter is identical.
+///
+/// - [`ExportFormat::Single`] → one combined file (the historical behavior).
+/// - [`ExportFormat::Lists`] → one `(filename, markdown)` pair per visible list;
+///   only meaningful for board scope (list/task scopes fall back to single).
 pub fn markdown_export(
     conn: &Connection,
     board_id: i64,
     scope: ExportScope,
+    format: ExportFormat,
     list_id: Option<i64>,
     task_id: Option<i64>,
     filter: &CardFilter,
-) -> Result<String, String> {
+) -> Result<Vec<(String, String)>, String> {
     let board = load_board(conn, board_id).map_err(|e| e.to_string())?;
-    taskitty_model::markdown::render_scope(&board, scope, list_id, task_id, filter, &crate::db::now_utc())
+    let now_iso = crate::db::now_utc();
+    match (scope, format) {
+        (ExportScope::Board, ExportFormat::Lists) => Ok(taskitty_model::markdown::render_board_lists(&board, filter, &now_iso)),
+        _ => {
+            let markdown = taskitty_model::markdown::render_scope(&board, scope, list_id, task_id, filter, &now_iso)?;
+            let filename = match scope {
+                ExportScope::Board => format!("board-{board_id}.md"),
+                ExportScope::List => format!("list-{}.md", list_id.unwrap_or(0)),
+                ExportScope::Task => format!("task-{}.md", task_id.unwrap_or(0)),
+            };
+            Ok(vec![(filename, markdown)])
+        }
+    }
 }
 
 /// Board layout metadata: the board row, its lists in display order (each with

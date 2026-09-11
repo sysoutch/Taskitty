@@ -16,7 +16,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use getrandom::fill;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use taskitty_model::{Board, CardFilter, ExportScope, List, Member, Tag, Task};
+use taskitty_model::{Board, CardFilter, ExportFormat, ExportScope, List, Member, Tag, Task};
 
 use crate::{db::AppDb, mutate, query, workspace};
 
@@ -105,15 +105,24 @@ struct UploadAttachment { name: String, data_base64: String, workspace: Option<S
 
 /// Markdown export request. `scope` is `"board"`, `"list"` or `"task"`; the
 /// matching id (`list_id` / `task_id`) must be present for list/task scope.
-/// `filter` accepts any subset of the GUI filter fields (missing = off).
+/// `format` is `"single"` (one combined file) or `"lists"` (one file per list,
+/// board scope only). `filter` accepts any subset of the GUI filter fields
+/// (missing = off).
 #[derive(Deserialize)]
 struct ExportMarkdown {
     board_id: i64,
     scope: ExportScope,
+    #[serde(default = "default_export_format")]
+    format: ExportFormat,
     list_id: Option<i64>,
     task_id: Option<i64>,
     filter: Option<CardFilter>,
     workspace: Option<String>,
+}
+
+fn default_export_format() -> ExportFormat {
+    // API/CLI board exports default to one file per list (card 132).
+    ExportFormat::Lists
 }
 
 fn authorize(headers: &HeaderMap, state: &ApiState) -> Result<(), ApiError> {
@@ -248,13 +257,16 @@ async fn list_tasks(headers: HeaderMap, State(state): State<ApiState>, Path(id):
 
 /// Renders a Markdown export of the requested scope from the full database
 /// graph (never the lazy-loaded UI state), applying the same `CardFilter`
-/// semantics as the GUI. The rendered text comes back in `markdown`.
+/// semantics as the GUI. Returns one `{ filename, markdown }` object per file:
+/// a single combined board file for `"single"`, or one per visible list for
+/// `"lists"` (the API/CLI default).
 async fn export_markdown(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<ExportMarkdown>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
     let filter = req.filter.unwrap_or_default();
-    let markdown = db.with_conn(|conn| query::markdown_export(conn, req.board_id, req.scope, req.list_id, req.task_id, &filter))
+    let files = db.with_conn(|conn| query::markdown_export(conn, req.board_id, req.scope, req.format, req.list_id, req.task_id, &filter))
         .map_err(ApiError::bad)?;
-    Ok(Json(json!({ "board_id": req.board_id, "scope": req.scope.to_string(), "markdown": markdown })))
+    let items: Vec<Value> = files.into_iter().map(|(filename, markdown)| json!({ "filename": filename, "markdown": markdown })).collect();
+    Ok(Json(json!({ "board_id": req.board_id, "scope": req.scope.to_string(), "format": req.format.to_string(), "files": items })))
 }
 
 async fn create_task(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<CreateTask>) -> Result<Json<Value>, ApiError> {
