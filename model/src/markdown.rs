@@ -95,6 +95,14 @@ fn push_card_bullet(out: &mut String, t: &Task) {
     if t.hidden {
         meta.push("hidden".into());
     }
+    if !t.added_datetime.is_empty() {
+        meta.push(format!("added {}", day_prefix(&t.added_datetime)));
+    }
+    if let Some(done) = &t.done_datetime {
+        if !done.is_empty() {
+            meta.push(format!("done {}", day_prefix(done)));
+        }
+    }
     if t.has_start_date {
         if let Some(start) = &t.start_datetime {
             meta.push(format!("start {}", day_prefix(start)));
@@ -381,8 +389,10 @@ mod tests {
         assert!(md.starts_with("# Board: General (id=3)\n\n"));
         assert!(md.contains("> Exported from Taskitty at `2026-09-07T18:35:00.000Z` (no filters applied)"));
         assert!(md.contains("## List: Doing (id=6) — board 'General' (id=3)"));
-        assert!(md.contains("- [ ] **Stretch calendar** (id=92) — doing · due 2026-09-08 · tags: Feature"));
+        assert!(md.contains("- [ ] **Stretch calendar** (id=92) — doing · added 2026-09-01 · due 2026-09-08 · tags: Feature"));
         assert!(md.contains("- [x] **Fix calendar stretch** (id=91)"));
+        // Done cards carry both their added and done datetimes in the bullet.
+        assert!(md.contains("added 2026-09-01 · done 2026-09-07"));
         // Completion note of the done card is included, flattened to one line.
         assert!(md.contains("> Completion note: Root cause was the viewport clamp. Fixed with min-height: 0."));
         // Hidden lists are shown by default (the toggle is off).
