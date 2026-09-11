@@ -141,9 +141,10 @@ pub struct AppModel {
     pub board: RwSignal<Option<Board>>,
     /// Draft "new card" texts per column (`list_id` → text).
     pub drafts: RwSignal<HashMap<i64, String>>,
-    /// Pasted image waiting in a quick-add input (`list_id` -> data URL); it is
-    /// attached to the card when that draft is submitted (card 89).
-    pub draft_images: RwSignal<HashMap<i64, String>>,
+    /// Pasted images waiting in a quick-add input (`list_id` → data URLs); they
+    /// are attached to the card when that draft is submitted (card 89). Multiple
+    /// pastes accumulate instead of replacing each other (card 122).
+    pub draft_images: RwSignal<HashMap<i64, Vec<String>>>,
     /// The card currently being dragged, shared by all rendered list columns.
     pub dragging_task: RwSignal<Option<i64>>,
     pub pointer_drag: RwSignal<Option<PointerDrag>>,
@@ -371,6 +372,12 @@ pub fn image_extension(mime: &str) -> &'static str {
 /// A sensible file name for a pasted image — clipboard images carry no user-visible name.
 pub fn pasted_image_name(mime: &str) -> String {
     format!("pasted-image-{}.{}", chrono::Utc::now().timestamp(), image_extension(mime))
+}
+
+/// File name for one image of a multi-paste batch (card 122): appends `-N` before
+/// the extension so images pasted in the same second stay distinct.
+pub fn pasted_image_name_seq(mime: &str, seq: usize) -> String {
+    format!("pasted-image-{}-{}.{}", chrono::Utc::now().timestamp(), seq, image_extension(mime))
 }
 
 /// Reloads the sidebar summaries.

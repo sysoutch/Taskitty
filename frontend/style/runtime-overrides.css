@@ -51,9 +51,13 @@
 .add-task {
   flex: 0 0 auto;
 }
-/* Quick-add paste-image preview (card 89): keep it a small cover strip so a big
-   pasted screenshot can never blow up the footer. Mirrored from _kanban.scss. */
-.draft-image-preview { position:relative; flex:1 1 100%; }
+/* Quick-add paste-image previews (card 89; multiple side by side from card 122):
+   thumbnails share one row above the input, each capped at a fixed cover height so
+   big pasted screenshots can never blow up the footer. A lone preview keeps the
+   full-width cover strip. Mirrored from _kanban.scss. */
+.draft-images { display:flex; gap:8px; flex:1 1 100%; flex-wrap:wrap; }
+.draft-image-preview { position:relative; flex:0 1 96px; min-width:56px; }
+.draft-image-preview:only-child { flex:1 1 auto; }
 .draft-image-preview img { display:block; width:100%; height:72px; object-fit:cover; border-radius:8px; }
 .draft-image-preview button { position:absolute; top:5px; right:5px; width:22px; height:22px; padding:0; font-size:13px; line-height:1; color:#fff; background:rgba(9,12,16,.58); border:none; border-radius:6px; cursor:pointer; }
 .load-more {

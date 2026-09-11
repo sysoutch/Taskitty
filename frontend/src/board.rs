@@ -437,18 +437,15 @@ pub fn center_on_list(list_id: i64) -> bool {
     true
 }
 
-/// Extracts the first image file from a paste event's clipboard data, if any
-/// (card 89: pasting an image into the editor or a quick-add input).
-pub fn pasted_image_file(ev: &web_sys::ClipboardEvent) -> Option<web_sys::File> {
-    let files = ev.clipboard_data()?.files()?;
-    for i in 0..files.length() {
-        if let Some(file) = files.item(i) {
-            if file.type_().starts_with("image/") {
-                return Some(file);
-            }
-        }
-    }
-    None
+/// Extracts all image files from a paste event's clipboard data, in clipboard
+/// order (card 89: pasting an image into the editor or a quick-add input; card
+/// 122: a multi-image paste returns every file instead of just the first).
+pub fn pasted_image_files(ev: &web_sys::ClipboardEvent) -> Vec<web_sys::File> {
+    let Some(files) = ev.clipboard_data().and_then(|dt| dt.files()) else { return Vec::new() };
+    (0..files.length())
+        .filter_map(|i| files.item(i))
+        .filter(|file| file.type_().starts_with("image/"))
+        .collect()
 }
 
 /// Recompute columns intersecting the board scroller plus one-column-like
@@ -1591,7 +1588,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                         <details class="context-menu dismiss-on-outside list-context" on:click=move |ev| { close_context_menu_peers(); stop_propagation(&ev) } on:contextmenu=move |ev| open_context_menu(&ev, ".list-context")>
                             <summary title="List options"><EllipsisVertical size=17 /></summary>
                             <div class="context-popover">
-                                <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { add_task_flow(m2, lid, "New Task".to_string(), None).await; }); }><Play size=14 />{"New task"}</button>
+                                <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { add_task_flow(m2, lid, "New Task".to_string(), Vec::new()).await; }); }><Play size=14 />{"New task"}</button>
                                 <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { if let Some(board_id) = m2.board.get().map(|b| b.id) { match crate::ipc::export_markdown(board_id, "list", Some(lid), None, &m2.card_filter.get()).await { Ok(markdown) => { if download_text_file(&format!("taskitty-list-{lid}.md"), &markdown).is_ok() { set_status(m2, "List markdown export started"); } else { set_status(m2, "could not start list export download"); } }, Err(e) => set_status(m2, format!("could not export list: {e}")) } } }); }><FileText size=14 />{"Export as markdown"}</button>
                                 <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::set_list_hidden(lid, !column_is_hidden(&m2, lid)).await { Ok(()) => { refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not update list: {e}")) } }); }><Eye size=14 />{move || if column_is_hidden(&m, lid) { "Show list" } else { "Hide list" }}</button>
                                 <button class="danger" type="button" on:click=move |_| { if confirm("Delete this list and all its cards?") { let m2 = m.clone(); leptos::task::spawn_local(async move { remove_list_flow(m2, lid).await; }); } }><Trash2 size=14 />{"Remove list"}</button>
@@ -1652,10 +1649,14 @@ on:dragend=move |_| m.dragging_list.set(None)
             // No "Load more" button: the bottom spacer spans the unloaded tail and its bounded
             // skeleton preview keeps every list visually populated without retaining task rows.
             <footer class="add-task">
-                {move || m.draft_images.get().get(&lid).map(|url| { let url = url.clone(); view! {
-                    <div class="draft-image-preview" title="Image pasted — it will be attached when the card is added">
-                        <img src=url alt="" />
-                        <button type="button" title="Remove image" on:click=move |_| m.draft_images.update(|d| { d.remove(&lid); })>{"×"}</button>
+                {move || m.draft_images.get().get(&lid).filter(|urls| !urls.is_empty()).map(|urls| { let urls = urls.clone(); view! {
+                    <div class="draft-images">
+                        {urls.iter().enumerate().map(move |(i, url)| { let url = url.clone(); let m3 = m.clone(); view! {
+                            <div class="draft-image-preview" title="Image pasted — it will be attached when the card is added">
+                                <img src=url alt="" />
+                                <button type="button" title="Remove image" on:click=move |_| m3.draft_images.update(|d| { if let Some(v) = d.get_mut(&lid) { v.remove(i); } })>{"×"}</button>
+                            </div>
+                        }}).collect::<Vec<_>>()}
                     </div>
                 }.into_any() })}
                 <input
@@ -1669,14 +1670,18 @@ on:dragend=move |_| m.dragging_list.set(None)
                         });
                     }
                     on:paste=move |ev| {
-                        // Pasting an image stages it for the card about to be created (card 89).
-                        let Some(file) = pasted_image_file(&ev) else { return };
+                        // Pasting images stages them for the card about to be created (card 89);
+                        // multiple pastes accumulate instead of replacing each other (card 122).
+                        let files = pasted_image_files(&ev);
+                        if files.is_empty() { return }
                         ev.prevent_default();
                         let m2 = m.clone();
                         leptos::task::spawn_local(async move {
-                            match crate::app::read_file_as_data_url(&file).await {
-                                Ok(data_url) => m2.draft_images.update(|d| { let _ = d.insert(lid, data_url); }),
-                                Err(e) => set_status(m2, format!("could not read pasted image: {e}")),
+                            for file in files {
+                                match crate::app::read_file_as_data_url(&file).await {
+                                    Ok(data_url) => m2.draft_images.update(|d| { d.entry(lid).or_default().push(data_url); }),
+                                    Err(e) => set_status(m2, format!("could not read pasted image: {e}")),
+                                }
                             }
                         });
                     }
@@ -1684,29 +1689,29 @@ on:dragend=move |_| m.dragging_list.set(None)
                         if ev.key() == "Enter" {
                             let m2 = m.clone();
                             let name = m.drafts.get().get(&lid).cloned().unwrap_or_default();
-                            let image = m.draft_images.get().get(&lid).cloned();
+                            let images = m.draft_images.get().get(&lid).cloned().unwrap_or_default();
                             if !name.trim().is_empty() {
                                 m.drafts.update(|d| {
                                     let _ = d.remove(&lid);
                                 });
-                                if image.is_some() {
+                                if !images.is_empty() {
                                     m.draft_images.update(|d| { d.remove(&lid); });
                                 }
-                                leptos::task::spawn_local(async move { add_task_flow(m2, lid, name, image).await });
+                                leptos::task::spawn_local(async move { add_task_flow(m2, lid, name, images).await });
                             }
                         }
                     }
                 />
                 <button class="btn add-card-btn" type="button" title="Add card" on:click=move |_| {
                     let name = m.drafts.get().get(&lid).cloned().unwrap_or_default();
-                    let image = m.draft_images.get().get(&lid).cloned();
+                    let images = m.draft_images.get().get(&lid).cloned().unwrap_or_default();
                     if !name.trim().is_empty() {
                         m.drafts.update(|d| { let _ = d.remove(&lid); });
-                        if image.is_some() {
+                        if !images.is_empty() {
                             m.draft_images.update(|d| { d.remove(&lid); });
                         }
                         let m2 = m.clone();
-                        leptos::task::spawn_local(async move { add_task_flow(m2, lid, name, image).await });
+                        leptos::task::spawn_local(async move { add_task_flow(m2, lid, name, images).await });
                     }
                 }>+</button>
             </footer>
@@ -1715,7 +1720,7 @@ on:dragend=move |_| m.dragging_list.set(None)
     .into_any()
 }
 
-async fn add_task_flow(m: AppModel, list_id: i64, name: String, image: Option<String>) {
+async fn add_task_flow(m: AppModel, list_id: i64, name: String, images: Vec<String>) {
     crate::ipc::dbg_log(&format!("add_task start list={list_id} name={name:?}")).await;
     match crate::ipc::add_task(list_id, name.clone()).await {
         Ok(task_id) => {
@@ -1738,20 +1743,30 @@ async fn add_task_flow(m: AppModel, list_id: i64, name: String, image: Option<St
                 m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loaded += 1; st.total += 1; } });
                 m.board_gen.update(|g| *g = g.wrapping_add(1));
             }
-            // A pasted image (card 89) is attached to the freshly created card.
-            if let Some(data_url) = image {
-                match crate::app::split_data_url(&data_url) {
+            // Pasted images (card 89) are attached to the freshly created card; a
+            // batch of several accumulates on it instead of replacing each other
+            // (card 122).
+            let mut attached = 0usize;
+            for (i, data_url) in images.iter().enumerate() {
+                match crate::app::split_data_url(data_url) {
                     Some((mime, b64)) => {
-                        let img_name = crate::app::pasted_image_name(&mime);
+                        let img_name = if images.len() > 1 {
+                            crate::app::pasted_image_name_seq(&mime, i + 1)
+                        } else {
+                            crate::app::pasted_image_name(&mime)
+                        };
                         match crate::ipc::add_attachment(task_id, img_name.clone(), b64).await {
-                            Ok(_) => set_status(m, format!("Card added with image ({img_name})")),
+                            Ok(_) => attached += 1,
                             Err(e) => set_status(m, format!("card added; could not attach image: {e}")),
                         }
                     }
                     None => set_status(m, "card added; could not read pasted image"),
                 }
-            } else {
+            }
+            if images.is_empty() {
                 set_status(m, "Card added");
+            } else {
+                set_status(m, format!("Card added with {} image{}", attached, if attached == 1 { "" } else { "s" }));
             }
             crate::ipc::dbg_log(&format!("add_task optimistic id={task_id} list={list_id}")).await;
             refresh_board(m).await;

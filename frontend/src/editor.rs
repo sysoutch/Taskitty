@@ -111,11 +111,13 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
     view! {
         <div class="overlay" on:click=move |_| m.editing.set(None)>
             <div class="editor" on:click=move |ev| ev.stop_propagation() on:paste=move |ev| {
-                // Pasting an image anywhere in the editor attaches it to the card (card 89).
-                let Some(file) = crate::board::pasted_image_file(&ev) else { return };
+                // Pasting images anywhere in the editor attaches them to the card (card 89); a
+                // multi-image paste attaches every file and keeps existing attachments (card 122).
+                let files = crate::board::pasted_image_files(&ev);
+                if files.is_empty() { return }
                 ev.prevent_default();
                 let m2 = m.clone();
-                leptos::task::spawn_local(async move { paste_image_flow(m2, id, file).await });
+                leptos::task::spawn_local(async move { paste_images_flow(m2, id, files).await });
             }>
                 <header class="editor-head">
                     <div><span class="eyebrow">Task details</span><h3>Edit task</h3></div>
@@ -692,19 +694,29 @@ fn format_size(n: usize) -> String {
     }
 }
 
-/// Attaches an image pasted into the editor to the card (card 89): reads the
-/// clipboard file, then reuses the regular attachment upload flow.
-async fn paste_image_flow(m: AppModel, task_id: i64, file: web_sys::File) {
-    let mime = if file.type_().is_empty() { "image/png".to_string() } else { file.type_().to_string() };
-    match crate::app::read_file_as_data_url(&file).await {
-        Ok(data_url) => {
-            let Some((_, b64)) = crate::app::split_data_url(&data_url) else {
-                set_status(m, "could not read pasted image");
-                return;
-            };
-            upload_attachment_flow(m, task_id, crate::app::pasted_image_name(&mime), b64).await;
+/// Attaches images pasted into the editor to the card (card 89): reads each
+/// clipboard file, then reuses the regular attachment upload flow. Uploads
+/// accumulate on the card instead of replacing it (card 122); a batch of several
+/// gets `-N` name suffixes so same-second pastes stay distinct.
+async fn paste_images_flow(m: AppModel, task_id: i64, files: Vec<web_sys::File>) {
+    let batch = files.len();
+    for (i, file) in files.into_iter().enumerate() {
+        let mime = if file.type_().is_empty() { "image/png".to_string() } else { file.type_().to_string() };
+        match crate::app::read_file_as_data_url(&file).await {
+            Ok(data_url) => {
+                let Some((_, b64)) = crate::app::split_data_url(&data_url) else {
+                    set_status(m.clone(), "could not read pasted image");
+                    continue;
+                };
+                let name = if batch > 1 {
+                    crate::app::pasted_image_name_seq(&mime, i + 1)
+                } else {
+                    crate::app::pasted_image_name(&mime)
+                };
+                upload_attachment_flow(m.clone(), task_id, name, b64).await;
+            }
+            Err(e) => set_status(m.clone(), format!("could not read pasted image: {e}")),
         }
-        Err(e) => set_status(m, format!("could not read pasted image: {e}")),
     }
 }
 

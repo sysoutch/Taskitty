@@ -680,12 +680,26 @@
     border-style: dashed;
 }
 
-/* Pasted-image preview staged in a quick-add input (card 89). It is capped at a
-   fixed cover height on its own row, so a large pasted screenshot can never blow
-   up the footer or push the add-card controls out of reach. */
+/* Pasted-image previews staged in a quick-add input (card 89). They sit on their
+   own row above the input; multiple pastes line up side by side (card 122), each
+   capped at a fixed cover height so large screenshots can never blow up the footer
+   or push the add-card controls out of reach. */
+.draft-images {
+    display: flex;
+    gap: 8px;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+}
+
 .draft-image-preview {
     position: relative;
-    flex: 1 1 100%;
+    /* Thumbnails share the row when several are staged (card 122); a lone preview keeps the full-width cover. */
+    flex: 0 1 96px;
+    min-width: 56px;
+}
+
+.draft-image-preview:only-child {
+    flex: 1 1 auto;
 }
 
 .draft-image-preview img {

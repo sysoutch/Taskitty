@@ -875,8 +875,9 @@ pub fn get_outlook_tasks(conn: &Connection) -> Result<Vec<OutlookTask>, Error> {
 // ---------------------------------------------------------------------------
 
 /// All attachments linked to card `task_id` (`card_attachment` join), with the
-/// full `file` BLOB so the UI can render image previews as data URLs. The DDL
-/// makes `card_attachment.card_id` a primary key, so at most one row comes back.
+/// full `file` BLOB so the UI can render image previews as data URLs. A card
+/// may carry several attachments (card 122); rows come back in attachment
+/// insertion order (`a.rowid`).
 pub fn card_attachments(conn: &Connection, task_id: i64) -> Result<Vec<Attachment>, Error> {
     let sql = "SELECT a.id, a.name, a.description, a.file, a.isGif, a.width, a.height, \
                a.filePath, a.isAbsolutePath, a.assetGUID, a.link, a.addedDateTime \

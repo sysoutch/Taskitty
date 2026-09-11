@@ -885,32 +885,14 @@ pub fn remove_member_from_board(conn: &Connection, board_id: i64, member_id: i64
 
 // --- Attachments -----------------------------------------------------------------
 
-/// Inserts an attachment row and links it to the card. The preserved Unity DDL
-/// makes `card_attachment.card_id` a primary key (one link per card), so a new
-/// upload *replaces* the previous one: its link is dropped and, when nothing
-/// else references it, the old row is deleted too. Returns the new id.
+/// Inserts an attachment row and links it to the card. A card may carry any
+/// number of attachments (card 122): uploads accumulate, so pasting a new
+/// image keeps the ones already on the card — remove them explicitly with
+/// [`remove_attachment`]. Returns the new id.
 pub fn add_attachment(conn: &Connection, card_id: i64, name: &str, data: &[u8]) -> Result<i64, Error> {
     conn.query_row(
         "SELECT id FROM card WHERE id = ? AND deleted = 0", params![card_id], |r| r.get::<_, i64>(0),
     )?;
-
-    if let Ok(old) = conn.query_row(
-        "SELECT attachment_id FROM card_attachment WHERE card_id = ?", params![card_id], |r| r.get::<_, i64>(0),
-    ) {
-        // A card can only have one linked attachment in the preserved schema.
-        // Replacing that attachment must also clear a cover that pointed to it.
-        conn.execute("UPDATE card SET coverAttachmentId = NULL WHERE id = ? AND coverAttachmentId = ?", params![card_id, old])?;
-        conn.execute("DELETE FROM card_attachment WHERE card_id = ?", params![card_id])?;
-        let refs: i64 = conn.query_row(
-            "SELECT (SELECT COUNT(*) FROM comment_attachment WHERE attachment_id = ?) \
-                   + (SELECT COUNT(*) FROM note_attachment WHERE attachment_id = ?) \
-                   + (SELECT COUNT(*) FROM card WHERE coverAttachmentId = ?)",
-            params![old, old, old], |r| r.get(0),
-        )?;
-        if refs == 0 {
-            conn.execute("DELETE FROM attachment WHERE id = ?", params![old])?;
-        }
-    }
 
     let now = now_utc();
     conn.execute(

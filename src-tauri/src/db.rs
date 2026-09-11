@@ -27,6 +27,7 @@ impl AppDb {
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         conn.execute_batch(SCHEMA)?;
         migrate_board_position(&conn)?;
+        migrate_card_attachments(&conn)?;
         Ok(Self { path: path.to_path_buf(), conn: Mutex::new(conn) })
     }
 
@@ -57,6 +58,29 @@ fn migrate_board_position(conn: &Connection) -> Result<(), rusqlite::Error> {
     for (pos, id) in ids.into_iter().enumerate() {
         conn.execute("UPDATE board SET position = ? WHERE id = ?", params![pos as i64, id])?;
     }
+    Ok(())
+}
+
+/// Additive schema evolution for multi-attachment cards: workspaces created
+/// before `card_attachment` had its own row id carry the Unity DDL where
+/// `card_id` is the primary key (one link per card). SQLite cannot change a
+/// primary key in place, so the table is rebuilt — new shape from SCHEMA, rows
+/// copied over, old table dropped. No-op when the `id` column already exists
+/// (fresh databases create it via SCHEMA).
+fn migrate_card_attachments(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let has_id: i64 = conn
+        .query_row("SELECT COUNT(*) FROM pragma_table_info('card_attachment') WHERE name = 'id'", [], |r| r.get(0))?;
+    if has_id > 0 {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "BEGIN;
+         CREATE TABLE card_attachment_new (id INTEGER PRIMARY KEY AUTOINCREMENT, card_id INTEGER NOT NULL, attachment_id INTEGER, FOREIGN KEY(card_id) REFERENCES card(id) ON DELETE CASCADE, FOREIGN KEY(attachment_id) REFERENCES attachment(id) ON DELETE SET NULL);
+         INSERT INTO card_attachment_new (card_id, attachment_id) SELECT card_id, attachment_id FROM card_attachment;
+         DROP TABLE card_attachment;
+         ALTER TABLE card_attachment_new RENAME TO card_attachment;
+         COMMIT;",
+    )?;
     Ok(())
 }
 

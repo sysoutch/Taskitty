@@ -1845,7 +1845,7 @@ mod compatibility_tests {
     }
 
     #[test]
-    fn attachments_store_replace_and_remove() {
+    fn attachments_store_append_and_remove() {
         let dbh = open_test_db();
         let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Attach", None)).unwrap();
         let lid = load(&dbh, bid).lists[0].id;
@@ -1875,19 +1875,27 @@ mod compatibility_tests {
         dbh.with_conn(|c| mutate::set_card_cover(c, tid, Some(a1))).unwrap();
         assert_eq!(dbh.with_conn(|c| query::card_cover(c, tid)).unwrap().map(|cover| cover.id), Some(a1));
 
-        // The DDL allows one link per card: a second upload replaces the first
-        // (ids may be reused — no AUTOINCREMENT in the Unity DDL).
+        // A card may carry several attachments (card 122): a second upload
+        // accumulates instead of replacing the first.
         let pdf = vec![0x25, 0x50, 0x44, 0x46, 0x2D];
-        let _a2: i64 = dbh.with_conn(|c| mutate::add_attachment(c, tid, "doc.pdf", &pdf)).unwrap();
+        let a2: i64 = dbh.with_conn(|c| mutate::add_attachment(c, tid, "doc.pdf", &pdf)).unwrap();
+        assert_ne!(a1, a2);
+        let list = dbh.with_conn(|c| query::card_attachments(c, tid)).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].id, a1); // insertion order
+        assert_eq!(list[1].name, "doc.pdf");
+        // The cover survives an additional upload.
+        assert_eq!(dbh.with_conn(|c| query::card_cover(c, tid)).unwrap().map(|cover| cover.id), Some(a1));
+        assert_eq!(count(&dbh, "attachment"), 2);
+
+        // Removing one attachment leaves the rest on the card.
+        dbh.with_conn(|c| mutate::remove_attachment(c, a2)).unwrap();
         let list = dbh.with_conn(|c| query::card_attachments(c, tid)).unwrap();
         assert_eq!(list.len(), 1);
-        assert_eq!(list[0].name, "doc.pdf");
-        assert!(dbh.with_conn(|c| query::card_cover(c, tid)).unwrap().is_none());
-        // The replaced row was dropped (nothing else referenced it).
+        assert_eq!(list[0].id, a1);
         assert_eq!(count(&dbh, "attachment"), 1);
 
-        let current_id = list[0].id;
-        dbh.with_conn(|c| mutate::remove_attachment(c, current_id)).unwrap();
+        dbh.with_conn(|c| mutate::remove_attachment(c, a1)).unwrap();
         let list = dbh.with_conn(|c| query::card_attachments(c, tid)).unwrap();
         assert!(list.is_empty());
         assert_eq!(count(&dbh, "attachment"), 0);
