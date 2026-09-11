@@ -1763,11 +1763,24 @@ async fn add_task_flow(m: AppModel, list_id: i64, name: String, images: Vec<Stri
                     None => set_status(m, "card added; could not read pasted image"),
                 }
             }
-            if images.is_empty() {
-                set_status(m, "Card added");
-            } else {
-                set_status(m, format!("Card added with {} image{}", attached, if attached == 1 { "" } else { "s" }));
+            // Auto-assign text-suggested tags (card 121): quick add only has a title, so
+            // suggestions come from it. Runs only when both the workspace preference and
+            // this board's option are enabled; already-assigned ids stay excluded.
+            let mut auto_assigned = 0usize;
+            if m.auto_assign_tags_ws.get() {
+                if let Some(board) = m.board.get().filter(|board| board.auto_assign_suggested_tags) {
+                    for tag in crate::editor::suggested_tags(&board.tags, &[], &name, None) {
+                        if crate::ipc::add_tag_to_card(task_id, tag.id).await.is_ok() {
+                            auto_assigned += 1;
+                        }
+                    }
+                }
             }
+            let mut status = if images.is_empty() { "Card added".to_string() } else { format!("Card added with {} image{}", attached, if attached == 1 { "" } else { "s" }) };
+            if auto_assigned > 0 {
+                status.push_str(&format!(" — {} suggested tag{} assigned", auto_assigned, if auto_assigned == 1 { "" } else { "s" }));
+            }
+            set_status(m, status);
             crate::ipc::dbg_log(&format!("add_task optimistic id={task_id} list={list_id}")).await;
             refresh_board(m).await;
         }

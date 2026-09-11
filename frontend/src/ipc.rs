@@ -148,8 +148,12 @@ pub async fn list_boards() -> Result<Vec<Board>, String> {
 }
 
 /// `open_board(boardId)` → the full board graph (lists → tasks → ...). Kept for
-/// small boards and diagnostics; the UI normally opens lazily below.
+/// small boards and diagnostics; the UI normally opens lazily below. In browser
+/// mode this resolves through the lists endpoint — same board row (description,
+/// members, auto-assign flag), just without task rows, which is all its only
+/// caller (the Board settings overlay) reads.
 pub async fn open_board(board_id: i64) -> Result<Board, String> {
+    if !is_tauri() { return browser_get(&format!("/browser-api/boards/{board_id}/lists")).await; }
     invoke("open_board", one("boardId", serde_json::json!(board_id))).await
 }
 
@@ -456,6 +460,9 @@ pub async fn remove_tag(tag_id: i64) -> Result<(), String> {
 
 /// `add_tag_to_card(cardId, tagId)`.
 pub async fn add_tag_to_card(card_id: i64, tag_id: i64) -> Result<(), String> {
+    if !is_tauri() {
+        return browser_post::<()>(&format!("/browser-api/tasks/{card_id}/tags"), serde_json::json!({ "tag_id": tag_id })).await;
+    }
     let mut args = Map::new();
     args.insert("cardId".into(), serde_json::json!(card_id));
     args.insert("tagId".into(), serde_json::json!(tag_id));
@@ -553,6 +560,18 @@ pub async fn save_board_description(board_id: i64, description: String) -> Resul
     args.insert("boardId".into(), serde_json::json!(board_id));
     args.insert("description".into(), Value::String(description));
     invoke::<()>("save_board_description", args).await
+}
+
+/// `save_board_auto_assign_tags(boardId, enabled)` — per-board toggle for auto-assigning
+/// text-suggested tags when tasks are saved (card 121).
+pub async fn save_board_auto_assign_tags(board_id: i64, enabled: bool) -> Result<(), String> {
+    if !is_tauri() {
+        return browser_post::<()>(&format!("/browser-api/boards/{board_id}/auto-assign-tags"), serde_json::json!({ "enabled": enabled })).await;
+    }
+    let mut args = Map::new();
+    args.insert("boardId".into(), serde_json::json!(board_id));
+    args.insert("enabled".into(), Value::Bool(enabled));
+    invoke::<()>("save_board_auto_assign_tags", args).await
 }
 
 // --- List ordering (list drag & drop) --------------------------------------------

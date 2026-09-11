@@ -49,7 +49,7 @@ fn f64_(row: &Row, i: usize) -> Result<f64, Error> {
 // Boards
 // ---------------------------------------------------------------------------
 
-const BOARD_COLS: &str = "id,name,description,syncWithTrello,trelloBoardId,lastTrelloBoardChangeCheckDateTime,hasBackgroundColor,backgroundColor,moveCardOnMarkDone,moveCardOnMarkDoneToListId,moveCardOnMarkDoing,moveCardOnMarkDoingToListId,moveCardOnMarkOnHold,moveCardOnMarkOnHoldToListId";
+const BOARD_COLS: &str = "id,name,description,syncWithTrello,trelloBoardId,lastTrelloBoardChangeCheckDateTime,hasBackgroundColor,backgroundColor,moveCardOnMarkDone,moveCardOnMarkDoneToListId,moveCardOnMarkDoing,moveCardOnMarkDoingToListId,moveCardOnMarkOnHold,moveCardOnMarkOnHoldToListId,autoAssignSuggestedTags";
 
 fn map_board_row(row: &Row) -> Result<Board, Error> {
     Ok(Board {
@@ -67,6 +67,7 @@ fn map_board_row(row: &Row) -> Result<Board, Error> {
         move_card_on_mark_doing_to_list_id: int_(row, 11)?,
         move_card_on_mark_on_hold: bool_(row, 12)?,
         move_card_on_mark_on_hold_to_list_id: int_(row, 13)?,
+        auto_assign_suggested_tags: bool_(row, 14)?,
         ..Default::default()
     })
 }

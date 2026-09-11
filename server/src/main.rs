@@ -92,6 +92,24 @@ async fn browser_move_board(headers: HeaderMap, State(state): State<BrowserState
     state.db.with_conn(|conn| mutate::move_board(conn, id, body.before_board_id)).map(|_| Json(json!(null))).map_err(db_error)
 }
 
+/// Body of POST /browser-api/boards/{id}/auto-assign-tags - the per-board auto tag
+/// assignment toggle (card 121), mirroring the desktop save_board_auto_assign_tags command.
+#[derive(serde::Deserialize)] struct AutoAssignBody { enabled: bool }
+
+async fn browser_board_auto_assign_tags(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>, Json(body): Json<AutoAssignBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::set_board_auto_assign_tags(conn, id, body.enabled)).map(|_| Json(json!(null))).map_err(db_error)
+}
+
+/// Body of POST /browser-api/tasks/{id}/tags - assigns a tag to a card (card 121 auto-
+/// assignment needs this in browser mode, where quick add works but Tauri IPC does not).
+#[derive(serde::Deserialize)] struct TagTaskBody { tag_id: i64 }
+
+async fn browser_tag_task(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>, Json(body): Json<TagTaskBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::add_tag_to_card(conn, id, body.tag_id)).map(|_| Json(json!(null))).map_err(db_error)
+}
+
 /// Resolve Trunk's output from this crate's manifest path rather than the
 /// process working directory. `cargo run -p server` runs from the workspace
 /// root, where a literal `../frontend/dist` pointed outside this repository
@@ -120,6 +138,8 @@ async fn main() {
         .route("/browser-api/tasks", post(browser_create_task))
         .route("/browser-api/boards/{id}/export-markdown", post(browser_export_markdown))
         .route("/browser-api/boards/{id}/move", post(browser_move_board))
+        .route("/browser-api/boards/{id}/auto-assign-tags", post(browser_board_auto_assign_tags))
+        .route("/browser-api/tasks/{id}/tags", post(browser_tag_task))
         .with_state(BrowserState { db })
         .fallback_service(ServeDir::new(site_root));
 

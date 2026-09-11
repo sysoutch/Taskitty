@@ -3231,6 +3231,36 @@ textarea {
   margin-top: 16px;
 }
 
+.board-auto-assign {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.board-auto-assign input[type=checkbox] {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+.board-auto-assign span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.board-auto-assign strong {
+  font-size: 13px;
+  color: var(--text);
+}
+.board-auto-assign small {
+  line-height: 1.4;
+}
+
 .board-row .board-settings-btn {
   margin-left: auto;
   opacity: 0;
@@ -6102,6 +6132,17 @@ textarea {
 
 .settings-api-grid .settings-section {
   margin: 0;
+}
+
+.settings-tasks-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.settings-tasks-grid .settings-section {
+  margin: 0;
+  max-width: 560px;
 }
 
 .settings-about-card {

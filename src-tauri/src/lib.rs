@@ -195,6 +195,11 @@ fn save_board_workflow_rules(board_id: i64, move_done: bool, done_list_id: i64, 
 }
 
 #[tauri::command]
+fn save_board_auto_assign_tags(board_id: i64, enabled: bool, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::set_board_auto_assign_tags(conn, board_id, enabled)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn remove_board(board_id: i64, state: State<'_, AppState>) -> Result<(), String> {
     with_db(&state, |conn| mutate::remove_board(conn, board_id)).map_err(|e| e.to_string())
 }
@@ -1149,7 +1154,7 @@ pub fn run() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             dbg_log,
-            list_boards, open_board, board_lists, list_page, task_detail, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, remove_board,
+            list_boards, open_board, board_lists, list_page, task_detail, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, save_board_auto_assign_tags, remove_board,
             list_notes, create_note, save_note, remove_note,
             add_list, rename_list, remove_list, set_list_hidden, move_all_tasks, minimize_window, start_window_drag, toggle_window_maximized, window_is_maximized, close_window, open_external_url,
             add_task, save_task, set_card_date, delete_task, copy_task, remove_all_checklists, remove_all_tags_from_card, set_task_hidden, toggle_done, toggle_doing, toggle_on_hold, toggle_released, move_task,
@@ -1290,6 +1295,57 @@ mod compatibility_tests {
         assert_eq!(board.move_card_on_mark_done_to_list_id, list_a);
 
         assert!(dbh.with_conn(|c| mutate::save_board_workflow_rules(c, board_a, true, list_b, false, list_a, false, list_a)).is_err());
+    }
+
+    #[test]
+    fn board_auto_assign_tags_defaults_on_and_toggles() {
+        let dbh = open_test_db();
+        let board = dbh.with_conn(|c| mutate::create_board(c, "Auto", None)).unwrap();
+
+        // Fresh boards ship with the option enabled (card 121).
+        assert!(load(&dbh, board).auto_assign_suggested_tags);
+
+        dbh.with_conn(|c| mutate::set_board_auto_assign_tags(c, board, false)).unwrap();
+        assert!(!load(&dbh, board).auto_assign_suggested_tags);
+
+        dbh.with_conn(|c| mutate::set_board_auto_assign_tags(c, board, true)).unwrap();
+        assert!(load(&dbh, board).auto_assign_suggested_tags);
+    }
+
+    #[test]
+    fn board_auto_assign_column_migrates_existing_workspaces() {
+        // A workspace created before the auto tag option: the old DDL has no
+        // board.autoAssignSuggestedTags column. Opening it must add the column
+        // with its default of 1 (enabled) without touching existing rows.
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("taskitty-mig-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy-auto.sqlite");
+        let _ = std::fs::remove_file(&path);
+
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            // Old board DDL (no autoAssignSuggestedTags column) plus the tables boards need.
+            conn.execute_batch(
+                "CREATE TABLE board (id INTEGER PRIMARY KEY, syncWithTrello BOOLEAN DEFAULT 0, trelloBoardId TEXT, \
+                 lastTrelloBoardChangeCheckDateTime TEXT, name TEXT, description TEXT, hasBackgroundColor BOOLEAN DEFAULT 0, \
+                 backgroundColor TEXT, backgroundImage BLOB, moveCardOnMarkDone BOOLEAN DEFAULT 0, \
+                 moveCardOnMarkDoneToListId INTEGER DEFAULT 0, moveCardOnMarkDoing BOOLEAN DEFAULT 0, \
+                 moveCardOnMarkDoingToListId INTEGER DEFAULT 0, moveCardOnMarkOnHold BOOLEAN DEFAULT 0, \
+                 moveCardOnMarkOnHoldToListId INTEGER DEFAULT 0, deleted BOOLEAN DEFAULT 0);",
+            )
+            .unwrap();
+            conn.execute("INSERT INTO board (name) VALUES ('Legacy')", rusqlite::params![]).unwrap();
+        }
+
+        let dbh = db::AppDb::open(&path).expect("migration must apply cleanly");
+        let boards = dbh.with_conn(|c| query::list_boards(c)).unwrap();
+        assert_eq!(boards.len(), 1);
+        // The migrated row reads as enabled (column default 1), and the toggle works afterwards.
+        assert!(boards[0].auto_assign_suggested_tags);
+        let id = boards[0].id;
+        dbh.with_conn(|c| mutate::set_board_auto_assign_tags(c, id, false)).unwrap();
+        assert!(!dbh.with_conn(|c| query::load_board(c, id).unwrap()).auto_assign_suggested_tags);
     }
 
     #[test]

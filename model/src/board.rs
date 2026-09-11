@@ -43,6 +43,13 @@ pub struct Board {
     pub move_card_on_mark_on_hold: bool,
     pub move_card_on_mark_on_hold_to_list_id: i64,
 
+    // --- Rust extensions (no Unity counterpart) ------------------------------
+    /// Auto-assign text-suggested tags when a task is saved. Enabled by default;
+    /// payloads that predate the column deserialize as enabled rather than
+    /// silently turning the feature off.
+    #[serde(default = "default_auto_assign_suggested_tags")]
+    pub auto_assign_suggested_tags: bool,
+
     // --- Transient (not a column) ------------------------------------------
     /// Lists of this board in display order. Empty for the sidebar summary.
     pub lists: Vec<List>,
@@ -50,4 +57,10 @@ pub struct Board {
     pub tags: Vec<Tag>,
     /// Members assigned to this board (`board_member` links).
     pub members: Vec<Member>,
+}
+
+/// Serde default for [`Board::auto_assign_suggested_tags`] — the option ships
+/// enabled, so a missing field must not read as "off".
+fn default_auto_assign_suggested_tags() -> bool {
+    true
 }

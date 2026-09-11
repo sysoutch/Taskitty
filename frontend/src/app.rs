@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use leptos::prelude::*;
-use lucide_leptos::{CalendarDays, Copy, FileText, Flag, FolderKanban, GitBranch, House, Maximize, Minus, Moon, Network, Pin, PinOff, Settings, StickyNote, Sun, TrendingUp, X};
+use lucide_leptos::{CalendarDays, Copy, FileText, Flag, FolderKanban, GitBranch, House, Maximize, Minus, Moon, Network, Pin, PinOff, Settings, StickyNote, Sun, Tag, TrendingUp, X};
 use taskitty_model::{Board, Member, MilestoneCategory, Note, Task};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue}; // for timers and `.dyn_ref()` downcasts
 
@@ -300,6 +300,11 @@ pub struct AppModel {
     /// Wordmark variant from Settings → Appearance (`auto`/`blue`/`yellow`/
     /// `green`); persisted to localStorage.
     pub wordmark: RwSignal<String>,
+    /// Workspace-level auto tag assignment (Settings → Tasks): when a task is
+    /// saved, tags suggested from its text are assigned automatically. Combined
+    /// with each board's own option — both must be enabled for it to run.
+    /// Enabled by default; persisted to localStorage like the other preferences.
+    pub auto_assign_tags_ws: RwSignal<bool>,
     /// Per-theme accent overrides (`theme id` → `#rrggbb`) from Settings →
     /// Appearance; persisted to localStorage as JSON and applied on `<html>`.
     pub accent_overrides: RwSignal<HashMap<String, String>>,
@@ -1653,6 +1658,12 @@ pub fn App() -> impl IntoView {
         .and_then(|storage| storage.get_item("taskitty.wordmark").ok().flatten())
         .filter(|wordmark| is_known_wordmark(wordmark))
         .unwrap_or_else(|| "auto".to_string());
+    // Auto tag assignment ships enabled; only an explicit stored "0" turns it off.
+    let saved_auto_assign = web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item("taskitty.autoAssignSuggestedTags").ok().flatten())
+        .map(|value| value != "0")
+        .unwrap_or(true);
     // Retired `-blue` variants merge into their base theme (accent is now a
     // separate setting): seed an explicit override so the look survives. A
     // custom accent saved under the old variant's own key describes what they
@@ -1746,6 +1757,7 @@ pub fn App() -> impl IntoView {
         theme: RwSignal::new(saved_theme),
         dark_mode: RwSignal::new(saved_dark),
         wordmark: RwSignal::new(saved_wordmark),
+        auto_assign_tags_ws: RwSignal::new(saved_auto_assign),
         accent_overrides: RwSignal::new(accent_overrides),
         header_text_overrides: RwSignal::new(load_header_text_overrides()),
         column_space: RwSignal::new(Vec::new()),
@@ -1815,6 +1827,17 @@ pub fn App() -> impl IntoView {
         if let Some(window) = web_sys::window() {
             if let Ok(Some(storage)) = window.local_storage() {
                 let _ = storage.set_item("taskitty.wordmark", &wordmark);
+            }
+        }
+    });
+
+    // Workspace auto tag assignment (card 121): persist the preference so it
+    // survives reloads like the other browser-shell settings.
+    Effect::new(move |_| {
+        let enabled = m.auto_assign_tags_ws.get();
+        if let Some(window) = web_sys::window() {
+            if let Ok(Some(storage)) = window.local_storage() {
+                let _ = storage.set_item("taskitty.autoAssignSuggestedTags", if enabled { "1" } else { "0" });
             }
         }
     });
@@ -2163,12 +2186,15 @@ fn BoardSettingsOverlay(m: AppModel) -> AnyView {
         let description = RwSignal::new(String::new());
         let assigned: RwSignal<Vec<i64>> = RwSignal::new(Vec::new());
         let active_tab = RwSignal::new("general");
+        // Per-board auto tag assignment (card 121). Ships enabled; the full board load below confirms it.
+        let auto_assign = RwSignal::new(true);
 
         // The sidebar summary has no description or member links, so load the full board once.
         leptos::task::spawn_local(async move {
             if let Ok(full) = crate::ipc::open_board(id).await {
                 description.set(full.description.unwrap_or_default());
                 assigned.set(full.members.iter().map(|member| member.id).collect());
+                auto_assign.set(full.auto_assign_suggested_tags);
             }
         });
 
@@ -2189,6 +2215,24 @@ fn BoardSettingsOverlay(m: AppModel) -> AnyView {
                 view! {
                     <label class="field"><span>{"Board name"}</span><input prop:value=move || title.get() on:input=move |ev| title.set(event_target_value(&ev)) /></label>
                     <label class="field"><span>{"Description"}</span><textarea rows=4 placeholder="What is this board for?" prop:value=move || description.get() on:input=move |ev| description.set(event_target_value(&ev))></textarea></label>
+                    <label class="field board-auto-assign" title="Assign text-matching tags automatically when tasks are saved. Also requires the workspace option in Settings → Tasks.">
+                        <input type="checkbox" prop:checked=move || auto_assign.get() on:change=move |_| {
+                            // The native label/checkbox toggle already flipped the DOM; read the
+                            // signal (still holding the previous value) to derive the new one. A
+                            // change handler fires exactly once per user toggle, no matter where
+                            // in the row they click — a label-level click would double-fire via
+                            // the browser's forwarded activation click.
+                            let next = !auto_assign.get();
+                            auto_assign.set(next);
+                            leptos::task::spawn_local(async move {
+                                match crate::ipc::save_board_auto_assign_tags(id, next).await {
+                                    Ok(()) => set_status(m, "Board setting saved"),
+                                    Err(e) => { auto_assign.set(!next); set_status(m, format!("could not save board setting: {e}")); }
+                                }
+                            });
+                        } />
+                        <span><strong>{"Auto-assign suggested tags"}</strong><small class="muted">{"Assign text-matching tags when tasks are saved. Also requires the workspace option in Settings → Tasks."}</small></span>
+                    </label>
                     <div class="row overlay-actions">
                         <button class="btn primary" on:click=move |_| {
                             let name = title.get().trim().to_string();
@@ -2387,6 +2431,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                     <div class="settings-tabs" role="tablist" aria-label="Settings sections">
                         <span>"APPLICATION"</span>
                         <button type="button" role="tab" aria-selected=move || active_tab.get() == "general" class:active=move || active_tab.get() == "general" on:click=move |_| active_tab.set("general")><span class="settings-tab-icon">"Aa"</span>"Appearance"</button>
+                        <button type="button" role="tab" aria-selected=move || active_tab.get() == "tasks" class:active=move || active_tab.get() == "tasks" on:click=move |_| active_tab.set("tasks")><span class="settings-tab-icon">"#"</span>"Tasks"</button>
                         <span>"INTEGRATIONS"</span>
                         <button type="button" role="tab" aria-selected=move || active_tab.get() == "automation" class:active=move || active_tab.get() == "automation" on:click=move |_| active_tab.set("automation")><span class="settings-tab-icon">"<>"</span>"Automation API"</button>
                     </div>
@@ -2395,7 +2440,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
 
                 <div class="settings-main">
                     <header class="settings-head">
-                        <div><span class="eyebrow">"APPLICATION SETTINGS"</span><h2>{move || if active_tab.get() == "general" { "Appearance" } else { "Automation API" }}</h2></div>
+                        <div><span class="eyebrow">"APPLICATION SETTINGS"</span><h2>{move || if active_tab.get() == "general" { "Appearance" } else if active_tab.get() == "tasks" { "Tasks" } else { "Automation API" }}</h2></div>
                         <button class="icon-btn settings-close" type="button" title="Close settings" aria-label="Close settings" on:click=close><X size=19 /></button>
                     </header>
 
@@ -2475,6 +2520,17 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                             <section class="settings-section settings-context">
                                 <header><div><h3>"Current workspace"</h3><p class="muted">"Visual preferences apply without changing workspace data."</p></div></header>
                                 <div class="settings-context-row"><span class="settings-context-icon"><FolderKanban size=20 /></span><div><strong>{move || m.active_workspace_name.get()}</strong><small>"Active Taskitty database"</small></div><span class="settings-safe">"Data untouched"</span></div>
+                            </section>
+                        </div>
+
+                        <div class="settings-tasks-grid" class:hidden=move || active_tab.get() != "tasks">
+                            <section class="settings-section settings-auto-tags">
+                                <header><div><h3>"Tag suggestions"</h3><p class="muted">"When a task is saved, tags whose names appear in its text are assigned automatically. Boards can switch the option off per board."</p></div></header>
+                                <button class="dark-toggle-row tasks-toggle-row" type="button" aria-pressed=move || m.auto_assign_tags_ws.get() on:click=move |_| m.auto_assign_tags_ws.update(|v| *v = !*v)>
+                                    <span class="dark-toggle-icon"><Tag size=18 /></span>
+                                    <span class="dark-toggle-copy"><strong>"Auto-assign suggested tags"</strong><small>{move || if m.auto_assign_tags_ws.get() { "On — matching tags are added when a task is saved" } else { "Off — suggestions stay manual in the editor" }}</small></span>
+                                    <span class="dark-switch" aria-hidden="true"></span>
+                                </button>
                             </section>
                         </div>
 

@@ -28,6 +28,7 @@ impl AppDb {
         conn.execute_batch(SCHEMA)?;
         migrate_board_position(&conn)?;
         migrate_card_attachments(&conn)?;
+        migrate_board_auto_assign_tags(&conn)?;
         Ok(Self { path: path.to_path_buf(), conn: Mutex::new(conn) })
     }
 
@@ -81,6 +82,20 @@ fn migrate_card_attachments(conn: &Connection) -> Result<(), rusqlite::Error> {
          ALTER TABLE card_attachment_new RENAME TO card_attachment;
          COMMIT;",
     )?;
+    Ok(())
+}
+
+/// Additive schema evolution for auto tag assignment: workspaces created before
+/// `board.autoAssignSuggestedTags` existed get the column added with its default
+/// of 1 (enabled), matching fresh databases. No-op when the column is already
+/// present.
+fn migrate_board_auto_assign_tags(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let has_column: i64 = conn
+        .query_row("SELECT COUNT(*) FROM pragma_table_info('board') WHERE name = 'autoAssignSuggestedTags'", [], |r| r.get(0))?;
+    if has_column > 0 {
+        return Ok(());
+    }
+    conn.execute_batch("ALTER TABLE board ADD COLUMN autoAssignSuggestedTags BOOLEAN DEFAULT 1")?;
     Ok(())
 }
 

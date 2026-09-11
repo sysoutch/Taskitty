@@ -59,6 +59,16 @@ pub fn save_board_workflow_rules(
     ).map(|_| ())
 }
 
+/// Toggles the per-board auto tag assignment option (card 121). The frontend
+/// combines this with the workspace-level preference; both must be enabled for
+/// suggested tags to be assigned when a task is saved.
+pub fn set_board_auto_assign_tags(conn: &Connection, board_id: i64, enabled: bool) -> Result<(), Error> {
+    conn.execute(
+        "UPDATE board SET autoAssignSuggestedTags = ? WHERE id = ?",
+        params![enabled, board_id],
+    ).map(|_| ())
+}
+
 /// Hard delete; the DDL cascades remove everything below. (Unity soft-deletes
 /// and supports undo; v0.1 keeps it simple.)
 pub fn remove_board(conn: &Connection, board_id: i64) -> Result<(), Error> {

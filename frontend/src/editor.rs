@@ -339,16 +339,40 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
     .into_any()
 }
 
+/// Match keywords for a tag name (card 121): the tag's own name plus — for the
+/// "bug" tag — "fix", since fixing something is bug work.
+fn tag_match_keywords(tag_name: &str) -> Vec<String> {
+    let lower = tag_name.to_lowercase();
+    let mut keywords = vec![lower];
+    if keywords[0] == "bug" {
+        keywords.push("fix".to_string());
+    }
+    keywords
+}
+
+/// Board tags suggested from the card's text (card 103, extended by card 121):
+/// unassigned board tags whose name — or one of its extra match keywords — appears
+/// case-insensitively in the task name or description. Shared by the editor's
+/// "Suggested from text" row and the save-time auto-assignment.
+pub fn suggested_tags(board_tags: &[Tag], assigned_ids: &[i64], name: &str, description: Option<&str>) -> Vec<Tag> {
+    let haystack = format!("{} {}", name, description.unwrap_or_default()).to_lowercase();
+    board_tags.iter()
+        .filter(|tag| !assigned_ids.contains(&tag.id) && !tag.name.is_empty())
+        .filter(|tag| tag_match_keywords(&tag.name).iter().any(|keyword| haystack.contains(keyword.as_str())))
+        .cloned()
+        .collect()
+}
+
 fn tag_section(m: AppModel, task: &Task) -> AnyView {
     let card_id = task.id;
     let board_id = m.selected.get();
     let assigned = task.tags.clone();
     let assigned_ids = assigned.iter().map(|tag| tag.id).collect::<Vec<_>>();
-    let available = m.board.get().map(|board| board.tags.into_iter().filter(|tag| !assigned_ids.contains(&tag.id)).collect::<Vec<_>>()).unwrap_or_default();
-    // Auto-suggest (card 103): unassigned board tags whose name appears in the card's
+    let board_tags = m.board.get().map(|board| board.tags).unwrap_or_default();
+    let available: Vec<Tag> = board_tags.iter().filter(|tag| !assigned_ids.contains(&tag.id)).cloned().collect();
+    // Auto-suggest (card 103, extended by card 121): unassigned board tags whose name appears in the card's
     // name or description, so a matching tag can be applied with one click.
-    let haystack = format!("{} {}", task.name, task.description.as_deref().unwrap_or("")).to_lowercase();
-    let suggested: Vec<Tag> = available.iter().filter(|tag| !tag.name.is_empty() && haystack.contains(&tag.name.to_lowercase())).cloned().collect();
+    let suggested = suggested_tags(&board_tags, &assigned_ids, &task.name, task.description.as_deref());
     let new_tag = RwSignal::new(String::new());
     view! {
         <section class="tag-editor">
@@ -546,12 +570,27 @@ async fn save_task_flow(m: AppModel, mut t: Task, repeat_enabled: RwSignal<bool>
     t.repeat_end_date_time = local_input_to_due(&repeat_end.get());
 
     match crate::ipc::save_task(&t).await {
-        Ok(()) => set_status(m, "Card saved"),
+        Ok(()) => {}
         Err(e) => {
             set_status(m, format!("could not save card: {e}"));
             return;
         }
     }
+    // Auto-assign text-suggested tags (card 121): only when both the workspace
+    // preference and this board's option are enabled. Already-assigned tags are
+    // excluded by `suggested_tags`, so repeated saves never duplicate them.
+    let mut auto_assigned = 0usize;
+    if m.auto_assign_tags_ws.get() {
+        if let Some(board) = m.board.get().filter(|board| board.auto_assign_suggested_tags) {
+            let assigned_ids: Vec<i64> = t.tags.iter().map(|tag| tag.id).collect();
+            for tag in suggested_tags(&board.tags, &assigned_ids, &t.name, t.description.as_deref()) {
+                if crate::ipc::add_tag_to_card(t.id, tag.id).await.is_ok() {
+                    auto_assigned += 1;
+                }
+            }
+        }
+    }
+    set_status(m, if auto_assigned == 0 { "Card saved".to_string() } else { format!("Card saved — {} suggested tag{} assigned", auto_assigned, if auto_assigned == 1 { "" } else { "s" }) });
     m.editing.set(None);
     // Scalar saves never move the card — patch the authoritative row + resident graph in place instead of a full board refetch.
     crate::app::refresh_task_details(m, t.id).await;
@@ -881,4 +920,51 @@ async fn toggle_released_flow(m: AppModel, task_id: i64) {
         Err(e) => set_status(m, format!("could not toggle released: {e}")),
     }
     crate::app::refresh_task_details(m, task_id).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use taskitty_model::Tag;
+
+    fn tag(id: i64, name: &str) -> Tag {
+        Tag { id, name: name.to_string(), ..Default::default() }
+    }
+
+    #[test]
+    fn bug_tag_matches_fix_keyword() {
+        // Card 121: the "bug" tag is also suggested when the text only says "fix".
+        let tags = vec![tag(1, "Bug")];
+        let found = suggested_tags(&tags, &[], "fix payment retry", None);
+        assert_eq!(found.iter().map(|t| t.id).collect::<Vec<_>>(), vec![1]);
+    }
+
+    #[test]
+    fn tag_name_match_is_case_insensitive() {
+        let tags = vec![tag(2, "Feature")];
+        let found = suggested_tags(&tags, &[], "Add FEATURE flag", None);
+        assert_eq!(found.iter().map(|t| t.id).collect::<Vec<_>>(), vec![2]);
+    }
+
+    #[test]
+    fn description_text_counts_too() {
+        let tags = vec![tag(3, "Docs")];
+        let found = suggested_tags(&tags, &[], "Update README", Some("write docs for the API"));
+        assert_eq!(found.iter().map(|t| t.id).collect::<Vec<_>>(), vec![3]);
+    }
+
+    #[test]
+    fn already_assigned_tags_are_not_suggested_again() {
+        // Duplicate prevention: a tag on the card must not be re-suggested (or
+        // re-assigned) when the task is saved again.
+        let tags = vec![tag(4, "Bug"), tag(5, "Feature")];
+        let found = suggested_tags(&tags, &[4], "fix a feature bug", None);
+        assert_eq!(found.iter().map(|t| t.id).collect::<Vec<_>>(), vec![5]);
+    }
+
+    #[test]
+    fn no_match_returns_empty() {
+        let tags = vec![tag(6, "Bug")];
+        assert!(suggested_tags(&tags, &[], "refactor the parser", None).is_empty());
+    }
 }

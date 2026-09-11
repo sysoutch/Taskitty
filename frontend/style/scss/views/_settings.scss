@@ -811,6 +811,18 @@
   margin: 0;
 }
 
+// Tasks tab (card 121): single card, kept narrower than the full content width.
+.settings-tasks-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.settings-tasks-grid .settings-section {
+  margin: 0;
+  max-width: 560px;
+}
+
 .settings-about-card {
   grid-column: 1 / -1;
 }
