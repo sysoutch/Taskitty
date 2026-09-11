@@ -38,7 +38,7 @@ pub use board::Board;
 pub use calendar::CalendarTask;
 pub use checklist::{Checklist, Todo};
 pub use comment::Comment;
-pub use filter::{day_prefix, CardFilter, DueMode, FilterSection};
+pub use filter::{day_prefix, CardFilter, DueMode, FilterSection, SearchFields};
 pub use list::List;
 pub use markdown::{render_board, render_board_lists, render_list, render_scope, render_task, ExportFormat, ExportScope};
 pub use member::Member;

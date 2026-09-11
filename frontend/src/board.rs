@@ -1132,7 +1132,7 @@ fn measure_card_heights(m: AppModel) -> bool {
 // identical semantics. Re-exported here for existing call sites.
 // ---------------------------------------------------------------------------
 
-pub use taskitty_model::{CardFilter, DueMode, FilterSection};
+pub use taskitty_model::{CardFilter, DueMode, FilterSection, SearchFields};
 
 fn filter_storage_key(board_id: i64) -> String { format!("taskitty.board-filter.{board_id}") }
 
@@ -2450,6 +2450,19 @@ fn FilterPanel(m: AppModel, b: Board) -> AnyView {
 
     view! {
         <div class="filter-panel">
+            <section class="filter-section filter-search">
+                <h4>{"Text search".to_string()}</h4>
+                <input
+                    class="search-input"
+                    type="text"
+                    placeholder="Search tasks…"
+                    prop:value=move || m.card_filter.get().search_query.clone()
+                    on:input=move |ev| { let v = crate::app::event_target_value(&ev); m.card_filter.update(|f| f.search_query = v); }
+                />
+                <div class="chips search-field-chips">
+                    {SearchFields::ALL.iter().copied().map(|field| search_field_chip(m, field)).collect::<Vec<_>>()}
+                </div>
+            </section>
             <section class="filter-section">
                 <h4>{"Due date".to_string()}</h4>
                 <div class="chips">
@@ -2551,6 +2564,22 @@ fn due_chip(m: AppModel, mode: DueMode, label: &'static str) -> AnyView {
             type="button"
             on:click=move |_| m.card_filter.update(|f| f.due = mode)
         >{label.to_string()}</button>
+    }
+    .into_any()
+}
+
+/// A checkbox chip for one searchable field (card 124). An empty selection means
+/// "search every field", so a field is highlighted when it is selected *or* when
+/// nothing has been selected yet.
+fn search_field_chip(m: AppModel, field: SearchFields) -> AnyView {
+    let label = field.label().to_string();
+    view! {
+        <button
+            class="chip"
+            class:active=move || m.card_filter.get().search_fields.is_empty() || m.card_filter.get().search_fields.contains(&field)
+            type="button"
+            on:click=move |_| m.card_filter.update(|f| f.toggle_search_field(field))
+        >{label.clone()}</button>
     }
     .into_any()
 }

@@ -32,6 +32,47 @@ pub enum FilterSection {
     Milestone,
 }
 
+/// A text field that the board search can match against (card 124). The user
+/// picks which fields are searched via checkboxes in the filter panel; an empty
+/// selection means "search every field".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchFields {
+    Name,
+    Description,
+    Checklists,
+    Comments,
+    Tags,
+}
+
+impl SearchFields {
+    /// Every searchable field (drives the filter-panel checkboxes).
+    pub const ALL: [SearchFields; 5] = [
+        SearchFields::Name,
+        SearchFields::Description,
+        SearchFields::Checklists,
+        SearchFields::Comments,
+        SearchFields::Tags,
+    ];
+
+    /// Short label shown next to the checkbox.
+    pub fn label(self) -> &'static str {
+        match self {
+            SearchFields::Name => "name",
+            SearchFields::Description => "description",
+            SearchFields::Checklists => "checklists",
+            SearchFields::Comments => "comments",
+            SearchFields::Tags => "tags",
+        }
+    }
+
+    /// Whether `self` is one of the enabled fields. An empty selection means all
+    /// fields are searched, so every field counts as enabled then.
+    fn enabled(self, selected: &[SearchFields]) -> bool {
+        selected.is_empty() || selected.contains(&self)
+    }
+}
+
 /// Active card filters for the open board. A card is visible when it passes
 /// *every* enabled section; each id-list section uses "any-of" semantics and
 /// an empty selection disables that section (Trello-style filtering).
@@ -58,6 +99,13 @@ pub struct CardFilter {
     /// Also hide cards and lists flagged `hidden` in the database.
     #[serde(default)]
     pub hide_hidden: bool,
+    /// Free-text search term (empty = no text search). Case-insensitive substring
+    /// match across the enabled [`SearchFields`] (card 124).
+    #[serde(default)]
+    pub search_query: String,
+    /// Which fields `search_query` is matched against; empty means all of them.
+    #[serde(default)]
+    pub search_fields: Vec<SearchFields>,
 }
 
 impl CardFilter {
@@ -109,7 +157,20 @@ impl CardFilter {
         if self.hide_hidden {
             n += 1;
         }
+        if !self.search_query.trim().is_empty() {
+            n += 1;
+        }
         n
+    }
+
+    /// Toggles `field` in the search-field selection (drives the filter-panel
+    /// checkboxes). An empty selection means "search every field".
+    pub fn toggle_search_field(&mut self, field: SearchFields) {
+        if let Some(pos) = self.search_fields.iter().position(|f| *f == field) {
+            self.search_fields.remove(pos);
+        } else {
+            self.search_fields.push(field);
+        }
     }
 
 
@@ -155,6 +216,9 @@ impl CardFilter {
                 }
             }
         }
+        if !self.search_query.trim().is_empty() && !search_matches(self, t) {
+            return false;
+        }
         true
     }
 
@@ -183,6 +247,14 @@ impl CardFilter {
         if self.hide_hidden {
             parts.push("hide-hidden".into());
         }
+        if !self.search_query.trim().is_empty() {
+            let fields = if self.search_fields.is_empty() {
+                "all"
+            } else {
+                &self.search_fields.iter().map(|f| f.label()).collect::<Vec<_>>().join(",")
+            };
+            parts.push(format!("search=\"{}\" in {}", self.search_query.trim(), fields));
+        }
         (!parts.is_empty()).then(|| parts.join(", "))
     }
 }
@@ -191,10 +263,48 @@ impl CardFilter {
 pub fn day_prefix(iso: &str) -> String {
     iso.chars().take(10).collect()
 }
+
+/// Case-insensitive substring search over the enabled [`SearchFields`] (card
+/// 124). A card matches when the query appears in *any* enabled field. An empty
+/// `search_fields` selection means every field is searched.
+fn search_matches(filter: &CardFilter, t: &Task) -> bool {
+    let needle = filter.search_query.trim().to_lowercase();
+    if needle.is_empty() {
+        return true;
+    }
+    let fields = &filter.search_fields;
+    if SearchFields::Name.enabled(fields) && t.name.to_lowercase().contains(&needle) {
+        return true;
+    }
+    if SearchFields::Description.enabled(fields)
+        && t.description.as_deref().map(|d| d.to_lowercase()).unwrap_or_default().contains(&needle)
+    {
+        return true;
+    }
+    if SearchFields::Checklists.enabled(fields)
+        && t.checklists.iter().any(|c| {
+            c.name.to_lowercase().contains(&needle)
+                || c.todos.iter().any(|todo| todo.name.to_lowercase().contains(&needle))
+        })
+    {
+        return true;
+    }
+    if SearchFields::Comments.enabled(fields)
+        && t.comments.iter().any(|c| c.message.to_lowercase().contains(&needle))
+    {
+        return true;
+    }
+    if SearchFields::Tags.enabled(fields)
+        && t.tags.iter().any(|tag| tag.name.to_lowercase().contains(&needle))
+    {
+        return true;
+    }
+    false
+}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Member, Milestone, Tag};
+    use crate::{Checklist, Comment, Member, Milestone, Tag, Todo};
 
     const NOW: &str = "2026-08-27T12:00:00Z";
 
@@ -340,6 +450,101 @@ mod tests {
         assert_eq!(f.due, DueMode::Overdue);
         let json = serde_json::to_string(&CardFilter { due: DueMode::Today, ..Default::default() }).unwrap();
         assert!(json.contains(r#""due":"today""#), "{json}");
+    }
+
+    #[test]
+    fn search_matches_name_case_insensitively() {
+        let t = base_task(); // name "Base task"
+        let f = CardFilter { search_query: "base".into(), ..Default::default() };
+        assert!(f.matches(&t, NOW));
+        let miss = CardFilter { search_query: "zzz".into(), ..Default::default() };
+        assert!(!miss.matches(&t, NOW));
+    }
+
+    #[test]
+    fn empty_search_query_matches_everything() {
+        let t = base_task();
+        let f = CardFilter { search_query: "   ".into(), ..Default::default() };
+        assert!(f.matches(&t, NOW), "blank query is a no-op");
+        assert_eq!(f.active_count(), 0);
+    }
+
+    #[test]
+    fn empty_field_selection_searches_all_fields() {
+        let mut t = base_task();
+        t.description = Some("fix the login bug".into());
+        // No search_fields set -> all fields searched, so description matches.
+        let f = CardFilter { search_query: "login".into(), ..Default::default() };
+        assert!(f.matches(&t, NOW));
+    }
+
+    #[test]
+    fn field_selection_limits_which_fields_are_searched() {
+        let mut t = base_task();
+        t.description = Some("fix the login bug".into());
+        // Only name is enabled -> description match must NOT count.
+        let only_name = CardFilter { search_query: "login".into(), search_fields: vec![SearchFields::Name], ..Default::default() };
+        assert!(!only_name.matches(&t, NOW));
+        // Enabling description makes it match again.
+        let name_and_desc = CardFilter { search_query: "login".into(), search_fields: vec![SearchFields::Name, SearchFields::Description], ..Default::default() };
+        assert!(name_and_desc.matches(&t, NOW));
+    }
+
+    #[test]
+    fn search_matches_checklists_comments_and_tags() {
+        let mut t = base_task();
+        let mut checklist = Checklist::default();
+        checklist.name = "Steps".into();
+        let mut todo = Todo::default();
+        todo.name = "wire up the router".into();
+        checklist.todos.push(todo);
+        t.checklists.push(checklist);
+
+        let mut comment = Comment::default();
+        comment.message = "blocked on the api key".into();
+        t.comments.push(comment);
+
+        let mut tag = Tag::default();
+        tag.name = "networking".into();
+        t.tags.push(tag);
+
+        // Each field is found when enabled.
+        assert!(CardFilter { search_query: "router".into(), ..Default::default() }.matches(&t, NOW));
+        assert!(CardFilter { search_query: "api key".into(), ..Default::default() }.matches(&t, NOW));
+        assert!(CardFilter { search_query: "networking".into(), ..Default::default() }.matches(&t, NOW));
+
+        // Restrict to name only -> none of the above match.
+        let only_name = CardFilter { search_query: "router".into(), search_fields: vec![SearchFields::Name], ..Default::default() };
+        assert!(!only_name.matches(&t, NOW));
+    }
+
+    #[test]
+    fn toggle_search_field_adds_and_removes() {
+        let mut f = CardFilter::default();
+        f.toggle_search_field(SearchFields::Comments);
+        assert_eq!(f.search_fields, vec![SearchFields::Comments]);
+        f.toggle_search_field(SearchFields::Comments);
+        assert!(f.search_fields.is_empty());
+    }
+
+    #[test]
+    fn search_counts_as_active_section_and_describes() {
+        let f = CardFilter { search_query: "login".into(), ..Default::default() };
+        assert_eq!(f.active_count(), 1);
+        assert_eq!(f.describe().as_deref(), Some("search=\"login\" in all"));
+
+        let scoped = CardFilter { search_query: "login".into(), search_fields: vec![SearchFields::Name, SearchFields::Tags], ..Default::default() };
+        assert_eq!(scoped.describe().as_deref(), Some("search=\"login\" in name,tags"));
+    }
+
+    #[test]
+    fn search_serde_round_trips_lowercase_field_names() {
+        let f: CardFilter = serde_json::from_str(r#"{"search_query":"x","search_fields":["name","comments"]}"#).unwrap();
+        assert_eq!(f.search_fields, vec![SearchFields::Name, SearchFields::Comments]);
+        // Partial filter without search fields still deserializes (defaults empty).
+        let partial: CardFilter = serde_json::from_str(r#"{"due":"overdue"}"#).unwrap();
+        assert!(partial.search_query.is_empty());
+        assert!(partial.search_fields.is_empty());
     }
 }
 
