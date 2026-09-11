@@ -1,6 +1,6 @@
 # Board: General (id=3)
 
-> Exported from Taskitty at `2026-09-11T16:51:59.483Z` (no filters applied)
+> Exported from Taskitty at `2026-09-11T16:58:35.853Z` (no filters applied)
 
 ## List: Done (id=12) — board 'General' (id=3)
 
@@ -135,6 +135,8 @@
 - [x] **ctrl+v to paste image should allow multiple images for preview and attachment instead of replacing the old one** (id=122) — start 2026-09-11 · tags: Bug · @Rainer
   > Completion note: Cause: Pasting a second image into quick-add or the task editor replaced the first attachment instead of accumulating on the card. Root cause: the Unity DDL made `card_id` the PRIMARY KEY of `card_attachment`, so SQLite enforced at most one link row per card, and `mutate::add_attachment` was written with replace semantics (it deleted existing links before inserting). Solution: Schema: `card_attachment` now has its own `id INTEGER PRIMARY KEY AUTOINCREMENT`; `card_id` is a plain column, so severa…
 - [x] **in board and workspace settings add a new option to "Auto Assign suggested tags to Tasks" when we are saving a task. for "bug" tag it should also recomment it when "fix" appears in text. option is enabled by default** (id=121) — tags: Feature · @Rainer
+- [x] **Finishing comment created via API is not marked green in the comments view** (id=130) — start 2026-09-11 · due 2026-09-12 · tags: Bug · @Rainer
+  > Completion note: Cause: The completion-note convention (latest comment at/after done_datetime) only matched the UI flow, where a card is marked done before its note is written. Finishing comments created through the API/CLI are written just before `done`, so they predate done_datetime and were never highlighted green in any surface — board cards, editor activity, the comments view, Markdown exports, or Progress Reports. Solution: Task::completion_note (model/src/task.rs) now falls back to the latest pre-done com…
 
 ## List: Under Review (id=85) — board 'General' (id=3)
 
@@ -152,7 +154,6 @@
 - [ ] **in the settings, add new option to select the hovering overlay notifiactions, keep what we have but add 2nd option "kitty notifications" that is the default, whenn checked, the notification div should show this kitty image and the next next to it in a speech bubble** (id=125)
 - [ ] **do not document work in memory-bank that has been documented in a task already** (id=128)
 - [ ] **for finishing comment, when adding "Todo" message, a new task needs to be added in the list that task was before finishing when the user does it but also through the api. also update the taskitty skill.md** (id=129)
-- [ ] **Finishing comment created via API is not marked green in the comments view** (id=130) — doing · start 2026-09-11 · due 2026-09-12 · tags: Bug · @Rainer
 - [ ] **memory bank exports board and list markdown files need to include the added datetime of each task and when done, the done date time in front of each task** (id=131)
 - [ ] **when exporting board as any type, give additional options in the gui and the api to specify if it should export to 1 board or multiple list files. when using export-markdown through the api, it should export as multiple list.md files by default. also same for the npm script** (id=132)
 - [ ] **voice input icon instead of "+" next to "add new task" textfield when field is empty, when text is entered show a "send" icon. the voice input should record audio input over a specific mic input (fetch dynamically), then it should transcribe it to text** (id=133)
