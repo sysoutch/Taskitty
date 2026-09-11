@@ -1,0 +1,235 @@
+/* Dark mode component surfaces — mirrors the selector lists of
+   _paper-surfaces.scss and _taskitty-surfaces.scss with token-based values so
+   every light theme's cream/white panels become dark equivalents when
+   data-dark is set on <html>. The neutral tokens themselves are re-derived in
+   :root[data-dark] in _foundation.scss. This file must be imported after both
+   surface partials: the mirrored rules have equal specificity and win by
+   position. */
+:root[data-dark] {
+    color-scheme: dark;
+
+    .window-chrome {
+        color: var(--text-soft);
+        background: var(--rail);
+        border-bottom-color: var(--line);
+    }
+
+    .window-control:hover,
+    .context-menu summary:hover,
+    .card-quick-actions button:hover {
+        color: var(--text);
+        background: color-mix(in srgb, var(--text) 10%, transparent);
+    }
+
+    .theme-select {
+        color: var(--text);
+        background: var(--surface-raised);
+    }
+
+    .list,
+    .cal-cell,
+    .ms-cat,
+    .rep-filters,
+    .rep-document,
+    .roadmap-quarter,
+    .notes-list,
+    .note-markdown,
+    .ws-row,
+    .ws-pathbar,
+    .ws-browse-list,
+    .ws-picked,
+    .list-ops-menu,
+    .context-popover {
+        color: var(--text);
+        background: var(--surface);
+        border-color: var(--line);
+    }
+
+    .card,
+    .ms-row,
+    .rep-row,
+    .roadmap-task {
+        color: var(--text);
+        background: var(--surface-raised);
+        border-color: var(--line);
+    }
+
+    .count {
+        color: var(--text-soft);
+        background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+    }
+
+    .cal-cell.other {
+        background: transparent;
+    }
+
+    .cal-daynum,
+    .card-meta,
+    .badge.due {
+        color: var(--muted);
+    }
+
+    .ms-progress {
+        background: color-mix(in srgb, var(--accent) 25%, var(--surface));
+    }
+
+    .ms-add input {
+        background: var(--surface-raised);
+    }
+
+    .roadmap-task.released {
+        background: color-mix(in srgb, var(--accent) 14%, transparent);
+    }
+
+    .notes-list .note-item,
+    .ws-entry {
+        color: var(--text-soft);
+    }
+
+    .notes-list .note-item:hover,
+    .ws-entry:hover {
+        background: color-mix(in srgb, var(--text) 8%, transparent);
+    }
+
+    .notes-list .note-item.active,
+    .ws-entry.selected {
+        color: var(--text);
+        background: color-mix(in srgb, var(--accent) 16%, transparent);
+    }
+
+    .context-popover button {
+        color: var(--text-soft);
+    }
+
+    .context-popover button:hover {
+        color: var(--text);
+        background: color-mix(in srgb, var(--text) 8%, transparent);
+    }
+
+    .rep-document pre,
+    .rep-editor,
+    .markdown-preview {
+        color: var(--text-soft);
+    }
+
+    .btn.quiet,
+    .chip,
+    .rep-tab {
+        color: var(--text-soft);
+        background: var(--surface);
+        border-color: var(--line-strong);
+    }
+
+    input,
+    textarea,
+    select {
+        color: var(--text);
+        background: var(--surface-raised);
+        border-color: var(--line-strong);
+    }
+
+    /* Selected filter chips keep light text on the accent tint. */
+    .chip.active {
+        color: var(--text);
+    }
+
+    .board-row {
+        color: var(--text-soft);
+    }
+
+    .board-row:hover {
+        color: var(--text);
+        background: color-mix(in srgb, var(--text) 8%, transparent);
+    }
+
+    .board-row.selected {
+        color: var(--text);
+        background: color-mix(in srgb, var(--accent) 16%, transparent);
+    }
+
+    .app-rail {
+        border-right-color: var(--line);
+    }
+
+    .rail-btn {
+        color: var(--muted);
+    }
+
+    .rail-btn:hover {
+        color: var(--text);
+        background: color-mix(in srgb, var(--text) 8%, transparent);
+    }
+
+    .rail-btn.active {
+        color: var(--accent-hover);
+        background: color-mix(in srgb, var(--accent) 16%, transparent);
+    }
+
+    .user-avatar {
+        border-color: var(--line-strong);
+    }
+
+    .board-search {
+        color: var(--muted);
+        background: var(--surface-raised);
+        border-color: var(--line-strong);
+    }
+
+    .btn {
+        color: var(--text-soft);
+        background: var(--surface-raised);
+        border-color: var(--line-strong);
+    }
+
+    .btn:hover {
+        color: var(--text);
+        background: color-mix(in srgb, var(--text) 8%, transparent);
+    }
+
+    .icon-btn:hover,
+    .star-btn:hover,
+    .modal-close:hover,
+    .status-close:hover {
+        color: var(--text);
+        background: color-mix(in srgb, var(--text) 10%, transparent);
+    }
+
+    .board-summary span {
+        color: var(--text-soft);
+        background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+        border-color: var(--line-strong);
+    }
+
+    .add-card-btn {
+        color: var(--accent);
+        background: var(--surface-raised);
+        border-color: var(--line-strong);
+        border-radius: 50%;
+    }
+
+    .add-card-btn:hover {
+        color: #fff;
+        background: var(--accent);
+        border-color: var(--accent);
+    }
+
+    /* Token-based scrollbars instead of the near-black literals in
+       _foundation.scss, so they track each theme's derived lines. */
+    * {
+        scrollbar-color: var(--line-strong) transparent;
+    }
+
+    ::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-corner {
+        background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+        background: color-mix(in srgb, var(--line-strong) 80%, white);
+        border: 3px solid transparent;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+        background: color-mix(in srgb, var(--line-strong) 90%, white);
+    }
+}

@@ -8,11 +8,12 @@
  *  compile-time embedding pattern (wordmarks/sidekitty are base64 data URLs
  *  too), so no static asset pipeline is needed and it renders identically
  *  under `trunk serve` and in the embedded dist bundle. Two tiles share one
- *  scatter layout: the light-gray paws read as a soft texture on the dark
- *  shells (midnight/ocean/forest) while staying nearly invisible over white
- *  cards; the light-shell themes (paper + Taskitty family) swap to the
- *  dedicated `-light-theme` paw artwork so the paws stay visible without an
- *  invert filter. Tune OPACITY below to taste. */
+ *  scatter layout: the light-gray paws read as a soft texture on dark shells
+ *  (the base :root palette and every derived dark mode) while staying nearly
+ *  invisible over white cards; the light-shell themes (paper + Taskitty family)
+ *  swap to the dedicated `-light-theme` paw artwork so the paws stay visible
+ *  without an invert filter. Dark mode reverts to the light-gray tile. Tune
+ *  OPACITY below to taste. */
 const fs = require("fs");
 const path = require("path");
 
@@ -30,7 +31,7 @@ const OPACITY = 0.4;
 // Light-shell themes: the light-gray tile has no contrast on these bright
 // backgrounds, so they get the dark `-light-theme` paws instead. Kept in sync
 // with THEME_OPTIONS in frontend/src/app.rs — add new light themes here too.
-const LIGHT_THEMES = ["paper", "taskitty", "taskitty-blue", "taskitty2", "taskitty2-blue", "taskitty-orange", "taskitty-purple", "taskitty-green"];
+const LIGHT_THEMES = ["paper", "taskitty", "taskitty2", "taskitty-orange", "taskitty-purple", "taskitty-green"];
 
 // Deterministic PRNG (mulberry32): the scatter must be stable across builds,
 // otherwise the background would reshuffle on every `npm run css`.
@@ -114,7 +115,10 @@ function build() {
         `   artwork (same scatter layout, no invert filter). Themes are applied\n` +
         `   as data-theme on <html> by app.rs. */\n` +
         LIGHT_THEMES.map((t) => `:root[data-theme=${t}] body::after`).join(",\n") +
-        ` {\n    background-image: url("${lightUri}");\n}\n`;
+        ` {\n    background-image: url("${lightUri}");\n}\n` +
+        `/* Dark mode reverts to the light-gray paws, which read well on the\n` +
+        `   derived dark shells (data-dark is set on <html> by app.rs). */\n` +
+        `:root[data-dark] body::after {\n    background-image: url("${darkUri}");\n}\n`;
 
     fs.writeFileSync(outPath, css);
     console.log(`build-paw-tile: wrote ${path.relative(process.cwd(), outPath)} (${(css.length / 1024).toFixed(1)} KB)`);

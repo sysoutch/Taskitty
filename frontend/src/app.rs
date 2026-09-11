@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use leptos::prelude::*;
-use lucide_leptos::{CalendarDays, Copy, FileText, Flag, FolderKanban, GitBranch, House, Maximize, Minus, Network, Pin, PinOff, Settings, StickyNote, TrendingUp, X};
+use lucide_leptos::{CalendarDays, Copy, FileText, Flag, FolderKanban, GitBranch, House, Maximize, Minus, Moon, Network, Pin, PinOff, Settings, StickyNote, Sun, TrendingUp, X};
 use taskitty_model::{Board, Member, MilestoneCategory, Note, Task};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue}; // for timers and `.dyn_ref()` downcasts
 
@@ -293,6 +293,9 @@ pub struct AppModel {
     pub active_workspace_name: RwSignal<String>,
     /// User-selected visual theme; persisted locally by the browser shell later.
     pub theme: RwSignal<String>,
+    /// Dark mode toggle (persisted as `taskitty.dark`); each light theme's dark
+    /// palette is derived by the shared `:root[data-dark]` token block.
+    pub dark_mode: RwSignal<bool>,
     /// Wordmark variant from Settings → Appearance (`auto`/`blue`/`yellow`/
     /// `green`); persisted to localStorage.
     pub wordmark: RwSignal<String>,
@@ -1374,7 +1377,7 @@ fn taskitty_wordmark_src(theme: &str, wordmark: &str) -> String {
         "yellow" => include_bytes!("../res/taskitty-text2.png"),
         "green" => include_bytes!("../res/taskitty-text3.png"),
         _ => match theme {
-            "taskitty" | "taskitty-blue" | "taskitty-orange" => include_bytes!("../res/taskitty-text.png"),
+            "taskitty" | "taskitty-orange" => include_bytes!("../res/taskitty-text.png"),
             "taskitty-green" => include_bytes!("../res/taskitty-text3.png"),
             _ => include_bytes!("../res/taskitty-text2.png"),
         },
@@ -1395,16 +1398,16 @@ fn is_known_wordmark(wordmark: &str) -> bool {
     WORDMARK_OPTIONS.iter().any(|(key, _)| *key == wordmark)
 }
 
-/// Every selectable theme in display order: `(data-theme value, label)`.
-const THEME_OPTIONS: [(&str, &str); 11] = [
-    ("midnight", "Midnight"),
-    ("ocean", "Ocean"),
-    ("forest", "Forest"),
+/// Every selectable theme in display order: `(data-theme value, label)`. All
+/// are light palettes; dark mode is a separate toggle (see `dark_mode`) that
+/// derives each theme's dark palette from its `--hue`/`--accent` tokens. The
+/// old `-blue` variants were retired once accent became a per-theme setting —
+/// saved values for them migrate onto the base theme with an accent override
+/// (see [`normalize_saved_theme`]).
+const THEME_OPTIONS: [(&str, &str); 6] = [
     ("paper", "Paper"),
     ("taskitty", "Taskitty"),
-    ("taskitty-blue", "Taskitty Blue"),
     ("taskitty2", "Taskitty 2"),
-    ("taskitty2-blue", "Taskitty 2 Blue"),
     ("taskitty-orange", "Taskitty Orange"),
     ("taskitty-purple", "Taskitty Purple"),
     ("taskitty-green", "Taskitty Green"),
@@ -1414,28 +1417,50 @@ fn is_known_theme(theme: &str) -> bool {
     THEME_OPTIONS.iter().any(|(key, _)| *key == theme)
 }
 
-/// Maps legacy saved values (the old `honey*` ids from before the Taskitty
-/// family rename) onto their new names; passes valid current ids through.
-fn normalize_saved_theme(raw: &str) -> Option<String> {
-    let mapped = match raw {
-        "honey" => "taskitty",
-        "honey-blue" => "taskitty-blue",
-        "honey2" => "taskitty2",
-        "honey2-blue" => "taskitty2-blue",
-        other => other,
+/// Maps legacy saved values onto their current names: the old `honey*` ids
+/// from before the Taskitty family rename, the removed standalone dark themes
+/// (midnight/ocean/forest) onto the light theme of the same hue family, and
+/// the retired `-blue` variants onto their base theme now that accent is a
+/// separate setting. The second tuple element carries the variant's built-in
+/// accent so [`App`] can seed it as an explicit override — the user's look
+/// survives the merge instead of snapping to the base theme's default accent.
+/// Dark mode itself is restored separately via [`load_dark_mode`].
+fn normalize_saved_theme(raw: &str) -> Option<(String, Option<&'static str>)> {
+    let (mapped, accent_seed) = match raw {
+        "honey" => ("taskitty", None),
+        "honey-blue" | "ocean" => ("taskitty", Some("#1678f9")),
+        "honey2" => ("taskitty2", None),
+        "honey2-blue" => ("taskitty2", Some("#ffe600")),
+        "midnight" => ("taskitty", None),
+        "forest" => ("taskitty-green", None),
+        "taskitty-blue" => ("taskitty", Some("#1678f9")),
+        "taskitty2-blue" => ("taskitty2", Some("#ffe600")),
+        other => (other, None),
     };
-    is_known_theme(mapped).then(|| mapped.to_string())
+    is_known_theme(mapped).then(|| (mapped.to_string(), accent_seed))
+}
+
+/// True when a raw saved theme id belongs to the removed standalone dark
+/// themes — used to default dark mode ON for those users on their first load.
+fn is_legacy_dark_theme(raw: &str) -> bool {
+    matches!(raw, "midnight" | "ocean" | "forest")
+}
+
+/// Dark mode is browser-shell state like the theme: persisted separately so a
+/// light theme plus dark mode replaces what used to be standalone dark themes.
+fn load_dark_mode(legacy_default: bool) -> bool {
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item("taskitty.dark").ok().flatten())
+        .map(|v| v == "1")
+        .unwrap_or(legacy_default)
 }
 
 /// The theme's built-in accent (mirrors the SCSS `--accent` values) — used as
 /// the fallback shown by the per-theme accent override picker.
 fn theme_default_accent(theme: &str) -> &'static str {
     match theme {
-        "ocean" => "#41a7e8",
-        "forest" => "#9bcf55",
         "paper" => "#6055c9",
-        "taskitty-blue" | "taskitty2-blue" => "#1678f9",
-        "midnight" => "#8470ff",
         "taskitty-orange" => "#1678f9",
         "taskitty-purple" => "#ffe600",
         "taskitty-green" => "#f97316",
@@ -1472,10 +1497,7 @@ fn theme_default_header_text(theme: &str) -> &'static str {
         "taskitty-orange" => "#7c2d12",
         "taskitty-green" => "#14532d",
         "paper" => "#1f2933",
-        "ocean" => "#edf8ff",
-        "forest" => "#f1f8ef",
-        "midnight" => "#f4f5f7",
-        _ => "#2d2609", // taskitty, taskitty-blue, taskitty2 and taskitty2-blue
+        _ => "#2d2609", // taskitty and taskitty2
     }
 }
 
@@ -1609,16 +1631,37 @@ pub fn App() -> impl IntoView {
     // workspace database. Applying it on `<html>` also makes the selection
     // reliable when a view is rebuilt and lets browser-native controls inherit
     // the palette.
-    let saved_theme = web_sys::window()
+    let raw_theme = web_sys::window()
         .and_then(|window| window.local_storage().ok().flatten())
-        .and_then(|storage| storage.get_item("taskitty.theme").ok().flatten())
-        .and_then(|theme| normalize_saved_theme(&theme))
-        .unwrap_or_else(|| "midnight".to_string());
+        .and_then(|storage| storage.get_item("taskitty.theme").ok().flatten());
+    let (saved_theme, legacy_accent) = raw_theme
+        .as_deref()
+        .and_then(normalize_saved_theme)
+        .unwrap_or(("taskitty".to_string(), None));
+    // Users who had a removed standalone dark theme get dark mode ON unless
+    // they already chose explicitly via the new toggle.
+    let saved_dark = load_dark_mode(raw_theme.as_deref().map(is_legacy_dark_theme).unwrap_or(false));
     let saved_wordmark = web_sys::window()
         .and_then(|window| window.local_storage().ok().flatten())
         .and_then(|storage| storage.get_item("taskitty.wordmark").ok().flatten())
         .filter(|wordmark| is_known_wordmark(wordmark))
         .unwrap_or_else(|| "auto".to_string());
+    // Retired `-blue` variants merge into their base theme (accent is now a
+    // separate setting): seed an explicit override so the look survives. A
+    // custom accent saved under the old variant's own key describes what they
+    // actually saw, so it wins; otherwise fall back to the built-in seed
+    // unless the target theme already has an explicit choice.
+    let mut accent_overrides = load_accent_overrides();
+    if let Some(seed) = legacy_accent {
+        match raw_theme.as_deref().and_then(|raw| accent_overrides.remove(raw)) {
+            Some(carried) => {
+                accent_overrides.insert(saved_theme.clone(), carried);
+            }
+            None => {
+                accent_overrides.entry(saved_theme.clone()).or_insert_with(|| seed.to_string());
+            }
+        }
+    }
     let m = AppModel {
         boards: RwSignal::new(Vec::new()),
         notes: RwSignal::new(Vec::new()),
@@ -1694,8 +1737,9 @@ pub fn App() -> impl IntoView {
         workspaces: RwSignal::new(Vec::new()),
         active_workspace_name: RwSignal::new("My workspace".to_string()),
         theme: RwSignal::new(saved_theme),
+        dark_mode: RwSignal::new(saved_dark),
         wordmark: RwSignal::new(saved_wordmark),
-        accent_overrides: RwSignal::new(load_accent_overrides()),
+        accent_overrides: RwSignal::new(accent_overrides),
         header_text_overrides: RwSignal::new(load_header_text_overrides()),
         column_space: RwSignal::new(Vec::new()),
     };
@@ -1730,6 +1774,28 @@ pub fn App() -> impl IntoView {
             }
             if let Ok(Some(storage)) = window.local_storage() {
                 let _ = storage.set_item("taskitty.theme", &theme);
+            }
+        }
+    });
+
+    // Dark mode mirrors the theme onto <html> as a data-dark attribute. The
+    // shared :root[data-dark] token block in _foundation.scss derives every
+    // dark palette from the active light theme's --hue/--accent, so no
+    // per-theme dark palettes are stored (task 126).
+    Effect::new(move |_| {
+        let dark = m.dark_mode.get();
+        if let Some(window) = web_sys::window() {
+            if let Some(document) = window.document() {
+                if let Some(root) = document.document_element() {
+                    if dark {
+                        let _ = root.set_attribute("data-dark", "true");
+                    } else {
+                        let _ = root.remove_attribute("data-dark");
+                    }
+                }
+            }
+            if let Ok(Some(storage)) = window.local_storage() {
+                let _ = storage.set_item("taskitty.dark", if dark { "1" } else { "0" });
             }
         }
     });
@@ -1774,7 +1840,14 @@ pub fn App() -> impl IntoView {
                 }
             }
         }
-        apply_header_text_override(overrides.get(&theme).map(|color| color.as_str()));
+        // Dark mode forces a light header text on the darkened shell; the
+        // user's saved override still applies once they switch back to light.
+        let color = if m.dark_mode.get() {
+            Some("#eef2f9")
+        } else {
+            overrides.get(&theme).map(|color| color.as_str())
+        };
+        apply_header_text_override(color);
     });
 
     // Windows snap/maximize and restore can happen outside our buttons. A
@@ -2331,11 +2404,20 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                             <button class="theme-card" class:active=move || m.theme.get() == selected_key type="button" on:click=move |_| m.theme.set(click_key.clone())>
                                                 <span class=format!("theme-preview {}", *key)><i></i><b></b><em></em></span>
                                                 <strong>{(*label).to_string()}</strong>
-                                                <small>{match *key { "taskitty" => "Warm and sunny", "taskitty-blue" => "Sunny, cool accent", "taskitty2" => "Fresh and airy", "taskitty2-blue" => "Airy, cool accent", "paper" => "Bright and crisp", "taskitty-orange" => "Bold and warm", "taskitty-purple" => "Soft and dreamy", "taskitty-green" => "Fresh and lively", _ => "Low-light focused" }}</small>
+                                                <small>{match *key { "taskitty" => "Warm and sunny", "taskitty2" => "Fresh and airy", "paper" => "Bright and crisp", "taskitty-orange" => "Bold and warm", "taskitty-purple" => "Soft and dreamy", "taskitty-green" => "Fresh and lively", _ => "Low-light focused" }}</small>
                                             </button>
                                         }
                                     }).collect_view()}
                                 </div>
+                            </section>
+
+                            <section class="settings-section settings-dark-mode">
+                                <header><div><h3>"Dark mode"</h3><p class="muted">"Derives a dark palette from the active theme — one toggle instead of separate dark themes."</p></div></header>
+                                <button class="dark-toggle-row" type="button" aria-pressed=move || m.dark_mode.get() on:click=move |_| m.dark_mode.update(|d| *d = !*d)>
+                                    <span class="dark-toggle-icon">{move || if m.dark_mode.get() { view! { <Sun size=18 /> }.into_any() } else { view! { <Moon size=18 /> }.into_any() }}</span>
+                                    <span class="dark-toggle-copy"><strong>"Dark mode"</strong><small>{move || if m.dark_mode.get() { "On — surfaces derive from the active theme" } else { "Off — light palette of the active theme" }}</small></span>
+                                    <span class="dark-switch" aria-hidden="true"></span>
+                                </button>
                             </section>
                             <section class="settings-section settings-wordmark">
                                 <header><div><h3>"Wordmark"</h3><p class="muted">"Choose which Taskitty logo appears in the sidebar. Auto follows the active theme."</p></div></header>
@@ -2346,7 +2428,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                         let preview_key = (*key).to_string();
                                         view! {
                                             <button class="wordmark-option" class:active=move || m.wordmark.get() == selected_key type="button" on:click=move |_| m.wordmark.set(click_key.clone())>
-                                                <span class="wordmark-preview"><img alt="" src=move || if preview_key == "auto" { taskitty_wordmark_src(&m.theme.get(), "auto") } else { taskitty_wordmark_src("midnight", &preview_key) } /></span>
+                                                <span class="wordmark-preview"><img alt="" src=move || if preview_key == "auto" { taskitty_wordmark_src(&m.theme.get(), "auto") } else { taskitty_wordmark_src("taskitty", &preview_key) } /></span>
                                                 <strong>{(*label).to_string()}</strong>
                                             </button>
                                         }
@@ -2436,7 +2518,7 @@ fn WindowChrome(m: AppModel) -> impl IntoView {
     view! { <header class="window-chrome" on:mousedown=start_drag on:dblclick=toggle>
         <div class="window-title"><span class="window-mark">"T"</span><span>"Taskitty"</span></div>
         <div class="window-controls" on:mousedown=move |ev| ev.stop_propagation()>
-            <select class="theme-select" title="Theme" aria-label="Theme" prop:value=move || m.theme.get() on:input=move |ev| { let theme = event_target_value(&ev); if is_known_theme(&theme) { m.theme.set(theme); } } on:change=move |ev| { let theme = event_target_value(&ev); if is_known_theme(&theme) { m.theme.set(theme); } }>{THEME_OPTIONS.iter().map(|(key, label)| view! { <option value=(*key).to_string()>{(*label).to_string()}</option> }).collect_view()}</select>
+            <select class="theme-select" title="Theme" aria-label="Theme" prop:value=move || m.theme.get() on:input=move |ev| { let theme = event_target_value(&ev); if is_known_theme(&theme) { m.theme.set(theme); } } on:change=move |ev| { let theme = event_target_value(&ev); if is_known_theme(&theme) { m.theme.set(theme); } }>{THEME_OPTIONS.iter().map(|(key, label)| view! { <option value=(*key).to_string()>{(*label).to_string()}</option> }).collect_view()}</select><button class="window-control" type="button" title=move || if m.dark_mode.get() { "Switch to light mode" } else { "Switch to dark mode" } aria-label="Toggle dark mode" on:click=move |_| m.dark_mode.update(|d| *d = !*d)>{move || if m.dark_mode.get() { view! { <Sun size=15 /> }.into_any() } else { view! { <Moon size=15 /> }.into_any() }}</button>
             <button class="window-control" type="button" title="Minimize" aria-label="Minimize" on:click=move |_| { leptos::task::spawn_local(async move { let _ = crate::ipc::minimize_window().await; }); }><Minus size=15 /></button>
             <button class="window-control" type="button" title=move || if m.window_maximized.get() { "Restore" } else { "Maximize" } aria-label=move || if m.window_maximized.get() { "Restore" } else { "Maximize" } on:click=toggle>{move || if m.window_maximized.get() { view! { <Copy size=14 /> }.into_any() } else { view! { <Maximize size=14 /> }.into_any() }}</button>
             <button class="window-control close" type="button" title="Close" aria-label="Close" on:click=move |_| { leptos::task::spawn_local(async move { let _ = crate::ipc::close_window().await; }); }><X size=17 /></button>

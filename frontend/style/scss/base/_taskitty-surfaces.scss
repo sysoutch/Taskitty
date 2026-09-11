@@ -1,5 +1,4 @@
-/* The Taskitty family (taskitty / taskitty-blue / taskitty2 / taskitty2-blue)
-   is a complete light theme. Like Paper, a few older feature views
+/* The Taskitty family (taskitty / taskitty2) is a complete light theme. Like Paper, a few older feature views
    intentionally used dark literal panels; remap those final surfaces instead
    of leaving dark-on-dark text when the root palette changes. The shared
    mixin takes the tint literals so each shell family (warm yellow vs fresh
@@ -260,15 +259,13 @@
     }
 }
 
-/* Warm yellow family (Taskitty / Taskitty Blue). */
-:root[data-theme="taskitty"],
-:root[data-theme="taskitty-blue"] {
+/* Warm yellow shell. */
+:root[data-theme="taskitty"] {
     @include taskitty-light-surfaces(#fdf8dc, #f5e9a6, #fdf7d8, #fcf4c0, #efe293, #eadf9d, #efdf85);
 }
 
-/* Fresh cyan family (Taskitty 2 / Taskitty 2 Blue). */
-:root[data-theme="taskitty2"],
-:root[data-theme="taskitty2-blue"] {
+/* Fresh cyan shell. */
+:root[data-theme="taskitty2"] {
     @include taskitty-light-surfaces(#dcfbfd, #c6effa, #ecfafd, #d2f3fc, #b5e9f6, #c8eff8, #bfeaf7);
 }
 

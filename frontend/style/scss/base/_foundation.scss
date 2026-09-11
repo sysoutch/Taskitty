@@ -20,46 +20,10 @@
     --radius: 10px;
 }
 
-:root[data-theme="ocean"] {
-    --shell: #07131e;
-    --rail: #040b12;
-    --sidebar: #102432;
-    --surface: #112b3b;
-    --surface-raised: #17394d;
-    --surface-hover: #1d465d;
-    --line: #2a5268;
-    --line-strong: #386b85;
-    --text: #edf8ff;
-    --text-soft: #c1dce9;
-    --muted: #82a8ba;
-    --accent: #41a7e8;
-    --accent-hover: #6dc0f4;
-    --accent-gradient-start: #78cef8;
-    --accent-gradient-end: #277ab9;
-    --success: #70d6a2;
-}
-
-:root[data-theme="forest"] {
-    --shell: #0b1510;
-    --rail: #060b08;
-    --sidebar: #14231a;
-    --surface: #1b2c20;
-    --surface-raised: #233827;
-    --surface-hover: #2d4633;
-    --line: #35543d;
-    --line-strong: #4d7356;
-    --text: #f1f8ef;
-    --text-soft: #cde0cd;
-    --muted: #93ae96;
-    --accent: #9bcf55;
-    --accent-hover: #b4e674;
-    --accent-gradient-start: #c4e878;
-    --accent-gradient-end: #5f9c45;
-    --success: #84da84;
-}
-
+/* Paper is a complete light theme. */
 :root[data-theme="paper"] {
     --shell: #edf0f3;
+    --hue: #edf0f3; /* dark-mode derivation hue (= shell) */
     --rail: #dfe5e9;
     --sidebar: #f6f8fa;
     --surface: #fff;
@@ -78,14 +42,16 @@
     --success: #26834a;
 }
 
-/* Taskitty family: the app's signature light themes. Four variants —
-   `taskitty` (warm yellow shell, orange accent), `taskitty-blue` (yellow
-   shell, blue accent), `taskitty2` (fresh cyan shell, orange accent) and
-   `taskitty2-blue` (cyan shell, blue accent). Each keeps cream rail/sidebar,
-   white cards and dark warm text. */
+/* Taskitty family: the app's signature light themes. Two shell variants —
+   `taskitty` (warm yellow) and `taskitty2` (fresh cyan). Each keeps cream
+   rail/sidebar, white cards and dark warm text; the action accent is a
+   per-theme setting in Settings → Appearance (the old `-blue` variants were
+   retired once that existed and migrate onto these with an accent override —
+   see normalize_saved_theme in app.rs). */
 
 :root[data-theme="taskitty"] {
     --shell: #f7e94d;
+    --hue: #f7e94d; /* dark-mode derivation hue (= shell) */
     --rail: #fdf8dc;
     --sidebar: #fbf3bd;
     --surface: #fff;
@@ -100,32 +66,13 @@
     --accent-hover: #e25f06;
     --accent-gradient-start: #fb9a3c;
     --accent-gradient-end: #dd6408;
-    --danger: #d6455c;
-    --success: #2f9e44;
-}
-
-:root[data-theme="taskitty-blue"] {
-    --shell: #f7e94d;
-    --rail: #fdf8dc;
-    --sidebar: #fbf3bd;
-    --surface: #fff;
-    --surface-raised: #fffdf2;
-    --surface-hover: #f7ecab;
-    --line: #e5d67c;
-    --line-strong: #cdbb55;
-    --text: #2d2609;
-    --text-soft: #5d5426;
-    --muted: #8f8145;
-    --accent: #1678f9;
-    --accent-hover: #066de2;
-    --accent-gradient-start: #3c88fb;
-    --accent-gradient-end: #0841dd;
     --danger: #d6455c;
     --success: #2f9e44;
 }
 
 :root[data-theme="taskitty2"] {
     --shell: #4dcff7;
+    --hue: #4dcff7; /* dark-mode derivation hue (= shell) */
     --rail: #dcfbfd;
     --sidebar: #bde9fb;
     --surface: #fff;
@@ -140,26 +87,6 @@
     --accent-hover: #e25f06;
     --accent-gradient-start: #fb9a3c;
     --accent-gradient-end: #dd6408;
-    --danger: #d6455c;
-    --success: #2f9e44;
-}
-
-:root[data-theme="taskitty2-blue"] {
-    --shell: #4dcff7;
-    --rail: #dcfbfd;
-    --sidebar: #bde9fb;
-    --surface: #fff;
-    --surface-raised: #fffdf2;
-    --surface-hover: #abf7ed;
-    --line: #7cd5e5;
-    --line-strong: #5597cd;
-    --text: #2d2609;
-    --text-soft: #5d5426;
-    --muted: #8f8145;
-    --accent: #ffe600;
-    --accent-hover: #ecc904;
-    --accent-gradient-start: #faf605;
-    --accent-gradient-end: #e9bf04;
     --danger: #d6455c;
     --success: #2f9e44;
 }
@@ -170,6 +97,7 @@
 
 :root[data-theme="taskitty-orange"] {
     --shell: #f6a13c;
+    --hue: #f6a13c; /* dark-mode derivation hue (= shell) */
     --rail: #fdf3e0;
     --sidebar: #fbe7c2;
     --surface: #fff;
@@ -190,6 +118,7 @@
 
 :root[data-theme="taskitty-purple"] {
     --shell: #a273f7;
+    --hue: #a273f7; /* dark-mode derivation hue (= shell) */
     --rail: #f4edfd;
     --sidebar: #e9dbfb;
     --surface: #fff;
@@ -210,6 +139,7 @@
 
 :root[data-theme="taskitty-green"] {
     --shell: #4cd97a;
+    --hue: #4cd97a; /* dark-mode derivation hue (= shell) */
     --rail: #e4fbec;
     --sidebar: #c9f5da;
     --surface: #fff;
@@ -246,9 +176,7 @@
 }
 
 :root[data-theme="taskitty"],
-:root[data-theme="taskitty-blue"],
-:root[data-theme="taskitty2"],
-:root[data-theme="taskitty2-blue"] {
+:root[data-theme="taskitty2"] {
     --shell-soft: #5d5426;
 }
 
@@ -265,6 +193,33 @@
 :root[data-theme="taskitty-green"] {
     --shell-text: #14532d;
     --shell-soft: rgba(20, 83, 45, .78);
+}
+
+/* Dark mode — derived from the active light theme, not stored per theme.
+   The toggle sets data-dark on <html> (app.rs); this single block re-derives
+   every neutral token from the theme's own --hue (its shell color) and
+   --accent via color-mix, so each light theme gets its own dark variant with
+   no second palette to maintain. --hue/--accent are never redefined here, so
+   there is no custom-property cycle; a user's inline accent override from
+   Settings still feeds the derivation. Placed after every :root[data-theme]
+   block: equal specificity, later position wins. */
+:root[data-dark] {
+    color-scheme: dark;
+    --shell: color-mix(in srgb, var(--hue) 26%, #0a0d12);
+    --rail: color-mix(in srgb, var(--hue) 8%, #0b0e13);
+    --sidebar: color-mix(in srgb, var(--hue) 10%, #10141a);
+    --surface: color-mix(in srgb, var(--accent) 5%, #12161d);
+    --surface-raised: color-mix(in srgb, var(--accent) 7%, #171c25);
+    --surface-hover: color-mix(in srgb, var(--accent) 12%, #1e2430);
+    --line: color-mix(in srgb, var(--hue) 14%, #2a313b);
+    --line-strong: color-mix(in srgb, var(--hue) 22%, #39424e);
+    --text: #f2f4f8;
+    --text-soft: #c3cad6;
+    --muted: #8b95a5;
+    /* Light header text on the darkened shell (app.rs also forces this inline
+       so it wins over any saved per-theme deep-shade override). */
+    --shell-text: #eef2f9;
+    --shell-soft: rgba(238, 242, 249, .78);
 }
 
 * {
