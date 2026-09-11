@@ -9,19 +9,19 @@
       "milestones": [
         {
           "id": "objectives",
-          "name": "Campaign Objectives Defined",
+          "name": "Campaign Objectives",
           "description": "Define the campaign goals and measurable outcomes.",
           "order": 1
         },
         {
           "id": "audience",
-          "name": "Target Audience Defined",
+          "name": "Target Audience",
           "description": "Define the campaign's target audience.",
           "order": 2
         },
         {
           "id": "messaging",
-          "name": "Messaging Defined",
+          "name": "Messaging",
           "description": "Define the campaign's positioning, messaging, and calls to action.",
           "order": 3
         }
@@ -39,7 +39,7 @@
         },
         {
           "id": "campaign-plan",
-          "name": "Campaign Plan Complete",
+          "name": "Campaign Plan",
           "description": "Define the campaign schedule, budget, targeting, and execution plan.",
           "order": 2
         },
@@ -57,13 +57,13 @@
       "milestones": [
         {
           "id": "copy",
-          "name": "Copy Complete",
+          "name": "Copy",
           "description": "Create and finalize campaign copy.",
           "order": 1
         },
         {
           "id": "visuals",
-          "name": "Visual Assets Complete",
+          "name": "Visual Assets",
           "description": "Create the required graphics, images, and other visual assets.",
           "order": 2
         },
@@ -111,7 +111,7 @@
         },
         {
           "id": "final-analysis",
-          "name": "Final Analysis Complete",
+          "name": "Final Analysis",
           "description": "Analyze the final campaign performance.",
           "order": 3
         }

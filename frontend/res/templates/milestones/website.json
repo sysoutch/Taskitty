@@ -9,19 +9,19 @@
       "milestones": [
         {
           "id": "goals",
-          "name": "Goals Defined",
+          "name": "Goals",
           "description": "Define the purpose, goals, target audience, and success criteria.",
           "order": 1
         },
         {
           "id": "requirements",
-          "name": "Requirements Defined",
+          "name": "Requirements",
           "description": "Define the website's pages, features, content, and technical requirements.",
           "order": 2
         },
         {
           "id": "content-plan",
-          "name": "Content Plan Complete",
+          "name": "Content Plan",
           "description": "Plan the content required for the website.",
           "order": 3
         }
@@ -33,19 +33,19 @@
       "milestones": [
         {
           "id": "sitemap",
-          "name": "Sitemap Complete",
+          "name": "Sitemap",
           "description": "Define the site's pages and information hierarchy.",
           "order": 1
         },
         {
           "id": "user-flows",
-          "name": "User Flows Complete",
+          "name": "User Flows",
           "description": "Define the primary user journeys and interactions.",
           "order": 2
         },
         {
           "id": "wireframes",
-          "name": "Wireframes Complete",
+          "name": "Wireframes",
           "description": "Create wireframes for the main pages and experiences.",
           "order": 3
         }
@@ -57,19 +57,19 @@
       "milestones": [
         {
           "id": "visual-direction",
-          "name": "Visual Direction Complete",
+          "name": "Visual Direction",
           "description": "Establish the visual style, colors, typography, and overall direction.",
           "order": 1
         },
         {
           "id": "ui-design",
-          "name": "UI Design Complete",
+          "name": "UI Design",
           "description": "Complete the visual design for the website.",
           "order": 2
         },
         {
           "id": "responsive-design",
-          "name": "Responsive Design Complete",
+          "name": "Responsive Design",
           "description": "Define layouts for supported screen sizes and devices.",
           "order": 3
         }
@@ -87,13 +87,13 @@
         },
         {
           "id": "frontend",
-          "name": "Frontend Complete",
+          "name": "Frontend",
           "description": "Implement the website interface and interactions.",
           "order": 2
         },
         {
           "id": "backend",
-          "name": "Backend Complete",
+          "name": "Backend",
           "description": "Implement required backend functionality, APIs, and services.",
           "order": 3
         },
@@ -111,19 +111,19 @@
       "milestones": [
         {
           "id": "functional-testing",
-          "name": "Functional Testing Complete",
+          "name": "Functional Testing",
           "description": "Verify that all website functionality works correctly.",
           "order": 1
         },
         {
           "id": "responsive-testing",
-          "name": "Responsive Testing Complete",
+          "name": "Responsive Testing",
           "description": "Test supported screen sizes, browsers, and devices.",
           "order": 2
         },
         {
           "id": "accessibility",
-          "name": "Accessibility Review Complete",
+          "name": "Accessibility Review",
           "description": "Review and address accessibility issues.",
           "order": 3
         },

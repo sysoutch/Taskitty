@@ -9,13 +9,13 @@
       "milestones": [
         {
           "id": "concept",
-          "name": "Application Concept Defined",
+          "name": "Application Concept",
           "description": "Define the application's purpose, users, and core functionality.",
           "order": 1
         },
         {
           "id": "requirements",
-          "name": "Requirements Defined",
+          "name": "Requirements",
           "description": "Define functional, technical, and platform requirements.",
           "order": 2
         }
@@ -27,13 +27,13 @@
       "milestones": [
         {
           "id": "architecture",
-          "name": "Architecture Complete",
+          "name": "Architecture",
           "description": "Define the application's technical architecture.",
           "order": 1
         },
         {
           "id": "data-model",
-          "name": "Data Model Complete",
+          "name": "Data Model",
           "description": "Design the required data structures and storage.",
           "order": 2
         }
@@ -45,13 +45,13 @@
       "milestones": [
         {
           "id": "ux",
-          "name": "UX Complete",
+          "name": "UX",
           "description": "Define navigation, workflows, and user interactions.",
           "order": 1
         },
         {
           "id": "ui",
-          "name": "UI Complete",
+          "name": "UI",
           "description": "Complete the application's visual interface.",
           "order": 2
         }
@@ -63,19 +63,19 @@
       "milestones": [
         {
           "id": "foundation",
-          "name": "Application Foundation Complete",
+          "name": "Application Foundation",
           "description": "Implement the application's core structure and foundation.",
           "order": 1
         },
         {
           "id": "core-features",
-          "name": "Core Features Complete",
+          "name": "Core Features",
           "description": "Implement the primary application functionality.",
           "order": 2
         },
         {
           "id": "integrations",
-          "name": "Integrations Complete",
+          "name": "Integrations",
           "description": "Integrate required external services and platform capabilities.",
           "order": 3
         }
@@ -87,13 +87,13 @@
       "milestones": [
         {
           "id": "functional-testing",
-          "name": "Functional Testing Complete",
+          "name": "Functional Testing",
           "description": "Verify application functionality.",
           "order": 1
         },
         {
           "id": "compatibility",
-          "name": "Compatibility Testing Complete",
+          "name": "Compatibility Testing",
           "description": "Test supported operating systems and hardware configurations.",
           "order": 2
         },
@@ -111,13 +111,13 @@
       "milestones": [
         {
           "id": "release-build",
-          "name": "Release Build Complete",
+          "name": "Release Build",
           "description": "Create the production build.",
           "order": 1
         },
         {
           "id": "installer",
-          "name": "Installer Complete",
+          "name": "Installer",
           "description": "Create and test the application installer or distribution package.",
           "order": 2
         },

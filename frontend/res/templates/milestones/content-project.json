@@ -9,13 +9,13 @@
       "milestones": [
         {
           "id": "idea",
-          "name": "Concept Defined",
+          "name": "Concept",
           "description": "Define the content idea, purpose, audience, and desired outcome.",
           "order": 1
         },
         {
           "id": "creative-direction",
-          "name": "Creative Direction Defined",
+          "name": "Creative Direction",
           "description": "Define the creative style, tone, format, and direction.",
           "order": 2
         }
@@ -27,13 +27,13 @@
       "milestones": [
         {
           "id": "outline",
-          "name": "Outline Complete",
+          "name": "Outline",
           "description": "Create the structure and outline for the content.",
           "order": 1
         },
         {
           "id": "production-plan",
-          "name": "Production Plan Complete",
+          "name": "Production Plan",
           "description": "Define the production process, resources, schedule, and deliverables.",
           "order": 2
         }
@@ -45,13 +45,13 @@
       "milestones": [
         {
           "id": "first-draft",
-          "name": "First Draft Complete",
+          "name": "First Draft",
           "description": "Create the first complete version of the content.",
           "order": 1
         },
         {
           "id": "production-complete",
-          "name": "Production Complete",
+          "name": "Production",
           "description": "Complete the primary production work.",
           "order": 2
         }
@@ -63,13 +63,13 @@
       "milestones": [
         {
           "id": "internal-review",
-          "name": "Internal Review Complete",
+          "name": "Internal Review",
           "description": "Review the content internally for quality and completeness.",
           "order": 1
         },
         {
           "id": "revisions",
-          "name": "Revisions Complete",
+          "name": "Revisions",
           "description": "Implement feedback and required revisions.",
           "order": 2
         },
@@ -87,7 +87,7 @@
       "milestones": [
         {
           "id": "final-assets",
-          "name": "Final Assets Complete",
+          "name": "Final Assets",
           "description": "Prepare final files, thumbnails, metadata, and supporting assets.",
           "order": 1
         },

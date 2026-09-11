@@ -9,19 +9,19 @@
       "milestones": [
         {
           "id": "research-question",
-          "name": "Research Question Defined",
+          "name": "Research Question",
           "description": "Define the central research question.",
           "order": 1
         },
         {
           "id": "objectives",
-          "name": "Objectives Defined",
+          "name": "Objectives",
           "description": "Define the research objectives and expected outcomes.",
           "order": 2
         },
         {
           "id": "scope",
-          "name": "Scope Defined",
+          "name": "Scope",
           "description": "Define the scope, limitations, and boundaries of the research.",
           "order": 3
         }
@@ -33,7 +33,7 @@
       "milestones": [
         {
           "id": "methodology",
-          "name": "Methodology Defined",
+          "name": "Methodology",
           "description": "Define the research methodology and approach.",
           "order": 1
         },
@@ -45,7 +45,7 @@
         },
         {
           "id": "research-plan",
-          "name": "Research Plan Complete",
+          "name": "Research Plan",
           "description": "Complete the research plan and schedule.",
           "order": 3
         }
@@ -57,13 +57,13 @@
       "milestones": [
         {
           "id": "data-collection",
-          "name": "Data Collection Complete",
+          "name": "Data Collection",
           "description": "Collect the required research data or information.",
           "order": 1
         },
         {
           "id": "data-validation",
-          "name": "Data Validation Complete",
+          "name": "Data Validation",
           "description": "Verify the quality and completeness of collected data.",
           "order": 2
         }
@@ -75,7 +75,7 @@
       "milestones": [
         {
           "id": "analysis",
-          "name": "Analysis Complete",
+          "name": "Analysis",
           "description": "Analyze the collected data and evidence.",
           "order": 1
         },
@@ -87,7 +87,7 @@
         },
         {
           "id": "conclusions",
-          "name": "Conclusions Complete",
+          "name": "Conclusions",
           "description": "Develop conclusions based on the research findings.",
           "order": 3
         }
@@ -99,13 +99,13 @@
       "milestones": [
         {
           "id": "report",
-          "name": "Report Complete",
+          "name": "Report",
           "description": "Complete the final research report or deliverable.",
           "order": 1
         },
         {
           "id": "review",
-          "name": "Research Review Complete",
+          "name": "Research Review",
           "description": "Review and validate the final research output.",
           "order": 2
         },

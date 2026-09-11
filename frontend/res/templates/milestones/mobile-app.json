@@ -9,13 +9,13 @@
       "milestones": [
         {
           "id": "concept",
-          "name": "App Concept Defined",
+          "name": "App Concept",
           "description": "Define the application's purpose, audience, and core value.",
           "order": 1
         },
         {
           "id": "requirements",
-          "name": "Requirements Defined",
+          "name": "Requirements",
           "description": "Define features, platforms, users, and technical requirements.",
           "order": 2
         }
@@ -27,19 +27,19 @@
       "milestones": [
         {
           "id": "user-flows",
-          "name": "User Flows Complete",
+          "name": "User Flows",
           "description": "Define the primary mobile user journeys.",
           "order": 1
         },
         {
           "id": "wireframes",
-          "name": "Wireframes Complete",
+          "name": "Wireframes",
           "description": "Create wireframes for the primary app screens.",
           "order": 2
         },
         {
           "id": "ui-design",
-          "name": "UI Design Complete",
+          "name": "UI Design",
           "description": "Complete the mobile interface design.",
           "order": 3
         }
@@ -57,13 +57,13 @@
         },
         {
           "id": "core-features",
-          "name": "Core Features Complete",
+          "name": "Core Features",
           "description": "Implement the application's primary functionality.",
           "order": 2
         },
         {
           "id": "platform-features",
-          "name": "Platform Features Complete",
+          "name": "Platform Features",
           "description": "Implement required device and platform-specific functionality.",
           "order": 3
         }
@@ -75,19 +75,19 @@
       "milestones": [
         {
           "id": "api",
-          "name": "API Integration Complete",
+          "name": "API Integration",
           "description": "Connect the application to required backend APIs.",
           "order": 1
         },
         {
           "id": "authentication",
-          "name": "Authentication Complete",
+          "name": "Authentication",
           "description": "Implement account creation, login, and authentication flows.",
           "order": 2
         },
         {
           "id": "notifications",
-          "name": "Notifications Complete",
+          "name": "Notifications",
           "description": "Implement required push or in-app notifications.",
           "order": 3
         }
@@ -99,13 +99,13 @@
       "milestones": [
         {
           "id": "functional-testing",
-          "name": "Functional Testing Complete",
+          "name": "Functional Testing",
           "description": "Verify that the application's features work correctly.",
           "order": 1
         },
         {
           "id": "device-testing",
-          "name": "Device Testing Complete",
+          "name": "Device Testing",
           "description": "Test supported devices and operating system versions.",
           "order": 2
         },
@@ -129,7 +129,7 @@
         },
         {
           "id": "store-preparation",
-          "name": "Store Preparation Complete",
+          "name": "Store Preparation",
           "description": "Prepare store listings, screenshots, metadata, and release assets.",
           "order": 2
         },

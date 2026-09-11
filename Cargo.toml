@@ -61,7 +61,7 @@ dirs = "6"
 base64 = "0.22" # attachment payloads cross the IPC boundary as base64
 getrandom = "0.3"
 pulldown-cmark = "0.13.4"
-lucide-leptos = { version = "3.34.0", features = ["account", "arrows", "charts", "development", "files", "home", "layout", "mail", "math", "multimedia", "navigation", "notifications", "security", "social", "text", "time", "tools"] }
+lucide-leptos = { version = "3.34.0", features = ["accessibility", "account", "arrows", "charts", "development", "files", "home", "layout", "mail", "math", "multimedia", "navigation", "notifications", "security", "social", "text", "time", "tools"] }
 
 
 # Trunk build settings for the frontend crate (read from this workspace manifest).

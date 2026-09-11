@@ -9,19 +9,19 @@
       "milestones": [
         {
           "id": "problem-definition",
-          "name": "Problem Defined",
+          "name": "Problem",
           "description": "Define the problem the application will solve.",
           "order": 1
         },
         {
           "id": "requirements",
-          "name": "Requirements Defined",
+          "name": "Requirements",
           "description": "Define users, features, workflows, and business requirements.",
           "order": 2
         },
         {
           "id": "scope",
-          "name": "Scope Defined",
+          "name": "Scope",
           "description": "Define the initial release scope and priorities.",
           "order": 3
         }
@@ -33,19 +33,19 @@
       "milestones": [
         {
           "id": "technical-architecture",
-          "name": "Technical Architecture Complete",
+          "name": "Technical Architecture",
           "description": "Define the application's technical architecture.",
           "order": 1
         },
         {
           "id": "database",
-          "name": "Database Design Complete",
+          "name": "Database Design",
           "description": "Design the database schema and data model.",
           "order": 2
         },
         {
           "id": "api",
-          "name": "API Design Complete",
+          "name": "API Design",
           "description": "Define APIs, endpoints, data formats, and integrations.",
           "order": 3
         }
@@ -57,19 +57,19 @@
       "milestones": [
         {
           "id": "user-flows",
-          "name": "User Flows Complete",
+          "name": "User Flows",
           "description": "Define the application's primary user journeys.",
           "order": 1
         },
         {
           "id": "wireframes",
-          "name": "Wireframes Complete",
+          "name": "Wireframes",
           "description": "Create wireframes for the application's primary screens.",
           "order": 2
         },
         {
           "id": "ui",
-          "name": "UI Design Complete",
+          "name": "UI Design",
           "description": "Complete the application's visual design and component system.",
           "order": 3
         }
@@ -87,19 +87,19 @@
         },
         {
           "id": "authentication",
-          "name": "Authentication Complete",
+          "name": "Authentication",
           "description": "Implement authentication and account management.",
           "order": 2
         },
         {
           "id": "api-implementation",
-          "name": "API Implementation Complete",
+          "name": "API Implementation",
           "description": "Implement the application's backend APIs.",
           "order": 3
         },
         {
           "id": "business-logic",
-          "name": "Business Logic Complete",
+          "name": "Business Logic",
           "description": "Implement the core server-side business logic.",
           "order": 4
         }
@@ -111,19 +111,19 @@
       "milestones": [
         {
           "id": "app-shell",
-          "name": "Application Shell Complete",
+          "name": "Application Shell",
           "description": "Implement the primary application layout and navigation.",
           "order": 1
         },
         {
           "id": "core-features",
-          "name": "Core Features Complete",
+          "name": "Core Features",
           "description": "Implement the application's primary features.",
           "order": 2
         },
         {
           "id": "frontend-integration",
-          "name": "Frontend Integration Complete",
+          "name": "Frontend Integration",
           "description": "Connect the frontend to backend APIs and services.",
           "order": 3
         }
@@ -135,25 +135,25 @@
       "milestones": [
         {
           "id": "unit-testing",
-          "name": "Unit Testing Complete",
+          "name": "Unit Testing",
           "description": "Complete automated unit tests for critical functionality.",
           "order": 1
         },
         {
           "id": "integration-testing",
-          "name": "Integration Testing Complete",
+          "name": "Integration Testing",
           "description": "Test integrations between application components.",
           "order": 2
         },
         {
           "id": "security-testing",
-          "name": "Security Review Complete",
+          "name": "Security Review",
           "description": "Review authentication, authorization, validation, and application security.",
           "order": 3
         },
         {
           "id": "performance-testing",
-          "name": "Performance Testing Complete",
+          "name": "Performance Testing",
           "description": "Test and optimize application performance.",
           "order": 4
         }
@@ -177,7 +177,7 @@
         },
         {
           "id": "launch",
-          "name": "Launch Complete",
+          "name": "Launch",
           "description": "Verify the production application and complete the launch.",
           "order": 3
         }

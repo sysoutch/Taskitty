@@ -9,19 +9,19 @@
       "milestones": [
         {
           "id": "problem-definition",
-          "name": "Problem Defined",
+          "name": "Problem",
           "description": "Define the problem the AI system will solve.",
           "order": 1
         },
         {
           "id": "success-metrics",
-          "name": "Success Metrics Defined",
+          "name": "Success Metrics",
           "description": "Define measurable criteria for evaluating the solution.",
           "order": 2
         },
         {
           "id": "approach",
-          "name": "Approach Defined",
+          "name": "Approach",
           "description": "Select an initial technical approach.",
           "order": 3
         }
@@ -57,25 +57,25 @@
       "milestones": [
         {
           "id": "baseline",
-          "name": "Baseline Complete",
+          "name": "Baseline",
           "description": "Create an initial baseline solution for comparison.",
           "order": 1
         },
         {
           "id": "prototype",
-          "name": "AI Prototype Complete",
+          "name": "AI Prototype",
           "description": "Build the first functional AI or ML prototype.",
           "order": 2
         },
         {
           "id": "model-training",
-          "name": "Model Training Complete",
+          "name": "Model Training",
           "description": "Train the selected model or models.",
           "order": 3
         },
         {
           "id": "optimization",
-          "name": "Optimization Complete",
+          "name": "Optimization",
           "description": "Improve model quality, performance, cost, or latency.",
           "order": 4
         }
@@ -87,19 +87,19 @@
       "milestones": [
         {
           "id": "evaluation",
-          "name": "Model Evaluation Complete",
+          "name": "Model Evaluation",
           "description": "Evaluate the model against the defined success metrics.",
           "order": 1
         },
         {
           "id": "error-analysis",
-          "name": "Error Analysis Complete",
+          "name": "Error Analysis",
           "description": "Analyze failures and identify areas for improvement.",
           "order": 2
         },
         {
           "id": "validation",
-          "name": "Validation Complete",
+          "name": "Validation",
           "description": "Validate the solution against real-world requirements.",
           "order": 3
         }
@@ -111,19 +111,19 @@
       "milestones": [
         {
           "id": "api",
-          "name": "AI API Complete",
+          "name": "AI API",
           "description": "Expose the AI functionality through the required interface or API.",
           "order": 1
         },
         {
           "id": "product-integration",
-          "name": "Product Integration Complete",
+          "name": "Product Integration",
           "description": "Integrate the AI system into the target product or workflow.",
           "order": 2
         },
         {
           "id": "monitoring",
-          "name": "Monitoring Complete",
+          "name": "Monitoring",
           "description": "Implement monitoring for performance, quality, usage, and failures.",
           "order": 3
         }
@@ -135,7 +135,7 @@
       "milestones": [
         {
           "id": "production-testing",
-          "name": "Production Testing Complete",
+          "name": "Production Testing",
           "description": "Validate the system in a production-like environment.",
           "order": 1
         },
@@ -147,7 +147,7 @@
         },
         {
           "id": "production-validation",
-          "name": "Production Validation Complete",
+          "name": "Production Validation",
           "description": "Verify that the deployed system performs as expected.",
           "order": 3
         }

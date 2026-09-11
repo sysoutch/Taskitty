@@ -9,19 +9,19 @@
       "milestones": [
         {
           "id": "project-definition",
-          "name": "Project Defined",
+          "name": "Project",
           "description": "Define the project goals, scope, expected outcomes, and constraints.",
           "order": 1
         },
         {
           "id": "requirements",
-          "name": "Requirements Defined",
+          "name": "Requirements",
           "description": "Document the requirements and expectations for the project.",
           "order": 2
         },
         {
           "id": "project-plan",
-          "name": "Project Plan Complete",
+          "name": "Project Plan",
           "description": "Create the project plan, timeline, tasks, dependencies, and resources.",
           "order": 3
         }
@@ -39,13 +39,13 @@
         },
         {
           "id": "initial-work",
-          "name": "Initial Work Complete",
+          "name": "Initial Work",
           "description": "Complete the first major stage of project work.",
           "order": 2
         },
         {
           "id": "main-work",
-          "name": "Main Work Complete",
+          "name": "Main Work",
           "description": "Complete the primary project deliverables.",
           "order": 3
         }
@@ -63,7 +63,7 @@
         },
         {
           "id": "testing",
-          "name": "Testing Complete",
+          "name": "Testing",
           "description": "Test the completed work and resolve identified issues.",
           "order": 2
         },
@@ -81,13 +81,13 @@
       "milestones": [
         {
           "id": "documentation",
-          "name": "Documentation Complete",
+          "name": "Documentation",
           "description": "Complete the required project documentation.",
           "order": 1
         },
         {
           "id": "delivery",
-          "name": "Delivery Complete",
+          "name": "Delivery",
           "description": "Deliver or hand off the completed project.",
           "order": 2
         },

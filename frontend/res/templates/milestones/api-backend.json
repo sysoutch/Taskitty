@@ -9,13 +9,13 @@
       "milestones": [
         {
           "id": "requirements",
-          "name": "Requirements Defined",
+          "name": "Requirements",
           "description": "Define backend functionality, users, integrations, and constraints.",
           "order": 1
         },
         {
           "id": "api-contract",
-          "name": "API Contract Defined",
+          "name": "API Contract",
           "description": "Define endpoints, requests, responses, errors, and API behavior.",
           "order": 2
         }
@@ -27,19 +27,19 @@
       "milestones": [
         {
           "id": "architecture",
-          "name": "Architecture Complete",
+          "name": "Architecture",
           "description": "Define the backend architecture and service boundaries.",
           "order": 1
         },
         {
           "id": "database-design",
-          "name": "Database Design Complete",
+          "name": "Database Design",
           "description": "Design the database schema and data relationships.",
           "order": 2
         },
         {
           "id": "infrastructure",
-          "name": "Infrastructure Defined",
+          "name": "Infrastructure",
           "description": "Define hosting, environments, networking, storage, and infrastructure.",
           "order": 3
         }
@@ -57,25 +57,25 @@
         },
         {
           "id": "authentication",
-          "name": "Authentication Complete",
+          "name": "Authentication",
           "description": "Implement authentication and account management.",
           "order": 2
         },
         {
           "id": "api",
-          "name": "API Complete",
+          "name": "API",
           "description": "Implement the required API endpoints.",
           "order": 3
         },
         {
           "id": "business-logic",
-          "name": "Business Logic Complete",
+          "name": "Business Logic",
           "description": "Implement the application's core backend logic.",
           "order": 4
         },
         {
           "id": "background-jobs",
-          "name": "Background Jobs Complete",
+          "name": "Background Jobs",
           "description": "Implement required asynchronous tasks and background processing.",
           "order": 5
         }
@@ -87,19 +87,19 @@
       "milestones": [
         {
           "id": "authorization",
-          "name": "Authorization Complete",
+          "name": "Authorization",
           "description": "Implement permissions and access control.",
           "order": 1
         },
         {
           "id": "validation",
-          "name": "Input Validation Complete",
+          "name": "Input Validation",
           "description": "Implement input validation and safe data handling.",
           "order": 2
         },
         {
           "id": "security-review",
-          "name": "Security Review Complete",
+          "name": "Security Review",
           "description": "Review the backend for common security issues.",
           "order": 3
         }
@@ -111,19 +111,19 @@
       "milestones": [
         {
           "id": "unit-tests",
-          "name": "Unit Tests Complete",
+          "name": "Unit Tests",
           "description": "Complete unit tests for critical backend functionality.",
           "order": 1
         },
         {
           "id": "integration-tests",
-          "name": "Integration Tests Complete",
+          "name": "Integration Tests",
           "description": "Test integrations between backend components and services.",
           "order": 2
         },
         {
           "id": "load-testing",
-          "name": "Load Testing Complete",
+          "name": "Load Testing",
           "description": "Test backend performance under expected workloads.",
           "order": 3
         }
