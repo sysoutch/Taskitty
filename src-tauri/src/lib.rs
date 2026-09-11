@@ -1901,6 +1901,56 @@ mod compatibility_tests {
     }
 
     #[test]
+    fn report_done_message_follows_completion_note_convention() {
+        let dbh = open_test_db();
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Notes", None)).unwrap();
+        let lid = load(&dbh, bid).lists[0].id;
+
+        // t1 (UI flow): note written after done — the post-done comment wins.
+        let t1: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "post-done note")).unwrap();
+        dbh.with_conn(|c| c.execute(
+            "UPDATE card SET done = 1, done_datetime = '2026-08-20T12:00:00.000Z' WHERE id = ?",
+            rusqlite::params![t1],
+        )).unwrap();
+        dbh.with_conn(|c| c.execute(
+            "INSERT INTO comment (card_id, message, added_datetime) VALUES (?, 'early progress', '2026-08-19T10:00:00.000Z')",
+            rusqlite::params![t1],
+        )).unwrap();
+        dbh.with_conn(|c| c.execute(
+            "INSERT INTO comment (card_id, message, added_datetime) VALUES (?, 'post-done note', '2026-08-20T12:05:00.000Z')",
+            rusqlite::params![t1],
+        )).unwrap();
+
+        // t2 (API/CLI flow): reflection written just before `done` — the fallback
+        // must pick the latest pre-done comment, not the older progress note.
+        let t2: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "pre-done note")).unwrap();
+        dbh.with_conn(|c| c.execute(
+            "UPDATE card SET done = 1, done_datetime = '2026-08-21T09:00:00.000Z' WHERE id = ?",
+            rusqlite::params![t2],
+        )).unwrap();
+        dbh.with_conn(|c| c.execute(
+            "INSERT INTO comment (card_id, message, added_datetime) VALUES (?, 'work started', '2026-08-20T08:00:00.000Z')",
+            rusqlite::params![t2],
+        )).unwrap();
+        dbh.with_conn(|c| c.execute(
+            "INSERT INTO comment (card_id, message, added_datetime) VALUES (?, 'reflection note', '2026-08-21T08:59:30.000Z')",
+            rusqlite::params![t2],
+        )).unwrap();
+
+        // t3: never marked done — comments exist but no completion note.
+        let t3: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "never done")).unwrap();
+        dbh.with_conn(|c| c.execute(
+            "INSERT INTO comment (card_id, message, added_datetime) VALUES (?, 'just a comment', '2026-08-21T09:30:00.000Z')",
+            rusqlite::params![t3],
+        )).unwrap();
+
+        let report = dbh.with_conn(|c| query::get_report_tasks(c)).unwrap();
+        assert_eq!(report.iter().find(|r| r.id == t1).unwrap().done_message.as_deref(), Some("post-done note"));
+        assert_eq!(report.iter().find(|r| r.id == t2).unwrap().done_message.as_deref(), Some("reflection note"));
+        assert_eq!(report.iter().find(|r| r.id == t3).unwrap().done_message, None);
+    }
+
+    #[test]
     fn attachments_store_append_and_remove() {
         let dbh = open_test_db();
         let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Attach", None)).unwrap();

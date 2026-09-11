@@ -17,7 +17,8 @@ pub struct ReportTask {
     pub list_name: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub name: String,
-    /// Latest completion-note comment, when one was saved after the card was done.
+    /// The card's completion note (see `Task::completion_note`): latest post-done
+    /// comment, falling back to the latest pre-done comment when none exists.
     pub done_message: Option<String>,
 
     /// C# `description`.

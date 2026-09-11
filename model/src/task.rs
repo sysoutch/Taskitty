@@ -135,17 +135,29 @@ pub struct Task {
 }
 
 impl Task {
-    /// The card's completion note: the latest comment added at or after
-    /// `done_datetime`. Mirrors the Progress Report done-message convention
-    /// (see `get_report_tasks` in src-tauri/src/query.rs), so every UI surface
-    /// highlights exactly the comment reports use. `None` when the card was
-    /// never marked done or no such comment exists.
+    /// The card's completion note. Mirrors the Progress Report done-message
+    /// convention (see `get_report_tasks` in src-tauri/src/query.rs), so every
+    /// UI surface highlights exactly the comment reports use.
+    ///
+    /// Two creation orders exist in real data:
+    /// - UI flow: the card is marked done first, then the note is written —
+    ///   the latest comment **at/after** `done_datetime` wins.
+    /// - API/CLI flow (`reflections` before `done`): the note predates
+    ///   `done_datetime`. When no post-done comment exists, fall back to the
+    ///   latest comment overall — the last word on the card before it closed.
+    ///
+    /// `None` when the card was never marked done or has no comments at all.
     pub fn completion_note(&self) -> Option<&Comment> {
         let done_at = self.done_datetime.as_deref().filter(|value| !value.is_empty())?;
         self.comments
             .iter()
             .filter(|comment| comment.added_datetime.as_str() >= done_at)
             .max_by(|a, b| a.added_datetime.cmp(&b.added_datetime).then(a.id.cmp(&b.id)))
+            .or_else(|| {
+                self.comments
+                    .iter()
+                    .max_by(|a, b| a.added_datetime.cmp(&b.added_datetime).then(a.id.cmp(&b.id)))
+            })
     }
 }
 
@@ -182,5 +194,44 @@ mod tests {
         task.done_datetime = Some("2026-01-10T09:00:00.000Z".into());
         task.comments = vec![comment(5, "2026-01-10T09:30:00.000Z"), comment(7, "2026-01-10T09:30:00.000Z")];
         assert_eq!(task.completion_note().map(|c| c.id), Some(7));
+    }
+
+    #[test]
+    fn completion_note_falls_back_to_latest_pre_done_comment() {
+        // API/CLI flow: reflections written just before `done` — the note
+        // predates done_datetime, so no post-done comment exists.
+        let mut task = Task::default();
+        task.done_datetime = Some("2026-01-10T09:00:00.000Z".into());
+        task.comments = vec![
+            comment(1, "2026-01-08T08:00:00.000Z"), // early progress note
+            comment(2, "2026-01-10T08:59:59.000Z"), // reflection — latest overall, wins
+        ];
+        assert_eq!(task.completion_note().map(|c| c.id), Some(2));
+    }
+
+    #[test]
+    fn completion_note_prefers_post_done_over_pre_done() {
+        let mut task = Task::default();
+        task.done_datetime = Some("2026-01-10T09:00:00.000Z".into());
+        task.comments = vec![
+            comment(1, "2026-01-10T08:59:00.000Z"), // pre-done reflection
+            comment(2, "2026-01-10T09:00:30.000Z"), // post-done note — wins
+        ];
+        assert_eq!(task.completion_note().map(|c| c.id), Some(2));
+    }
+
+    #[test]
+    fn completion_note_fallback_needs_done_datetime() {
+        // Never marked done: no fallback, even though comments exist.
+        let mut task = Task::default();
+        task.comments = vec![comment(1, "2026-01-10T09:30:00.000Z")];
+        assert_eq!(task.completion_note(), None);
+    }
+
+    #[test]
+    fn completion_note_empty_when_no_comments() {
+        let mut task = Task::default();
+        task.done_datetime = Some("2026-01-10T09:00:00.000Z".into());
+        assert_eq!(task.completion_note(), None);
     }
 }

@@ -787,7 +787,10 @@ pub fn get_report_tasks(conn: &Connection) -> Result<Vec<ReportTask>, Error> {
     let sql = "SELECT c.id, b.id, b.name, l.name, c.name, c.description, c.hidden, l.hidden, \
                 c.done, c.released, c.added_datetime, c.doneInVersion, \
                 c.releasedInVersion, c.done_datetime, c.released_datetime, \
-                (SELECT message FROM comment co WHERE co.card_id = c.id AND co.added_datetime >= c.done_datetime ORDER BY co.added_datetime DESC LIMIT 1), \
+                CASE WHEN c.done_datetime IS NOT NULL THEN COALESCE( \
+                    (SELECT co.message FROM comment co WHERE co.card_id = c.id AND co.added_datetime >= c.done_datetime ORDER BY co.added_datetime DESC, co.id DESC LIMIT 1), \
+                    (SELECT co2.message FROM comment co2 WHERE co2.card_id = c.id ORDER BY co2.added_datetime DESC, co2.id DESC LIMIT 1) \
+                ) END, \
                 c.coverAttachmentId \
                FROM card c \
                JOIN list l ON l.id = c.list_id AND l.deleted = 0 \

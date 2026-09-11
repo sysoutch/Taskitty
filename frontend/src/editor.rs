@@ -86,7 +86,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
     let is_hidden = t.hidden;
     let cover_attachment_id = t.cover_attachment_id;
     let snapshot = t.clone();
-    // Completion note (latest comment at/after done_datetime) — mirrors the Progress Report convention.
+    // Completion note (latest post-done comment, else latest pre-done — see Task::completion_note) — mirrors the Progress Report convention.
     let done_note_text: Option<String> = t.completion_note().map(|c| c.message.clone());
     // Recurrence values intentionally stay local to this editor instance. They
     // are persisted with the card snapshot on Save, like title and due date.

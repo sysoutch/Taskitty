@@ -26,7 +26,7 @@ pub fn CommentsSurface(m: AppModel, detached: bool) -> AnyView {
 
 fn comments_window(m: AppModel, task: Task, draft: RwSignal<String>, detached: bool) -> AnyView {
     let card_id = task.id;
-    // The completion note (latest comment at/after done_datetime) is highlighted — mirrors Progress Report.
+    // The completion note (latest post-done comment, else latest pre-done — see Task::completion_note) is highlighted — mirrors Progress Report.
     let done_note_id = task.completion_note().map(|c| c.id);
     let board_id = m.selected.get();
     let shell = if detached { "comments-window" } else if m.comments_pinned.get() { "comments-overlay pinned" } else { "comments-overlay" };

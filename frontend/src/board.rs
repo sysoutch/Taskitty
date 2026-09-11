@@ -2179,7 +2179,7 @@ fn TaskCard(m: AppModel, t: &taskitty_model::Task, list_id: i64, position: i64) 
         (name, initial, avatar)
     }).collect::<Vec<_>>();
     let hidden_assignee_count = assignees.len().saturating_sub(3);
-    // Completion note (latest comment at/after done_datetime) — mirrors the Progress Report convention.
+    // Completion note (latest post-done comment, else latest pre-done — see Task::completion_note) — mirrors the Progress Report convention.
     let done_note_text: Option<String> = t.completion_note().map(|c| c.message.clone());
     // Covers are separate lazy assets: a bounded most-recent cache in [`crate::app`], never embedded in card rows. `Some("")` is the "fetched but no image" sentinel.
     let cover_src = RwSignal::new(crate::app::cover_cached(m.clone(), snapshot.id));
