@@ -1,19 +1,22 @@
-//! Monthly calendar area (parity with Unity's `UR_TkCalendarViewPanel`): a 7-column
-//! month grid showing cards whose enabled date fields fall in the visible month,
-//! as chips. The header toggles which of the five card date fields place a chip —
-//! added / start / due / done / released (start + due on by default). Data comes
-//! from `ipc::calendar_tasks(from, to)`; dates are UTC ISO-8601 strings compared
-//! lexicographically by the backend. Clicking a chip opens that card's editor
-//! modal (via `app::reopen_editor`, which fetches non-resident cards first).
-//! Start/due chips are draggable onto another day to reschedule that date field
-//! (the time-of-day is kept); historical timestamps stay read-only.
+//! Calendar area (parity with Unity's `UR_TkCalendarViewPanel`): a 7-column month
+//! grid or a single-week row showing cards whose enabled date fields fall in the
+//! visible range, as chips. The header toggles which of the five card date fields
+//! place a chip — added / start / due / done / released (start + due on by default)
+//! and switches between month/week views; persistent board/tag/member scope
+//! filters narrow the fetched cards (any-of within each dimension, AND across).
+//! Data comes from `ipc::calendar_tasks(from, to, boardIds, tagIds, memberIds)`;
+//! dates are UTC ISO-8601 strings compared lexicographically by the backend.
+//! Clicking a chip opens that card's editor modal (via `app::reopen_editor`, which
+//! fetches non-resident cards first). Start/due chips are draggable onto another
+//! day to reschedule that date field (the time-of-day is kept); historical
+//! timestamps stay read-only.
 
 use std::collections::HashSet;
 
 use leptos::prelude::*;
 use lucide_leptos::{CalendarDays, ChevronLeft, ChevronRight};
 use serde::{Deserialize, Serialize};
-use taskitty_model::CalendarTask;
+use taskitty_model::{CalendarTask, Tag};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
@@ -71,6 +74,125 @@ impl Month {
     fn day_key(self, day: u32) -> String {
         format!("{:04}-{:02}-{day:02}", self.year, self.mon)
     }
+}
+
+/// The visible week, anchored on its Monday (local calendar convention).
+#[derive(Clone, Copy)]
+struct Week { year: u32, mon: u32, day: u32 }
+
+impl Week {
+    fn today() -> Self {
+        let d = js_sys::Date::new_0();
+        // JS: 0=Sun..6=Sat → Monday is `((day + 6) % 7)` days back.
+        let back = ((d.get_day() + 6) % 7) as i32;
+        let monday = js_sys::Date::new_with_year_month_day(d.get_full_year(), d.get_month() as i32, d.get_date() as i32 - back);
+        Self { year: monday.get_full_year(), mon: monday.get_month() + 1, day: monday.get_date() }
+    }
+
+    /// Shift by whole weeks (negative = past), rolling across months/years.
+    fn shift(self, delta: i32) -> Self {
+        let d = js_sys::Date::new_with_year_month_day(self.year, (self.mon - 1) as i32, self.day as i32 + delta * 7);
+        Self { year: d.get_full_year(), mon: d.get_month() + 1, day: d.get_date() }
+    }
+
+    /// "Sep 8 – Sep 14, 2026" (year repeated only when the week spans two).
+    fn label(self) -> String {
+        const NAMES: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        let first = js_sys::Date::new_with_year_month_day(self.year, (self.mon - 1) as i32, self.day as i32);
+        let last = js_sys::Date::new_with_year_month_day(self.year, (self.mon - 1) as i32, self.day as i32 + 6);
+        if first.get_full_year() == last.get_full_year() {
+            format!("{} {} – {} {}, {}", NAMES[first.get_month() as usize], first.get_date(), NAMES[last.get_month() as usize], last.get_date(), last.get_full_year())
+        } else {
+            format!("{} {} {} – {} {} {}", NAMES[first.get_month() as usize], first.get_date(), first.get_full_year(), NAMES[last.get_month() as usize], last.get_date(), last.get_full_year())
+        }
+    }
+
+    /// UTC ISO bounds for `query::calendar_tasks` (`[from, to)`) — the same
+    /// local-day-as-UTC-midnight convention [`Month::range`] uses.
+    fn range(self) -> (String, String) {
+        let from = self.day_key_at(0);
+        let to = self.shift(1).day_key_at(0);
+        (from, to)
+    }
+
+    /// `YYYY-MM-DD` key for the i-th day of this week (0 = Monday … 6 = Sunday).
+    fn day_key_at(self, i: usize) -> String {
+        let d = js_sys::Date::new_with_year_month_day(self.year, (self.mon - 1) as i32, self.day as i32 + i as i32);
+        format!("{:04}-{:02}-{:02}", d.get_full_year(), d.get_month() + 1, d.get_date())
+    }
+
+    /// The seven day keys Monday..Sunday.
+    fn days(self) -> Vec<String> {
+        (0..7).map(|i| self.day_key_at(i)).collect()
+    }
+
+    /// Day-of-month number shown in the i-th cell's header.
+    fn day_num(self, i: usize) -> u32 {
+        js_sys::Date::new_with_year_month_day(self.year, (self.mon - 1) as i32, self.day as i32 + i as i32).get_date()
+    }
+}
+
+/// `YYYY-MM-DD` key for today (local calendar convention) — the week view's
+/// "today" cell highlight compares against it.
+fn today_day_key() -> String {
+    let d = js_sys::Date::new_0();
+    format!("{:04}-{:02}-{:02}", d.get_full_year(), d.get_month() + 1, d.get_date())
+}
+
+/// Which grid the calendar shows. Persisted per browser like the date filter.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+enum CalView { Month, Week }
+
+const VIEW_KEY: &str = "taskitty.calendar-view";
+
+fn load_view() -> CalView {
+    web_sys::window().and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item(VIEW_KEY).ok().flatten())
+        .and_then(|json| serde_json::from_str(&json).ok()).unwrap_or(CalView::Month)
+}
+
+fn save_view(view: CalView) {
+    if let (Some(window), Ok(json)) = (web_sys::window(), serde_json::to_string(&view)) {
+        if let Ok(Some(storage)) = window.local_storage() { let _ = storage.set_item(VIEW_KEY, &json); }
+    }
+}
+
+/// Persistent scope filters for the calendar header: selected board/tag/member
+/// ids. Empty lists mean unrestricted; within a dimension any selection matches
+/// (OR), across dimensions they combine with AND — the backend applies them to
+/// `calendar_tasks`. Persisted per browser so selections survive reloads.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct CalendarScopeFilter {
+    boards: Vec<i64>,
+    tags: Vec<i64>,
+    members: Vec<i64>,
+}
+
+impl Default for CalendarScopeFilter {
+    fn default() -> Self { Self { boards: Vec::new(), tags: Vec::new(), members: Vec::new() } }
+}
+
+const SCOPE_FILTER_KEY: &str = "taskitty.calendar-scope-filter";
+
+fn load_scope_filter() -> CalendarScopeFilter {
+    web_sys::window().and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item(SCOPE_FILTER_KEY).ok().flatten())
+        .and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+}
+
+fn save_scope_filter(filter: &CalendarScopeFilter) {
+    if let (Some(window), Ok(json)) = (web_sys::window(), serde_json::to_string(filter)) {
+        if let Ok(Some(storage)) = window.local_storage() { let _ = storage.set_item(SCOPE_FILTER_KEY, &json); }
+    }
+}
+
+/// One of the three scope-filter dimensions.
+#[derive(Clone, Copy)]
+enum ScopeDim { Board, Tag, Member }
+
+/// Toggles `id` in a selection list (add when absent, remove when present).
+fn toggle_in(list: &mut Vec<i64>, id: i64) {
+    if let Some(i) = list.iter().position(|x| *x == id) { list.remove(i); } else { list.push(id); }
 }
 
 /// One chip drawn on a day cell.
@@ -196,12 +318,91 @@ struct DayCell {
     key: String,
 }
 
-async fn fetch_month(m: AppModel, month: Month, set_tasks: WriteSignal<Vec<CalendarTask>>) {
-    let (from, to) = month.range();
-    match crate::ipc::calendar_tasks(from, to).await {
+/// Fetches the cards for `[from, to)` narrowed by `scope` (empty dimensions are
+/// unrestricted; non-empty ones AND together) and replaces the task signal.
+async fn fetch_range(m: AppModel, from: String, to: String, scope: &CalendarScopeFilter, set_tasks: WriteSignal<Vec<CalendarTask>>) {
+    match crate::ipc::calendar_tasks(from, to, scope.boards.clone(), scope.tags.clone(), scope.members.clone()).await {
         Ok(v) => set_tasks.set(v),
         Err(e) => set_status(m, format!("failed to load calendar: {e}")),
     }
+}
+
+/// Refetches whatever range is currently visible (month or week) with the given
+/// scope filters — used after navigation, view switches, and filter toggles.
+fn refetch(
+    m: AppModel, view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
+    scope: &CalendarScopeFilter, set_tasks: WriteSignal<Vec<CalendarTask>>,
+) {
+    let (from, to) = match view_mode.get() { CalView::Month => month.get().range(), CalView::Week => week.get().range() };
+    let scope = scope.clone();
+    leptos::task::spawn_local(async move { fetch_range(m, from, to, &scope, set_tasks).await });
+}
+
+/// Navigates the visible range by `dir` periods (0 = jump back to today's month/week).
+fn navigate(
+    m: AppModel, dir: i32,
+    view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
+    scope_filter: RwSignal<CalendarScopeFilter>,
+    set_month: WriteSignal<Month>, set_week: WriteSignal<Week>, set_tasks: WriteSignal<Vec<CalendarTask>>,
+) {
+    match view_mode.get() {
+        CalView::Month => {
+            let next = if dir == 0 { Month::today() } else { month.get().shift(dir) };
+            set_month.set(next);
+            let (from, to) = next.range();
+            let scope = scope_filter.get().clone();
+            leptos::task::spawn_local(async move { fetch_range(m, from, to, &scope, set_tasks).await });
+        }
+        CalView::Week => {
+            let next = if dir == 0 { Week::today() } else { week.get().shift(dir) };
+            set_week.set(next);
+            let (from, to) = next.range();
+            let scope = scope_filter.get().clone();
+            leptos::task::spawn_local(async move { fetch_range(m, from, to, &scope, set_tasks).await });
+        }
+    }
+}
+
+/// Switches the month/week view, persists the choice, and refetches (the visible
+/// range changes with it).
+fn switch_view(
+    m: AppModel, next: CalView,
+    view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
+    scope_filter: RwSignal<CalendarScopeFilter>, set_tasks: WriteSignal<Vec<CalendarTask>>,
+) {
+    if view_mode.get() == next { return; }
+    view_mode.set(next);
+    save_view(next);
+    refetch(m, view_mode, month, week, &scope_filter.get(), set_tasks);
+}
+
+/// Toggles one scope id in `dim`, persists the selection, and refetches the
+/// visible range so the grid reflects it immediately.
+fn toggle_scope_id(
+    m: AppModel, dim: ScopeDim, id: i64,
+    scope_filter: RwSignal<CalendarScopeFilter>,
+    view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
+    set_tasks: WriteSignal<Vec<CalendarTask>>,
+) {
+    scope_filter.update(|f| match dim {
+        ScopeDim::Board => toggle_in(&mut f.boards, id),
+        ScopeDim::Tag => toggle_in(&mut f.tags, id),
+        ScopeDim::Member => toggle_in(&mut f.members, id),
+    });
+    save_scope_filter(&scope_filter.get());
+    refetch(m, view_mode, month, week, &scope_filter.get(), set_tasks);
+}
+
+/// Clears every scope dimension (restores the unfiltered result set) and refetches.
+fn clear_scope(
+    m: AppModel,
+    scope_filter: RwSignal<CalendarScopeFilter>,
+    view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
+    set_tasks: WriteSignal<Vec<CalendarTask>>,
+) {
+    scope_filter.set(CalendarScopeFilter::default());
+    save_scope_filter(&scope_filter.get());
+    refetch(m, view_mode, month, week, &scope_filter.get(), set_tasks);
 }
 
 fn chip_from(t: &CalendarTask, kind: ChipKind) -> Chip {
@@ -291,6 +492,31 @@ fn measure_cell_capacity(grid: &web_sys::HtmlDivElement, set_max: WriteSignal<(u
     set_max.set((max_full, max_with_more));
 }
 
+/// Re-measures chip capacity from the currently mounted month grid (if any).
+/// The week panel shares the `cal-month-panel` class, so it is excluded — only
+/// the plain month grid is measured, matching the original on-load behavior.
+fn remeasure_month_grid(set_max: WriteSignal<(usize, usize)>) {
+    let Some(window) = web_sys::window() else { return };
+    let Some(document) = window.document() else { return };
+    let Ok(list) = document.query_selector_all(".cal-month-panel:not(.cal-week-panel) .cal-grid") else { return };
+    let Some(grid) = list.item(0).and_then(|el| el.dyn_ref::<web_sys::HtmlDivElement>().cloned()) else { return };
+    measure_cell_capacity(&grid, set_max);
+}
+
+/// Schedules `remeasure_month_grid` for the next animation frame. The DOM is
+/// patched only after this render's reactive flush completes, so measuring
+/// synchronously during a grid render would see stale or zero layout; by the
+/// time the frame callback runs the cells are laid out (and if they are not,
+/// `measure_cell_capacity` bails early and keeps the defaults).
+fn schedule_grid_remeasure(set_max: WriteSignal<(usize, usize)>) {
+    let Some(window) = web_sys::window() else { return };
+    // The closure must stay alive until the frame fires — forget it (a one-shot
+    // that consumes itself when invoked).
+    let frame = Closure::once(move |_ts: f64| remeasure_month_grid(set_max));
+    let _ = window.request_animation_frame(frame.as_ref().unchecked_ref());
+    frame.forget();
+}
+
 /// Toggles a day cell's expanded state: all chips visible instead of the capped
 /// list with its "More Tasks..." line (and back again).
 fn toggle_day_expansion(key: &str, expanded_days: &RwSignal<HashSet<String>>) {
@@ -363,12 +589,14 @@ fn set_drop_highlight(key: &str) {
 }
 
 /// Ends a chip drag: when the pointer is over a day cell, move that card's start
-/// or due date to that day (time-of-day preserved), then refetch the month so the
-/// chips re-render. Dropping off-grid changes nothing.
+/// or due date to that day (time-of-day preserved), then refetch the visible
+/// range so the chips re-render. Dropping off-grid changes nothing.
 fn finish_chip_drag(
     m: AppModel, ev: &web_sys::PointerEvent,
     chip_drag: ReadSignal<Option<ChipDrag>>, set_chip_drag: WriteSignal<Option<ChipDrag>>,
-    hover_day: RwSignal<String>, month: ReadSignal<Month>, set_tasks: WriteSignal<Vec<CalendarTask>>,
+    hover_day: RwSignal<String>,
+    view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
+    scope_filter: RwSignal<CalendarScopeFilter>, set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
     let Some(drag) = chip_drag.get() else { return; };
     let target = day_key_at(ev.client_x() as f32, ev.client_y() as f32).unwrap_or_default();
@@ -381,7 +609,11 @@ fn finish_chip_drag(
         let field = match drag.kind { ChipKind::Start => "start", _ => "due" };
         let value = move_iso_to_day(&drag.date_iso, &target);
         match crate::ipc::set_card_date(drag.task_id, field, value).await {
-            Ok(()) => { set_status(m, format!("Moved \"{}\" {} to {}", drag.name, drag.kind.label(), target)); fetch_month(m, month.get(), set_tasks).await; }
+            Ok(()) => {
+                set_status(m, format!("Moved \"{}\" {} to {}", drag.name, drag.kind.label(), target));
+                let (from, to) = match view_mode.get() { CalView::Month => month.get().range(), CalView::Week => week.get().range() };
+                fetch_range(m, from, to, &scope_filter.get(), set_tasks).await;
+            }
             Err(e) => set_status(m, format!("could not reschedule card: {e}")),
         }
     });
@@ -390,33 +622,36 @@ fn finish_chip_drag(
 /// Main area to the right of the sidebar (calendar tab).
 pub fn CalendarArea(m: AppModel) -> impl IntoView {
     let (month, set_month) = signal::<Month>(Month::today());
+    let (week, set_week) = signal::<Week>(Week::today());
+    let view_mode = RwSignal::new(load_view());
     let (tasks, set_tasks) = signal::<Vec<CalendarTask>>(Vec::new());
     let dates = RwSignal::new(load_date_filter());
+    // Persistent scope filters restored from the last session.
+    let scope_filter = RwSignal::new(load_scope_filter());
+    // Workspace-wide tag options — tags are board-scoped, so a per-board list
+    // can't feed them; `list_all_tags` spans every board.
+    let (all_tags, set_all_tags) = signal::<Vec<Tag>>(Vec::new());
 
     // How many chips fit in a day cell as `(max_full, max_with_more)` — measured
     // from the rendered grid on mount; safe defaults until then.
     let (max_chips, set_max_chips) = signal::<(usize, usize)>((DEFAULT_MAX_CHIPS, DEFAULT_MAX_CHIPS.saturating_sub(1)));
     // Day keys whose cell is expanded to show every chip ("More Tasks..." click).
     let expanded_days = RwSignal::new(HashSet::new());
-    // The month grid element — its real chip capacity is measured once when it
-    // mounts (`on_load` fires with the connected element) and re-measured on
-    // every window resize, because rows fill the available height (minmax(0, 1fr))
-    // and taller rows fit more chips.
-    let grid_ref = NodeRef::new();
-    grid_ref.on_load(move |el| {
-        measure_cell_capacity(&el, set_max_chips);
-        if let Some(window) = web_sys::window() {
-            let grid_el = el.clone();
-            // Same listener idiom as the app root: wrapped closure is registered
-            // on `window` and forgotten (it outlives this view harmlessly — a
-            // detached grid measures zero height and bails early).
-            let resize_listener = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-                measure_cell_capacity(&grid_el, set_max_chips);
-            }) as Box<dyn FnMut(_)>);
-            let _ = window.add_event_listener_with_callback("resize", resize_listener.as_ref().unchecked_ref());
-            resize_listener.forget();
-        }
-    });
+    // Chip capacity is re-measured from the mounted month grid after every grid
+    // render (see `schedule_grid_remeasure`, called from the month-grid closure)
+    // and on window resize — rows fill the available height (minmax(0, 1fr)), so
+    // taller rows fit more chips. The listener is registered once here and
+    // queries the live DOM per event; a detached calendar simply finds no grid
+    // and bails early. (A `NodeRef` + `on_load` cannot be used: its one-shot
+    // closure panics when the month panel remounts after a week/month switch.)
+    if let Some(window) = web_sys::window() {
+        let set_max = set_max_chips;
+        let resize_listener = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            remeasure_month_grid(set_max);
+        }) as Box<dyn FnMut(_)>);
+        let _ = window.add_event_listener_with_callback("resize", resize_listener.as_ref().unchecked_ref());
+        resize_listener.forget();
+    }
 
     /// Chip gesture that has not yet crossed the movement threshold (still a click).
     let (pending_drag, set_pending_drag) = signal::<Option<PendingDrag>>(None);
@@ -427,14 +662,18 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
     /// Set when a gesture ends as a drag so its trailing click cannot open the editor.
     let suppress_click = RwSignal::new(false);
 
-    // Initial load for the current month.
-    leptos::task::spawn_local(async move { fetch_month(m, month.get(), set_tasks).await });
-
-    /// Navigate to `next` and refetch its cards.
-    fn goto(m: AppModel, next: Month, set_month: WriteSignal<Month>, set_tasks: WriteSignal<Vec<CalendarTask>>) {
-        set_month.set(next);
-        leptos::task::spawn_local(async move { fetch_month(m, next, set_tasks).await });
-    }
+    // Initial load: workspace-wide tag options plus the visible range (month or
+    // week) narrowed by the persisted scope filters. The initial-range reads are
+    // untracked: this body runs while the embedding node is still the active
+    // reactive observer, so a plain `.get()` here would subscribe that outer node
+    // to these local signals and every later write (navigation, view switch,
+    // filter toggle) would remount the whole calendar.
+    let (from0, to0) = untrack(|| match view_mode.get() { CalView::Month => month.get().range(), CalView::Week => week.get().range() });
+    let scope0 = untrack(|| scope_filter.get().clone());
+    leptos::task::spawn_local(async move {
+        if let Ok(tags) = crate::ipc::list_all_tags().await { set_all_tags.set(tags); }
+        fetch_range(m, from0, to0, &scope0, set_tasks).await;
+    });
 
     view! {
         <main class="board cal"
@@ -454,13 +693,13 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                     if hover_day.get() != key { set_drop_highlight(&key); hover_day.set(key); }
                 }
             }
-            on:pointerup=move |ev| { set_pending_drag.set(None); finish_chip_drag(m, &ev, chip_drag, set_chip_drag, hover_day, month, set_tasks); }
+            on:pointerup=move |ev| { set_pending_drag.set(None); finish_chip_drag(m, &ev, chip_drag, set_chip_drag, hover_day, view_mode, month, week, scope_filter, set_tasks); }
             on:pointercancel=move |_| { set_pending_drag.set(None); set_chip_drag.set(None); hover_day.set(String::new()); suppress_click.set(false); set_drop_highlight(""); }
         >
             <header class="cal-head">
                 <div>
-                    <span class="cal-kicker">"MONTHLY PLANNING"</span>
-                    <h2>{move || month.get().label()}</h2>
+                    <span class="cal-kicker">{move || if view_mode.get() == CalView::Week { "WEEKLY PLANNING" } else { "MONTHLY PLANNING" }}</span>
+                    <h2>{move || match view_mode.get() { CalView::Month => month.get().label(), CalView::Week => week.get().label() }}</h2>
                     <p>"Cards shown by the enabled date fields"</p>
                 </div>
                 <div class="cal-summary" aria-label="Calendar summary">
@@ -469,6 +708,10 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                     {move || legend_items(dates.get())}
                 </div>
                 <div class="cal-head-right">
+                    <div class="cal-view-toggle" role="group" aria-label="Calendar view">
+                        <button class="chip" class:active=move || view_mode.get() == CalView::Month type="button" on:click=move |_| switch_view(m, CalView::Month, view_mode, month, week, scope_filter, set_tasks)>Month</button>
+                        <button class="chip" class:active=move || view_mode.get() == CalView::Week type="button" on:click=move |_| switch_view(m, CalView::Week, view_mode, month, week, scope_filter, set_tasks)>Week</button>
+                    </div>
                     <div class="cal-date-filters" aria-label="Date field filters">
                         <label class="cal-date-toggle">
                             <input type="checkbox"
@@ -502,46 +745,99 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                         </label>
                     </div>
                     <div class="cal-nav">
-                        <button class="icon-btn" title="Previous month" aria-label="Previous month" on:click=move |_| goto(m, month.get().shift(-1), set_month, set_tasks)><ChevronLeft size=18 /></button>
-                        <button class="btn quiet" type="button" on:click=move |_| goto(m, Month::today(), set_month, set_tasks)>Today</button>
-                        <button class="icon-btn" title="Next month" aria-label="Next month" on:click=move |_| goto(m, month.get().shift(1), set_month, set_tasks)><ChevronRight size=18 /></button>
+                        <button class="icon-btn" title="Previous period" aria-label="Previous period" on:click=move |_| navigate(m, -1, view_mode, month, week, scope_filter, set_month, set_week, set_tasks)><ChevronLeft size=18 /></button>
+                        <button class="btn quiet" type="button" on:click=move |_| navigate(m, 0, view_mode, month, week, scope_filter, set_month, set_week, set_tasks)>Today</button>
+                        <button class="icon-btn" title="Next period" aria-label="Next period" on:click=move |_| navigate(m, 1, view_mode, month, week, scope_filter, set_month, set_week, set_tasks)><ChevronRight size=18 /></button>
                     </div>
                 </div>
             </header>
 
+            <div class="cal-scope-filters" aria-label="Scope filters">
+                <div class="cal-scope-group"><span>"Boards"</span><div class="chips">{move || {
+                    m.boards.get().iter().map(|b| {
+                        let id = b.id;
+                        let name = b.name.clone();
+                        view! { <button class="chip" class:active=move || scope_filter.get().boards.contains(&id) type="button" on:click=move |_| toggle_scope_id(m, ScopeDim::Board, id, scope_filter, view_mode, month, week, set_tasks)>...{name}</button> }
+                    }).collect::<Vec<_>>()
+                }}</div></div>
+                <div class="cal-scope-group"><span>"Tags"</span><div class="chips">{move || {
+                    all_tags.get().iter().map(|t| {
+                        let id = t.id;
+                        let name = t.name.clone();
+                        view! { <button class="chip" class:active=move || scope_filter.get().tags.contains(&id) type="button" on:click=move |_| toggle_scope_id(m, ScopeDim::Tag, id, scope_filter, view_mode, month, week, set_tasks)>...{name}</button> }
+                    }).collect::<Vec<_>>()
+                }}</div></div>
+                <div class="cal-scope-group"><span>"Members"</span><div class="chips">{move || {
+                    m.members.get().iter().map(|mem| {
+                        let id = mem.id;
+                        let name = mem.name.clone();
+                        view! { <button class="chip" class:active=move || scope_filter.get().members.contains(&id) type="button" on:click=move |_| toggle_scope_id(m, ScopeDim::Member, id, scope_filter, view_mode, month, week, set_tasks)>...{name}</button> }
+                    }).collect::<Vec<_>>()
+                }}</div></div>
+                {move || if scope_filter.get().boards.is_empty() && scope_filter.get().tags.is_empty() && scope_filter.get().members.is_empty() {
+                    None
+                } else {
+                    Some(view! { <button class="chip cal-scope-clear" type="button" on:click=move |_| clear_scope(m, scope_filter, view_mode, month, week, set_tasks)>Clear filters</button> }.into_any())
+                }}
+            </div>
+
             <div class="cal-content">
-                <section class="cal-month-panel">
-                    <div class="cal-weekdays">{
-                        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-                            .iter()
-                            .map(|d| view! { <span>{(*d).to_string()}</span> })
-                            .collect::<Vec<_>>()
-                    }</div>
+                {move || match view_mode.get() {
+                    CalView::Month => view! { <section class="cal-month-panel">
+                        <div class="cal-weekdays">{
+                            ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+                                .iter()
+                                .map(|d| view! { <span>{(*d).to_string()}</span> })
+                                .collect::<Vec<_>>()
+                        }</div>
 
-                    <div class="cal-grid" node_ref=grid_ref>{move || {
-                let mth = month.get();
-                let ts = tasks.get();
-                let now = js_sys::Date::new_0();
-                let is_this_month = now.get_full_year() == mth.year && now.get_month() + 1 == mth.mon;
-                let today_day = if is_this_month { now.get_date() } else { 0 };
+                        <div class="cal-grid">{move || {
+                            let mth = month.get();
+                            let ts = tasks.get();
+                            let now = js_sys::Date::new_0();
+                            let is_this_month = now.get_full_year() == mth.year && now.get_month() + 1 == mth.mon;
+                            let today_day = if is_this_month { now.get_date() } else { 0 };
 
-                let mut cells: Vec<Option<DayCell>> = vec![None; mth.lead()];
-                for day in 1..=mth.days() {
-                    let key = mth.day_key(day);
-                    let d = dates.get();
-                    cells.push(Some(DayCell { day, is_today: day == today_day, chips: chips_for_day(&ts, &d, &key), key }));
-                }
-                while (cells.len() % 7) != 0 {
-                    cells.push(None);
-                }
+                            let mut cells: Vec<Option<DayCell>> = vec![None; mth.lead()];
+                            for day in 1..=mth.days() {
+                                let key = mth.day_key(day);
+                                let d = dates.get();
+                                cells.push(Some(DayCell { day, is_today: day == today_day, chips: chips_for_day(&ts, &d, &key), key }));
+                            }
+                            while (cells.len() % 7) != 0 {
+                                cells.push(None);
+                            }
 
-                cells.iter().map(|cell| match cell {
-                    None => view! { <div class="cal-cell other"></div> }.into_any(),
-                    Some(c) => DayCellView(m.clone(), c, suppress_click, set_pending_drag, max_chips, expanded_days).into_any(),
-                }).collect::<Vec<_>>()
-                    }}
-                    </div>
-                </section>
+                            // Re-measure chip capacity after this render's DOM patch lands.
+                            schedule_grid_remeasure(set_max_chips);
+                            cells.iter().map(|cell| match cell {
+                                None => view! { <div class="cal-cell other"></div> }.into_any(),
+                                Some(c) => DayCellView(m.clone(), c, suppress_click, set_pending_drag, max_chips, expanded_days).into_any(),
+                            }).collect::<Vec<_>>()
+                        }}
+                        </div>
+                    </section> }.into_any(),
+                    CalView::Week => view! { <section class="cal-month-panel cal-week-panel">
+                        <div class="cal-weekdays">{
+                            ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+                                .iter()
+                                .map(|d| view! { <span>{(*d).to_string()}</span> })
+                                .collect::<Vec<_>>()
+                        }</div>
+
+                        <div class="cal-grid">{move || {
+                            let wk = week.get();
+                            let ts = tasks.get();
+                            let d = dates.get();
+                            let today_key = today_day_key();
+                            wk.days().iter().enumerate().map(|(i, key)| {
+                                let cell = DayCell { day: wk.day_num(i), is_today: *key == today_key, chips: chips_for_day(&ts, &d, key), key: key.clone() };
+                                DayCellView(m.clone(), &cell, suppress_click, set_pending_drag, max_chips, expanded_days).into_any()
+                            }).collect::<Vec<_>>()
+                        }}
+                        </div>
+                    </section> }.into_any(),
+                }}
                 <aside class="cal-agenda">
                     <header><span>"UPCOMING"</span><strong>"Schedule"</strong></header>
                     {move || {
@@ -556,7 +852,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                 </aside>
             </div>
         </main>
-    }
+    }.into_any()
 }
 
 fn DayCellView(

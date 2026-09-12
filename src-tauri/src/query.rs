@@ -755,23 +755,63 @@ pub fn load_milestones(conn: &Connection) -> Result<Vec<MilestoneCategory>, Erro
 
 /// Every non-deleted card whose start, due, added, done or released date falls
 /// inside `[from, to)` (ISO-8601 UTC strings), with the board and list it lives
-/// in. The frontend buckets them per day for the monthly grid and decides which
-/// of the five date fields actually draw a chip (calendar date-field filter).
-pub fn calendar_tasks(conn: &Connection, from: &str, to: &str) -> Result<Vec<CalendarTask>, Error> {
-    let sql = "SELECT c.id, b.id, b.name, l.name, c.name, c.hasColor, c.color, c.done, \
+/// in. Optionally narrowed by board ids, tag ids and member ids: an empty slice
+/// means "no restriction" for that dimension, and several set dimensions combine
+/// with AND (a card must match every one). The frontend buckets them per day for
+/// the calendar grid and decides which of the five date fields actually draw a
+/// chip (calendar date-field filter).
+pub fn calendar_tasks(
+    conn: &Connection,
+    from: &str,
+    to: &str,
+    board_ids: &[i64],
+    tag_ids: &[i64],
+    member_ids: &[i64],
+) -> Result<Vec<CalendarTask>, Error> {
+    let mut where_sql = String::from(
+        "WHERE c.deleted = 0 AND ( \
+            (c.hasStartDate = 1 AND c.start_datetime >= ?1 AND c.start_datetime < ?2) \
+         OR (c.hasDueDate = 1 AND c.due_datetime >= ?1 AND c.due_datetime < ?2) \
+         OR (c.added_datetime IS NOT NULL AND c.added_datetime >= ?1 AND c.added_datetime < ?2) \
+         OR (c.done_datetime IS NOT NULL AND c.done_datetime >= ?1 AND c.done_datetime < ?2) \
+         OR (c.released_datetime IS NOT NULL AND c.released_datetime >= ?1 AND c.released_datetime < ?2))",
+    );
+
+    // Scope filters: each non-empty dimension appends one clause plus its id list
+    // to the parameter vector, in order.
+    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
+        vec![Box::new(from.to_string()), Box::new(to.to_string())];
+    if !board_ids.is_empty() {
+        where_sql.push_str(&format!(" AND b.id IN ({})", placeholders(params.len(), board_ids.len())));
+        params.extend(board_ids.iter().map(|id| Box::new(*id) as Box<dyn rusqlite::types::ToSql>));
+    }
+    if !tag_ids.is_empty() {
+        where_sql.push_str(&format!(
+            " AND c.id IN (SELECT card_id FROM card_tag WHERE deleted = 0 AND tag_id IN ({}))",
+            placeholders(params.len(), tag_ids.len())
+        ));
+        params.extend(tag_ids.iter().map(|id| Box::new(*id) as Box<dyn rusqlite::types::ToSql>));
+    }
+    if !member_ids.is_empty() {
+        where_sql.push_str(&format!(
+            " AND c.id IN (SELECT card_id FROM card_member WHERE member_id IN ({}))",
+            placeholders(params.len(), member_ids.len())
+        ));
+        params.extend(member_ids.iter().map(|id| Box::new(*id) as Box<dyn rusqlite::types::ToSql>));
+    }
+
+    let sql = format!(
+        "SELECT c.id, b.id, b.name, l.name, c.name, c.hasColor, c.color, c.done, \
                 c.hasStartDate, c.start_datetime, c.hasDueDate, c.due_datetime, \
                 c.added_datetime, c.done_datetime, c.released_datetime \
-               FROM card c \
-               JOIN list l ON l.id = c.list_id AND l.deleted = 0 \
-               JOIN board b ON b.id = l.board_id AND b.deleted = 0 \
-               WHERE c.deleted = 0 AND ( \
-                   (c.hasStartDate = 1 AND c.start_datetime >= ?1 AND c.start_datetime < ?2) \
-                OR (c.hasDueDate = 1 AND c.due_datetime >= ?1 AND c.due_datetime < ?2) \
-                OR (c.added_datetime IS NOT NULL AND c.added_datetime >= ?1 AND c.added_datetime < ?2) \
-                OR (c.done_datetime IS NOT NULL AND c.done_datetime >= ?1 AND c.done_datetime < ?2) \
-                OR (c.released_datetime IS NOT NULL AND c.released_datetime >= ?1 AND c.released_datetime < ?2))";
-    let mut stmt = conn.prepare(sql)?;
-    let rows = stmt.query_map(params![from, to], |r| {
+         FROM card c \
+         JOIN list l ON l.id = c.list_id AND l.deleted = 0 \
+         JOIN board b ON b.id = l.board_id AND b.deleted = 0 \
+         {where_sql} \
+         ORDER BY COALESCE(c.start_datetime, c.due_datetime), c.rowid"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(params), |r| {
         Ok(CalendarTask {
             id: r.get(0)?,
             board_id: int_(r, 1)?,
@@ -788,6 +828,37 @@ pub fn calendar_tasks(conn: &Connection, from: &str, to: &str) -> Result<Vec<Cal
             added_datetime: opt_str(r, 12)?,
             done_datetime: opt_str(r, 13)?,
             released_datetime: opt_str(r, 14)?,
+        })
+    })?;
+    rows.collect::<Result<Vec<_>, _>>()
+}
+
+/// `?n` placeholders for a slice of `count` ids starting after `offset` params.
+fn placeholders(offset: usize, count: usize) -> String {
+    (1..=count).map(|i| format!("?{}", offset + i)).collect::<Vec<_>>().join(", ")
+}
+
+/// Every non-deleted tag in the workspace (all boards), for calendar scope
+/// filters — tags are per-board, so a board-scoped query can't feed them.
+pub fn list_all_tags(conn: &Connection) -> Result<Vec<Tag>, Error> {
+    let mut stmt = conn.prepare(
+        "SELECT id,trelloTagId,board_id,name,color,useEstimatedCompletionDuration,\
+         minEstimatedCompletionTimeUnit,minEstimatedCompletionTime,maxEstimatedCompletionTimeUnit,maxEstimatedCompletionTime \
+         FROM tag WHERE deleted = 0 ORDER BY rowid",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(Tag {
+            id: r.get(0)?,
+            trello_tag_id: opt_str(r, 1)?,
+            board_id: int_(r, 2)?,
+            name: str_(r, 3)?,
+            color: opt_str(r, 4)?,
+            use_estimated_completion_duration: bool_(r, 5)?,
+            min_estimated_completion_time_unit: opt_str(r, 6)?,
+            min_estimated_completion_time: f64_(r, 7)?,
+            max_estimated_completion_time_unit: opt_str(r, 8)?,
+            max_estimated_completion_time: f64_(r, 9)?,
+            ..Default::default()
         })
     })?;
     rows.collect::<Result<Vec<_>, _>>()

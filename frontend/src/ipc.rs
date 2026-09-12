@@ -664,12 +664,27 @@ pub async fn unlink_card_from_milestone(card_id: i64, milestone_id: i64) -> Resu
 
 // --- Calendar & report data ----------------------------------------------------------
 
-/// `calendar_tasks(from, to)` → cards with start/due dates inside `[from, to)`.
-pub async fn calendar_tasks(from: String, to: String) -> Result<Vec<CalendarTask>, String> {
+/// `calendar_tasks(from, to, boardIds, tagIds, memberIds)` → cards with any date
+/// inside `[from, to)`, narrowed by the non-empty scope filters (AND-combined).
+pub async fn calendar_tasks(
+    from: String,
+    to: String,
+    board_ids: Vec<i64>,
+    tag_ids: Vec<i64>,
+    member_ids: Vec<i64>,
+) -> Result<Vec<CalendarTask>, String> {
     let mut args = Map::new();
     args.insert("from".into(), Value::String(from));
     args.insert("to".into(), Value::String(to));
+    args.insert("boardIds".into(), serde_json::json!(board_ids));
+    args.insert("tagIds".into(), serde_json::json!(tag_ids));
+    args.insert("memberIds".into(), serde_json::json!(member_ids));
     invoke("calendar_tasks", args).await
+}
+
+/// `list_all_tags()` → every non-deleted tag across all boards (calendar scope filter options).
+pub async fn list_all_tags() -> Result<Vec<Tag>, String> {
+    invoke("list_all_tags", Map::new()).await
 }
 
 /// `get_report_tasks()` → every card (with board/list names + tags) for report generation.

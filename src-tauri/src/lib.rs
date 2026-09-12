@@ -13,7 +13,7 @@ pub mod workspace;
 
 use rusqlite::Connection;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
-use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, ExportFormat, ExportScope, List, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Task, TemplateCategory};
+use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, ExportFormat, ExportScope, List, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
 
 use crate::db::AppDb;
 
@@ -753,8 +753,21 @@ fn unlink_card_from_milestone(card_id: i64, milestone_id: i64, state: State<'_, 
 // (Unity: UR_TkCalendarViewPanel / UR_TkProgressReporterViewPanel)
 
 #[tauri::command]
-fn calendar_tasks(from: String, to: String, state: State<'_, AppState>) -> Result<Vec<CalendarTask>, String> {
-    with_db(&state, |conn| query::calendar_tasks(conn, &from, &to)).map_err(|e| e.to_string())
+fn calendar_tasks(
+    from: String,
+    to: String,
+    board_ids: Option<Vec<i64>>,
+    tag_ids: Option<Vec<i64>>,
+    member_ids: Option<Vec<i64>>,
+    state: State<'_, AppState>,
+) -> Result<Vec<CalendarTask>, String> {
+    let (b, t, m) = (board_ids.unwrap_or_default(), tag_ids.unwrap_or_default(), member_ids.unwrap_or_default());
+    with_db(&state, |conn| query::calendar_tasks(conn, &from, &to, &b, &t, &m)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_all_tags(state: State<'_, AppState>) -> Result<Vec<Tag>, String> {
+    with_db(&state, |conn| query::list_all_tags(conn)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1174,7 +1187,7 @@ pub fn run() {
             remove_milestone_category, add_milestone, save_milestone,
             toggle_milestone_done, remove_milestone, import_milestones,
             link_card_to_milestone, unlink_card_from_milestone,
-            calendar_tasks, get_report_tasks, get_outlook_tasks,
+            calendar_tasks, list_all_tags, get_report_tasks, get_outlook_tasks,
             list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config,
             api_status, api_start, api_stop, api_token,
         ])
@@ -1871,7 +1884,7 @@ mod compatibility_tests {
         )).unwrap();
 
         let in_aug = dbh
-            .with_conn(|c| query::calendar_tasks(c, "2026-08-01T00:00:00.000Z", "2026-09-01T00:00:00.000Z"))
+            .with_conn(|c| query::calendar_tasks(c, "2026-08-01T00:00:00.000Z", "2026-09-01T00:00:00.000Z", &[], &[], &[]))
             .unwrap();
         assert_eq!(in_aug.len(), 2);
         let due_row = in_aug.iter().find(|t| t.id == t1).unwrap();
@@ -1882,7 +1895,7 @@ mod compatibility_tests {
         assert_eq!(stamp_row.released_datetime.as_deref(), Some("2026-08-25T15:00:00.000Z"));
 
         let in_july = dbh
-            .with_conn(|c| query::calendar_tasks(c, "2026-07-01T00:00:00.000Z", "2026-08-01T00:00:00.000Z"))
+            .with_conn(|c| query::calendar_tasks(c, "2026-07-01T00:00:00.000Z", "2026-08-01T00:00:00.000Z", &[], &[], &[]))
             .unwrap();
         assert_eq!(in_july.len(), 1);
         assert_eq!(in_july[0].id, t2);
@@ -1901,6 +1914,54 @@ mod compatibility_tests {
         assert_eq!(row.tags.len(), 1);
         assert_eq!(row.tags[0].name, "bug");
         assert!(!row.released);
+    }
+
+    #[test]
+    fn calendar_tasks_scope_filters_by_board_tag_member() {
+        use taskitty_model::Task;
+        let dbh = open_test_db();
+        let bid_a: i64 = dbh.with_conn(|c| mutate::create_board(c, "Alpha", None)).unwrap();
+        let bid_b: i64 = dbh.with_conn(|c| mutate::create_board(c, "Beta", None)).unwrap();
+        let lid_a = load(&dbh, bid_a).lists[0].id;
+        let lid_b = load(&dbh, bid_b).lists[0].id;
+
+        // Two cards due in August 2026: one per board.
+        let ta: i64 = dbh.with_conn(|c| mutate::add_task(c, lid_a, "alpha-card")).unwrap();
+        let tb: i64 = dbh.with_conn(|c| mutate::add_task(c, lid_b, "beta-card")).unwrap();
+        for (id, list) in [(ta, lid_a), (tb, lid_b)] {
+            let mut t = Task { id, list_id: list, name: String::new(), has_due_date: true, ..Default::default() };
+            t.due_datetime = Some("2026-08-15T10:30:00.000Z".to_string());
+            dbh.with_conn(|c| mutate::save_task(c, &t)).unwrap();
+        }
+
+        // Tag "bug" (board A) on the alpha card; member M assigned to the beta card.
+        let tag_id: i64 = dbh.with_conn(|c| mutate::create_tag(c, bid_a, "bug", None)).unwrap();
+        dbh.with_conn(|c| mutate::add_tag_to_card(c, ta, tag_id)).unwrap();
+        let member_id: i64 = dbh.with_conn(|c| mutate::create_member(c, "Mia", None)).unwrap();
+        dbh.with_conn(|c| mutate::add_member_to_card(c, tb, member_id)).unwrap();
+
+        let aug = |b: &[i64], t: &[i64], m: &[i64]| -> Vec<i64> {
+            dbh.with_conn(|c| query::calendar_tasks(c, "2026-08-01T00:00:00.000Z", "2026-09-01T00:00:00.000Z", b, t, m))
+                .unwrap().into_iter().map(|r| r.id).collect()
+        };
+
+        // No filters → both cards; each single dimension narrows to its card.
+        assert_eq!(aug(&[], &[], &[]), vec![ta, tb]);
+        assert_eq!(aug(&[bid_a], &[], &[]), vec![ta]);
+        assert_eq!(aug(&[bid_b], &[], &[]), vec![tb]);
+        assert_eq!(aug(&[], &[tag_id], &[]), vec![ta]);
+        assert_eq!(aug(&[], &[], &[member_id]), vec![tb]);
+
+        // Dimensions combine with AND: board B + tag "bug" matches nothing.
+        assert!(aug(&[bid_b], &[tag_id], &[]).is_empty());
+        // Board A + member M → alpha card is on board A but has no members.
+        assert!(aug(&[bid_a], &[], &[member_id]).is_empty());
+
+        // list_all_tags spans boards and skips deleted tags.
+        let all = dbh.with_conn(|c| query::list_all_tags(c)).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].id, tag_id);
+        assert_eq!(all[0].board_id, bid_a);
     }
 
     #[test]

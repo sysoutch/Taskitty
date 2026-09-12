@@ -2098,6 +2098,62 @@ textarea {
   accent-color: var(--accent);
 }
 
+/* Month/week view toggle — a segmented pill of `.chip`s. */
+.cal-view-toggle {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.cal-view-toggle .chip {
+  padding: 2px 12px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.cal-view-toggle .chip.active {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-color: var(--accent);
+}
+
+/* Persistent scope filters (board/tag/member chips) under the calendar header. */
+.cal-scope-filters {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding: 0 30px 6px;
+}
+
+.cal-scope-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cal-scope-group > span {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.cal-scope-group .chips {
+  max-width: 340px;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  padding-bottom: 2px;
+}
+
+.cal-scope-clear {
+  margin-left: auto;
+}
+
 /* Calendar */
 .cal {
   /* The month grid must fit the window exactly — no view-level scrollbar.
@@ -2131,6 +2187,11 @@ textarea {
   padding: 4px 30px 28px;
   flex: 1;
   min-height: 0;
+}
+
+/* Week view: a single row of seven day cells filling the panel's full height. */
+.cal-week-panel .cal-grid {
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .cal-cell {
@@ -6814,7 +6875,7 @@ textarea {
 .mind-map-view,
 .flowchart-view {
   isolation: isolate;
-  background: radial-gradient(900px 260px at 52% -120px, color-mix(in srgb, var(--accent) 16%, transparent), transparent 72%), var(--shell);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 42%, var(--shell)) 0, var(--shell) 220px), var(--shell);
 }
 
 /* Standalone Flow Chart studio */
