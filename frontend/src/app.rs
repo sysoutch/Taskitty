@@ -135,6 +135,15 @@ pub struct AppModel {
     pub selected_note: RwSignal<Option<i64>>,
     /// Currently selected board id (0 = none).
     pub selected: RwSignal<i64>,
+    /// Sidebar "Search boards…" query; non-empty hides non-matching board rows.
+    pub board_search: RwSignal<String>,
+    /// List whose header search field is open (None = closed). While active, a
+    /// dedicated text field replaces that list's own title and action buttons in
+    /// its header and filters only that list's cards — other lists are untouched.
+    pub list_search_target: RwSignal<Option<i64>>,
+    /// Per-list search queries (`list_id` → query); preserved when switching
+    /// between lists so each list keeps its own term.
+    pub list_search_query: RwSignal<HashMap<i64, String>>,
     /// Open board graph, or None while loading / nothing open. Layout metadata is
     /// always complete; card rows are a bounded resident prefix per list (see
     /// [`open_board_lazy`]) — never the full board once it grows past the cap.
@@ -731,6 +740,7 @@ pub fn select_board(m: AppModel, id: i64) {
     // different board and do not mutate the Unity-compatible SQLite schema.
     m.card_filter.set(crate::board::load_saved_filter(id));
     m.filter_panel_open.set(false);
+    m.list_search_target.set(None);
     // Leave the existing board rendered during loading. Apart from avoiding a
     // distracting blank state, this prevents a transient failed/stale refresh
     // from stranding the UI on "No board selected"; its in-flight lazy pages are
@@ -782,6 +792,7 @@ pub async fn create_new_board(m: AppModel, name: String) {
             // New boards have no saved filter yet.
             m.card_filter.set(crate::board::CardFilter::default());
             m.filter_panel_open.set(false);
+            m.list_search_target.set(None);
             open_board_lazy(m, new_id).await;
             set_status(m, "Board created");
             crate::ipc::dbg_log(&format!("create_board applied id={new_id}")).await;
@@ -1751,6 +1762,9 @@ pub fn App() -> impl IntoView {
         members: RwSignal::new(Vec::new()),
         card_filter: RwSignal::new(crate::board::CardFilter::default()),
         filter_panel_open: RwSignal::new(false),
+        board_search: RwSignal::new(String::new()),
+        list_search_target: RwSignal::new(None),
+        list_search_query: RwSignal::new(HashMap::new()),
         settings_open: RwSignal::new(false),
         workspaces: RwSignal::new(Vec::new()),
         active_workspace_name: RwSignal::new("My workspace".to_string()),
@@ -1769,9 +1783,19 @@ pub fn App() -> impl IntoView {
             Some(board) => {
                 let f = m.card_filter.get();
                 let now_iso = now_utc();
+                // Per-list search (list-header Search button): one list can be in
+                // text-search mode; its query reuses the shared filter's field
+                // matching and applies to that list's rows only.
+                let ls_target = m.list_search_target.get();
+                let ls_queries = m.list_search_query.get();
                 board.lists.iter().map(|l| {
+                    let list_text_filter = (ls_target == Some(l.id))
+                        .then(|| ls_queries.get(&l.id).filter(|q| !q.trim().is_empty()).cloned())
+                        .flatten()
+                        .map(|query| crate::board::CardFilter { search_query: query, ..Default::default() });
                     let rows = l.tasks.iter()
                         .filter(|t| f.matches(t, &now_iso))
+                        .filter(|t| match &list_text_filter { Some(tf) => tf.matches(t, &now_iso), None => true })
                         .map(|t| (t.id, t.position, crate::board::card_fingerprint(t, t.position), std::sync::Arc::new(t.clone())))
                         .collect();
                     let top_color = if l.has_color { format!("border-top-color:{};", l.color.clone().unwrap_or_default()) } else { String::new() };
@@ -2637,7 +2661,9 @@ fn Sidebar(m: AppModel) -> impl IntoView {
             <div class="sidebar-brand"><img class="brand-wordmark" src=move || taskitty_wordmark_src(&m.theme.get(), &m.wordmark.get()) alt="Taskitty" /></div>
             <label class="board-search">
                 <span aria-hidden="true">{ "⌕" }</span>
-                <input type="search" placeholder="Search boards…" />
+                <input type="search" placeholder="Search boards…"
+                    prop:value=move || m.board_search.get()
+                    on:input=move |ev| m.board_search.set(event_target_value(&ev)) />
             </label>
             <div class="workspace-head">
                 <div><span class="eyebrow">Workspace</span><strong>{move || m.active_workspace_name.get()}</strong></div>
@@ -2646,7 +2672,13 @@ fn Sidebar(m: AppModel) -> impl IntoView {
             <div class="boards-only" hidden=move || m.active_view.get() != MainView::Boards>
             <div class="sidebar-section-title"><span>Boards</span><span>{move || m.boards.get().len()}</span></div>
             <div class="boards">
-                { move || m.boards.get().into_iter().map(|b| board_row(m.clone(), b)).collect::<Vec<_>>() }
+                { move || {
+                    let q = m.board_search.get().trim().to_lowercase();
+                    m.boards.get().into_iter()
+                        .filter(|b| q.is_empty() || b.name.to_lowercase().contains(&q))
+                        .map(|b| board_row(m.clone(), b))
+                        .collect::<Vec<_>>()
+                }}
             </div>
             <div class="new-board">
                 <input class="text"

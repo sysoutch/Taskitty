@@ -12,7 +12,7 @@
 use either_of::Either;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use leptos::prelude::*;
-use lucide_leptos::{Check, Copy, Download, EllipsisVertical, Eye, FileText, ListX, MessageSquare, Pause, Play, Star, Tags, Trash2};
+use lucide_leptos::{Check, Copy, Download, EllipsisVertical, Eye, FileText, ListX, MessageSquare, Pause, Play, Search, Star, Tags, Trash2, X};
 use std::sync::Arc;
 use taskitty_model::{Board, Tag, Task};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
@@ -1285,6 +1285,9 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
     let export_md_id = b.id;
     let export_text_board = panel_board.clone();
     let export_html_board = panel_board.clone();
+    // Evaluated once per header build (the snapshot is static here); kept out of the
+    // reactive block below so that closure never captures the non-Copy `b` by value.
+    let show_tag_preset = b.tags.is_empty();
     view! {
         <header class="board-header" on:contextmenu=move |ev| open_context_menu(&ev, ".board-context")>
             <div class="board-title-block">
@@ -1293,6 +1296,14 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
             </div>
             <div class="board-summary"><span>{b.lists.len()} lists</span><span>{task_total} tasks</span></div>
             <div class="board-actions">
+    {move || {
+        // Per-call clones: nested move closures below capture these locals instead of
+        // the closure's captured Board values — moving a captured value on every call
+        // would make this reactive block FnOnce.
+        let panel_board = panel_board.clone();
+        let export_text_board = export_text_board.clone();
+        let export_html_board = export_html_board.clone();
+        view! {
                 <details class="context-menu dismiss-on-outside board-context" on:click=move |ev| { close_context_menu_peers(); stop_propagation(&ev) } on:contextmenu=move |ev| { ev.prevent_default(); if let Some(target) = ev.current_target() { if let Some(element) = target.dyn_ref::<web_sys::Element>() { let _ = element.set_attribute("open", ""); } } }>
                     <summary title="Board options"><EllipsisVertical size=18 /></summary>
                     <div class="context-popover">
@@ -1349,7 +1360,9 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
                         leptos::task::spawn_local(async move { add_list_flow(m2, bid, name).await });
                     }><span>+</span> Add list</button>
                 </div>
-                {if b.tags.is_empty() { TagPreset(m, bid).into_any() } else { view! {}.into_any() }}
+                {if show_tag_preset { TagPreset(m, bid).into_any() } else { view! {}.into_any() }}
+            }.into_any()
+    }}
             </div>
             <div class="board-action-tools">
                 {WorkflowRules(m, b.clone())}
@@ -1557,6 +1570,23 @@ leptos::task::spawn_local(async move { move_task_flow(m2, tid, lid, None).await 
                             on:blur={move |_| leptos::task::spawn_local(async move { commit_rename_list(m2, lid).await })}
                         />
                     }.into_any()
+                } else if m.list_search_target.get() == Some(lid) {
+                    // Per-list search mode: this list's header shows only the dedicated field;
+                    // its title, badge and action buttons are hidden while it is open.
+                    let name = column_name_now(&m, lid);
+                    view! {
+                        <div class="list-search" role="search">
+                            <Search size=16 />
+                            <input
+                                class="text"
+                                placeholder=format!("Search in {}…", if name.is_empty() { "this list".to_string() } else { name })
+                                prop:value=move || m.list_search_query.get().get(&lid).cloned().unwrap_or_default()
+                                on:input=move |ev| m.list_search_query.update(|map| { map.insert(lid, event_target_value(&ev)); })
+                                on:keydown=move |ev| { if ev.key() == "Escape" { ev.prevent_default(); m.list_search_target.set(None); } }
+                            />
+                            <button class="icon-btn" title="Close list search" aria-label="Close list search" on:click=move |_| m.list_search_target.set(None)><X size=16 /></button>
+                        </div>
+                    }.into_any()
                 } else {
                     view! {
                         <span
@@ -1580,7 +1610,7 @@ on:dragend=move |_| m.dragging_list.set(None)
 ><span class="list-title-dot"></span><span class="row-name">{move || column_name_now(&m, lid)}</span><span class="count">{move || column_badge_now(&m, lid)}</span></span>
                     }.into_any()
                 }}
-                { move || if m.rename_target.get() != Some(lid) {
+                { move || if m.rename_target.get() != Some(lid) && m.list_search_target.get() != Some(lid) {
                     let m2 = m.clone();
                     view! {
                         <button class="icon-btn" title="Rename list" on:click=move |ev| {
@@ -1591,6 +1621,29 @@ on:dragend=move |_| m.dragging_list.set(None)
                             }
                             m.rename_target.set(Some(lid));
                         }>{ "\u{270E}".to_string() }</button>
+                        <button class="icon-btn" title="Search cards in this list" on:click=move |ev| {
+                            stop_propagation(&ev);
+                            // Opens the per-list search field in this list's own header (toggles closed when this list is already being searched).
+                            m.list_search_target.update(|target| *target = if target.is_some_and(|t| t == lid) { None } else { Some(lid) });
+                            // Auto-focus the new field once it has mounted (next macrotask — the header
+                            // rebuilds on set, but a fresh frame is safest). A NodeRef::on_load would panic
+                            // here: tachys 0.2 only supports one mount cycle per ref and this field remounts
+                            // every time another list's search opens.
+                            if m.list_search_target.get() == Some(lid) {
+                                if let Some(window) = web_sys::window() {
+                                    let focus_window = window.clone();
+                                    let callback = Closure::once_into_js(move || {
+                                        if let Some(doc) = focus_window.document() {
+                                            if let Ok(Some(input)) = doc.query_selector(".list-search input") {
+                                                if let Some(el) = input.dyn_ref::<web_sys::HtmlElement>() { let _ = el.focus(); }
+                                            }
+                                        }
+                                    });
+                                    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0);
+                                }
+                            }
+
+                        }><Search size=15 /></button>
                         <button class="icon-btn danger" title="Delete list" on:click=move |ev| {
                             stop_propagation(&ev);
                             if confirm("Delete this list and all its cards?") {
@@ -1926,11 +1979,19 @@ fn column_name_now(m: &AppModel, lid: i64) -> String {
     m.column_space.get().iter().find(|(id, _)| *id == lid).map(|(_, cs)| cs.name.clone()).unwrap_or_default()
 }
 
-/// The badge count: the authoritative total without an active filter (resident cards may be a prefix only), matched resident rows with one.
+/// The list currently in per-list search mode (list-header Search button), if its
+/// column still exists in the row space — a stale target never reopens the field.
+fn list_search_active(m: &AppModel) -> Option<i64> {
+    let lid = m.list_search_target.get()?;
+    if m.column_space.get().iter().any(|(id, _)| *id == lid) { Some(lid) } else { None }
+}
+
+/// The badge count: the authoritative total without an active filter or per-list search (resident cards may be a prefix only), matched resident rows with one.
 fn column_badge_now(m: &AppModel, lid: i64) -> String {
     let f = m.card_filter.get();
+    let searching = list_search_active(m) == Some(lid);
     match m.column_space.get().iter().find(|(id, _)| *id == lid) {
-        Some((_, cs)) if f.active_count() == 0 => cs.task_total.to_string(),
+        Some((_, cs)) if !searching && f.active_count() == 0 => cs.task_total.to_string(),
         Some((_, cs)) => cs.rows.len().to_string(),
         None => String::new(),
     }

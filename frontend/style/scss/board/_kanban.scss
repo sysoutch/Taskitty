@@ -115,6 +115,44 @@
     gap: 7px;
 }
 
+/* Per-list search field (Search button in a list's own header): replaces that
+   list's title, badge and action buttons while it is being searched. */
+.list-head .list-search {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 6px 4px 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: #12161b;
+
+    > svg {
+        flex: none;
+        opacity: .6;
+    }
+
+    input.text {
+        width: auto;
+        flex: 1;
+        min-width: 0;
+        padding: 4px 0;
+        border: 0;
+        background: transparent;
+    }
+
+    input.text:focus {
+        box-shadow: none;
+    }
+
+    .icon-btn {
+        flex: none;
+        padding: 2px 5px;
+        opacity: 1; /* close button stays visible without hovering the header */
+    }
+}
+
 .preset-tags {
     font-size: 12px;
     border-style: dashed;
