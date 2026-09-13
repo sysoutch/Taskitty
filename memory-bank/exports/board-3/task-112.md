@@ -1,6 +1,6 @@
 # Task: Theme-matched shell header text + Header text setting (id=112)
 
-> Exported from Taskitty at `2026-09-13T11:55:56.358Z`.
+> Exported from Taskitty at `2026-09-13T12:55:19.109Z`.
 
 - **State:** done
 - **List:** Done (id=12)

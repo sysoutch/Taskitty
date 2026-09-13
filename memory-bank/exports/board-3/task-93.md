@@ -1,6 +1,6 @@
 # Task: Memory-bank workflow: read exported board markdown before starting work; update SKILL.md (id=93)
 
-> Exported from Taskitty at `2026-09-13T11:55:56.358Z`.
+> Exported from Taskitty at `2026-09-13T12:55:19.109Z`.
 
 - **State:** done, doing
 - **List:** Done (id=12)

@@ -1,6 +1,6 @@
 # Task: Fix black window regression: Instant::now() panic on wasm startup (id=100)
 
-> Exported from Taskitty at `2026-09-13T11:55:56.358Z`.
+> Exported from Taskitty at `2026-09-13T12:55:19.109Z`.
 
 - **State:** done, doing
 - **List:** Done (id=12)
