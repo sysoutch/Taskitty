@@ -411,12 +411,28 @@ pub async fn remove_checklist(checklist_id: i64) -> Result<(), String> {
     invoke::<()>("remove_checklist", one("checklistId", serde_json::json!(checklist_id))).await
 }
 
+/// `rename_checklist(checklistId, name)`.
+pub async fn rename_checklist(checklist_id: i64, name: String) -> Result<(), String> {
+    let mut args = Map::new();
+    args.insert("checklistId".into(), serde_json::json!(checklist_id));
+    args.insert("name".into(), Value::String(name));
+    invoke::<()>("rename_checklist", args).await
+}
+
 /// `add_todo(checklistId, name)` → new todo id.
 pub async fn add_todo(checklist_id: i64, name: String) -> Result<i64, String> {
     let mut args = Map::new();
     args.insert("checklistId".into(), serde_json::json!(checklist_id));
     args.insert("name".into(), Value::String(name));
     invoke("add_todo", args).await
+}
+
+/// `rename_todo(todoId, name)`.
+pub async fn rename_todo(todo_id: i64, name: String) -> Result<(), String> {
+    let mut args = Map::new();
+    args.insert("todoId".into(), serde_json::json!(todo_id));
+    args.insert("name".into(), Value::String(name));
+    invoke::<()>("rename_todo", args).await
 }
 
 /// `toggle_todo(todoId)` → new done state.

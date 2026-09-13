@@ -597,6 +597,11 @@ fn toggle_todo(todo_id: i64, state: State<'_, AppState>) -> Result<bool, String>
 }
 
 #[tauri::command]
+fn rename_todo(todo_id: i64, name: String, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::rename_todo(conn, todo_id, &name)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn remove_todo(todo_id: i64, state: State<'_, AppState>) -> Result<(), String> {
     with_db(&state, |conn| mutate::remove_todo(conn, todo_id)).map_err(|e| e.to_string())
 }
@@ -1285,7 +1290,7 @@ pub fn run() {
             add_task, save_task, set_card_date, delete_task, copy_task, remove_all_checklists, remove_all_tags_from_card, set_task_hidden, toggle_done, toggle_doing, toggle_on_hold, toggle_released, move_task,
             card_attachments, card_cover, add_attachment, remove_attachment, save_attachment_metadata, set_card_cover,
             add_checklist, rename_checklist, remove_checklist,
-            add_todo, toggle_todo, remove_todo,
+            add_todo, rename_todo, toggle_todo, remove_todo,
             add_comment, delete_comment, edit_comment, open_comments_window,
             create_tag, save_tag, remove_tag, add_tag_to_card, remove_tag_from_card,
             list_members, create_member, save_member, remove_member, save_member_avatar,
@@ -1670,6 +1675,7 @@ mod compatibility_tests {
         let td2: i64 = dbh.with_conn(|c| mutate::add_todo(c, ck, "two")).unwrap();
         assert!(dbh.with_conn(|c| mutate::toggle_todo(c, td1)).unwrap());
         dbh.with_conn(|c| mutate::rename_checklist(c, ck, "AC renamed")).unwrap();
+        dbh.with_conn(|c| mutate::rename_todo(c, td2, "two renamed")).unwrap();
 
         let mut board = load(&dbh, bid);
         let task = &mut board.lists[0].tasks[0];
@@ -1677,6 +1683,8 @@ mod compatibility_tests {
         assert_eq!(task.checklists[0].name, "AC renamed");
         assert_eq!(task.checklists[0].todos.len(), 2);
         assert!(task.checklists[0].todos[0].done);
+        // Renaming one item leaves its sibling untouched.
+        assert_eq!(task.checklists[0].todos[1].name, "two renamed");
 
         dbh.with_conn(|c| mutate::remove_todo(c, td2)).unwrap();
         dbh.with_conn(|c| mutate::remove_checklist(c, ck)).unwrap();

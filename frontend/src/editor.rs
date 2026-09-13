@@ -5,7 +5,7 @@
 use leptos::prelude::*;
 use leptos_shadcn_ui::{Button, ButtonSize, ButtonVariant, Checkbox, Input, Textarea};
 use taskitty_model::{Attachment, Checklist, Member, Tag, Task};
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{closure::Closure, JsCast};
 
 use crate::app::{
     confirm, due_to_local_input, local_input_to_due, reopen_editor, set_status, AppModel,
@@ -461,23 +461,69 @@ async fn upload_member_avatar_flow(m: AppModel, card_id: i64, member_id: i64, fi
 }
 
 /// Renders one checklist with its items. Items are re-read from the live board
-/// graph on every change, so toggles/adds/removes show up in place.
+/// graph on every change, so toggles/adds/removes show up in place. The inline
+/// rename state is local to this render: while editing nothing else mutates the
+/// data (so no re-render happens), and a committed rename re-opens the editor
+/// with a fresh snapshot that starts un-renaming.
 fn checklist_view(m: AppModel, c: &Checklist) -> AnyView {
     let cid = c.id;
+    let name0 = c.name.clone();
+    let renaming = RwSignal::new(false);
+    let draft = RwSignal::new(name0.clone());
     view! {
         <div class="check">
             <div class="row check-head">
-                <strong>{c.name.to_string()}</strong>
-                <button
-                    class="icon-btn danger"
-                    title="Remove checklist"
-                    on:click=move |_| {
-                        if confirm("Remove this checklist?") {
-                            let m2 = m.clone();
-                            leptos::task::spawn_local(async move { remove_checklist_flow(m2, cid).await });
-                        }
-                    }
-                >{ "\u{1F5D1}".to_string() }</button>
+                { move || if renaming.get() {
+                    let m2 = m.clone();
+                    view! {
+                        <input
+                            class="rename"
+                            data-rename-id=cid
+                            aria-label="Checklist name"
+                            prop:value=move || draft.get()
+                            on:input=move |ev| draft.set(crate::app::event_target_value(&ev))
+                            on:click=move |ev| crate::app::stop_propagation(&ev)
+                            on:keydown=move |ev| {
+                                if ev.key() == "Enter" {
+                                    ev.prevent_default();
+                                    renaming.set(false);
+                                    let name = draft.get().trim().to_string();
+                                    leptos::task::spawn_local(async move { rename_checklist_flow(m2, cid, name).await });
+                                } else if ev.key() == "Escape" {
+                                    // Cancel the rename without letting the app-root Escape
+                                    // handler close the whole editor overlay.
+                                    ev.stop_propagation();
+                                    renaming.set(false);
+                                }
+                            }
+                            on:blur=move |_| {
+                                if !renaming.get() { return; } // already committed/cancelled via Enter/Escape
+                                let m2 = m.clone();
+                                let name = draft.get().trim().to_string();
+                                leptos::task::spawn_local(async move { rename_checklist_flow(m2, cid, name).await });
+                            }
+                        />
+                    }.into_any()
+                } else {
+                    view! { <strong>{name0.to_string()}</strong> }.into_any()
+                }}
+                { move || if renaming.get() {
+                    view! {}.into_any()
+                } else {
+                    let m2 = m.clone();
+                    view! {
+                        <button class="icon-btn" title="Rename checklist" on:click=move |_| { renaming.set(true); focus_rename_input(cid); }>{ "\u{270E}".to_string() }</button>
+                        <button
+                            class="icon-btn danger"
+                            title="Remove checklist"
+                            on:click=move |_| {
+                                if confirm("Remove this checklist?") {
+                                    leptos::task::spawn_local(async move { remove_checklist_flow(m2, cid).await });
+                                }
+                            }
+                        >{ "\u{1F5D1}".to_string() }</button>
+                    }.into_any()
+                }}
             </div>
             { move || match fresh_todos(m, cid) {
                 None => view! {}.into_any(),
@@ -518,6 +564,10 @@ fn todo_view(m: AppModel, td: &taskitty_model::Todo) -> AnyView {
     let checked = RwSignal::new(done0);
     // `classes!` is gone in this Leptos version — compute static classes instead.
     let name_class: &'static str = if done0 { "todo-name done" } else { "todo-name" };
+    // Inline rename state, same lifetime rules as checklist_view above.
+    let renaming = RwSignal::new(false);
+    let name0 = td.name.clone();
+    let draft = RwSignal::new(name0.clone());
     view! {
         <label class="todo">
             <Checkbox
@@ -527,18 +577,76 @@ fn todo_view(m: AppModel, td: &taskitty_model::Todo) -> AnyView {
                     leptos::task::spawn_local(async move { toggle_todo_flow(m2, tid).await });
                 })
             />
-            <span class=name_class>{td.name.to_string()}</span>
-            <button
-                class="icon-btn"
-                title="Remove item"
-                on:click=move |_| {
-                    let m2 = m.clone();
-                    leptos::task::spawn_local(async move { remove_todo_flow(m2, tid).await });
-                }
-            >{ "\u{2715}".to_string() }</button>
+            { move || if renaming.get() {
+                let m2 = m.clone();
+                view! {
+                    <input
+                        class="rename"
+                        data-rename-id=tid
+                        aria-label="Item name"
+                        prop:value=move || draft.get()
+                        on:input=move |ev| draft.set(crate::app::event_target_value(&ev))
+                        on:click=move |ev| crate::app::stop_propagation(&ev)
+                        on:keydown=move |ev| {
+                            if ev.key() == "Enter" {
+                                ev.prevent_default();
+                                renaming.set(false);
+                                let name = draft.get().trim().to_string();
+                                leptos::task::spawn_local(async move { rename_todo_flow(m2, tid, name).await });
+                            } else if ev.key() == "Escape" {
+                                // Cancel the rename without letting the app-root Escape
+                                // handler close the whole editor overlay.
+                                ev.stop_propagation();
+                                renaming.set(false);
+                            }
+                        }
+                        on:blur=move |_| {
+                            if !renaming.get() { return; } // already committed/cancelled via Enter/Escape
+                            let m2 = m.clone();
+                            let name = draft.get().trim().to_string();
+                            leptos::task::spawn_local(async move { rename_todo_flow(m2, tid, name).await });
+                        }
+                    />
+                }.into_any()
+            } else {
+                view! { <span class=name_class>{name0.to_string()}</span> }.into_any()
+            }}
+            { move || if renaming.get() {
+                view! {}.into_any()
+            } else {
+                let m2 = m.clone();
+                view! {
+                    <button class="icon-btn" title="Rename item" on:click=move |_| { renaming.set(true); focus_rename_input(tid); }>{ "\u{270E}".to_string() }</button>
+                    <button
+                        class="icon-btn"
+                        title="Remove item"
+                        on:click=move |_| {
+                            leptos::task::spawn_local(async move { remove_todo_flow(m2, tid).await });
+                        }
+                    >{ "\u{2715}".to_string() }</button>
+                }.into_any()
+            }}
         </label>
     }
     .into_any()
+}
+
+/// Auto-focuses a freshly mounted inline rename input (next macrotask). A
+/// NodeRef::on_load would panic here: tachys 0.2 only supports one mount cycle
+/// per ref and these inputs remount every time the editor re-opens.
+fn focus_rename_input(id: i64) {
+    if let Some(window) = web_sys::window() {
+        let focus_window = window.clone();
+        let selector = format!("[data-rename-id='{}']", id);
+        let callback = Closure::once_into_js(move || {
+            if let Some(doc) = focus_window.document() {
+                if let Ok(Some(input)) = doc.query_selector(&selector) {
+                    if let Some(el) = input.dyn_ref::<web_sys::HtmlElement>() { let _ = el.focus(); }
+                }
+            }
+        });
+        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -884,6 +992,33 @@ async fn remove_todo_flow(m: AppModel, todo_id: i64) {
     match crate::ipc::remove_todo(todo_id).await {
         Ok(()) => {}
         Err(e) => set_status(m, format!("could not remove checklist item: {e}")),
+    }
+    if let Some(t) = m.editing.get() {
+        crate::app::refresh_task_details(m.clone(), t.id).await;
+        reopen_editor(m, t.id).await;
+    }
+}
+
+/// Persists a checklist rename. A blank name is treated as a cancel (the user
+/// cleared the field and lost focus) rather than an error.
+async fn rename_checklist_flow(m: AppModel, checklist_id: i64, name: String) {
+    if name.is_empty() { return; }
+    match crate::ipc::rename_checklist(checklist_id, name).await {
+        Ok(()) => {}
+        Err(e) => set_status(m, format!("could not rename checklist: {e}")),
+    }
+    if let Some(t) = m.editing.get() {
+        crate::app::refresh_task_details(m.clone(), t.id).await;
+        reopen_editor(m, t.id).await;
+    }
+}
+
+/// Persists a checklist-item rename. A blank name is treated as a cancel.
+async fn rename_todo_flow(m: AppModel, todo_id: i64, name: String) {
+    if name.is_empty() { return; }
+    match crate::ipc::rename_todo(todo_id, name).await {
+        Ok(()) => {}
+        Err(e) => set_status(m, format!("could not rename checklist item: {e}")),
     }
     if let Some(t) = m.editing.get() {
         crate::app::refresh_task_details(m.clone(), t.id).await;

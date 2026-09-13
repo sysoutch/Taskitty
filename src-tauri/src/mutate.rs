@@ -572,6 +572,10 @@ pub fn add_todo(conn: &Connection, checklist_id: i64, name: &str) -> Result<i64,
     Ok(conn.last_insert_rowid())
 }
 
+pub fn rename_todo(conn: &Connection, todo_id: i64, name: &str) -> Result<(), Error> {
+    conn.execute("UPDATE todo SET name = ? WHERE id = ?", params![name, todo_id]).map(|_| ())
+}
+
 /// Flips `done`. Returns the new state.
 pub fn toggle_todo(conn: &Connection, todo_id: i64) -> Result<bool, Error> {
     let current: bool = conn.query_row("SELECT done FROM todo WHERE id = ?", params![todo_id], |r| -> Result<i64, Error> { r.get(0) })
