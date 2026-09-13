@@ -12,7 +12,8 @@
 use either_of::Either;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use leptos::prelude::*;
-use lucide_leptos::{Check, Copy, Download, EllipsisVertical, Eye, FileText, ListX, MessageSquare, Pause, Play, Search, Star, Tags, Trash2, X};
+use lucide_leptos::{Check, Copy, Download, EllipsisVertical, Eye, FileText, ListX, MessageSquare, Mic, Pause, Play, Search, Send, Star, Tags, Trash2, X};
+use js_sys::{Array, Function, Object, Promise, Reflect};
 use std::sync::Arc;
 use taskitty_model::{Board, Tag, Task};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
@@ -53,6 +54,206 @@ fn close_context_menu_peers() {
 
 const TASK_DRAG_TYPE: &str = "application/x-taskitty-task";
 const LIST_DRAG_TYPE: &str = "application/x-taskitty-list";
+
+/// Calls a browser API without binding the experimental speech-recognition
+/// interfaces into web-sys. Chromium exposes those interfaces in WebView2,
+/// while Firefox/Safari may omit them entirely.
+fn browser_method(target: &JsValue, name: &str, args: &Array) -> Result<JsValue, String> {
+    let method = Reflect::get(target, &JsValue::from_str(name))
+        .map_err(|_| format!("{name} is unavailable"))?
+        .dyn_into::<Function>()
+        .map_err(|_| format!("{name} is unavailable"))?;
+    method.apply(target, args).map_err(|_| format!("{name} failed"))
+}
+
+fn stop_media_stream(stream: &JsValue) {
+    let Ok(tracks) = browser_method(stream, "getTracks", &Array::new()) else { return };
+    for track in Array::from(&tracks).iter() {
+        let _ = browser_method(&track, "stop", &Array::new());
+    }
+}
+
+async fn recorded_blob_base64(blob: JsValue) -> Result<String, String> {
+    let blob = blob.dyn_into::<web_sys::Blob>().map_err(|_| "recorded audio is unavailable")?;
+    let buffer = wasm_bindgen_futures::JsFuture::from(blob.array_buffer()).await
+        .map_err(|_| "could not read the recorded audio")?;
+    Ok(STANDARD.encode(js_sys::Uint8Array::new(&buffer).to_vec()))
+}
+
+/// Requests permission before enumerating inputs. Device labels are deliberately
+/// fetched only after permission: before that Chromium exposes anonymous,
+/// unusable device entries.
+async fn discover_microphones() -> Result<Vec<(String, String)>, String> {
+    let navigator = web_sys::window().ok_or("window unavailable")?.navigator();
+    let media_devices = Reflect::get(navigator.as_ref(), &JsValue::from_str("mediaDevices"))
+        .map_err(|_| "microphone access is unavailable")?;
+    if media_devices.is_null() || media_devices.is_undefined() { return Err("microphone access is unavailable".into()) }
+    let constraints = Object::new();
+    Reflect::set(&constraints, &JsValue::from_str("audio"), &JsValue::TRUE).map_err(|_| "could not request microphone permission")?;
+    let stream_promise = browser_method(&media_devices, "getUserMedia", &Array::of1(&constraints))?
+        .dyn_into::<Promise>().map_err(|_| "could not request microphone permission")?;
+    let stream = wasm_bindgen_futures::JsFuture::from(stream_promise)
+        .await.map_err(|_| "microphone permission was not granted")?;
+    stop_media_stream(&stream);
+    let devices_promise = browser_method(&media_devices, "enumerateDevices", &Array::new())?
+        .dyn_into::<Promise>().map_err(|_| "could not list microphone inputs")?;
+    let devices = wasm_bindgen_futures::JsFuture::from(devices_promise)
+        .await.map_err(|_| "could not list microphone inputs")?;
+    Ok(Array::from(&devices).iter().filter_map(|device| {
+        let kind = Reflect::get(&device, &JsValue::from_str("kind")).ok()?.as_string()?;
+        if kind != "audioinput" { return None }
+        let id = Reflect::get(&device, &JsValue::from_str("deviceId")).ok()?.as_string()?;
+        let label = Reflect::get(&device, &JsValue::from_str("label")).ok()?.as_string()?;
+        Some((id, if label.trim().is_empty() { "Microphone".into() } else { label }))
+    }).collect())
+}
+
+#[allow(dead_code)] // Retained for a future browser-only fallback; recording now precedes transcription.
+async fn begin_dictation(m: AppModel, list_id: i64, device_id: String) {
+    let Some(window) = web_sys::window() else { set_status(m, "voice input is unavailable outside the desktop window"); return };
+    let navigator = window.navigator();
+    let Ok(media_devices) = Reflect::get(navigator.as_ref(), &JsValue::from_str("mediaDevices")) else { set_status(m, "microphone access is unavailable"); return };
+    let audio = Object::new();
+    let device = Object::new();
+    let _ = Reflect::set(&device, &JsValue::from_str("exact"), &JsValue::from_str(&device_id));
+    let _ = Reflect::set(&audio, &JsValue::from_str("deviceId"), &device);
+    let constraints = Object::new();
+    let _ = Reflect::set(&constraints, &JsValue::from_str("audio"), &audio);
+    let stream_promise = browser_method(&media_devices, "getUserMedia", &Array::of1(&constraints))
+        .ok().and_then(|value| value.dyn_into::<Promise>().ok());
+    let stream = match stream_promise {
+        Some(promise) => wasm_bindgen_futures::JsFuture::from(promise).await.ok(),
+        None => None,
+    };
+    let Some(stream) = stream else { set_status(m, "could not start the selected microphone"); return; };
+    let recognition_ctor = ["SpeechRecognition", "webkitSpeechRecognition"].iter()
+        .find_map(|name| Reflect::get(window.as_ref(), &JsValue::from_str(name)).ok())
+        .filter(|value| !value.is_undefined());
+    let Some(ctor) = recognition_ctor.and_then(|value| value.dyn_into::<Function>().ok()) else {
+        stop_media_stream(&stream);
+        set_status(m, "this WebView cannot transcribe the selected microphone");
+        return;
+    };
+    let Ok(recognition) = Reflect::construct(&ctor, &Array::new()) else {
+        stop_media_stream(&stream); set_status(m, "could not start voice transcription"); return;
+    };
+    let _ = Reflect::set(&recognition, &JsValue::from_str("lang"), &JsValue::from_str("en-US"));
+    let _ = Reflect::set(&recognition, &JsValue::from_str("interimResults"), &JsValue::TRUE);
+    // `onend` fires after every recognition session, including errors and
+    // silence timeouts. Keep explicit outcome state so it never masquerades as
+    // a successful transcription (the previous misleading toast).
+    let received_transcript = RwSignal::new(false);
+    let recognition_error = RwSignal::new(None::<String>);
+    let m_result = m.clone();
+    let received_result = received_transcript;
+    let on_result = Closure::<dyn FnMut(JsValue)>::new(move |event| {
+        let transcript = Reflect::get(&event, &JsValue::from_str("results")).ok()
+            .and_then(|results| Reflect::get(&results, &JsValue::from_f64(0.0)).ok())
+            .and_then(|first| Reflect::get(&first, &JsValue::from_f64(0.0)).ok())
+            .and_then(|result| Reflect::get(&result, &JsValue::from_str("transcript")).ok())
+            .and_then(|text| text.as_string());
+        if let Some(text) = transcript.filter(|text| !text.trim().is_empty()) {
+            received_result.set(true);
+            m_result.drafts.update(|drafts| { drafts.insert(list_id, text.trim().to_string()); });
+        }
+    });
+    let _ = Reflect::set(&recognition, &JsValue::from_str("onresult"), on_result.as_ref().unchecked_ref());
+    on_result.forget();
+    let error_state = recognition_error;
+    let on_error = Closure::<dyn FnMut(JsValue)>::new(move |event| {
+        let reason = Reflect::get(&event, &JsValue::from_str("error")).ok().and_then(|value| value.as_string())
+            .unwrap_or_else(|| "unknown recognition error".into());
+        error_state.set(Some(reason));
+    });
+    let _ = Reflect::set(&recognition, &JsValue::from_str("onerror"), on_error.as_ref().unchecked_ref());
+    on_error.forget();
+    let stream_on_end = stream.clone();
+    let m_end = m.clone();
+    let on_end = Closure::<dyn FnMut()>::new(move || {
+        stop_media_stream(&stream_on_end);
+        if let Some(error) = recognition_error.get_untracked() {
+            set_status(m_end, format!("voice transcription failed: {error}"));
+        } else if received_transcript.get_untracked() {
+            set_status(m_end, "Voice transcription ready to send");
+        } else {
+            set_status(m_end, "No speech was transcribed from the selected microphone");
+        }
+    });
+    let _ = Reflect::set(&recognition, &JsValue::from_str("onend"), on_end.as_ref().unchecked_ref());
+    on_end.forget();
+    let track = browser_method(&stream, "getAudioTracks", &Array::new()).ok().and_then(|tracks| Some(Array::from(&tracks).get(0)));
+    let Some(track) = track else { stop_media_stream(&stream); set_status(m, "the selected microphone has no audio track"); return };
+    // Passing the captured track is what preserves the user's explicit device
+    // choice. Do not fall back to recognition.start() — that would silently use
+    // the operating system default microphone instead.
+    if browser_method(&recognition, "start", &Array::of1(&track)).is_err() {
+        stop_media_stream(&stream);
+        set_status(m, "this WebView cannot transcribe a selected microphone");
+    } else {
+        set_status(m, "Listening… speak your task title");
+    }
+}
+
+/// Captures the user-selected input into a real audio attachment. Transcription
+/// is deliberately a separate action: Web Speech cannot transcribe a saved
+/// Blob, and starting it here previously made the UI claim it had a result when
+/// the recording had only ended.
+async fn begin_recording(
+    m: AppModel,
+    device_id: String,
+    recording: RwSignal<bool>,
+    recorder_slot: RwSignal<Option<JsValue>>,
+    recording_url: RwSignal<Option<String>>,
+    recording_blob: RwSignal<Option<JsValue>>,
+) {
+    let Some(window) = web_sys::window() else { set_status(m, "voice recording is unavailable outside the desktop window"); return };
+    let navigator = window.navigator();
+    let Ok(media_devices) = Reflect::get(navigator.as_ref(), &JsValue::from_str("mediaDevices")) else { set_status(m, "microphone access is unavailable"); return };
+    let audio = Object::new();
+    let device = Object::new();
+    let _ = Reflect::set(&device, &JsValue::from_str("exact"), &JsValue::from_str(&device_id));
+    let _ = Reflect::set(&audio, &JsValue::from_str("deviceId"), &device);
+    let constraints = Object::new();
+    let _ = Reflect::set(&constraints, &JsValue::from_str("audio"), &audio);
+    let stream_promise = browser_method(&media_devices, "getUserMedia", &Array::of1(&constraints))
+        .ok().and_then(|value| value.dyn_into::<Promise>().ok());
+    let stream = match stream_promise { Some(promise) => wasm_bindgen_futures::JsFuture::from(promise).await.ok(), None => None };
+    let Some(stream) = stream else { set_status(m, "could not start the selected microphone"); return };
+    let Ok(ctor) = Reflect::get(window.as_ref(), &JsValue::from_str("MediaRecorder")).and_then(|value| value.dyn_into::<Function>().map_err(Into::into)) else {
+        stop_media_stream(&stream); set_status(m, "this WebView cannot record audio"); return;
+    };
+    let Ok(recorder) = Reflect::construct(&ctor, &Array::of1(&stream)) else {
+        stop_media_stream(&stream); set_status(m, "could not create an audio recording"); return;
+    };
+    let old_url = recording_url.get_untracked();
+    if let Some(url) = old_url { let _ = web_sys::Url::revoke_object_url(&url); }
+    recording_url.set(None);
+    recording_blob.set(None);
+    let blob_slot = recording_blob;
+    let url_slot = recording_url;
+    let on_data = Closure::<dyn FnMut(JsValue)>::new(move |event| {
+        let Some(blob) = Reflect::get(&event, &JsValue::from_str("data")).ok() else { return };
+        if Reflect::get(&blob, &JsValue::from_str("size")).ok().and_then(|size| size.as_f64()).unwrap_or(0.0) <= 0.0 { return }
+        let Ok(blob_ref) = blob.clone().dyn_into::<web_sys::Blob>() else { return };
+        if let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob_ref) {
+            blob_slot.set(Some(blob));
+            url_slot.set(Some(url));
+        }
+    });
+    let _ = Reflect::set(&recorder, &JsValue::from_str("ondataavailable"), on_data.as_ref().unchecked_ref());
+    on_data.forget();
+    let stream_on_stop = stream.clone();
+    let m_stop = m.clone();
+    let on_stop = Closure::<dyn FnMut()>::new(move || { stop_media_stream(&stream_on_stop); recording.set(false); recorder_slot.set(None); set_status(m_stop, "Audio recording attached — select Transcribe when ready"); });
+    let _ = Reflect::set(&recorder, &JsValue::from_str("onstop"), on_stop.as_ref().unchecked_ref());
+    on_stop.forget();
+    if browser_method(&recorder, "start", &Array::new()).is_err() {
+        stop_media_stream(&stream); set_status(m, "could not start audio recording"); return;
+    }
+    recorder_slot.set(Some(recorder));
+    recording.set(true);
+    set_status(m, "Recording from selected microphone…");
+}
 
 /// Browser drag state is the durable source during a native drag.  Signals make
 /// the UI reactive, but WebView can rebuild a source node while a drag is in
@@ -1312,7 +1513,7 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
                         <button type="button" on:click=move |_| set_status(m, "Use Bulk list operations below the board header")><Copy size=14 />"Bulk list operations"</button>
                         <div class="context-section">"Export"</div>
                         <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(export_md_id, "board", "single", None, None, &m2.card_filter.get()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&f.filename, &f.markdown).is_ok()) { set_status(m2, "Markdown export download started"); } else { set_status(m2, "could not start markdown download"); } }, Err(e) => set_status(m2, format!("could not export board: {e}")) } }); }><FileText size=14 />"Export markdown (board)"</button>
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(export_md_id, "board", "lists", None, None, &m2.card_filter.get()).await { Ok(files) => { if files.is_empty() { set_status(m2, "no lists to export"); } else if download_files_sequential(&files).is_ok() { set_status(m2, format!("{} list file(s) downloaded", files.len())); } else { set_status(m2, "could not start markdown download"); } }, Err(e) => set_status(m2, format!("could not export board: {e}")) } }); }><FileText size=14 />"Export markdown (per list)"</button>
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(export_md_id, "board", "lists", None, None, &m2.card_filter.get()).await { Ok(files) => { if files.is_empty() { set_status(m2, "no Markdown files to export"); } else if download_files_sequential(&files).is_ok() { set_status(m2, format!("{} Markdown file(s) downloaded", files.len())); } else { set_status(m2, "could not start markdown download"); } }, Err(e) => set_status(m2, format!("could not export board: {e}")) } }); }><FileText size=14 />"Export markdown (board, lists & tasks)"</button>
                         <button type="button" on:click=move |_| match download_board_export(&export_text_board, false) { Ok(()) => set_status(m.clone(), "Text export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) }><Download size=14 />"Export text"</button>
                         <button type="button" on:click=move |_| match download_board_export(&export_html_board, true) { Ok(()) => set_status(m.clone(), "HTML export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) }><Download size=14 />"Export HTML"</button>
                     </div>
@@ -1522,6 +1723,16 @@ fn ListView(m: AppModel, lid: i64) -> AnyView {
     let top_color = m.column_space.get_untracked().iter().find(|(id, _)| *id == lid)
         .map(|(_, cs)| cs.top_color.clone())
         .unwrap_or_default();
+    // This state belongs to the transient quick-add microphone chooser, not
+    // to the durable per-column task draft.
+    let voice_picker_open = RwSignal::new(false);
+    let voice_loading = RwSignal::new(false);
+    let microphones = RwSignal::new(Vec::<(String, String)>::new());
+    let selected_microphone = RwSignal::new(String::new());
+    let recording = RwSignal::new(false);
+    let recorder_slot = RwSignal::new(None::<JsValue>);
+    let recording_url = RwSignal::new(None::<String>);
+    let recording_blob = RwSignal::new(None::<JsValue>);
     view! {
         <section
 class="list"
@@ -1714,6 +1925,36 @@ on:dragend=move |_| m.dragging_list.set(None)
             // No "Load more" button: the bottom spacer spans the unloaded tail and its bounded
             // skeleton preview keeps every list visually populated without retaining task rows.
             <footer class="add-task">
+                {move || recording_url.get().map(|url| view! {
+                    <div class="draft-audio-preview">
+                        <audio controls src=url.clone()></audio>
+                        <div class="draft-audio-actions">
+                            <button class="btn quiet" type="button" disabled=move || recording_blob.get().is_none() on:click=move |_| {
+                                let Some(blob) = recording_blob.get_untracked() else { return };
+                                let m2 = m.clone();
+                                leptos::task::spawn_local(async move {
+                                    set_status(m2, "Sending recorded audio to Whisper…");
+                                    let result = match recorded_blob_base64(blob).await {
+                                        Ok(audio) => crate::ipc::transcribe_audio(crate::app::load_comfyui_url(), audio).await,
+                                        Err(error) => Err(error),
+                                    };
+                                    match result {
+                                        Ok(text) => {
+                                            m2.drafts.update(|drafts| { drafts.insert(lid, text); });
+                                            set_status(m2, "Whisper transcription is ready to send");
+                                        }
+                                        Err(error) => set_status(m2, format!("transcription failed: {error}")),
+                                    }
+                                });
+                            }><FileText size=15 />"Transcribe"</button>
+                            <button class="btn quiet" type="button" title="Remove recording" on:click=move |_| {
+                                if let Some(url) = recording_url.get_untracked() { let _ = web_sys::Url::revoke_object_url(&url); }
+                                recording_url.set(None);
+                                recording_blob.set(None);
+                            }><X size=15 /></button>
+                        </div>
+                    </div>
+                })}
                 {move || m.draft_images.get().get(&lid).filter(|urls| !urls.is_empty()).map(|urls| { let urls = urls.clone(); view! {
                     <div class="draft-images">
                         {urls.iter().enumerate().map(move |(i, url)| { let url = url.clone(); let m3 = m.clone(); view! {
@@ -1724,6 +1965,35 @@ on:dragend=move |_| m.dragging_list.set(None)
                         }}).collect::<Vec<_>>()}
                     </div>
                 }.into_any() })}
+                {move || voice_picker_open.get().then(|| view! {
+                    <div class="voice-input-picker">
+                        <label for=format!("voice-mic-{lid}")>"Microphone"</label>
+                        <select
+                            id=format!("voice-mic-{lid}")
+                            disabled=move || voice_loading.get()
+                            prop:value=move || selected_microphone.get()
+                            on:change=move |ev| selected_microphone.set(event_target_value(&ev))
+                        >
+                            {move || microphones.get().into_iter().map(|(id, label)| view! { <option value=id>{label}</option> }).collect::<Vec<_>>()}
+                        </select>
+                        <button class="btn quiet" type="button" disabled=move || voice_loading.get() || selected_microphone.get().is_empty() || recording.get() on:click=move |_| {
+                            voice_picker_open.set(false);
+                            let m2 = m.clone();
+                            let device_id = selected_microphone.get_untracked();
+                            leptos::task::spawn_local(async move { begin_recording(m2, device_id, recording, recorder_slot, recording_url, recording_blob).await; });
+                        }><Mic size=15 />"Record"</button>
+                    </div>
+                })}
+                {move || recording.get().then(|| view! {
+                    <div class="voice-recording-state">
+                        <span class="voice-recording-dot"></span>"Recording"
+                        <button class="btn quiet" type="button" on:click=move |_| {
+                            if let Some(recorder) = recorder_slot.get_untracked() {
+                                if browser_method(&recorder, "stop", &Array::new()).is_err() { set_status(m, "could not stop audio recording"); }
+                            }
+                        }>"Stop"</button>
+                    </div>
+                })}
                 <input
                     class="text"
                     placeholder="+ Add a card…"
@@ -1767,7 +2037,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                         }
                     }
                 />
-                <button class="btn add-card-btn" type="button" title="Add card" on:click=move |_| {
+                <button class="btn add-card-btn" type="button" title=move || if m.drafts.get().get(&lid).is_some_and(|text| !text.trim().is_empty()) { "Add task" } else { "Dictate a task" } on:click=move |_| {
                     let name = m.drafts.get().get(&lid).cloned().unwrap_or_default();
                     let images = m.draft_images.get().get(&lid).cloned().unwrap_or_default();
                     if !name.trim().is_empty() {
@@ -1777,8 +2047,24 @@ on:dragend=move |_| m.dragging_list.set(None)
                         }
                         let m2 = m.clone();
                         leptos::task::spawn_local(async move { add_task_flow(m2, lid, name, images).await });
+                    } else {
+                        voice_picker_open.set(true);
+                        voice_loading.set(true);
+                        let m2 = m.clone();
+                        leptos::task::spawn_local(async move {
+                            match discover_microphones().await {
+                                Ok(found) if found.is_empty() => set_status(m2, "no microphone inputs were found"),
+                                Ok(found) => {
+                                    let default = found.first().map(|(id, _)| id.clone()).unwrap_or_default();
+                                    microphones.set(found);
+                                    selected_microphone.set(default);
+                                }
+                                Err(error) => set_status(m2, error),
+                            }
+                            voice_loading.set(false);
+                        });
                     }
-                }>+</button>
+                }>{move || if m.drafts.get().get(&lid).is_some_and(|text| !text.trim().is_empty()) { view! { <Send size=17 /> }.into_any() } else { view! { <Mic size=17 /> }.into_any() }}</button>
             </footer>
         </section>
     }
@@ -2582,7 +2868,7 @@ fn FilterPanel(m: AppModel, b: Board) -> AnyView {
 /// chip helper. A card matches if any of its added/done/released versions does.
 fn version_chips(m: AppModel, options: Vec<String>) -> AnyView {
     if options.is_empty() {
-        return view! { <span class="hint">{"No card versions yet.".to_string()}</span> }.into_any();
+        return view! { <span class="hint">{"No project versions yet.".to_string()}</span> }.into_any();
     }
     let chips = options.into_iter().map(|version| {
         let active_value = version.clone();

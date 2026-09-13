@@ -12,6 +12,7 @@ pub mod schema;
 pub mod workspace;
 
 use rusqlite::Connection;
+use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, ExportFormat, ExportScope, List, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
 
@@ -446,6 +447,113 @@ fn add_attachment(card_id: i64, name: String, data_b64: String, state: State<'_,
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     let data = STANDARD.decode(data_b64.trim()).map_err(|e| format!("invalid attachment payload: {e}"))?;
     with_db(&state, |conn| mutate::add_attachment(conn, card_id, &name, &data)).map_err(|e| e.to_string())
+}
+
+const MAX_TRANSCRIPTION_AUDIO_BYTES: usize = 20 * 1024 * 1024;
+
+fn comfy_base_url(value: &str) -> Result<String, String> {
+    let mut url = reqwest::Url::parse(value.trim())
+        .map_err(|error| format!("invalid ComfyUI URL: {error}"))?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err("ComfyUI URL must be an absolute http(s) URL".into());
+    }
+    let path = url.path().trim_end_matches('/').to_owned();
+    url.set_path(&path);
+    Ok(url.to_string().trim_end_matches('/').to_string())
+}
+
+fn uploaded_audio_name(upload: &Value) -> Result<String, String> {
+    let name = upload.get("name").and_then(Value::as_str).ok_or("ComfyUI upload returned no file name")?;
+    let subfolder = upload.get("subfolder").and_then(Value::as_str).unwrap_or_default().trim_matches('/');
+    Ok(if subfolder.is_empty() { name.into() } else { format!("{subfolder}/{name}") })
+}
+
+fn transcript_from_history(history: &Value, prompt_id: &str) -> Option<String> {
+    history.get(prompt_id)?.get("outputs")?.get("98")?.get("text")?.as_array()?
+        .iter().find_map(Value::as_str).map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned)
+}
+
+/// Uploads a user-recorded WebM clip to the user-selected ComfyUI service and
+/// runs the checked-in `audio/stt/stt.json` graph (LoadAudio -> Apply Whisper).
+#[tauri::command]
+async fn transcribe_audio(comfy_url: String, data_b64: String) -> Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let base_url = comfy_base_url(&comfy_url)?;
+    let audio = STANDARD.decode(data_b64.trim()).map_err(|_| "recorded audio is not valid base64")?;
+    if audio.is_empty() { return Err("recorded audio is empty".into()); }
+    if audio.len() > MAX_TRANSCRIPTION_AUDIO_BYTES { return Err("recorded audio exceeds the 20 MB transcription limit".into()); }
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(90)).build()
+        .map_err(|error| format!("could not create ComfyUI client: {error}"))?;
+    let part = reqwest::multipart::Part::bytes(audio).file_name("taskitty-recording.webm")
+        .mime_str("audio/webm").map_err(|error| format!("could not prepare audio upload: {error}"))?;
+    // ComfyUI 0.3.50 uses its shared input-file route for audio too. The
+    // dedicated `/upload/audio` route exists in some extensions but returns
+    // 405 on the user's stock server; LoadAudio reads this shared input path.
+    let upload = client.post(format!("{base_url}/upload/image"))
+        .multipart(reqwest::multipart::Form::new().part("image", part)).send().await
+        .map_err(|error| format!("ComfyUI audio upload failed: {error}"))?
+        .error_for_status().map_err(|error| format!("ComfyUI rejected the audio upload: {error}"))?
+        .json::<Value>().await.map_err(|error| format!("invalid ComfyUI upload response: {error}"))?;
+    let audio_name = uploaded_audio_name(&upload)?;
+    // Mirror the supplied stt.json, including PreviewAny output nodes. ComfyUI
+    // rejects a graph that has no output node even when Whisper itself is valid.
+    let prompt = json!({ "prompt": {
+        "106": { "class_type": "LoadAudio", "inputs": { "audio": audio_name } },
+        "98": { "class_type": "Apply Whisper", "inputs": { "audio": ["106", 0], "model": "large-v3-turbo", "language": "English", "prompt": "" } },
+        "99": { "class_type": "PreviewAny", "inputs": { "source": ["98", 0] } },
+        "100": { "class_type": "PreviewAny", "inputs": { "source": ["98", 1] } }
+    }});
+    let queued_response = client.post(format!("{base_url}/prompt")).json(&prompt).send().await
+        .map_err(|error| format!("could not queue Whisper transcription: {error}"))?;
+    if !queued_response.status().is_success() {
+        let status = queued_response.status();
+        let detail = queued_response.text().await.unwrap_or_default();
+        return Err(format!("ComfyUI rejected the Whisper workflow ({status}): {detail}"));
+    }
+    let queued = queued_response.json::<Value>().await.map_err(|error| format!("invalid ComfyUI queue response: {error}"))?;
+    let prompt_id = queued.get("prompt_id").and_then(Value::as_str).ok_or("ComfyUI queue response contained no prompt id")?;
+    for _ in 0..90 {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let history = client.get(format!("{base_url}/history/{prompt_id}")).send().await
+            .map_err(|error| format!("could not read Whisper result: {error}"))?
+            .error_for_status().map_err(|error| format!("ComfyUI history request failed: {error}"))?
+            .json::<Value>().await.map_err(|error| format!("invalid ComfyUI history response: {error}"))?;
+        if let Some(text) = transcript_from_history(&history, prompt_id) { return Ok(text); }
+        if history.get(prompt_id).is_some() { return Err("Whisper completed without a text result".into()); }
+    }
+    Err("Whisper transcription did not finish within 90 seconds".into())
+}
+
+/// Explicit, bounded LAN discovery for the Settings UI. It never runs at
+/// startup and only probes the standard ComfyUI port in a user-provided /24.
+#[tauri::command]
+async fn scan_comfyui_instances(subnet_prefix: String) -> Result<Vec<String>, String> {
+    let octets: Vec<&str> = subnet_prefix.trim().split('.').collect();
+    if octets.len() != 3 || octets.iter().any(|octet| octet.parse::<u8>().is_err()) {
+        return Err("enter a /24 prefix such as 192.168.1".into());
+    }
+    let prefix = octets.join(".");
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(750))
+        .build()
+        .map_err(|error| format!("could not create network scanner: {error}"))?;
+    let mut found = Vec::new();
+    for start in (1u16..255).step_by(16) {
+        let mut probes = tokio::task::JoinSet::new();
+        for host in start..(start + 16).min(255) {
+            let client = client.clone();
+            let endpoint = format!("http://{prefix}.{host}:8188");
+            probes.spawn(async move {
+                let response = client.get(format!("{endpoint}/system_stats")).send().await.ok()?;
+                response.error_for_status().ok()?.json::<Value>().await.ok()?;
+                Some(endpoint)
+            });
+        }
+        while let Some(result) = probes.join_next().await {
+            if let Ok(Some(endpoint)) = result { found.push(endpoint); }
+        }
+    }
+    Ok(found)
 }
 
 #[tauri::command]
@@ -1172,6 +1280,7 @@ pub fn run() {
             dbg_log,
             list_boards, open_board, board_lists, list_page, task_detail, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, save_board_auto_assign_tags, remove_board,
             list_notes, create_note, save_note, remove_note,
+            transcribe_audio, scan_comfyui_instances,
             add_list, rename_list, remove_list, set_list_hidden, move_all_tasks, minimize_window, start_window_drag, toggle_window_maximized, window_is_maximized, close_window, open_external_url,
             add_task, save_task, set_card_date, delete_task, copy_task, remove_all_checklists, remove_all_tags_from_card, set_task_hidden, toggle_done, toggle_doing, toggle_on_hold, toggle_released, move_task,
             card_attachments, card_cover, add_attachment, remove_attachment, save_attachment_metadata, set_card_cover,

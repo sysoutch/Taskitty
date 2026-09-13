@@ -23,4 +23,5 @@ base64 = { workspace = true }
 axum = { workspace = true }
 tokio = { workspace = true }
 getrandom = { workspace = true }
+reqwest = { workspace = true }
 taskitty-model = { workspace = true }

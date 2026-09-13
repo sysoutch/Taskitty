@@ -61,6 +61,7 @@ dirs = "6"
 base64 = "0.22" # attachment payloads cross the IPC boundary as base64
 getrandom = "0.3"
 pulldown-cmark = "0.13.4"
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls"] }
 lucide-leptos = { version = "3.34.0", features = ["accessibility", "account", "arrows", "charts", "development", "files", "home", "layout", "mail", "math", "multimedia", "navigation", "notifications", "security", "social", "text", "time", "tools"] }
 
 

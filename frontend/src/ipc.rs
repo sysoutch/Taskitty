@@ -717,6 +717,19 @@ pub async fn move_list_to_board(list_id: i64, board_id: i64) -> Result<(), Strin
     invoke::<()>("move_list_to_board", args).await
 }
 
+/// Sends a recorded audio payload through the native ComfyUI proxy. Keeping the
+/// request native avoids exposing cross-origin ComfyUI access to the WebView.
+pub async fn transcribe_audio(comfy_url: String, data_b64: String) -> Result<String, String> {
+    let mut args = Map::new();
+    args.insert("comfyUrl".into(), Value::String(comfy_url));
+    args.insert("dataB64".into(), Value::String(data_b64));
+    invoke("transcribe_audio", args).await
+}
+
+pub async fn scan_comfyui_instances(subnet_prefix: String) -> Result<Vec<String>, String> {
+    invoke("scan_comfyui_instances", one("subnetPrefix", Value::String(subnet_prefix))).await
+}
+
 /// move_board(boardId, beforeBoardId?) - insert before that board / end when None (sidebar reorder).
 pub async fn move_board(board_id: i64, before_board_id: Option<i64>) -> Result<(), String> {
     if !is_tauri() {

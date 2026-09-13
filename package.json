@@ -5,6 +5,7 @@
   "description": "Taskitty for Rust - TypeScript typings and tooling (the UI itself is Leptos/wasm; see Cargo workspace)",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
+    "agent": "tsx src/agent.mts",
     "test": "cargo test --workspace",
     "check": "cargo check --workspace && cargo check -p taskitty-frontend --target wasm32-unknown-unknown",
     "wasm": "node scripts/run-trunk.js build",
@@ -68,14 +69,18 @@
     "taskitty:list-tasks": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs list-tasks",
     "taskitty:export-markdown": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs export-markdown",
     "urage-blog": "node .agents/skills/urage-blog/scripts/urage-blog-launcher.cjs",
-    "urage-blog:publish": "node .agents/skills/urage-blog/urage-blog-launcher.cjs publish"
+    "urage-blog:publish": "node .agents/skills/urage-blog/urage-blog-launcher.cjs publish",
+    "big-files": "node scripts/big-files.mjs"
   },
   "devDependencies": {
     "sass": "^1.103.1",
     "tailwindcss": "^3.4.17",
+    "tsx": "^4.21.0",
     "typescript": "^5.5.0"
   },
   "dependencies": {
+    "@cline/sdk": "^0.0.82",
+    "dotenv": "^17.4.2",
     "playwright-core": "^1.63.0"
   }
 }

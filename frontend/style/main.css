@@ -1585,7 +1585,82 @@ input.rename {
   width: 36px;
   flex: 0 0 36px;
   padding: 0;
-  font-size: 18px;
+  display: grid;
+  place-items: center;
+}
+
+.voice-input-picker {
+  flex: 1 1 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  font-size: 12px;
+}
+
+.voice-input-picker label {
+  color: var(--muted);
+}
+
+.voice-input-picker select {
+  min-width: 0;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 5px 7px;
+}
+
+.draft-audio-preview,
+.voice-recording-state {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.draft-audio-preview {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.draft-audio-preview audio {
+  min-width: 0;
+  flex: 1 1 100%;
+  width: 100%;
+  height: 30px;
+}
+
+.draft-audio-actions {
+  display: flex;
+  flex: 1 1 100%;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.voice-recording-state {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.voice-recording-state .btn {
+  margin-left: auto;
+}
+
+.voice-recording-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent);
 }
 
 /* Drag & drop */
@@ -3304,7 +3379,7 @@ textarea {
   padding: 20px;
   border: 1px solid var(--line-strong);
   border-radius: 12px;
-  background: var(--surface);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface-raised) 93%, var(--accent)), var(--shell));
   box-shadow: 0 22px 55px rgba(0, 0, 0, 0.52);
   pointer-events: auto;
 }

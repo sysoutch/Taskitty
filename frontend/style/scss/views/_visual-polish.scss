@@ -12,7 +12,7 @@
 .flowchart-view {
   isolation: isolate;
   background:
-    radial-gradient(900px 260px at 52% -120px, color-mix(in srgb, var(--accent) 16%, transparent), transparent 72%),
+    linear-gradient(180deg, color-mix(in srgb, var(--surface) 42%, var(--shell)) 0, var(--shell) 220px),
     var(--shell);
 }
 

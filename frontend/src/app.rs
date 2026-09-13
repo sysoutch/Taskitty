@@ -1479,6 +1479,25 @@ fn load_dark_mode(legacy_default: bool) -> bool {
         .unwrap_or(legacy_default)
 }
 
+pub const DEFAULT_COMFYUI_URL: &str = "http://127.0.0.1:8188";
+
+/// Integration endpoints are device-local UI preferences, never workspace data.
+pub fn load_comfyui_url() -> String {
+    web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item("taskitty.comfyui-url").ok().flatten())
+        .filter(|url| !url.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_COMFYUI_URL.into())
+}
+
+pub fn save_comfyui_url(url: &str) {
+    if let Some(window) = web_sys::window() {
+        if let Ok(Some(storage)) = window.local_storage() {
+            let _ = storage.set_item("taskitty.comfyui-url", url.trim());
+        }
+    }
+}
+
 /// The theme's built-in accent (mirrors the SCSS `--accent` values) — used as
 /// the fallback shown by the per-theme accent override picker.
 fn theme_default_accent(theme: &str) -> &'static str {
@@ -2390,6 +2409,10 @@ fn detached_comments_context() -> Option<(i64, i64)> {
 /// on every open.
 fn SettingsOverlay(m: AppModel) -> impl IntoView {
     let active_tab = RwSignal::new("general");
+    let comfyui_url = RwSignal::new(load_comfyui_url());
+    let scan_prefix = RwSignal::new("192.168.1".to_string());
+    let scan_results = RwSignal::new(Vec::<String>::new());
+    let scan_busy = RwSignal::new(false);
     let status = RwSignal::new(crate::ipc::ApiStatus { running: false, url: String::new(), pid: None });
     // Last failure of a server operation (status check / start / stop); empty when healthy.
     // Rendered as the red "Error" state on the Local server card — errors used to only
@@ -2457,6 +2480,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                         <button type="button" role="tab" aria-selected=move || active_tab.get() == "general" class:active=move || active_tab.get() == "general" on:click=move |_| active_tab.set("general")><span class="settings-tab-icon">"Aa"</span>"Appearance"</button>
                         <button type="button" role="tab" aria-selected=move || active_tab.get() == "tasks" class:active=move || active_tab.get() == "tasks" on:click=move |_| active_tab.set("tasks")><span class="settings-tab-icon">"#"</span>"Tasks"</button>
                         <span>"INTEGRATIONS"</span>
+                        <button type="button" role="tab" aria-selected=move || active_tab.get() == "voice" class:active=move || active_tab.get() == "voice" on:click=move |_| active_tab.set("voice")><span class="settings-tab-icon">"♪"</span>"Voice & AI"</button>
                         <button type="button" role="tab" aria-selected=move || active_tab.get() == "automation" class:active=move || active_tab.get() == "automation" on:click=move |_| active_tab.set("automation")><span class="settings-tab-icon">"<>"</span>"Automation API"</button>
                     </div>
                     <p class="settings-nav-note">"Preferences apply immediately and stay on this device."</p>
@@ -2464,7 +2488,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
 
                 <div class="settings-main">
                     <header class="settings-head">
-                        <div><span class="eyebrow">"APPLICATION SETTINGS"</span><h2>{move || if active_tab.get() == "general" { "Appearance" } else if active_tab.get() == "tasks" { "Tasks" } else { "Automation API" }}</h2></div>
+                        <div><span class="eyebrow">"APPLICATION SETTINGS"</span><h2>{move || if active_tab.get() == "general" { "Appearance" } else if active_tab.get() == "tasks" { "Tasks" } else if active_tab.get() == "voice" { "Voice & AI" } else { "Automation API" }}</h2></div>
                         <button class="icon-btn settings-close" type="button" title="Close settings" aria-label="Close settings" on:click=close><X size=19 /></button>
                     </header>
 
@@ -2555,6 +2579,19 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                     <span class="dark-toggle-copy"><strong>"Auto-assign suggested tags"</strong><small>{move || if m.auto_assign_tags_ws.get() { "On — matching tags are added when a task is saved" } else { "Off — suggestions stay manual in the editor" }}</small></span>
                                     <span class="dark-switch" aria-hidden="true"></span>
                                 </button>
+                            </section>
+                        </div>
+
+                        <div class="settings-api-grid" class:hidden=move || active_tab.get() != "voice">
+                            <section class="settings-section settings-server-card">
+                                <header><div><h3>"ComfyUI transcription"</h3><p class="muted">"Recorded task audio is sent only when you select Transcribe."</p></div></header>
+                                <label class="field"><span>"ComfyUI URL"</span><input class="text" type="url" prop:value=move || comfyui_url.get() on:input=move |ev| { let url = event_target_value(&ev); comfyui_url.set(url.clone()); save_comfyui_url(&url); } /></label>
+                                <p class="muted">"Default: http://127.0.0.1:8188. This setting stays on this device."</p>
+                            </section>
+                            <section class="settings-section settings-server-card">
+                                <header><div><h3>"Find ComfyUI on your network"</h3><p class="muted">"Explicitly probes port 8188 in one /24 network; it never runs automatically."</p></div></header>
+                                <div class="row"><input class="text" aria-label="Network prefix" placeholder="192.168.1" prop:value=move || scan_prefix.get() on:input=move |ev| scan_prefix.set(event_target_value(&ev)) /><button class="btn" type="button" disabled=move || scan_busy.get() on:click=move |_| { let prefix = scan_prefix.get_untracked(); scan_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::scan_comfyui_instances(prefix).await { Ok(found) => scan_results.set(found), Err(error) => set_status(m, format!("ComfyUI scan failed: {error}")), } scan_busy.set(false); }); }>{move || if scan_busy.get() { "Scanning…" } else { "Scan network" }}</button></div>
+                                {move || scan_results.get().into_iter().map(|endpoint| { let value = endpoint.clone(); view! { <button class="settings-context-row" type="button" on:click=move |_| { comfyui_url.set(value.clone()); save_comfyui_url(&value); }><span class="settings-context-icon">"<>"</span><div><strong>{endpoint}</strong><small>"Use this ComfyUI instance"</small></div></button> } }).collect::<Vec<_>>()}
                             </section>
                         </div>
 

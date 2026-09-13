@@ -6,8 +6,8 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "lib": ["ES2022"],
-    "types": [],
+    "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["types/**/*.d.ts"]
+  "include": ["types/**/*.d.ts", "src/**/*.ts", "src/**/*.mts"]
 }

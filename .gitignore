@@ -5,6 +5,8 @@ Cargo.lock.bak
 # Node / TS
 node_modules/
 *.tsbuildinfo
+.env
+.taskitty-agent/
 
 # Leptos build output (site root)
 target/site/

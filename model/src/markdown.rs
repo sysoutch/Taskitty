@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::filter::{day_prefix, CardFilter};
 use crate::{Board, List, Task};
 
-/// Renders a whole board: one section per list (hidden lists skipped when the
-/// filter hides them), each card that passes `filter` as a compact bullet.
+/// Renders a compact board index. Full task details live in the dedicated task
+/// exports, so this file intentionally lists only the board's lists.
 pub fn render_board(board: &Board, filter: &CardFilter, now_iso: &str) -> String {
     let mut out = format!("# Board: {} (id={})\n\n", board.name, board.id);
     push_export_header(&mut out, now_iso, filter);
@@ -28,28 +28,42 @@ pub fn render_board(board: &Board, filter: &CardFilter, now_iso: &str) -> String
         if filter.hide_hidden && list.hidden {
             continue;
         }
-        push_list_section(&mut out, board, list, filter, now_iso);
+        out.push_str(&format!("- **{}** (id={})\n", inline(&list.name), list.id));
     }
+    out.push('\n');
     out
 }
 
-/// Renders a single list of `board` with the same card bullets as
-/// [`render_board`].
+/// Renders a compact list index. Full task state and activity is kept in the
+/// matching `task-<id>.md` file.
 pub fn render_list(board: &Board, list: &List, filter: &CardFilter, now_iso: &str) -> String {
     let mut out = format!("# List: {} (id={})\n\n", list.name, list.id);
     push_export_header(&mut out, now_iso, filter);
     out.push_str(&format!("Board: **{}** (id={})\n\n", board.name, board.id));
     if !filter.hide_hidden || !list.hidden {
-        push_list_section(&mut out, board, list, filter, now_iso);
+        push_task_references(&mut out, list, filter, now_iso);
     } else {
         out.push_str("_This list is hidden and the export filter skips hidden lists._\n");
     }
     out
 }
 
+fn push_task_references(out: &mut String, list: &List, filter: &CardFilter, now_iso: &str) {
+    let matching: Vec<&Task> = list.tasks.iter().filter(|task| filter.matches(task, now_iso)).collect();
+    if matching.is_empty() {
+        let total = if list.task_total > 0 { list.task_total } else { list.tasks.len() as i64 };
+        out.push_str(&format!("_No cards match the current filter ({} card(s) in this list)._\n", total));
+        return;
+    }
+    for task in matching {
+        out.push_str(&format!("- **{}** (id={})\n", inline(&task.name), task.id));
+    }
+}
+
 /// One `## List:` section: header with match count, then a bullet per card
 /// that passes the filter. Lists without matches keep their header so the
 /// board structure stays visible in the file.
+#[allow(dead_code)] // Kept temporarily for compatibility with older Markdown snapshots.
 fn push_list_section(out: &mut String, board: &Board, list: &List, filter: &CardFilter, now_iso: &str) {
     let matching: Vec<&Task> = list.tasks.iter().filter(|t| filter.matches(t, now_iso)).collect();
     out.push_str(&format!(
@@ -80,6 +94,7 @@ fn push_export_header(out: &mut String, now_iso: &str, filter: &CardFilter) {
 /// id, workflow flags, dates, tags, members and checklist progress. Done
 /// cards additionally carry their completion note (the latest comment after
 /// `done_datetime`) so finished work stays readable in the export.
+#[allow(dead_code)] // Used only by the legacy detailed list renderer above.
 fn push_card_bullet(out: &mut String, t: &Task) {
     let mut line = format!("- [{}] **{}** (id={})", if t.done { "x" } else { " " }, inline(&t.name), t.id);
     let mut meta: Vec<String> = Vec::new();
@@ -357,12 +372,14 @@ impl std::str::FromStr for ExportFormat {
 /// stable and unique (`list-<id>.md`) so callers can write them to disk without
 /// collisions; the list name is already in each file's header.
 pub fn render_board_lists(board: &Board, filter: &CardFilter, now_iso: &str) -> Vec<(String, String)> {
-    board
-        .lists
-        .iter()
-        .filter(|list| !(filter.hide_hidden && list.hidden))
-        .map(|list| (format!("list-{}.md", list.id), render_list(board, list, filter, now_iso)))
-        .collect()
+    let mut files = vec![(format!("board-{}.md", board.id), render_board(board, filter, now_iso))];
+    for list in board.lists.iter().filter(|list| !(filter.hide_hidden && list.hidden)) {
+        files.push((format!("list-{}.md", list.id), render_list(board, list, filter, now_iso)));
+        for task in list.tasks.iter().filter(|task| filter.matches(task, now_iso)) {
+            files.push((format!("task-{}.md", task.id), render_task(task, Some(&list.name), now_iso)));
+        }
+    }
+    files
 }
 
 #[cfg(test)]
@@ -429,19 +446,14 @@ mod tests {
     }
 
     #[test]
-    fn board_export_lists_every_section_and_matching_cards() {
+    fn board_export_is_a_compact_list_index() {
         let md = render_board(&board_with_cards(), &CardFilter::default(), NOW);
         assert!(md.starts_with("# Board: General (id=3)\n\n"));
         assert!(md.contains("> Exported from Taskitty at `2026-09-07T18:35:00.000Z` (no filters applied)"));
-        assert!(md.contains("## List: Doing (id=6) — board 'General' (id=3)"));
-        assert!(md.contains("- [ ] **Stretch calendar** (id=92) — doing · added 2026-09-01 · due 2026-09-08 · tags: Feature"));
-        assert!(md.contains("- [x] **Fix calendar stretch** (id=91)"));
-        // Done cards carry both their added and done datetimes in the bullet.
-        assert!(md.contains("added 2026-09-01 · done 2026-09-07"));
-        // Completion note of the done card is included, flattened to one line.
-        assert!(md.contains("> Completion note: Root cause was the viewport clamp. Fixed with min-height: 0."));
-        // Hidden lists are shown by default (the toggle is off).
-        assert!(md.contains("## List: On Hold (id=11)"));
+        assert!(md.contains("- **Doing** (id=6)"));
+        assert!(md.contains("- **On Hold** (id=11)"));
+        assert!(!md.contains("Stretch calendar"));
+        assert!(!md.contains("Fix calendar stretch"));
     }
 
     #[test]
@@ -451,12 +463,12 @@ mod tests {
         assert!(!md.contains("On Hold"), "hidden list must be skipped");
         assert!(md.contains("filters: hide-hidden"));
 
-        // Tag filter keeps only the tagged card; the other list section stays with a no-match note.
+        // Task filters do not add task details to the compact board index.
         let by_tag = CardFilter { tags: vec![144], ..Default::default() };
         let md = render_board(&board_with_cards(), &by_tag, NOW);
-        assert!(md.contains("Stretch calendar"));
-        assert!(!md.contains("**Fix calendar stretch**"));
-        assert!(md.contains("_No cards match the current filter (1 card(s) in this list)._"));
+        assert!(md.contains("Doing"));
+        assert!(md.contains("On Hold"));
+        assert!(!md.contains("Stretch calendar"));
     }
 
     #[test]
@@ -528,7 +540,7 @@ mod tests {
         let md = render_list(&board, list, &CardFilter::default(), NOW);
         assert!(md.starts_with("# List: Doing (id=6)\n\n"));
         assert!(md.contains("Board: **General** (id=3)"));
-        assert!(md.contains("- [ ] **Stretch calendar** (id=92)"));
+        assert!(md.contains("- **Stretch calendar** (id=92)"));
         assert!(!md.contains("Parked idea"), "other lists must not leak in");
     }
 
@@ -563,21 +575,24 @@ mod tests {
     }
 
     #[test]
-    fn board_lists_export_emits_one_file_per_visible_list() {
+    fn board_lists_export_emits_the_full_board_list_task_hierarchy() {
         let board = board_with_cards();
         // Default filter: both lists (Doing + hidden On Hold) are included.
         let files = render_board_lists(&board, &CardFilter::default(), NOW);
-        assert_eq!(files.len(), 2, "one file per list");
-        assert_eq!(files[0].0, "list-6.md");
-        assert!(files[0].1.starts_with("# List: Doing (id=6)\n\n"));
-        assert_eq!(files[1].0, "list-11.md");
-        assert!(files[1].1.contains("Parked idea"));
+        assert_eq!(files.len(), 6, "board, two lists, and three tasks");
+        assert_eq!(files[0].0, "board-3.md");
+        assert_eq!(files[1].0, "list-6.md");
+        assert_eq!(files[2].0, "task-92.md");
+        assert!(files[2].1.starts_with("# Task: Stretch calendar (id=92)\n\n"));
+        assert_eq!(files[5].0, "task-80.md");
+        assert!(files[5].1.contains("Parked idea"));
 
         // hide_hidden drops the hidden list.
         let filter = CardFilter { hide_hidden: true, ..Default::default() };
         let files = render_board_lists(&board, &filter, NOW);
-        assert_eq!(files.len(), 1, "hidden list skipped");
-        assert_eq!(files[0].0, "list-6.md");
+        assert_eq!(files.len(), 4, "hidden list and its task are skipped");
+        assert_eq!(files[0].0, "board-3.md");
+        assert_eq!(files[1].0, "list-6.md");
 
         // Format strings round-trip for API/CLI clients.
         assert_eq!("lists".parse::<ExportFormat>().unwrap(), ExportFormat::Lists);
