@@ -298,6 +298,20 @@ async fn browser_post<T: DeserializeOwned>(path: &str, body: Value) -> Result<T,
     serde_wasm_bindgen::from_value(body).map_err(|error| format!("bad browser API response: {error}"))
 }
 
+/// Bodyless variant of `browser_post` for DELETE mutations (e.g. task delete).
+async fn browser_delete<T: DeserializeOwned>(path: &str) -> Result<T, String> {
+    let window = web_sys::window().ok_or_else(|| "no browser window available".to_string())?;
+    let init = web_sys::RequestInit::new();
+    init.set_method("DELETE");
+    let request = web_sys::Request::new_with_str_and_init(path, &init)
+        .map_err(|error| err_to_msg(&error))?;
+    let response = JsFuture::from(window.fetch_with_request(&request)).await.map_err(|error| err_to_msg(&error))?;
+    let response: web_sys::Response = response.dyn_into().map_err(|_| "invalid browser API response".to_string())?;
+    if !response.ok() { return Err(format!("browser API request failed ({})", response.status())); }
+    let body = JsFuture::from(response.json().map_err(|error| err_to_msg(&error))?).await.map_err(|error| err_to_msg(&error))?;
+    serde_wasm_bindgen::from_value(body).map_err(|error| format!("bad browser API response: {error}"))
+}
+
 pub async fn set_list_hidden(list_id: i64, hidden: bool) -> Result<(), String> {
     let mut args = Map::new(); args.insert("listId".into(), serde_json::json!(list_id)); args.insert("hidden".into(), serde_json::json!(hidden)); invoke::<()>("set_list_hidden", args).await
 }
@@ -337,7 +351,10 @@ pub async fn set_card_date(task_id: i64, field: &str, value: String) -> Result<(
     invoke::<()>("set_card_date", args).await
 }
 
+/// `delete_task(taskId)` — soft-deletes the card. In browser mode this hits the
+/// local dev server's DELETE route (the Tauri command is unavailable there).
 pub async fn delete_task(task_id: i64) -> Result<(), String> {
+    if !is_tauri() { return browser_delete(&format!("/browser-api/tasks/{task_id}")).await; }
     invoke::<()>("delete_task", one("taskId", serde_json::json!(task_id))).await
 }
 pub async fn copy_task(task_id: i64) -> Result<i64, String> { invoke("copy_task", one("taskId", serde_json::json!(task_id))).await }
@@ -382,6 +399,7 @@ pub async fn copy_to_clipboard(text: &str) -> Result<(), String> {
 }
 
 pub async fn set_task_hidden(task_id: i64, hidden: bool) -> Result<(), String> {
+    if !is_tauri() { return browser_post::<()>(&format!("/browser-api/tasks/{task_id}/hidden"), serde_json::json!({ "hidden": hidden })).await; }
     let mut args = Map::new(); args.insert("taskId".into(), serde_json::json!(task_id)); args.insert("hidden".into(), serde_json::json!(hidden)); invoke::<()>("set_task_hidden", args).await
 }
 
@@ -721,7 +739,10 @@ pub async fn get_outlook_tasks() -> Result<Vec<OutlookTask>, String> {
 // --- Attachments ------------------------------------------------------------------
 
 /// `card_attachments(taskId)` → the card's attachments with full file bytes.
+/// Attachments are managed by the desktop shell; browser preview has no Tauri
+/// IPC, so return an empty list there instead of erroring on every modal open.
 pub async fn card_attachments(task_id: i64) -> Result<Vec<Attachment>, String> {
+    if !is_tauri() { return Ok(Vec::new()); }
     invoke("card_attachments", one("taskId", serde_json::json!(task_id))).await
 }
 

@@ -1,0 +1,13 @@
+# Wasm stack size for the browser/desktop frontend.
+#
+# rust-lld's default initial stack for wasm32-unknown-unknown is only 1 MiB
+# (`-z stack-size=1048576`). The task editor modal (card 135) builds a deep
+# view tree, and in the *debug* profile used by `npm run wasm` / Trunk dev,
+# each macro-generated frame is large enough that construction overflows the
+# stack. The overflow writes past linear memory and surfaces as a confusing
+# "memory access out of bounds" trap inside `__externref_table_alloc` (the
+# externref slab gets corrupted), not an obvious stack-exhaustion message.
+# 16 MiB gives comfortable headroom; release builds (`--cargo-profile wasm`)
+# have much smaller frames and are unaffected either way.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=-z", "-C", "link-arg=stack-size=16777216"]

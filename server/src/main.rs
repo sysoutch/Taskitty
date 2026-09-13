@@ -8,7 +8,7 @@
 
 use std::{sync::Arc};
 
-use axum::{extract::{Path, Query, State}, http::{header::ORIGIN, HeaderMap, StatusCode}, routing::{get, post}, Json, Router};
+use axum::{extract::{Path, Query, State}, http::{header::ORIGIN, HeaderMap, StatusCode}, routing::{delete, get, post}, Json, Router};
 use serde_json::{json, Value};
 use taskitty_lib::{db::AppDb, mutate, query, workspace};
 use tower_http::services::ServeDir;
@@ -118,6 +118,22 @@ async fn browser_tag_task(headers: HeaderMap, State(state): State<BrowserState>,
     state.db.with_conn(|conn| mutate::add_tag_to_card(conn, id, body.tag_id)).map(|_| Json(json!(null))).map_err(db_error)
 }
 
+/// Soft-deletes a card — mirrors the desktop `delete_task` command and the v1
+/// API's DELETE /v1/tasks/{id}. Needed in browser mode where Tauri IPC is absent.
+async fn browser_delete_task(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::delete_task(conn, id)).map(|_| Json(json!(null))).map_err(db_error)
+}
+
+/// Body of POST /browser-api/tasks/{id}/hidden — toggles the card's board
+/// visibility, mirroring the desktop `set_task_hidden` command.
+#[derive(serde::Deserialize)] struct HiddenTaskBody { hidden: bool }
+
+async fn browser_set_task_hidden(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>, Json(body): Json<HiddenTaskBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::set_task_hidden(conn, id, body.hidden)).map(|_| Json(json!(null))).map_err(db_error)
+}
+
 /// Resolve Trunk's output from this crate's manifest path rather than the
 /// process working directory. `cargo run -p server` runs from the workspace
 /// root, where a literal `../frontend/dist` pointed outside this repository
@@ -148,6 +164,8 @@ async fn main() {
         .route("/browser-api/boards/{id}/move", post(browser_move_board))
         .route("/browser-api/boards/{id}/auto-assign-tags", post(browser_board_auto_assign_tags))
         .route("/browser-api/tasks/{id}/tags", post(browser_tag_task))
+        .route("/browser-api/tasks/{id}", delete(browser_delete_task))
+        .route("/browser-api/tasks/{id}/hidden", post(browser_set_task_hidden))
         .with_state(BrowserState { db })
         .fallback_service(ServeDir::new(site_root));
 
