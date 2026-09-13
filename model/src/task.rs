@@ -161,6 +161,32 @@ impl Task {
     }
 }
 
+/// Splits a finishing-comment Todos section into task titles (card 129): one per
+/// non-empty line, with a single leading list marker (`-`, `*`, `•`, or a numbered
+/// prefix like `1.` / `2)`) stripped. Empty lines and marker-only lines yield nothing.
+pub fn parse_todo_lines(text: &str) -> Vec<String> {
+    text.lines().filter_map(|raw| {
+        let mut line = raw.trim();
+        if line.is_empty() { return None; }
+        let first = line.chars().next()?;
+        match first {
+            '-' | '*' | '•' => line = &line[first.len_utf8()..].trim_start(),
+            c if c.is_ascii_digit() => {
+                // Numbered marker: a digit run directly followed by '.' or ')'.
+                let rest = &line[c.len_utf8()..];
+                if let Some((idx, sep)) = rest.char_indices().find(|&(_, ch)| matches!(ch, '.' | ')')) {
+                    if rest[..idx].chars().all(|ch| ch.is_ascii_digit()) {
+                        line = &rest[idx + sep.len_utf8()..].trim_start();
+                    }
+                }
+            }
+            _ => {}
+        }
+        let line = line.trim();
+        (!line.is_empty()).then(|| line.to_string())
+    }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,5 +259,34 @@ mod tests {
         let mut task = Task::default();
         task.done_datetime = Some("2026-01-10T09:00:00.000Z".into());
         assert_eq!(task.completion_note(), None);
+    }
+
+    #[test]
+    fn todo_lines_plain() {
+        assert_eq!(parse_todo_lines("fix the flaky test\nadd docs"), vec!["fix the flaky test", "add docs"]);
+    }
+
+    #[test]
+    fn todo_lines_strips_bullets_and_numbered_markers() {
+        let text = "- first item\n* second item\n• third item\n1. numbered one\n2) numbered two";
+        assert_eq!(parse_todo_lines(text), vec!["first item", "second item", "third item", "numbered one", "numbered two"]);
+    }
+
+    #[test]
+    fn todo_lines_skips_empty_and_marker_only() {
+        let text = "\n   \n-   \n3.\nreal work";
+        assert_eq!(parse_todo_lines(text), vec!["real work"]);
+    }
+
+    #[test]
+    fn todo_lines_keeps_digit_words_intact() {
+        // No marker: digits not directly followed by '.' / ')' stay untouched.
+        assert_eq!(parse_todo_lines("3D model export\nv1.2 upgrade"), vec!["3D model export", "v1.2 upgrade"]);
+    }
+
+    #[test]
+    fn todo_lines_empty_input() {
+        assert!(parse_todo_lines("").is_empty());
+        assert!(parse_todo_lines("\n  \n").is_empty());
     }
 }

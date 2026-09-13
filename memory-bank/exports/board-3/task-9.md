@@ -1,6 +1,6 @@
 # Task: Fix report scrolling and add lazy report cover images (id=9)
 
-> Exported from Taskitty at `2026-09-13T12:55:19.109Z`.
+> Exported from Taskitty at `2026-09-13T13:47:03.922Z`.
 
 - **State:** open
 - **List:** High Priority (id=7)

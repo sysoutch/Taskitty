@@ -40,6 +40,15 @@ pub struct MoveNotice {
     pub list_id: i64,
 }
 
+/// A just-completed card awaiting its optional completion note (Reflections panel),
+/// plus the list it occupied *before* workflow routing moved it — where the
+/// finishing comment's Todos become new tasks (card 129). Captured at toggle time.
+#[derive(Clone, Copy)]
+pub struct DoneNoteTarget {
+    pub task_id: i64,
+    pub source_list_id: i64,
+}
+
 /// Close every native details-based menu/popover. These menus are deliberately
 /// ephemeral: opening them must never trap focus or leave stale controls over
 /// another workspace surface.
@@ -200,8 +209,9 @@ pub struct AppModel {
     /// Start date as a local `datetime-local` value; "" = none (calendar start chip).
     pub edit_start: RwSignal<String>,
     pub edit_done: RwSignal<bool>,
-    /// Newly completed task awaiting an optional completion note.
-    pub done_note_task: RwSignal<Option<i64>>,
+    /// Newly completed task awaiting an optional completion note; carries the
+    /// pre-routing source list for finishing-comment Todos (card 129).
+    pub done_note_task: RwSignal<Option<DoneNoteTarget>>,
     /// Doing / on-hold workflow flags of the card being edited.
     pub edit_doing: RwSignal<bool>,
     pub edit_onhold: RwSignal<bool>,
@@ -2089,14 +2099,34 @@ fn compose_reflection_note(entries: impl IntoIterator<Item = (&'static str, Stri
 }
 
 /// Persists everything the Reflections panel collected: the completion note as a
-/// task comment (Progress Report convention), an optional follow-up card in the
-/// same list, and an optional blog draft saved to Notes.
-async fn save_reflections(m: AppModel, task_id: i64, note: Option<String>, follow_up_description: Option<String>, create_blog_post: bool, create_follow_up_task: bool) {
+/// task comment (Progress Report convention), one new task per Todos line in the
+/// list the card was in before completion routing moved it (card 129), an optional
+/// follow-up card in the same list, and an optional blog draft saved to Notes.
+async fn save_reflections(m: AppModel, task_id: i64, note: Option<String>, todos_text: Option<String>, source_list_id: i64, follow_up_description: Option<String>, create_blog_post: bool, create_follow_up_task: bool) {
     let Some(source) = crate::ipc::task_detail(task_id).await.ok() else { return };
     if let Some(note_text) = &note {
         match crate::ipc::add_comment(task_id, note_text.clone()).await {
             Ok(_) => refresh_task_details(m.clone(), task_id).await,
             Err(e) => set_status(m.clone(), format!("could not save completion note: {e}")),
+        }
+    }
+    // Finishing-comment Todos become real tasks in the source list captured at
+    // toggle time — before workflow routing moved the card (card 129).
+    if let Some(todos) = &todos_text {
+        let titles = taskitty_model::parse_todo_lines(todos);
+        if !titles.is_empty() {
+            let mut created = 0usize;
+            for title in &titles {
+                match crate::ipc::add_task(source_list_id, title.clone()).await {
+                    Ok(_) => created += 1,
+                    Err(e) => set_status(m.clone(), format!("could not create todo task: {e}")),
+                }
+            }
+            if created > 0 {
+                let _ = refresh_boards(m.clone()).await; // sidebar card counts change
+                refresh_board(m.clone()).await; // the new cards may sit in the open board
+                set_status(m, format!("Created {} todo task{} in the source list", created, if created == 1 { "" } else { "s" }));
+            }
         }
     }
     if create_follow_up_task {
@@ -2127,17 +2157,18 @@ async fn save_reflections(m: AppModel, task_id: i64, note: Option<String>, follo
 }
 
 fn DoneNoteOverlay(m: AppModel) -> AnyView {
-    view! { {move || m.done_note_task.get().map(|task_id| { view! {
+    view! { {move || m.done_note_task.get().map(|target| { view! {
         <div class="modal-backdrop" on:click=move |_| m.done_note_task.set(None)>
-            {reflection_panel(m.clone(), task_id)}
+            {reflection_panel(m.clone(), target.task_id, target.source_list_id)}
         </div>
     }.into_any() }).unwrap_or_else(|| view! {}.into_any())} }.into_any()
 }
 
 /// The Reflections panel body (Unity `UR_TkReflectionsEditorWindow` port): an
 /// accordion of six prompt sections, each with a "covered in the task" toggle,
-/// plus blog-post / follow-up-task options and Save + Close.
-fn reflection_panel(m: AppModel, task_id: i64) -> AnyView {
+/// plus blog-post / follow-up-task options and Save + Close. `source_list_id` is
+/// the list the card was in before completion routing — Todos land there (card 129).
+fn reflection_panel(m: AppModel, task_id: i64, source_list_id: i64) -> AnyView {
     let texts: Vec<RwSignal<String>> = (0..REFLECTION_SECTIONS.len()).map(|_| RwSignal::new(String::new())).collect();
     let covered: Vec<RwSignal<bool>> = (0..REFLECTION_SECTIONS.len()).map(|_| RwSignal::new(false)).collect();
     // Accordion like Unity's foldouts: opening a section closes the others; Cause starts open.
@@ -2194,11 +2225,13 @@ fn reflection_panel(m: AppModel, task_id: i64) -> AnyView {
                     let follow_up_description = if !covered[4].get() && !texts[4].get().trim().is_empty() { Some(texts[4].get()) }
                         else if !covered[5].get() && !texts[5].get().trim().is_empty() { Some(texts[5].get()) }
                         else { None };
+                    // The Todos section itself becomes real tasks in the source list (card 129).
+                    let todos_text = if !covered[4].get() && !texts[4].get().trim().is_empty() { Some(texts[4].get()) } else { None };
                     let blog = create_blog_post.get();
                     let follow_up = create_follow_up_task.get();
                     m.done_note_task.set(None);
                     let m2 = m;
-                    leptos::task::spawn_local(async move { save_reflections(m2, task_id, note, follow_up_description, blog, follow_up).await });
+                    leptos::task::spawn_local(async move { save_reflections(m2, task_id, note, todos_text, source_list_id, follow_up_description, blog, follow_up).await });
                 }>{"Save + Close"}</button>
             </div>
         </section>

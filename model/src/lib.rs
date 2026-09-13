@@ -47,4 +47,4 @@ pub use note::Note;
 pub use outlook::OutlookTask;
 pub use report::ReportTask;
 pub use tag::Tag;
-pub use task::Task;
+pub use task::{parse_todo_lines, Task};

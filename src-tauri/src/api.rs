@@ -341,8 +341,9 @@ async fn task_detail(headers: HeaderMap, State(state): State<ApiState>, Path(id)
 /// Saves a structured finishing comment (the desktop Reflections panel) through the API:
 /// composes the filled sections in fixed order into `Title: text` lines and stores them as
 /// one card comment. Mirrors the panel's side effects - an optional follow-up card in the
-/// same list (description from Todos, falling back to Other) and an optional blog draft
-/// note in Notes carrying the composed text.
+/// same list (description from Todos, falling back to Other), a blog draft note in Notes
+/// carrying the composed text, and one new task per non-empty Todos line in the list the
+/// card currently sits in (call this before marking done, so that is the source list).
 async fn save_reflections(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<SaveReflections>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?;
     // Same section order as the desktop panel (Unity "Reflections" port).
@@ -367,10 +368,18 @@ async fn save_reflections(headers: HeaderMap, State(state): State<ApiState>, Pat
         ))?;
         if known == 0 { return Err(ApiError::bad(format!("unknown author_id {member_id}"))); }
     }
-    let (comment_id, follow_up_task_id, blog_note_id) = db.with_conn(|conn| -> Result<(i64, Option<i64>, Option<i64>), ApiError> {
+    let (comment_id, follow_up_task_id, blog_note_id, todo_task_ids) = db.with_conn(|conn| -> Result<(i64, Option<i64>, Option<i64>, Vec<i64>), ApiError> {
         let task = loaded_task(conn, id)?;
         // The completion note is stored as a card comment - the Progress Report convention.
         let comment_id = mutate::add_comment_with_author(conn, id, &note_text, req.author_id)?;
+        // Todos become real tasks in the list the card was in when this request arrived
+        // (the CLI convention calls reflections before `done`, so that is the source list).
+        let mut todo_task_ids: Vec<i64> = vec![];
+        if let Some(todos) = filled.iter().find(|(title, _)| *title == "Todos").map(|(_, text)| (*text).to_string()) {
+            for title in taskitty_model::parse_todo_lines(&todos) {
+                todo_task_ids.push(mutate::add_task_with_author(conn, task.list_id, &title, req.author_id)?);
+            }
+        }
         // Optional follow-up card in the same list; its description carries Todos (or Other).
         let mut follow_up_task_id: Option<i64> = None;
         if req.create_follow_up_task.unwrap_or(false) {
@@ -392,9 +401,9 @@ async fn save_reflections(headers: HeaderMap, State(state): State<ApiState>, Pat
             let title = format!("{} — blog draft", task.name);
             blog_note_id = Some(mutate::create_note(conn, &title, Some(&note_text))?);
         }
-        Ok((comment_id, follow_up_task_id, blog_note_id))
+        Ok((comment_id, follow_up_task_id, blog_note_id, todo_task_ids))
     })?;
-    Ok(Json(json!({ "task_id": id, "comment_id": comment_id, "follow_up_task_id": follow_up_task_id, "blog_note_id": blog_note_id })))
+    Ok(Json(json!({ "task_id": id, "comment_id": comment_id, "follow_up_task_id": follow_up_task_id, "blog_note_id": blog_note_id, "todo_task_ids": todo_task_ids })))
 }
 
 /// Adds a card comment. `author_id` names the author explicitly (e.g. from a

@@ -83,6 +83,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
         .unwrap_or_default();
     // Pre-copy everything the 'static closures below will need.
     let id = t.id;
+    let source_list = t.list_id; // captured before completion routing may move the card (card 129)
     let is_hidden = t.hidden;
     let cover_attachment_id = t.cover_attachment_id;
     let snapshot = t.clone();
@@ -154,7 +155,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                         />
                     </label>
                     <div class="editor-state-buttons" aria-label="Task workflow state">
-                        <button class:active=t.done type="button" on:click=move |_| { let m2=m.clone(); leptos::task::spawn_local(async move { toggle_done_flow(m2, id).await }); }>{"Done"}</button>
+                        <button class:active=t.done type="button" on:click=move |_| { let m2=m.clone(); leptos::task::spawn_local(async move { toggle_done_flow(m2, id, source_list).await }); }>{"Done"}</button>
                         <button class:active=t.doing type="button" on:click=move |_| { let m2=m.clone(); leptos::task::spawn_local(async move { toggle_doing_flow(m2, id).await }); }>{"Doing"}</button>
                         <button class:active=t.on_hold type="button" on:click=move |_| { let m2=m.clone(); leptos::task::spawn_local(async move { toggle_on_hold_flow(m2, id).await }); }>{"On hold"}</button>
                         <button class:active=t.released type="button" on:click=move |_| { let m2=m.clone(); leptos::task::spawn_local(async move { toggle_released_flow(m2, id).await }); }>{"Released"}</button>
@@ -704,13 +705,13 @@ async fn save_task_flow(m: AppModel, mut t: Task, repeat_enabled: RwSignal<bool>
     crate::app::refresh_task_details(m, t.id).await;
 }
 
-async fn toggle_done_flow(m: AppModel, task_id: i64) {
+async fn toggle_done_flow(m: AppModel, task_id: i64, source_list_id: i64) {
     match crate::ipc::toggle_done(task_id).await {
         Ok(done) => {
             m.edit_done.set(done);
             crate::app::reconcile_task(m, task_id).await; // workflow routing may have moved the card
             reopen_editor(m, task_id).await; // fresh snapshot from resident/cache state (done_datetime stamped)
-            if done { m.done_note_task.set(Some(task_id)); }
+            if done { m.done_note_task.set(Some(crate::app::DoneNoteTarget { task_id, source_list_id })); }
         }
         Err(e) => set_status(m, format!("could not toggle done: {e}")),
     }
