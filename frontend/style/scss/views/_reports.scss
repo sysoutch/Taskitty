@@ -1247,13 +1247,14 @@
 
 /* Reflections variant of the completion note overlay (Unity port): a header
    badge row, an accordion of tinted icon cards for the six prompt sections,
-   and blog-post / follow-up options. */
+   and blog-post / follow-up options. The section list scrolls internally on
+   short windows while the header and action footer stay pinned (card 143). */
 .done-note-overlay.reflections {
   width: min(620px, calc(100vw - 32px));
-  max-height: min(88vh, 780px);
+  max-height: min(92vh, 860px);
   display: flex;
   flex-direction: column;
-  overflow-y: auto;
+  overflow: hidden;
   padding: 24px;
 
   > p.muted {
@@ -1266,6 +1267,17 @@
     line-height: 1.3;
     font-weight: 700;
   }
+}
+
+.refl-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.done-note-overlay.reflections .refl-footer {
+  flex: none;
 }
 
 .refl-head {

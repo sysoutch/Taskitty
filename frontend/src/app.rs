@@ -2217,6 +2217,7 @@ fn reflection_panel(m: AppModel, task_id: i64, source_list_id: i64) -> AnyView {
             </div>
             <h3>{move || format!("Finished: {}", task_name.get())}</h3>
             <p class="muted">{"Reflect on the finished task to improve Progress Reports. Filled sections are saved as the completion note."}</p>
+            <div class="refl-scroll">
             { move || (0..REFLECTION_SECTIONS.len()).map(|i| {
                 let (title, prompt) = REFLECTION_SECTIONS[i];
                 let text = texts_ui[i].clone();
@@ -2256,7 +2257,8 @@ fn reflection_panel(m: AppModel, task_id: i64, source_list_id: i64) -> AnyView {
                 <label class="refl-toggle"><input type="checkbox" prop:checked=move || create_blog_post.get() on:change=move |ev| { if let Some(input) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) { create_blog_post.set(input.checked()); } } /><span class="refl-toggle-icon"><FileText size=18 /></span><span class="refl-toggle-text"><strong>{"Create a Blog Post"}</strong><small class="muted">{"(draft in Notes)"}</small></span></label>
                 <label class="refl-toggle"><input type="checkbox" prop:checked=move || create_follow_up_task.get() on:change=move |ev| { if let Some(input) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) { create_follow_up_task.set(input.checked()); } } /><span class="refl-toggle-icon"><ClipboardCheck size=18 /></span><span class="refl-toggle-text"><strong>{"Create a Follow-up Task"}</strong></span></label>
             </div>
-            <div class="row">
+            </div>
+            <div class="row refl-footer">
                 <button class="btn quiet" type="button" on:click=move |_| m.done_note_task.set(None)>{"Skip"}</button>
                 <button class="btn primary" type="button" on:click=move |_| {
                     let entries = (0..REFLECTION_SECTIONS.len()).map(|i| (REFLECTION_SECTIONS[i].0, texts[i].get(), covered[i].get())).collect::<Vec<_>>();
