@@ -16,6 +16,16 @@
     var(--shell);
 }
 
+// The board view shares that shell gradient too. It deliberately does NOT get
+// `isolation: isolate`: fixed-position surfaces inside it (context-menu popovers,
+// z-index 190) must stay above sibling overlays such as the status toast
+// (z-index 60), and a new stacking context would flatten them below those.
+.board {
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--surface) 42%, var(--shell)) 0, var(--shell) 220px),
+    var(--shell);
+}
+
 /* Standalone Flow Chart studio */
 .flowchart-view {
   flex: 1;

@@ -7092,6 +7092,25 @@ textarea {
   grid-column: 1/-1;
 }
 
+.settings-llm-card {
+  grid-column: 1/-1;
+}
+
+.settings-llm-card > div:not(.row) {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-llm-actions {
+  flex-wrap: wrap;
+}
+
+.settings-success {
+  margin: 0;
+  color: var(--success);
+  font-size: 12px;
+}
+
 .settings-server-card .api-status {
   margin: 0;
   padding: 6px 9px;
@@ -7702,6 +7721,10 @@ textarea {
 .mind-map-view,
 .flowchart-view {
   isolation: isolate;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 42%, var(--shell)) 0, var(--shell) 220px), var(--shell);
+}
+
+.board {
   background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 42%, var(--shell)) 0, var(--shell) 220px), var(--shell);
 }
 
