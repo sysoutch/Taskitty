@@ -1,6 +1,6 @@
 # Task: Board member assignment settings (tabbed Board Settings) (id=53)
 
-> Exported from Taskitty at `2026-09-14T17:08:35.565Z`.
+> Exported from Taskitty at `2026-09-14T18:06:33.790Z`.
 
 - **State:** done
 - **List:** Done (id=12)

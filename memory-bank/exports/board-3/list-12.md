@@ -1,6 +1,6 @@
 # List: Done (id=12)
 
-> Exported from Taskitty at `2026-09-14T17:08:35.565Z` (no filters applied)
+> Exported from Taskitty at `2026-09-14T18:06:33.790Z` (no filters applied)
 
 Board: **General** (id=3)
 
@@ -87,3 +87,4 @@ Board: **General** (id=3)
 - **improve "edit task" window** (id=135)
 - **improve "task completion" window** (id=136)
 - **Add scrollbar to completion (Reflections) window** (id=143)
+- **board/tasks view: apply the same shell gradient background as the other views** (id=144)

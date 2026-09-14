@@ -1,6 +1,6 @@
 # Task: when exporting board as any type, give additional options in the gui and the api to specify if it should export to 1 board or multiple list files. when using export-markdown through the api, it should export as multiple list.md files by default. also same for the npm script (id=132)
 
-> Exported from Taskitty at `2026-09-14T17:08:35.565Z`.
+> Exported from Taskitty at `2026-09-14T18:06:33.790Z`.
 
 - **State:** done
 - **List:** Done (id=12)

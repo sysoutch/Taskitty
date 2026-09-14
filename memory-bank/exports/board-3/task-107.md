@@ -1,6 +1,6 @@
 # Task: memory bank markdown exports should go to a subfolder for each board, so currently board-3.md and list-6.md should go to exports\board-3 folder (id=107)
 
-> Exported from Taskitty at `2026-09-14T17:08:35.565Z`.
+> Exported from Taskitty at `2026-09-14T18:06:33.790Z`.
 
 - **State:** done
 - **List:** Done (id=12)

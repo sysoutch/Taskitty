@@ -1,6 +1,6 @@
 # Task: ctrl+v to paste image should allow multiple images for preview and attachment instead of replacing the old one (id=122)
 
-> Exported from Taskitty at `2026-09-14T17:08:35.565Z`.
+> Exported from Taskitty at `2026-09-14T18:06:33.790Z`.
 
 - **State:** done
 - **List:** Done (id=12)

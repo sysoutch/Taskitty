@@ -1,6 +1,6 @@
 # Task: ctrl+v to add image from clipboard to edit task for attachment/cover (id=89)
 
-> Exported from Taskitty at `2026-09-14T17:08:35.565Z`.
+> Exported from Taskitty at `2026-09-14T18:06:33.790Z`.
 
 - **State:** done
 - **List:** Done (id=12)

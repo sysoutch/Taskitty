@@ -1,6 +1,6 @@
 # Task: visual markdown and html support for task titles and descriptions in task card and "edit task" also for links like  <a href="https://urage.net/" target="_blank">https://urage.net/</a> (id=59)
 
-> Exported from Taskitty at `2026-09-14T17:08:35.565Z`.
+> Exported from Taskitty at `2026-09-14T18:06:33.790Z`.
 
 - **State:** done, doing
 - **List:** Done (id=12)

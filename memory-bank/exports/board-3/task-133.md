@@ -1,6 +1,6 @@
 # Task: voice input icon instead of "+" next to "add new task" textfield when field is empty, when text is entered show a "send" icon. the voice input should record audio input over a specific mic input (fetch dynamically), then it should transcribe it to text (id=133)
 
-> Exported from Taskitty at `2026-09-14T17:08:35.565Z`.
+> Exported from Taskitty at `2026-09-14T18:06:33.790Z`.
 
 - **State:** doing
 - **List:** Doing (id=6)
@@ -23,7 +23,7 @@ Deliverables:
 - Keep model files outside the Unity-compatible SQLite workspace and document their local data layout.
 - Validate native/backend and frontend builds; perform packaged desktop microphone, transcription, and TTS verification when local model files are available.
 
-## Comments (11)
+## Comments (13)
 
 > **Rainer** — 2026-09-13T09:16:15.399Z
 > Started implementation. I will add microphone discovery and recording to the empty quick-add control, transcribe locally when the browser supports Web Speech, and preserve typed task submission with a send control.
@@ -65,4 +65,10 @@ Deliverables:
 
 > **Rainer** — 2026-09-14T17:06:57.192Z
 > Installing the requested native Whisper/Kokoro model files now and adding voice-command LLM providers. Scope: keep the deterministic local parser as the privacy-first default, add Ollama and OpenAI-compatible endpoints for draft-title interpretation, store provider credentials in the OS credential vault, and preserve explicit review before card creation.
+
+> **Rainer** — 2026-09-14T17:56:16.078Z
+> Check the state of the latest comment and also implement support for lm studio and llama.cpp
+
+> **Rainer** — 2026-09-14T17:56:48.151Z
+> .. also local whisper says it is transcribing but then nothing happens. no errors
 

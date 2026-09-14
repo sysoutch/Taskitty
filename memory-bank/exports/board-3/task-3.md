@@ -1,6 +1,6 @@
 # Task: some lists dont show scrollbar, i guess it happens when task arent loaded yet. other lists are fine. also check my last prompts i gave u about tasks then do it for lists too, the lazy load/unload things when out of view and keep lists same height and show empty tasks and so on (id=3)
 
-> Exported from Taskitty at `2026-09-14T17:08:35.565Z`.
+> Exported from Taskitty at `2026-09-14T18:06:33.790Z`.
 
 - **State:** done
 - **List:** Done (id=12)
