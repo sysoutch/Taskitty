@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use leptos::prelude::*;
-use lucide_leptos::{CalendarDays, Copy, FileText, Flag, FolderKanban, GitBranch, House, Maximize, Minus, Moon, Network, Pin, PinOff, Settings, StickyNote, Sun, Tag, TrendingUp, X};
+use lucide_leptos::{CalendarDays, ChartColumn, Check, ChevronRight, CircleAlert, CircleQuestionMark, ClipboardCheck, Copy, Ellipsis, FileText, Flag, FolderKanban, GitBranch, House, Lightbulb, ListTodo, Maximize, Minus, Moon, Network, Pin, PinOff, Save, Settings, StickyNote, Sun, Tag, TrendingUp, X};
 use taskitty_model::{Board, Member, MilestoneCategory, Note, Task};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue}; // for timers and `.dyn_ref()` downcasts
 
@@ -2164,6 +2164,29 @@ fn DoneNoteOverlay(m: AppModel) -> AnyView {
     }.into_any() }).unwrap_or_else(|| view! {}.into_any())} }.into_any()
 }
 
+/// Per-section tint for the Reflections accordion icons (Cause/Todos violet,
+/// Solution/Findings blue, Troubles amber, Other gray).
+fn reflection_tint(i: usize) -> &'static str {
+    match i {
+        0 | 4 => "tint-violet",
+        2 => "tint-amber",
+        1 | 3 => "tint-blue",
+        _ => "tint-gray",
+    }
+}
+
+/// Per-section icon for the Reflections accordion rows.
+fn reflection_icon(i: usize) -> AnyView {
+    match i {
+        0 => view! { <CircleQuestionMark size=18 /> }.into_any(),
+        1 => view! { <Lightbulb size=18 /> }.into_any(),
+        2 => view! { <CircleAlert size=18 /> }.into_any(),
+        3 => view! { <ChartColumn size=18 /> }.into_any(),
+        4 => view! { <ListTodo size=18 /> }.into_any(),
+        _ => view! { <Ellipsis size=18 /> }.into_any(),
+    }
+}
+
 /// The Reflections panel body (Unity `UR_TkReflectionsEditorWindow` port): an
 /// accordion of six prompt sections, each with a "covered in the task" toggle,
 /// plus blog-post / follow-up-task options and Save + Close. `source_list_id` is
@@ -2187,7 +2210,11 @@ fn reflection_panel(m: AppModel, task_id: i64, source_list_id: i64) -> AnyView {
     let covered_ui = covered.clone();
     view! {
         <section class="done-note-overlay reflections" on:click=move |ev| ev.stop_propagation()>
-            <span class="eyebrow">{"Completed"}</span>
+            <div class="refl-head">
+                <span class="refl-done-badge"><Check size=15 /></span>
+                <span class="refl-completed-pill">{"Completed"}</span>
+                <button class="refl-close" type="button" title="Close without saving" aria-label="Close without saving" on:click=move |_| m.done_note_task.set(None)><X size=16 /></button>
+            </div>
             <h3>{move || format!("Finished: {}", task_name.get())}</h3>
             <p class="muted">{"Reflect on the finished task to improve Progress Reports. Filled sections are saved as the completion note."}</p>
             { move || (0..REFLECTION_SECTIONS.len()).map(|i| {
@@ -2200,21 +2227,34 @@ fn reflection_panel(m: AppModel, task_id: i64, source_list_id: i64) -> AnyView {
                             let current = open_section.get();
                             open_section.set(if current == Some(i) { None } else { Some(i) });
                         }>
-                            <span class="refl-title">{title.to_string()}</span>
-                            <span class="muted small">{"— "}{prompt.to_string()}</span>
+                            <span class=format!("refl-icon {}", reflection_tint(i))>{reflection_icon(i)}</span>
+                            <span class="refl-heading">
+                                <span class="refl-title">{title.to_string()}{if i == 0 { view! { <em class="req">{"*"}</em> }.into_any() } else { view! {}.into_any() }}</span>
+                                <span class="muted small">{prompt.to_string()}</span>
+                            </span>
+                            { move || if open_section.get() == Some(i) {
+                                view! {
+                                    <label class="refl-covered"><input type="checkbox" prop:checked=move || covered_flag.get() on:change=move |ev| { if let Some(input) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) { covered_flag.set(input.checked()); } } />{"I've already covered this in the task"}</label>
+                                }.into_any()
+                            } else {
+                                view! { <span class="refl-chevron"><ChevronRight size=16 /></span> }.into_any()
+                            }}
                         </button>
                         { move || if open_section.get() == Some(i) {
                             view! {
-                                <label class="refl-covered"><input type="checkbox" prop:checked=move || covered_flag.get() on:change=move |ev| { if let Some(input) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) { covered_flag.set(input.checked()); } } />{"I've already covered this in the task"}</label>
-                                <textarea placeholder=prompt.to_string() prop:value=move || text.get() on:input=move |ev| text.set(event_target_value(&ev))></textarea>
+                                <div class="refl-body">
+                                    <textarea placeholder=prompt.to_string() maxlength=500 prop:value=move || text.get() on:input=move |ev| text.set(event_target_value(&ev))></textarea>
+                                    <span class="refl-count">{move || format!("{}/500", text.get().chars().count())}</span>
+                                </div>
                             }.into_any()
                         } else { view! {}.into_any() }}
                     </div>
                 }
             }).collect_view() }
+            <hr class="refl-divider" />
             <div class="row refl-toggles">
-                <label><input type="checkbox" prop:checked=move || create_blog_post.get() on:change=move |ev| { if let Some(input) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) { create_blog_post.set(input.checked()); } } />{"Create a Blog Post (draft in Notes)"}</label>
-                <label><input type="checkbox" prop:checked=move || create_follow_up_task.get() on:change=move |ev| { if let Some(input) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) { create_follow_up_task.set(input.checked()); } } />{"Create a Follow-up Task"}</label>
+                <label class="refl-toggle"><input type="checkbox" prop:checked=move || create_blog_post.get() on:change=move |ev| { if let Some(input) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) { create_blog_post.set(input.checked()); } } /><span class="refl-toggle-icon"><FileText size=18 /></span><span class="refl-toggle-text"><strong>{"Create a Blog Post"}</strong><small class="muted">{"(draft in Notes)"}</small></span></label>
+                <label class="refl-toggle"><input type="checkbox" prop:checked=move || create_follow_up_task.get() on:change=move |ev| { if let Some(input) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()) { create_follow_up_task.set(input.checked()); } } /><span class="refl-toggle-icon"><ClipboardCheck size=18 /></span><span class="refl-toggle-text"><strong>{"Create a Follow-up Task"}</strong></span></label>
             </div>
             <div class="row">
                 <button class="btn quiet" type="button" on:click=move |_| m.done_note_task.set(None)>{"Skip"}</button>
@@ -2232,7 +2272,7 @@ fn reflection_panel(m: AppModel, task_id: i64, source_list_id: i64) -> AnyView {
                     m.done_note_task.set(None);
                     let m2 = m;
                     leptos::task::spawn_local(async move { save_reflections(m2, task_id, note, todos_text, source_list_id, follow_up_description, blog, follow_up).await });
-                }>{"Save + Close"}</button>
+                }><Save size=15 />{"Save + Close"}</button>
             </div>
         </section>
     }

@@ -1245,77 +1245,223 @@
   justify-content: flex-end;
 }
 
-/* Reflections variant of the completion note overlay (Unity port): an accordion
-   of prompt sections plus blog-post / follow-up options. */
+/* Reflections variant of the completion note overlay (Unity port): a header
+   badge row, an accordion of tinted icon cards for the six prompt sections,
+   and blog-post / follow-up options. */
 .done-note-overlay.reflections {
-  width: min(520px, calc(100vw - 32px));
-  max-height: min(78vh, 640px);
+  width: min(620px, calc(100vw - 32px));
+  max-height: min(88vh, 780px);
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
+  padding: 24px;
 
   > p.muted {
-    margin-bottom: 10px;
+    margin-bottom: 16px;
   }
+
+  h3 {
+    margin: 0 0 8px;
+    font-size: 24px;
+    line-height: 1.3;
+    font-weight: 700;
+  }
+}
+
+.refl-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.refl-done-badge {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 16%, transparent);
+}
+
+.refl-completed-pill {
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+}
+
+.refl-close {
+  margin-left: auto;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.refl-close:hover {
+  color: var(--text);
+  background: var(--surface-hover);
 }
 
 .refl-section {
   border: 1px solid var(--line);
-  border-radius: 9px;
-  margin-bottom: 8px;
+  border-radius: 12px;
+  margin-bottom: 9px;
   overflow: hidden;
-  background: color-mix(in srgb, var(--surface-raised) 55%, transparent);
+  background: color-mix(in srgb, var(--surface-raised) 60%, transparent);
 
   &.open {
-    border-color: var(--line-strong);
-    background: var(--surface-raised);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+    background: color-mix(in srgb, var(--accent) 6%, var(--surface-raised));
   }
 }
 
 .refl-summary {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  gap: 12px;
   width: 100%;
-  padding: 9px 12px;
+  padding: 12px 14px;
   border: none;
   background: transparent;
   color: var(--text);
-  font-size: 13px;
   text-align: left;
   cursor: pointer;
+}
 
-  .refl-title {
-    font-weight: 600;
+.refl-icon {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  &.tint-violet { color: #7c5cf6; background: color-mix(in srgb, #7c5cf6 14%, var(--surface-raised)); }
+  &.tint-blue   { color: #3b82f6; background: color-mix(in srgb, #3b82f6 14%, var(--surface-raised)); }
+  &.tint-amber  { color: #e08c0b; background: color-mix(in srgb, #e08c0b 15%, var(--surface-raised)); }
+  &.tint-gray   { color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, var(--surface-raised)); }
+}
+
+.refl-heading {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.refl-title {
+  font-size: 15px;
+  font-weight: 650;
+
+  .req {
+    margin-left: 3px;
+    color: var(--danger);
+    font-style: normal;
   }
 }
 
+.refl-chevron {
+  flex: none;
+  display: inline-flex;
+  color: var(--muted);
+}
+
 .refl-covered {
+  flex: none;
+  max-width: 150px;
   display: flex;
   align-items: center;
   gap: 7px;
-  margin: 10px 12px 6px;
   color: var(--muted);
   font-size: 12px;
   cursor: pointer;
+
+  input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    flex: none;
+    accent-color: var(--accent);
+  }
+}
+
+.refl-body {
+  position: relative;
+  padding: 0 14px 14px;
 }
 
 .done-note-overlay.reflections textarea {
-  min-height: 84px;
-  margin: 0 12px 12px;
+  min-height: 96px;
+  resize: vertical;
+  background: var(--surface);
+}
+
+.refl-count {
+  position: absolute;
+  right: 24px;
+  bottom: 19px;
+  font-size: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.refl-divider {
+  border: none;
+  border-top: 1px solid var(--line);
+  margin: 4px 0 16px;
 }
 
 .done-note-overlay.reflections .refl-toggles {
   justify-content: flex-start;
-  gap: 16px;
-  margin-bottom: 14px;
-  color: var(--text-soft);
-  font-size: 13px;
+  gap: 28px;
+  margin-bottom: 18px;
+}
 
-  label {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    cursor: pointer;
+.refl-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--text);
+  font-size: 14px;
+  cursor: pointer;
+
+  input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    accent-color: var(--accent);
+  }
+}
+
+.refl-toggle-icon {
+  display: inline-flex;
+  color: var(--text-soft);
+}
+
+.refl-toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+
+  small {
+    font-size: 12px;
   }
 }
 
