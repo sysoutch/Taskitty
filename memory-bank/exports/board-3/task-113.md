@@ -1,6 +1,6 @@
 # Task: Local server status: gray when not running, red on error (id=113)
 
-> Exported from Taskitty at `2026-09-14T14:53:01.879Z`.
+> Exported from Taskitty at `2026-09-14T17:08:35.565Z`.
 
 - **State:** done
 - **List:** Done (id=12)

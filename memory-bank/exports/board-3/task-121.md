@@ -1,6 +1,6 @@
 # Task: in board and workspace settings add a new option to "Auto Assign suggested tags to Tasks" when we are saving a task. for "bug" tag it should also recomment it when "fix" appears in text. option is enabled by default (id=121)
 
-> Exported from Taskitty at `2026-09-14T14:53:01.879Z`.
+> Exported from Taskitty at `2026-09-14T17:08:35.565Z`.
 
 - **State:** done
 - **List:** Done (id=12)

@@ -1,6 +1,6 @@
 # Task: i also need presets for default lists, we have that also in our unity version, so u can chec there if needed. there should be a button to import presets in the empty board, and when a list is added remove that. also extend the settings with tabs so we can add more settings there later (id=2)
 
-> Exported from Taskitty at `2026-09-14T14:53:01.879Z`.
+> Exported from Taskitty at `2026-09-14T17:08:35.565Z`.
 
 - **State:** done
 - **List:** Done (id=12)

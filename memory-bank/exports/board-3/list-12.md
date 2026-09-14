@@ -1,6 +1,6 @@
 # List: Done (id=12)
 
-> Exported from Taskitty at `2026-09-14T14:53:01.879Z` (no filters applied)
+> Exported from Taskitty at `2026-09-14T17:08:35.565Z` (no filters applied)
 
 Board: **General** (id=3)
 
@@ -86,3 +86,4 @@ Board: **General** (id=3)
 - **Create follow-up tasks from finishing comment Todos** (id=129)
 - **improve "edit task" window** (id=135)
 - **improve "task completion" window** (id=136)
+- **Add scrollbar to completion (Reflections) window** (id=143)

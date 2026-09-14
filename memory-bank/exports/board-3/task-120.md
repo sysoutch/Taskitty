@@ -1,6 +1,6 @@
 # Task: bug fix hardcoded dark color in filter menu (id=120)
 
-> Exported from Taskitty at `2026-09-14T14:53:01.879Z`.
+> Exported from Taskitty at `2026-09-14T17:08:35.565Z`.
 
 - **State:** done
 - **List:** Done (id=12)

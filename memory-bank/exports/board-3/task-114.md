@@ -1,6 +1,6 @@
 # Task: Fix and polish Settings preset color swatches (accent + header text) (id=114)
 
-> Exported from Taskitty at `2026-09-14T14:53:01.879Z`.
+> Exported from Taskitty at `2026-09-14T17:08:35.565Z`.
 
 - **State:** done
 - **List:** Done (id=12)
