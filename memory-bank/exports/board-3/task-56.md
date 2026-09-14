@@ -1,6 +1,6 @@
 # Task: Attribute desktop-created tasks to profiled member (author_id) (id=56)
 
-> Exported from Taskitty at `2026-09-14T13:41:22.134Z`.
+> Exported from Taskitty at `2026-09-14T14:53:01.879Z`.
 
 - **State:** open
 - **List:** Ideas + Nice to have (id=10)

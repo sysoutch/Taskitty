@@ -1,6 +1,6 @@
 # Task: Add intro-post preset Markdown that the Blog studio reads and loads as an example blog post (id=10)
 
-> Exported from Taskitty at `2026-09-14T13:41:22.134Z`.
+> Exported from Taskitty at `2026-09-14T14:53:01.879Z`.
 
 - **State:** done
 - **List:** Done (id=12)

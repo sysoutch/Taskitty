@@ -1,6 +1,6 @@
 # Task: voice input icon instead of "+" next to "add new task" textfield when field is empty, when text is entered show a "send" icon. the voice input should record audio input over a specific mic input (fetch dynamically), then it should transcribe it to text (id=133)
 
-> Exported from Taskitty at `2026-09-14T13:41:22.134Z`.
+> Exported from Taskitty at `2026-09-14T14:53:01.879Z`.
 
 - **State:** doing
 - **List:** Doing (id=6)

@@ -1,6 +1,6 @@
 # Task: Add wordmark variant setting to Appearance (id=106)
 
-> Exported from Taskitty at `2026-09-14T13:41:22.134Z`.
+> Exported from Taskitty at `2026-09-14T14:53:01.879Z`.
 
 - **State:** done, doing
 - **List:** Done (id=12)

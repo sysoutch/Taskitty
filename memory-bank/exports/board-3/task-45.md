@@ -1,6 +1,6 @@
 # Task: SKILL.md: add names-with-ids reporting rule; fix start/stop action names (id=45)
 
-> Exported from Taskitty at `2026-09-14T13:41:22.134Z`.
+> Exported from Taskitty at `2026-09-14T14:53:01.879Z`.
 
 - **State:** done
 - **List:** Done (id=12)

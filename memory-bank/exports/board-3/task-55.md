@@ -1,6 +1,6 @@
 # Task: Live UI verification: Profile overlay + Board Settings tabs (id=55)
 
-> Exported from Taskitty at `2026-09-14T13:41:22.134Z`.
+> Exported from Taskitty at `2026-09-14T14:53:01.879Z`.
 
 - **State:** open
 - **List:** Under Review (id=85)

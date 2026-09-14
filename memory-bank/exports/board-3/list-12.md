@@ -1,6 +1,6 @@
 # List: Done (id=12)
 
-> Exported from Taskitty at `2026-09-14T13:41:22.134Z` (no filters applied)
+> Exported from Taskitty at `2026-09-14T14:53:01.879Z` (no filters applied)
 
 Board: **General** (id=3)
 
@@ -85,3 +85,4 @@ Board: **General** (id=3)
 - **do not document work in memory-bank that has been documented in a task already** (id=128)
 - **Create follow-up tasks from finishing comment Todos** (id=129)
 - **improve "edit task" window** (id=135)
+- **improve "task completion" window** (id=136)

@@ -1,6 +1,6 @@
 # Task: API/CLI member support; require tags and members on every task at creation (id=46)
 
-> Exported from Taskitty at `2026-09-14T13:41:22.134Z`.
+> Exported from Taskitty at `2026-09-14T14:53:01.879Z`.
 
 - **State:** done
 - **List:** Done (id=12)
