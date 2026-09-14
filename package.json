@@ -68,6 +68,7 @@
     "taskitty:due-date": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs due-date",
     "taskitty:list-tasks": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs list-tasks",
     "taskitty:export-markdown": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs export-markdown",
+    "taskitty:delete-markdown": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs delete-markdown",
     "urage-blog": "node .agents/skills/urage-blog/scripts/urage-blog-launcher.cjs",
     "urage-blog:publish": "node .agents/skills/urage-blog/urage-blog-launcher.cjs publish",
     "big-files": "node scripts/big-files.mjs"
