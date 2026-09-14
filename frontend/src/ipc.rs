@@ -707,6 +707,15 @@ pub async fn calendar_tasks(
     tag_ids: Vec<i64>,
     member_ids: Vec<i64>,
 ) -> Result<Vec<CalendarTask>, String> {
+    if !is_tauri() {
+        // Browser preview: the local server mirrors this command over HTTP. The ISO
+        // bounds only contain `[0-9TZ:.]`, all legal in a query string, so no encoding.
+        let ids = |values: &Vec<i64>| values.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",");
+        return browser_get(&format!(
+            "/browser-api/calendar-tasks?from={from}&to={to}&boardIds={}&tagIds={}&memberIds={}",
+            ids(&board_ids), ids(&tag_ids), ids(&member_ids)
+        )).await;
+    }
     let mut args = Map::new();
     args.insert("from".into(), Value::String(from));
     args.insert("to".into(), Value::String(to));
@@ -718,6 +727,7 @@ pub async fn calendar_tasks(
 
 /// `list_all_tags()` → every non-deleted tag across all boards (calendar scope filter options).
 pub async fn list_all_tags() -> Result<Vec<Tag>, String> {
+    if !is_tauri() { return browser_get("/browser-api/tags").await; }
     invoke("list_all_tags", Map::new()).await
 }
 

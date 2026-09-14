@@ -49,6 +49,36 @@ async fn browser_card_cover(State(state): State<BrowserState>, Path(id): Path<i6
     state.db.with_conn(|conn| query::card_cover(conn, id)).map(Json).map_err(db_error)
 }
 
+/// Query params of GET /browser-api/calendar-tasks — mirrors the desktop
+/// `calendar_tasks` Tauri command so calendar views work in browser preview.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CalendarQuery {
+    from: String,
+    to: String,
+    #[serde(default)] board_ids: Option<String>,
+    #[serde(default)] tag_ids: Option<String>,
+    #[serde(default)] member_ids: Option<String>,
+}
+
+/// Comma-separated id list ("", "3", "1,2") → ids; malformed entries dropped.
+fn parse_id_list(raw: &Option<String>) -> Vec<i64> {
+    raw.as_deref().unwrap_or_default()
+        .split(',')
+        .filter_map(|part| part.trim().parse::<i64>().ok())
+        .collect()
+}
+
+async fn browser_calendar_tasks(State(state): State<BrowserState>, Query(q): Query<CalendarQuery>) -> Result<Json<Vec<taskitty_model::CalendarTask>>, (StatusCode, String)> {
+    state.db.with_conn(|conn| query::calendar_tasks(conn, &q.from, &q.to, &parse_id_list(&q.board_ids), &parse_id_list(&q.tag_ids), &parse_id_list(&q.member_ids))).map(Json).map_err(db_error)
+}
+
+/// Workspace-wide tag options for the calendar scope filters (mirrors `list_all_tags`).
+async fn browser_all_tags(State(state): State<BrowserState>) -> Result<Json<Vec<taskitty_model::Tag>>, (StatusCode, String)> {
+    state.db.with_conn(|conn| query::list_all_tags(conn)).map(Json).map_err(db_error)
+}
+
+
 fn browser_write_origin(headers: &HeaderMap) -> Result<(), (StatusCode, String)> {
     match headers.get(ORIGIN).and_then(|value| value.to_str().ok()) {
         Some("http://127.0.0.1:3000") | Some("http://localhost:3000") => Ok(()),
@@ -157,6 +187,10 @@ async fn main() {
         .route("/browser-api/lists/{id}/page", get(browser_list_page))
         .route("/browser-api/tasks/{id}", get(browser_task))
         .route("/browser-api/tasks/{id}/cover", get(browser_card_cover))
+        .route("/browser-api/calendar-tasks", get(browser_calendar_tasks))
+        .route("/browser-api/tags", get(browser_all_tags))
+
+
         .route("/browser-api/boards", post(browser_create_board))
         .route("/browser-api/lists", post(browser_create_list))
         .route("/browser-api/tasks", post(browser_create_task))

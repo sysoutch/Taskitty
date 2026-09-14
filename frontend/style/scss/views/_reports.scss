@@ -223,6 +223,56 @@
   grid-template-rows: minmax(0, 1fr);
 }
 
+/* Day view: one full-height day cell under a single weekday header. */
+.cal-day-panel .cal-grid {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+/* Year view: four rows of three month cells filling the panel's full height. */
+.cal-year-panel .cal-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+}
+
+/* Year view month cell — same surface treatment as a day cell (it is one). */
+.cal-monthcell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 7px 8px;
+  background: #151a20;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.cal-monthcell:hover {
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--line-strong));
+}
+
+.cal-monthname {
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: .4px;
+  text-transform: uppercase;
+  color: var(--text-soft);
+}
+
+/* Card-count badge for a month (hidden when the month has no cards). */
+.cal-monthcount {
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--text-soft);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
 .cal-cell {
   /* No fixed height and no minimum: the grid track (minmax(0, 1fr)) sizes it, so
      cells stretch with the window while staying uniform across every row. */

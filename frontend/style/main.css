@@ -2269,6 +2269,56 @@ textarea {
   grid-template-rows: minmax(0, 1fr);
 }
 
+/* Day view: one full-height day cell under a single weekday header. */
+.cal-day-panel .cal-grid {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+/* Year view: four rows of three month cells filling the panel's full height. */
+.cal-year-panel .cal-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+}
+
+/* Year view month cell — same surface treatment as a day cell (it is one). */
+.cal-monthcell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 7px 8px;
+  background: #151a20;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.cal-monthcell:hover {
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--line-strong));
+}
+
+.cal-monthname {
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--text-soft);
+}
+
+/* Card-count badge for a month (hidden when the month has no cards). */
+.cal-monthcount {
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--text-soft);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
 .cal-cell {
   /* No fixed height and no minimum: the grid track (minmax(0, 1fr)) sizes it, so
      cells stretch with the window while staying uniform across every row. */
@@ -8399,6 +8449,17 @@ textarea {
   border-right: 0;
 }
 
+/* Year view month cells sit in the same seamless grid as day cells. */
+.cal-year-panel .cal-monthcell {
+  border-width: 0 1px 1px 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.cal-year-panel .cal-monthcell:nth-child(3n) {
+  border-right: 0;
+}
+
 .cal-agenda {
   display: flex;
   min-width: 0;
@@ -8527,6 +8588,7 @@ textarea {
 }
 
 .cal-cell,
+.cal-monthcell,
 .ms-row,
 .rep-row,
 .roadmap-task,
@@ -8540,6 +8602,7 @@ textarea {
 }
 
 .cal-cell:hover,
+.cal-monthcell:hover,
 .ms-row:hover,
 .rep-row:hover,
 .roadmap-task:hover,
@@ -10127,6 +10190,7 @@ textarea {
 }
 :root[data-theme=paper] .list,
 :root[data-theme=paper] .cal-cell,
+:root[data-theme=paper] .cal-monthcell,
 :root[data-theme=paper] .ms-cat,
 :root[data-theme=paper] .rep-filters,
 :root[data-theme=paper] .rep-document,
@@ -10267,6 +10331,7 @@ textarea {
 }
 :root[data-theme=taskitty] .list,
 :root[data-theme=taskitty] .cal-cell,
+:root[data-theme=taskitty] .cal-monthcell,
 :root[data-theme=taskitty] .ms-cat,
 :root[data-theme=taskitty] .rep-filters,
 :root[data-theme=taskitty] .rep-document,
@@ -10488,6 +10553,7 @@ textarea {
 }
 :root[data-theme=taskitty2] .list,
 :root[data-theme=taskitty2] .cal-cell,
+:root[data-theme=taskitty2] .cal-monthcell,
 :root[data-theme=taskitty2] .ms-cat,
 :root[data-theme=taskitty2] .rep-filters,
 :root[data-theme=taskitty2] .rep-document,
@@ -10709,6 +10775,7 @@ textarea {
 }
 :root[data-theme=taskitty-orange] .list,
 :root[data-theme=taskitty-orange] .cal-cell,
+:root[data-theme=taskitty-orange] .cal-monthcell,
 :root[data-theme=taskitty-orange] .ms-cat,
 :root[data-theme=taskitty-orange] .rep-filters,
 :root[data-theme=taskitty-orange] .rep-document,
@@ -10930,6 +10997,7 @@ textarea {
 }
 :root[data-theme=taskitty-purple] .list,
 :root[data-theme=taskitty-purple] .cal-cell,
+:root[data-theme=taskitty-purple] .cal-monthcell,
 :root[data-theme=taskitty-purple] .ms-cat,
 :root[data-theme=taskitty-purple] .rep-filters,
 :root[data-theme=taskitty-purple] .rep-document,
@@ -11151,6 +11219,7 @@ textarea {
 }
 :root[data-theme=taskitty-green] .list,
 :root[data-theme=taskitty-green] .cal-cell,
+:root[data-theme=taskitty-green] .cal-monthcell,
 :root[data-theme=taskitty-green] .ms-cat,
 :root[data-theme=taskitty-green] .rep-filters,
 :root[data-theme=taskitty-green] .rep-document,
@@ -11378,6 +11447,7 @@ textarea {
 }
 :root[data-dark] .list,
 :root[data-dark] .cal-cell,
+:root[data-dark] .cal-monthcell,
 :root[data-dark] .ms-cat,
 :root[data-dark] .rep-filters,
 :root[data-dark] .rep-document,
