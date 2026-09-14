@@ -1,6 +1,6 @@
 # List: Done (id=12)
 
-> Exported from Taskitty at `2026-09-13T13:47:03.922Z` (no filters applied)
+> Exported from Taskitty at `2026-09-14T13:41:22.134Z` (no filters applied)
 
 Board: **General** (id=3)
 
@@ -83,5 +83,5 @@ Board: **General** (id=3)
 - **Hierarchical Markdown export: board, lists, and full task files** (id=137)
 - **Initialize Cline SDK foundation for Taskitty automation** (id=138)
 - **do not document work in memory-bank that has been documented in a task already** (id=128)
-- **improve "edit task" window** (id=135)
 - **Create follow-up tasks from finishing comment Todos** (id=129)
+- **improve "edit task" window** (id=135)

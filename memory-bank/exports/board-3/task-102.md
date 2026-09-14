@@ -2,7 +2,7 @@
 "Change the status of a task when moved to a list"
 then checkbockes for "Done", "Doing" and "On Hold" (id=102)
 
-> Exported from Taskitty at `2026-09-13T13:47:03.922Z`.
+> Exported from Taskitty at `2026-09-14T13:41:22.134Z`.
 
 - **State:** done
 - **List:** Done (id=12)

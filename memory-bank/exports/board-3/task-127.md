@@ -1,6 +1,6 @@
 # Task: migrate to postgres sql. do the same for the unity version as well and update the taskitty.sqlite workspace as well (id=127)
 
-> Exported from Taskitty at `2026-09-13T13:47:03.922Z`.
+> Exported from Taskitty at `2026-09-14T13:41:22.134Z`.
 
 - **State:** open
 - **List:** High Priority (id=7)

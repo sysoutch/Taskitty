@@ -1,6 +1,6 @@
 # Task: Speed up release build times (cargo profile split) (id=101)
 
-> Exported from Taskitty at `2026-09-13T13:47:03.922Z`.
+> Exported from Taskitty at `2026-09-14T13:41:22.134Z`.
 
 - **State:** done, doing
 - **List:** Done (id=12)
