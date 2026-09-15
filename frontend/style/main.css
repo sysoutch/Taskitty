@@ -2402,6 +2402,20 @@ textarea {
   border-left: 4px double var(--chip-color);
 }
 
+/* Milestone deadline chip (task 84): a workspace-level planning item drawn on
+   its due day. Display-only like occurrence chips — never drag-reschedulable,
+   and clicking it opens nothing — so it shows the default cursor plus a flag
+   glyph after the name to mark it as a milestone rather than a card date. */
+.cal-chip.milestone {
+  border-left: 3px solid var(--chip-color);
+  cursor: default;
+}
+
+.cal-chip.milestone::after {
+  content: " ⚑"; /* ⚑ — marks the chip as a milestone deadline */
+  opacity: 0.7;
+}
+
 .cal-chip.done {
   opacity: 0.55;
   text-decoration: line-through;
@@ -8383,6 +8397,13 @@ textarea {
 .cal-legend.released {
   background: #ff8fa3;
   box-shadow: 0 0 8px rgba(255, 143, 163, 0.45);
+}
+
+/* Milestone deadline (task 84) — must match ChipKind::Milestone.color() in
+   frontend/src/calendar.rs. */
+.cal-legend.milestone {
+  background: #a78bfa;
+  box-shadow: 0 0 8px rgba(167, 139, 250, 0.45);
 }
 
 .cal-dayhead {

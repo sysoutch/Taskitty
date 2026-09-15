@@ -618,6 +618,13 @@
   box-shadow: 0 0 8px rgba(255, 143, 163, .45);
 }
 
+/* Milestone deadline (task 84) — must match ChipKind::Milestone.color() in
+   frontend/src/calendar.rs. */
+.cal-legend.milestone {
+  background: #a78bfa;
+  box-shadow: 0 0 8px rgba(167, 139, 250, .45);
+}
+
 .cal-dayhead {
   display: flex;
   align-items: center;

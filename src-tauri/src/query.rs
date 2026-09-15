@@ -761,6 +761,12 @@ pub fn load_milestones(conn: &Connection) -> Result<Vec<MilestoneCategory>, Erro
 /// with AND (a card must match every one). The frontend buckets them per day for
 /// the calendar grid and decides which of the five date fields actually draw a
 /// chip (calendar date-field filter).
+///
+/// In addition to the card rows (plus their recurrence occurrences, task 85),
+/// the result carries one row per milestone whose due date falls inside the
+/// range (task 84) — see [`milestone_rows`]. Milestones are workspace-level
+/// planning items with no board/tag/member of their own, so the scope filters
+/// narrow only the card rows.
 pub fn calendar_tasks(
     conn: &Connection,
     from: &str,
@@ -813,6 +819,7 @@ pub fn calendar_tasks(
             done_datetime: opt_str(r, 13)?,
             released_datetime: opt_str(r, 14)?,
             is_occurrence: false, // real card row — occurrences are synthesized below
+            is_milestone: false, // milestone rows are appended after the query
         })
     })?;
     let mut tasks = rows.collect::<Result<Vec<_>, _>>()?;
@@ -820,7 +827,43 @@ pub fn calendar_tasks(
     // extra row per occurrence inside [from, to). The anchor row above already
     // covers the card's own date, so expansion skips it.
     tasks.extend(recurring_occurrences(conn, from, to, board_ids, tag_ids, member_ids)?);
+    // Milestone deadlines (task 84): one extra row per milestone due in range.
+    tasks.extend(milestone_rows(conn, from, to)?);
     Ok(tasks)
+}
+
+/// One [`CalendarTask`] row per milestone whose due date falls inside
+/// `[from, to)` (task 84). Milestones are workspace-level planning items — they
+/// belong to no board and carry no tags or members — so the card scope filters
+/// do not apply; their deadlines always surface on the calendar. The category
+/// name is carried in `board_name` (with an empty `list_name`) so tooltips and
+/// the agenda show where the milestone lives, and only the due field is set so
+/// exactly one chip draws per milestone day.
+fn milestone_rows(conn: &Connection, from: &str, to: &str) -> Result<Vec<CalendarTask>, Error> {
+    let sql = "SELECT m.id, COALESCE(mc.name, ''), m.name, m.due_datetime, m.done \
+               FROM milestone m \
+               LEFT JOIN milestonecategory mc ON mc.id = m.category_id \
+               WHERE m.hasDueDate = 1 AND m.due_datetime IS NOT NULL \
+                 AND m.due_datetime >= ?1 AND m.due_datetime < ?2 \
+               ORDER BY m.due_datetime, m.rowid";
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(rusqlite::params![from.to_string(), to.to_string()], |r| {
+        Ok(CalendarTask {
+            id: r.get(0)?,
+            board_id: 0, // milestones have no board — the frontend never uses it for them
+            board_name: str_(r, 1)?, // category name stands in as the "home" label
+            list_name: String::new(),
+            name: str_(r, 2)?,
+            has_color: false,
+            color: None,
+            done: bool_(r, 4)?,
+            is_milestone: true,
+            has_due_date: true,
+            due_datetime: opt_str(r, 3)?,
+            ..Default::default()
+        })
+    })?;
+    rows.collect::<Result<Vec<_>, _>>()
 }
 
 /// Appends the calendar scope clauses (board ids / tag ids / member ids — each

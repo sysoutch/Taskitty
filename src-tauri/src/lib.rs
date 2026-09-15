@@ -2082,6 +2082,61 @@ mod compatibility_tests {
     }
 
     #[test]
+    fn calendar_milestone_due_dates_appear_as_rows() {
+        use taskitty_model::Task;
+        let dbh = open_test_db();
+        // A card due in August so we can prove scope filters still narrow cards.
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Mile", None)).unwrap();
+        let lid = load(&dbh, bid).lists[0].id;
+        let card_id: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "aug-card")).unwrap();
+        let mut t = Task { id: card_id, list_id: lid, name: String::new(), has_due_date: true, ..Default::default() };
+        t.due_datetime = Some("2026-08-15T10:30:00.000Z".to_string());
+        dbh.with_conn(|c| mutate::save_task(c, &t)).unwrap();
+
+        // A milestone due in August inside a named category…
+        let cat_id: i64 = dbh.with_conn(|c| mutate::add_milestone_category(c, "Release")).unwrap();
+        let ms_id: i64 = dbh.with_conn(|c| mutate::add_milestone(c, cat_id, "Ship v1.0")).unwrap();
+        let mut ms = taskitty_model::Milestone { id: ms_id, category_id: cat_id, name: "Ship v1.0".into(), has_due_date: true, ..Default::default() };
+        ms.due_datetime = Some("2026-08-20T09:00:00.000Z".to_string());
+        dbh.with_conn(|c| mutate::save_milestone(c, &ms)).unwrap();
+
+        // …and one due outside the window (stays out of the August range).
+        let ms_out_id: i64 = dbh.with_conn(|c| mutate::add_milestone(c, cat_id, "Ship v2.0")).unwrap();
+        let mut ms_out = taskitty_model::Milestone { id: ms_out_id, category_id: cat_id, name: "Ship v2.0".into(), has_due_date: true, ..Default::default() };
+        ms_out.due_datetime = Some("2026-09-10T09:00:00.000Z".to_string());
+        dbh.with_conn(|c| mutate::save_milestone(c, &ms_out)).unwrap();
+
+        let aug = dbh
+            .with_conn(|c| query::calendar_tasks(c, "2026-08-01T00:00:00.000Z", "2026-09-01T00:00:00.000Z", &[], &[], &[]))
+            .unwrap();
+
+        // The card row plus exactly one milestone row (the in-range one).
+        let ms_rows: Vec<&taskitty_model::CalendarTask> = aug.iter().filter(|t| t.is_milestone).collect();
+        assert_eq!(ms_rows.len(), 1);
+        let mrow = ms_rows[0];
+        assert_eq!(mrow.id, ms_id);
+        assert_eq!(mrow.name, "Ship v1.0");
+        assert_eq!(mrow.board_name, "Release"); // category name stands in as the home label
+        assert!(mrow.list_name.is_empty());
+        assert_eq!(mrow.due_datetime.as_deref(), Some("2026-08-20T09:00:00.000Z"));
+        assert!(!mrow.has_start_date && !mrow.done);
+
+        // Milestones are workspace-level (task 84): card scope filters narrow the
+        // card rows but never hide a milestone deadline.
+        let scoped = dbh
+            .with_conn(|c| query::calendar_tasks(c, "2026-08-01T00:00:00.000Z", "2026-09-01T00:00:00.000Z", &[bid], &[], &[]))
+            .unwrap();
+        assert_eq!(scoped.iter().filter(|t| !t.is_milestone).count(), 1); // the card on that board
+        assert_eq!(scoped.iter().filter(|t| t.is_milestone).count(), 1);   // milestone still visible
+
+        // A window with no due dates returns nothing.
+        let empty = dbh
+            .with_conn(|c| query::calendar_tasks(c, "2026-07-01T00:00:00.000Z", "2026-08-01T00:00:00.000Z", &[], &[], &[]))
+            .unwrap();
+        assert!(empty.is_empty());
+    }
+
+    #[test]
     fn report_done_message_follows_completion_note_convention() {
         let dbh = open_test_db();
         let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Notes", None)).unwrap();

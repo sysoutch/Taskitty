@@ -23,6 +23,19 @@ pub struct CalendarTask {
 
     pub done: bool,
 
+    /// True for rows synthesized from a card's recurrence rule (one per
+    /// occurrence inside the requested range). Such chips are read-only:
+    /// dragging one would rewrite the card's real date, so the frontend must
+    /// not attach drag handlers to them.
+    pub is_occurrence: bool,
+
+    /// True for rows synthesized from a milestone's due date (task 84) — the
+    /// row represents a [`crate::Milestone`] deadline, not a card: it has no
+    /// board or list of its own (`board_name` carries the category name
+    /// instead), is never drag-reschedulable, and clicking it must not open a
+    /// card editor.
+    pub is_milestone: bool,
+
     /// C# `hasStartDate` + `startDate` — drawn as a "start" chip on the day.
     pub has_start_date: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

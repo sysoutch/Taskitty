@@ -304,7 +304,7 @@ struct Chip {
 
 /// Which date field places a chip on the grid (calendar date-field filter).
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum ChipKind { Start, Due, Added, Finished, Released }
+enum ChipKind { Start, Due, Added, Finished, Released, Milestone }
 
 impl ChipKind {
     /// Tooltip/legend label.
@@ -315,6 +315,7 @@ impl ChipKind {
             ChipKind::Added => "added",
             ChipKind::Finished => "done",
             ChipKind::Released => "released",
+            ChipKind::Milestone => "milestone",
         }
     }
 
@@ -328,6 +329,7 @@ impl ChipKind {
             ChipKind::Added => "#69d5e7",
             ChipKind::Finished => "#7ed957",
             ChipKind::Released => "#ff8fa3",
+            ChipKind::Milestone => "#a78bfa",
         }
     }
 
@@ -339,6 +341,7 @@ impl ChipKind {
             ChipKind::Added => "cal-chip added",
             ChipKind::Finished => "cal-chip finished",
             ChipKind::Released => "cal-chip released",
+            ChipKind::Milestone => "cal-chip milestone",
         }
     }
 
@@ -350,6 +353,7 @@ impl ChipKind {
             ChipKind::Added => 2,
             ChipKind::Finished => 3,
             ChipKind::Released => 4,
+            ChipKind::Milestone => 5,
         }
     }
 }
@@ -389,7 +393,8 @@ fn on_day(iso: Option<&str>, key: &str) -> bool {
     iso.map_or(false, |value| value.chars().take(10).collect::<String>() == key)
 }
 
-/// Legend swatches for the enabled date fields (in display order).
+/// Legend swatches for the enabled date fields (in display order). Milestone
+/// deadlines always draw a chip (task 84), so their swatch is unconditional.
 fn legend_items(d: CalendarDateFilter) -> Vec<AnyView> {
     let mut items = vec![];
     if d.start { items.push(view! { <span><i class="cal-legend start"></i>"starts"</span> }.into_any()); }
@@ -397,6 +402,7 @@ fn legend_items(d: CalendarDateFilter) -> Vec<AnyView> {
     if d.added { items.push(view! { <span><i class="cal-legend added"></i>"added"</span> }.into_any()); }
     if d.finished { items.push(view! { <span><i class="cal-legend finished"></i>"done"</span> }.into_any()); }
     if d.released { items.push(view! { <span><i class="cal-legend released"></i>"released"</span> }.into_any()); }
+    items.push(view! { <span><i class="cal-legend milestone"></i>"milestones"</span> }.into_any());
     items
 }
 
@@ -547,7 +553,7 @@ fn chip_from(t: &CalendarTask, kind: ChipKind) -> Chip {
     };
     let date = match kind {
         ChipKind::Start => t.start_datetime.clone().unwrap_or_default(),
-        ChipKind::Due => t.due_datetime.clone().unwrap_or_default(),
+        ChipKind::Due | ChipKind::Milestone => t.due_datetime.clone().unwrap_or_default(),
         _ => String::new(), // historical fields are not drag-reschedulable
     };
     Chip { id: t.id, kind, name: t.name.clone(), loc, done: t.done, is_occurrence: t.is_occurrence, date }
@@ -556,10 +562,13 @@ fn chip_from(t: &CalendarTask, kind: ChipKind) -> Chip {
 /// Chips for one grid day (`key` = `YYYY-MM-DD`): every enabled date field of
 /// every task that falls on that day. A card with several enabled dates in the
 /// month therefore contributes one chip per matching field — start and due on
-/// different days land in their respective cells.
+/// different days land in their respective cells. Milestone rows (task 84) are
+/// not a card date field, so they draw whenever their due date lands on the day
+/// regardless of the filter toggles.
 fn chips_for_day(tasks: &[CalendarTask], filter: &CalendarDateFilter, key: &str) -> Vec<Chip> {
     let mut chips = vec![];
     for t in tasks {
+        if t.is_milestone && on_day(t.due_datetime.as_deref(), key) { chips.push(chip_from(t, ChipKind::Milestone)); continue; }
         if filter.start && t.has_start_date && on_day(t.start_datetime.as_deref(), key) { chips.push(chip_from(t, ChipKind::Start)); }
         if filter.due && t.has_due_date && on_day(t.due_datetime.as_deref(), key) { chips.push(chip_from(t, ChipKind::Due)); }
         if filter.added && on_day(t.added_datetime.as_deref(), key) { chips.push(chip_from(t, ChipKind::Added)); }
@@ -574,12 +583,15 @@ fn chips_for_day(tasks: &[CalendarTask], filter: &CalendarDateFilter, key: &str)
 /// year view's month cells show this per month (distinct cards, not chip count:
 /// a card with start and due in the same month counts once). Recurrence
 /// occurrences (task 85) are counted as their base card, so a recurring card
-/// with several occurrence rows in one month still counts once.
+/// with several occurrence rows in one month still counts once. Milestone rows
+/// (task 84) count whenever their due date falls in the month — they always draw
+/// a chip there, independent of the filter toggles.
 fn month_chip_count(tasks: &[CalendarTask], filter: &CalendarDateFilter, year: u32, mon: u32) -> usize {
     let prefix = format!("{year:04}-{mon:02}");
     let mut ids = HashSet::new();
     for t in tasks.iter().filter(|t| {
-        (filter.start && t.has_start_date && t.start_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
+        (t.is_milestone && t.due_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
+            || (filter.start && t.has_start_date && t.start_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
             || (filter.due && t.has_due_date && t.due_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
             || (filter.added && t.added_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
             || (filter.finished && t.done_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
@@ -1046,7 +1058,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                         if upcoming.is_empty() {
                             view! { <div class="cal-agenda-empty"><CalendarDays size=34 /><strong>"No cards scheduled"</strong><p>"Add a start or due date to a card and it will appear here."</p></div> }.into_any()
                         } else {
-                            view! { <div class="cal-agenda-list">{upcoming.into_iter().take(8).map(|task| { let date = task.due_datetime.clone().or(task.start_datetime.clone()).and_then(|value| value.get(..10).map(str::to_string)).unwrap_or_else(|| "Unscheduled".into()); let color = if task.has_color { task.color.unwrap_or_else(|| "#69d5e7".into()) } else { "#69d5e7".into() }; view! { <article class="cal-agenda-item" style=format!("--agenda-color:{color}")><i></i><div><strong>{task.name}</strong><span>{format!("{} · {}", date, task.board_name)}</span></div></article> }}).collect::<Vec<_>>()}</div> }.into_any()
+                            view! { <div class="cal-agenda-list">{upcoming.into_iter().take(8).map(|task| { let date = task.due_datetime.clone().or(task.start_datetime.clone()).and_then(|value| value.get(..10).map(str::to_string)).unwrap_or_else(|| "Unscheduled".into()); let color = if task.is_milestone { ChipKind::Milestone.color().to_string() } else if task.has_color { task.color.unwrap_or_else(|| "#69d5e7".into()) } else { "#69d5e7".into() }; view! { <article class="cal-agenda-item" style=format!("--agenda-color:{color}")><i></i><div><strong>{task.name}</strong><span>{format!("{} · {}", date, task.board_name)}</span></div></article> }}).collect::<Vec<_>>()}</div> }.into_any()
                         }
                     }}
                 </aside>
@@ -1124,6 +1136,10 @@ fn ChipView(m: AppModel, c: &Chip, suppress_click: RwSignal<bool>, set_pending_d
     let kind = c.kind;
     let name = c.name.clone();
     let date_iso = c.date.clone();
+    // Milestone chips (task 84) are display-only: they represent a milestone
+    // deadline, not a card — the id can even collide with a real card's, so
+    // clicking one must never open an editor.
+    let opens_card = !matches!(kind, ChipKind::Milestone);
     let draggable = matches!(kind, ChipKind::Start | ChipKind::Due) && !c.is_occurrence;
     view! {
         <span class=cls title=title style=format!("--chip-color:{};", c.kind.color())
@@ -1136,6 +1152,7 @@ fn ChipView(m: AppModel, c: &Chip, suppress_click: RwSignal<bool>, set_pending_d
                 set_pending_drag.set(Some(PendingDrag { task_id: chip_id, kind, name: name.clone(), date_iso: date_iso.clone(), start_x: ev.client_x() as f32, start_y: ev.client_y() as f32 }));
             }
             on:click=move |_| {
+                if !opens_card { return; } // milestone chip — nothing to open
                 if suppress_click.get() { suppress_click.set(false); return; } // this click ended a drag
                 let m2 = m.clone(); leptos::task::spawn_local(async move { crate::app::reopen_editor(m2, chip_id).await });
             }>
@@ -1152,7 +1169,7 @@ mod tests {
         CalendarTask {
             id: 1, board_id: 2, board_name: "Board".into(), list_name: "List".into(),
             name: name.into(), has_color: false, color: None, done: false,
-            is_occurrence: false,
+            is_occurrence: false, is_milestone: false,
             has_start_date: false, start_datetime: None,
             has_due_date: false, due_datetime: None,
             added_datetime: None, done_datetime: None, released_datetime: None,
@@ -1227,6 +1244,30 @@ mod tests {
         assert_eq!(ChipKind::Added.color(), "#69d5e7");
         assert_eq!(ChipKind::Finished.color(), "#7ed957");
         assert_eq!(ChipKind::Released.color(), "#ff8fa3");
+        assert_eq!(ChipKind::Milestone.color(), "#a78bfa");
+    }
+
+    #[test]
+    fn milestone_rows_draw_their_own_chip_regardless_of_filters() {
+        let mut ms = task("Ship v1.0");
+        ms.is_milestone = true;
+        ms.has_due_date = true;
+        ms.due_datetime = Some("2026-09-20T00:00:00.000Z".into());
+
+        // The milestone chip draws on its due day with the default filter…
+        let chips = chips_for_day(std::slice::from_ref(&ms), &CalendarDateFilter::default(), "2026-09-20");
+        assert_eq!(chips.len(), 1);
+        assert_eq!(chips[0].kind, ChipKind::Milestone);
+
+        // …and stays drawn even with every card date-field toggle off — it is a
+        // milestone deadline, not a card date field (task 84).
+        let mut off = CalendarDateFilter::default();
+        off.start = false;
+        off.due = false;
+        assert_eq!(chips_for_day(std::slice::from_ref(&ms), &off, "2026-09-20").len(), 1);
+
+        // Other days stay empty.
+        assert!(chips_for_day(std::slice::from_ref(&ms), &CalendarDateFilter::default(), "2026-09-21").is_empty());
     }
 
     #[test]

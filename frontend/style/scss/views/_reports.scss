@@ -356,6 +356,20 @@
   border-left: 4px double var(--chip-color);
 }
 
+/* Milestone deadline chip (task 84): a workspace-level planning item drawn on
+   its due day. Display-only like occurrence chips — never drag-reschedulable,
+   and clicking it opens nothing — so it shows the default cursor plus a flag
+   glyph after the name to mark it as a milestone rather than a card date. */
+.cal-chip.milestone {
+  border-left: 3px solid var(--chip-color);
+  cursor: default;
+}
+
+.cal-chip.milestone::after {
+  content: " \2691"; /* ⚑ — marks the chip as a milestone deadline */
+  opacity: .7;
+}
+
 .cal-chip.done {
   opacity: .55;
   text-decoration: line-through;
