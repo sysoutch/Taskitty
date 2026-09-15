@@ -192,6 +192,17 @@ impl Day {
     fn key(self) -> String {
         format!("{:04}-{:02}-{:02}", self.year, self.mon, self.day)
     }
+
+    /// Parses a `YYYY-MM-DD` day key back into a `Day`; rejects anything that is not
+    /// zero-padded or out of range. Resolves the clicked cell's `data-day` attribute when
+    /// opening its Day view (task 152).
+    fn from_key(key: &str) -> Option<Self> {
+        let year = key.get(0..4)?.parse().ok()?;
+        let mon = key.get(5..7)?.parse().ok()?;
+        let day = key.get(8..10)?.parse().ok()?;
+        if !(1..=12).contains(&mon) || !(1..=31).contains(&day) { return None; }
+        Some(Self { year, mon, day })
+    }
 }
 
 /// The visible year.
@@ -545,6 +556,21 @@ fn jump_to_month(
     refetch(m, view_mode, month, week, day, year, &scope_filter.get(), set_tasks);
 }
 
+/// Jumps from the month/week view into the Day view of one specific date: sets the day
+/// anchor and the view mode together so the refetch covers exactly that day (task 152).
+fn jump_to_day(
+    m: AppModel, target: Day,
+    view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
+    day: ReadSignal<Day>, year: ReadSignal<Year>,
+    scope_filter: RwSignal<CalendarScopeFilter>, set_day: WriteSignal<Day>,
+    set_tasks: WriteSignal<Vec<CalendarTask>>,
+) {
+    set_day.set(target);
+    view_mode.set(CalView::Day);
+    save_view(CalView::Day);
+    refetch(m, view_mode, month, week, day, year, &scope_filter.get(), set_tasks);
+}
+
 fn chip_from(t: &CalendarTask, kind: ChipKind) -> Chip {
     let loc = if t.board_name.is_empty() || t.list_name.is_empty() {
         [t.board_name.clone(), t.list_name.clone()].into_iter().find(|s| !s.is_empty()).unwrap_or_default()
@@ -791,6 +817,27 @@ fn finish_chip_drag(
     });
 }
 
+/// Clicking a day cell in the month/week view opens that day's Day view (task 152).
+/// Delegates from the grid container so `DayCellView` stays view-agnostic: chip clicks and
+/// "More Tasks..." row clicks keep their own behavior, other-month cells carry no
+/// `data-day` key, and a click trailing a chip drag is swallowed by `suppress_click`,
+/// exactly like in ChipView.
+fn open_day_from_grid(
+    ev: &web_sys::MouseEvent, suppress_click: RwSignal<bool>,
+    m: AppModel, view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
+    day: ReadSignal<Day>, year: ReadSignal<Year>,
+    scope_filter: RwSignal<CalendarScopeFilter>, set_day: WriteSignal<Day>,
+    set_tasks: WriteSignal<Vec<CalendarTask>>,
+) {
+    if suppress_click.get() { suppress_click.set(false); return; } // this click ended a chip drag
+    let Some(target) = ev.target().and_then(|t| t.dyn_ref::<web_sys::Element>().cloned()) else { return };
+    if matches!(target.closest(".cal-chip, .cal-more"), Ok(Some(_))) { return; } // chips and the overflow row keep their own clicks
+    let Ok(Some(cell)) = target.closest(".cal-cell[data-day]") else { return };
+    let Some(key) = cell.get_attribute("data-day") else { return };
+    let Some(d) = Day::from_key(&key) else { return };
+    jump_to_day(m, d, view_mode, month, week, day, year, scope_filter, set_day, set_tasks);
+}
+
 /// Main area to the right of the sidebar (calendar tab).
 pub fn CalendarArea(m: AppModel) -> impl IntoView {
     let (month, set_month) = signal::<Month>(Month::today());
@@ -988,7 +1035,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                                 .collect::<Vec<_>>()
                         }</div>
 
-                        <div class="cal-grid">{move || {
+                        <div class="cal-grid" on:click=move |ev| open_day_from_grid(&ev, suppress_click, m.clone(), view_mode, month, week, day, year, scope_filter, set_day, set_tasks)>{move || {
                             let mth = month.get();
                             let ts = tasks.get();
                             let now = js_sys::Date::new_0();
@@ -1022,7 +1069,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                                 .collect::<Vec<_>>()
                         }</div>
 
-                        <div class="cal-grid">{move || {
+                        <div class="cal-grid" on:click=move |ev| open_day_from_grid(&ev, suppress_click, m.clone(), view_mode, month, week, day, year, scope_filter, set_day, set_tasks)>{move || {
                             let wk = week.get();
                             let ts = tasks.get();
                             let d = dates.get();
@@ -1408,5 +1455,26 @@ mod tests {
         other.due_datetime = Some("2026-10-20T17:00:00.000Z".into());
         let tasks2 = [base, occ_a, occ_b, other];
         assert_eq!(month_chip_count(&tasks2, &filter, 2026, 10), 2);
+    }
+
+    #[test]
+    fn day_key_round_trips_through_from_key() {
+        // Every cell key the grid can emit parses back to the same day (task 152).
+        for d in [Day { year: 2026, mon: 9, day: 15 }, Day { year: 2027, mon: 1, day: 31 }] {
+            let parsed = Day::from_key(&d.key()).expect("grid key must parse");
+            assert_eq!(parsed.year, d.year);
+            assert_eq!(parsed.mon, d.mon);
+            assert_eq!(parsed.day, d.day);
+        }
+    }
+
+    #[test]
+    fn from_key_rejects_malformed_or_out_of_range_keys() {
+        assert!(Day::from_key("2026-9-15").is_none()); // not zero-padded
+        assert!(Day::from_key("2026-13-01").is_none()); // month out of range
+        assert!(Day::from_key("2026-00-15").is_none()); // month zero
+        assert!(Day::from_key("2026-09-32").is_none()); // day out of range
+        assert!(Day::from_key("garbage").is_none());
+        assert!(Day::from_key("").is_none());
     }
 }

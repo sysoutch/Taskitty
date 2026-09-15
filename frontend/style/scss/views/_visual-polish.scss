@@ -704,6 +704,13 @@
   border-right: 0;
 }
 
+/* Clicking a day cell opens that day's Day view (task 152): pointer cursor on month/week
+   cells; other-month cells (.other) and the single Day-view cell stay default. */
+.cal-month-panel:not(.cal-week-panel):not(.cal-day-panel) .cal-cell:not(.other),
+.cal-week-panel .cal-cell {
+  cursor: pointer;
+}
+
 /* Year view month cells sit in the same seamless grid as day cells. */
 .cal-year-panel .cal-monthcell {
   border-width: 0 1px 1px 0;

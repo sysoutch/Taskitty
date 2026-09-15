@@ -13,10 +13,10 @@
  * month view (ids read back from the persisted localStorage state and each
  * combination cross-checked against direct calendar_tasks IPC calls: any-of
  * within a dimension, AND across dimensions) -> clear filters -> scope + view
- * survive a reload -> Previous/Today/Next navigation for both views -> chip
- * drag with post-drag refetch. The drag test moves one real card's start/due
- * date to another day and immediately drags it back; every other step is
- * read-only or UI-state only (localStorage).
+ * survive a reload -> Previous/Today/Next navigation for both views -> day-view
+ * jump from month/week cells (task 152) -> chip drag with post-drag refetch. The
+ * drag test moves one real card's start/due date to another day and immediately
+ * drags it back; every other step is read-only or UI-state only (localStorage).
  */
 const fs = require("fs");
 const path = require("path");
@@ -112,6 +112,8 @@ function mondayOf(date) { const d = new Date(date); const back = (d.getDay() + 6
 const addDays = (date, n) => { const d = new Date(date); d.setDate(d.getDate() + n); return d; };
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// Full weekday names in JS `getDay()` order (Sunday first), mirroring calendar.rs.
+const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 // `Month::label()` renders "September, 2026".
 const monthTitle = (year, mon) => `${MONTH_NAMES[mon - 1]}, ${year}`;
 // `Week::label()` renders "Sep 8 – Sep 14, 2026" (en dash).
@@ -123,6 +125,11 @@ function weekLabel(mondayKey) {
         return `${SHORT_MONTHS[first.getMonth()]} ${first.getDate()} \u2013 ${SHORT_MONTHS[last.getMonth()]} ${last.getDate()}, ${last.getFullYear()}`;
     }
     return `${SHORT_MONTHS[first.getMonth()]} ${first.getDate()} ${first.getFullYear()} \u2013 ${SHORT_MONTHS[last.getMonth()]} ${last.getDate()} ${last.getFullYear()}`;
+}
+// `Day::label()` renders "Monday, September 14, 2026".
+function dayTitle(dayKey) {
+    const [y, m, d] = dayKey.split("-").map(Number);
+    return `${WEEKDAY_NAMES[new Date(y, m - 1, d).getDay()]}, ${MONTH_NAMES[m - 1]} ${d}, ${y}`;
 }
 // UTC ISO bounds for `query::calendar_tasks` (`[from, to)`), same convention as
 // the frontend: local day rendered as UTC midnight.
@@ -401,6 +408,59 @@ async function main() {
     await waitFor(cdp, `(function () { return document.querySelector('.cal-week-panel .cal-cell[data-day]')?.dataset.day === ${quoted(mondayKey)}; })()`, "today week first day");
     report.steps.weekNav = { thisWeek: mondayKey, nextWeek: nextMondayKey };
     evidence.push(await shot(cdp, 8, "week-nav"));
+
+    // --- Step 9b: day-view navigation from month/week cells (task 152) --------
+    // Clicking a Month or Week cell opens that date's Day view. Today is always
+    // in the current month grid and Monday of this week is always in the week
+    // grid, so both sub-steps have stable targets without touching task data.
+    const todayKey = keyOf(new Date());
+
+    await cdp.eval(`Array.from(document.querySelectorAll('.cal-view-toggle button')).find((b) => b.textContent.trim() === 'Month').click(); true`);
+    await waitFor(cdp, `!document.querySelector('.cal-week-panel') && document.querySelectorAll('.cal-month-panel .cal-cell[data-day]').length > 0`, "month grid (day-nav)");
+
+    // Month -> Day: click today's cell.
+    const monthCellClicked = await cdp.eval(`(() => {
+        const cell = document.querySelector('.cal-month-panel .cal-cell[data-day="${todayKey}"]');
+        if (!cell) return null;
+        cell.click();
+        return cell.dataset.day;
+    })()`);
+    assert(monthCellClicked === todayKey, "month day cell clicked", monthCellClicked);
+    await waitFor(cdp, `document.querySelector('.cal-day-panel .cal-cell[data-day="${todayKey}"]') !== null`, "day panel after month click");
+    const dayFromMonth = await cdp.eval(`({
+        kicker: document.querySelector('.cal-kicker')?.textContent || null,
+        title: document.querySelector('header.cal-head h2')?.textContent || null,
+        cellDay: document.querySelector('.cal-day-panel .cal-cell[data-day]')?.dataset.day || null,
+        viewKey: localStorage.getItem('taskitty.calendar-view'),
+    })`);
+    assert(dayFromMonth.kicker === "DAILY PLANNING", "day kicker after month click", dayFromMonth.kicker);
+    assert(dayFromMonth.title === dayTitle(todayKey), "day title after month click", { got: dayFromMonth.title, want: dayTitle(todayKey) });
+    assert(dayFromMonth.cellDay === todayKey, "day cell is the clicked date (month)", dayFromMonth.cellDay);
+    assert(dayFromMonth.viewKey === '"Day"', "view mode persisted as Day", dayFromMonth.viewKey);
+    report.steps.dayFromMonth = dayFromMonth;
+
+    // Week -> Day: switch back to Week and click Monday's cell.
+    await cdp.eval(`Array.from(document.querySelectorAll('.cal-view-toggle button')).find((b) => b.textContent.trim() === 'Week').click(); true`);
+    await waitFor(cdp, `document.querySelectorAll('.cal-week-panel .cal-cell[data-day]').length === 7`, "week grid (day-nav)");
+    const weekCellClicked = await cdp.eval(`(() => {
+        const cell = document.querySelector('.cal-week-panel .cal-cell[data-day]');
+        if (!cell) return null;
+        cell.click();
+        return cell.dataset.day;
+    })()`);
+    assert(typeof weekCellClicked === "string" && /^\d{4}-\d{2}-\d{2}$/.test(weekCellClicked), "week day cell clicked", weekCellClicked);
+    await waitFor(cdp, `document.querySelector('.cal-day-panel .cal-cell[data-day="${weekCellClicked}"]') !== null`, "day panel after week click");
+    const dayFromWeek = await cdp.eval(`({
+        kicker: document.querySelector('.cal-kicker')?.textContent || null,
+        title: document.querySelector('header.cal-head h2')?.textContent || null,
+        cellDay: document.querySelector('.cal-day-panel .cal-cell[data-day]')?.dataset.day || null,
+        viewKey: localStorage.getItem('taskitty.calendar-view'),
+    })`);
+    assert(dayFromWeek.kicker === "DAILY PLANNING", "day kicker after week click", dayFromWeek.kicker);
+    assert(dayFromWeek.title === dayTitle(weekCellClicked), "day title after week click", { got: dayFromWeek.title, want: dayTitle(weekCellClicked) });
+    assert(dayFromWeek.cellDay === weekCellClicked, "day cell is the clicked date (week)", dayFromWeek.cellDay);
+    report.steps.dayFromWeek = dayFromWeek;
+    evidence.push(await shot(cdp, 11, "day-nav"));
 
     // --- Step 10: chip drag + post-drag refetch -------------------------------
     await cdp.eval(`Array.from(document.querySelectorAll('.cal-view-toggle button')).find((b) => b.textContent.trim() === 'Month').click(); true`);
