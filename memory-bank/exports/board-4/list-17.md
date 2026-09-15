@@ -1,6 +1,6 @@
 # List: Done (id=17)
 
-> Exported from Taskitty at `2026-09-15T09:45:34.737Z` (no filters applied)
+> Exported from Taskitty at `2026-09-15T15:29:55.520Z` (no filters applied)
 
 Board: **Calendar** (id=4)
 
@@ -13,3 +13,4 @@ Board: **Calendar** (id=4)
 - **Week view for dense months** (id=83)
 - **Also add "Year" and "Day" to the "Month" and "Week" toggle buttons** (id=141)
 - **Expand recurring cards into per-occurrence chips** (id=85)
+- **Show milestone due dates as calendar chips** (id=84)
