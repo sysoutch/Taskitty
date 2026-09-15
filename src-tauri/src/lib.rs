@@ -2082,6 +2082,70 @@ mod compatibility_tests {
     }
 
     #[test]
+    fn calendar_recurring_occurrences_expand_through_sql() {
+        use taskitty_model::Task;
+        let dbh = open_test_db();
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Recur", None)).unwrap();
+        let lid = load(&dbh, bid).lists[0].id;
+
+        // Weekly card anchored on Wed 2026-07-01 (due date), no end date.
+        let t1: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "weekly-report")).unwrap();
+        let mut weekly = Task { id: t1, list_id: lid, name: "weekly-report".into(), has_due_date: true, repeat: true, repeat_interval: 1, ..Default::default() };
+        weekly.due_datetime = Some("2026-07-01T09:30:00.000Z".to_string());
+        weekly.repeat_unit = Some("week".into());
+        dbh.with_conn(|c| mutate::save_task(c, &weekly)).unwrap();
+
+        // Non-recurring card due in the same window — anchor row only, no occurrences.
+        let t2: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "one-off")).unwrap();
+        let mut oneoff = Task { id: t2, list_id: lid, name: "one-off".into(), has_due_date: true, ..Default::default() };
+        oneoff.due_datetime = Some("2026-07-15T10:00:00.000Z".to_string());
+        dbh.with_conn(|c| mutate::save_task(c, &oneoff)).unwrap();
+
+        // July window: both anchor rows plus 4 weekly occurrences (Jul 8/15/22/29;
+        // the anchor day itself is skipped). This exercises the recurring_occurrences
+        // SQL end to end — a malformed literal here fails at prepare().
+        let july = dbh
+            .with_conn(|c| query::calendar_tasks(c, "2026-07-01T00:00:00.000Z", "2026-08-01T00:00:00.000Z", &[], &[], &[]))
+            .unwrap();
+        let occurrences: Vec<&taskitty_model::CalendarTask> = july.iter().filter(|t| t.is_occurrence).collect();
+        assert_eq!(occurrences.len(), 4);
+        for (i, occ) in occurrences.iter().enumerate() {
+            assert_eq!(occ.id, t1);
+            let d = [8u32, 15, 22, 29][i];
+            let expected = format!("2026-07-{d:02}T09:30:00.000Z");
+            assert_eq!(occ.due_datetime.as_deref(), Some(expected.as_str()));
+        }
+        // Anchor rows are real card rows; the one-off card appears exactly once.
+        assert!(july.iter().any(|t| t.id == t1 && !t.is_occurrence));
+        assert_eq!(july.iter().filter(|t| t.id == t2).count(), 1);
+
+        // August window: no anchor rows (both anchors are in July), only the four
+        // weekly occurrences.
+        let aug = dbh
+            .with_conn(|c| query::calendar_tasks(c, "2026-08-01T00:00:00.000Z", "2026-09-01T00:00:00.000Z", &[], &[], &[]))
+            .unwrap();
+        assert_eq!(aug.len(), 4);
+        assert!(aug.iter().all(|t| t.is_occurrence && t.id == t1));
+
+        // End-date cutoff is inclusive: ending 2026-07-15 keeps Jul 8 and Jul 15.
+        let mut ended = weekly.clone();
+        ended.repeat_end_date_time = Some("2026-07-15".to_string());
+        dbh.with_conn(|c| mutate::save_task(c, &ended)).unwrap();
+        let july2 = dbh
+            .with_conn(|c| query::calendar_tasks(c, "2026-07-01T00:00:00.000Z", "2026-08-01T00:00:00.000Z", &[], &[], &[]))
+            .unwrap();
+        let occ_dates: Vec<String> = july2.iter().filter(|t| t.is_occurrence).map(|t| t.due_datetime.clone().expect("occurrence row carries the anchored due date")).collect();
+        assert_eq!(occ_dates, vec!["2026-07-08T09:30:00.000Z", "2026-07-15T09:30:00.000Z"]);
+
+        // Board scope filter excludes the card and all of its occurrences.
+        let other_bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Other", None)).unwrap();
+        let scoped = dbh
+            .with_conn(|c| query::calendar_tasks(c, "2026-07-01T00:00:00.000Z", "2026-08-01T00:00:00.000Z", &[other_bid], &[], &[]))
+            .unwrap();
+        assert!(scoped.is_empty());
+    }
+
+    #[test]
     fn calendar_milestone_due_dates_appear_as_rows() {
         use taskitty_model::Task;
         let dbh = open_test_db();
