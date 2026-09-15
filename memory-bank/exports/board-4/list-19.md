@@ -1,11 +1,7 @@
 # List: High Priority (id=19)
 
-> Exported from Taskitty at `2026-09-12T22:18:56.129Z` (no filters applied)
+> Exported from Taskitty at `2026-09-15T09:45:34.737Z` (no filters applied)
 
 Board: **Calendar** (id=4)
 
-## List: High Priority (id=19) — board 'Calendar' (id=4)
-
-- [ ] **Expand recurring cards into per-occurrence chips** (id=85) — added 2026-09-07 · tags: Feature · @Rainer
-- [ ] **Show milestone due dates as calendar chips** (id=84) — added 2026-09-07 · tags: Feature, Visual · @Rainer
-
+_No cards match the current filter (0 card(s) in this list)._

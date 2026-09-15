@@ -1,10 +1,7 @@
 # List: Doing (id=18)
 
-> Exported from Taskitty at `2026-09-12T22:18:56.129Z` (no filters applied)
+> Exported from Taskitty at `2026-09-15T09:45:34.737Z` (no filters applied)
 
 Board: **Calendar** (id=4)
 
-## List: Doing (id=18) — board 'Calendar' (id=4)
-
-_No cards match the current filter (0 card(s) in this list)._
-
+- **Show milestone due dates as calendar chips** (id=84)
