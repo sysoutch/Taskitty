@@ -4,6 +4,7 @@
 use rusqlite::{params, Connection, Error, OptionalExtension, Row};
 use std::collections::HashMap;
 use taskitty_model::*;
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeDelta, Timelike};
 
 // ---------------------------------------------------------------------------
 // Small row helpers (columns are guaranteed to exist by the DDL in schema.rs)
@@ -781,24 +782,7 @@ pub fn calendar_tasks(
     // to the parameter vector, in order.
     let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
         vec![Box::new(from.to_string()), Box::new(to.to_string())];
-    if !board_ids.is_empty() {
-        where_sql.push_str(&format!(" AND b.id IN ({})", placeholders(params.len(), board_ids.len())));
-        params.extend(board_ids.iter().map(|id| Box::new(*id) as Box<dyn rusqlite::types::ToSql>));
-    }
-    if !tag_ids.is_empty() {
-        where_sql.push_str(&format!(
-            " AND c.id IN (SELECT card_id FROM card_tag WHERE deleted = 0 AND tag_id IN ({}))",
-            placeholders(params.len(), tag_ids.len())
-        ));
-        params.extend(tag_ids.iter().map(|id| Box::new(*id) as Box<dyn rusqlite::types::ToSql>));
-    }
-    if !member_ids.is_empty() {
-        where_sql.push_str(&format!(
-            " AND c.id IN (SELECT card_id FROM card_member WHERE member_id IN ({}))",
-            placeholders(params.len(), member_ids.len())
-        ));
-        params.extend(member_ids.iter().map(|id| Box::new(*id) as Box<dyn rusqlite::types::ToSql>));
-    }
+    append_scope_clauses(&mut where_sql, &mut params, board_ids, tag_ids, member_ids);
 
     let sql = format!(
         "SELECT c.id, b.id, b.name, l.name, c.name, c.hasColor, c.color, c.done, \
@@ -828,14 +812,378 @@ pub fn calendar_tasks(
             added_datetime: opt_str(r, 12)?,
             done_datetime: opt_str(r, 13)?,
             released_datetime: opt_str(r, 14)?,
+            is_occurrence: false, // real card row — occurrences are synthesized below
         })
     })?;
-    rows.collect::<Result<Vec<_>, _>>()
+    let mut tasks = rows.collect::<Result<Vec<_>, _>>()?;
+    // Recurring cards (task 85): expand each card's recurrence rule into one
+    // extra row per occurrence inside [from, to). The anchor row above already
+    // covers the card's own date, so expansion skips it.
+    tasks.extend(recurring_occurrences(conn, from, to, board_ids, tag_ids, member_ids)?);
+    Ok(tasks)
+}
+
+/// Appends the calendar scope clauses (board ids / tag ids / member ids — each
+/// non-empty dimension AND-combined with the others) to `where_sql`, pushing
+/// their id lists onto `params` in order. Shared by [`calendar_tasks`] and
+/// [`recurring_occurrences`] so both queries honor identical filters.
+fn append_scope_clauses(
+    where_sql: &mut String,
+    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
+    board_ids: &[i64],
+    tag_ids: &[i64],
+    member_ids: &[i64],
+) {
+    if !board_ids.is_empty() {
+        where_sql.push_str(&format!(" AND b.id IN ({})", placeholders(params.len(), board_ids.len())));
+        params.extend(board_ids.iter().map(|id| Box::new(*id) as Box<dyn rusqlite::types::ToSql>));
+    }
+    if !tag_ids.is_empty() {
+        where_sql.push_str(&format!(
+            " AND c.id IN (SELECT card_id FROM card_tag WHERE deleted = 0 AND tag_id IN ({}))",
+            placeholders(params.len(), tag_ids.len())
+        ));
+        params.extend(tag_ids.iter().map(|id| Box::new(*id) as Box<dyn rusqlite::types::ToSql>));
+    }
+    if !member_ids.is_empty() {
+        where_sql.push_str(&format!(
+            " AND c.id IN (SELECT card_id FROM card_member WHERE member_id IN ({}))",
+            placeholders(params.len(), member_ids.len())
+        ));
+        params.extend(member_ids.iter().map(|id| Box::new(*id) as Box<dyn rusqlite::types::ToSql>));
+    }
+}
+
+/// One extra [`CalendarTask`] row per occurrence of every recurring card that
+/// falls inside `[from, to)` (task 85). The anchor — due date when present,
+/// else start date — supplies the recurrence base and each occurrence's
+/// time-of-day. Generated rows carry only that anchored field plus
+/// `is_occurrence = true`, so the frontend renders one read-only chip per
+/// occurrence day; scope filters apply exactly as in [`calendar_tasks`].
+fn recurring_occurrences(
+    conn: &Connection,
+    from: &str,
+    to: &str,
+    board_ids: &[i64],
+    tag_ids: &[i64],
+    member_ids: &[i64],
+) -> Result<Vec<CalendarTask>, Error> {
+    let (from_date, to_date) = match (parse_iso_datetime(from), parse_iso_datetime(to)) {
+        (Some(f), Some(t)) => (f.date(), t.date()),
+        // Unparseable bounds: return the plain rows rather than a wrong range.
+        _ => return Ok(Vec::new()),
+    };
+
+    // Only cards whose anchor can still produce occurrences before `to` are
+    // fetched; the end-date cutoff is applied in Rust (stored formats vary).
+    let mut where_sql = String::from("WHERE c.deleted = 0 AND c.repeat = 1 AND ( (c.hasDueDate = 1 AND c.due_datetime IS NOT NULL AND c.due_datetime < ?1) OR (c.hasStartDate = 1 AND c.start_datetime IS NOT NULL AND c.start_datetime < ?1))");
+    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(to.to_string())];
+    append_scope_clauses(&mut where_sql, &mut params, board_ids, tag_ids, member_ids);
+
+    let sql = format!("SELECT c.id, b.id, b.name, l.name, c.name, c.hasColor, c.color, c.done, c.hasStartDate, c.start_datetime, c.hasDueDate, c.due_datetime, c.repeat_interval, c.repeat_unit, c.repeat_day_of_week, c.repeat_ordinal_in_month, c.repeat_month_of_year, c.repeat_endDateTime FROM card c JOIN list l ON l.id = c.list_id AND l.deleted = 0 JOIN board b ON b.id = l.board_id AND b.deleted = 0 {where_sql} ORDER BY c.rowid");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(params), |r| {
+        Ok((
+            CalendarTask {
+                id: r.get(0)?,
+                board_id: int_(r, 1)?,
+                board_name: str_(r, 2)?,
+                list_name: str_(r, 3)?,
+                name: str_(r, 4)?,
+                has_color: bool_(r, 5)?,
+                color: opt_str(r, 6)?,
+                done: bool_(r, 7)?,
+                has_start_date: bool_(r, 8)?,
+                start_datetime: opt_str(r, 9)?,
+                has_due_date: bool_(r, 10)?,
+                due_datetime: opt_str(r, 11)?,
+                ..Default::default()
+            },
+            RecurrenceRule::new(
+                int_(r, 12)?,
+                opt_str(r, 13)?.as_deref(),
+                int_(r, 14)?,
+                int_(r, 15)?,
+                int_(r, 16)?,
+            ),
+            opt_str(r, 17)?, // repeat_endDateTime
+        ))
+    })?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        let (base, rule, end_raw) = row?;
+        // Anchor: due date when present, else start date.
+        let anchor_iso = if base.has_due_date {
+            base.due_datetime.clone()
+        } else {
+            base.start_datetime.clone()
+        };
+        let Some(anchor) = anchor_iso.as_deref().and_then(parse_iso_datetime) else {
+            continue; // no usable anchor — nothing to expand from
+        };
+        let end = end_raw.as_deref().and_then(parse_iso_datetime).map(|dt| dt.date());
+        for date in occurrence_dates(anchor, &rule, end, from_date, to_date) {
+            let iso = iso_utc(date, &anchor.time());
+            let mut t = CalendarTask {
+                id: base.id,
+                board_id: base.board_id,
+                board_name: base.board_name.clone(),
+                list_name: base.list_name.clone(),
+                name: base.name.clone(),
+                has_color: base.has_color,
+                color: base.color.clone(),
+                done: base.done,
+                ..Default::default()
+            };
+            // Only the anchored field is set on occurrence rows — historical
+            // timestamps (added/done/released) would draw spurious chips.
+            if base.has_due_date {
+                t.has_due_date = true;
+                t.due_datetime = Some(iso);
+            } else {
+                t.has_start_date = true;
+                t.start_datetime = Some(iso);
+            }
+            t.is_occurrence = true;
+            out.push(t);
+        }
+    }
+    Ok(out)
 }
 
 /// `?n` placeholders for a slice of `count` ids starting after `offset` params.
 fn placeholders(offset: usize, count: usize) -> String {
     (1..=count).map(|i| format!("?{}", offset + i)).collect::<Vec<_>>().join(", ")
+}
+
+/// One card's recurrence rule, normalized: interval clamped to >= 1 and the
+/// unit defaulted to "day" (the editor always stores day/week/month/year).
+struct RecurrenceRule {
+    interval: i64,
+    unit: String,
+    /// 0 = unset (the editor's summary line only shows a weekday when this is
+    /// > 0); otherwise 1..=6 with 1=Monday..6=Saturday. Sunday has no stored
+    /// value — 0 means "not set" in the C# original, so weekly rules without an
+    /// explicit weekday fall back to the anchor's own weekday.
+    day_of_week: i64,
+    /// 0 = unset; otherwise used as an ordinal for month/year rules.
+    ordinal_in_month: i64,
+    /// 0 = unset; otherwise 1..=12 — the month a yearly rule falls in.
+    month_of_year: i64,
+}
+
+impl RecurrenceRule {
+    fn new(interval: i64, unit: Option<&str>, day_of_week: i64, ordinal_in_month: i64, month_of_year: i64) -> Self {
+        let unit = match unit {
+            Some(u) if !u.is_empty() => u.to_string(),
+            _ => "day".to_string(),
+        };
+        RecurrenceRule { interval: interval.max(1), unit, day_of_week, ordinal_in_month, month_of_year }
+    }
+}
+
+/// All occurrence dates of `rule` anchored at `anchor` that fall inside
+/// `[from, to_excl)` and never past `end` (inclusive) when set. Occurrences are
+/// strictly after the anchor date — the card's own row already renders there —
+/// and generation is bounded by construction: every loop stops at the last
+/// candidate day in range (plus a hard step cap for month/year rules).
+fn occurrence_dates(
+    anchor: NaiveDateTime,
+    rule: &RecurrenceRule,
+    end: Option<NaiveDate>,
+    from: NaiveDate,
+    to_excl: NaiveDate,
+) -> Vec<NaiveDate> {
+    let last = match end {
+        Some(e) => e.min(to_excl - TimeDelta::days(1)),
+        None => to_excl - TimeDelta::days(1),
+    };
+    if last < from {
+        return Vec::new();
+    }
+    let anchor_date = anchor.date();
+    if anchor_date > last {
+        return Vec::new();
+    }
+
+    let step = rule.interval.max(1);
+    let mut out = Vec::new();
+    match rule.unit.as_str() {
+        "week" => {
+            // With a weekday set, occurrences land on that weekday of every Nth
+            // week from the anchor; otherwise the anchor's own weekday.
+            let base = if (1..=6).contains(&rule.day_of_week) {
+                first_day_on_or_after(anchor_date, rule.day_of_week)
+            } else {
+                anchor_date
+            };
+            for d in arithmetic_dates(base, 7 * step, from, last) {
+                if d > anchor_date { out.push(d); }
+            }
+        }
+        "month" => {
+            // Every Nth month: the anchor's day-of-month clamped to the target
+            // month's length — or the ordinal weekday / day when set.
+            let mut k = 0i64;
+            while k <= MAX_OCCURRENCE_STEPS {
+                let Some(month_date) = add_months(anchor_date, step * k) else { break };
+                if month_date > last { break }
+                let d = if (1..=6).contains(&rule.day_of_week) && rule.ordinal_in_month >= 1 {
+                    nth_weekday_of_month(month_date.year(), month_date.month(), rule.day_of_week, rule.ordinal_in_month)
+                } else if rule.ordinal_in_month >= 1 {
+                    // Ordinal alone reads as a day-of-month (clamped).
+                    let day = rule.ordinal_in_month.min(days_in_month(month_date.year() as i64, month_date.month()) as i64).max(1);
+                    NaiveDate::from_ymd_opt(month_date.year(), month_date.month(), day as u32)
+                } else {
+                    Some(clamp_day_to_month(month_date, anchor_date.day()))
+                };
+                if let Some(d) = d.filter(|&d| d > anchor_date && d >= from) { out.push(d); }
+                k += 1;
+            }
+        }
+        "year" => {
+            // Every Nth year: the anchor's month/day (Feb 29 clamps to Feb 28),
+            // or in a fixed month of the year when `month_of_year` is set.
+            let mut k = 0i64;
+            while k <= MAX_OCCURRENCE_STEPS {
+                let Some(year_date) = add_years(anchor_date, step * k) else { break };
+                if year_date > last { break }
+                let d = if (1..=12).contains(&rule.month_of_year) {
+                    let day = anchor_date.day().min(days_in_month(year_date.year() as i64, rule.month_of_year as u32));
+                    NaiveDate::from_ymd_opt(year_date.year(), rule.month_of_year as u32, day)
+                } else {
+                    Some(year_date)
+                };
+                if let Some(d) = d.filter(|&d| d > anchor_date && d >= from) { out.push(d); }
+                k += 1;
+            }
+        }
+        // "day" and anything unrecognized: plain N-day stepping.
+        _ => {
+            for d in arithmetic_dates(anchor_date, step, from, last) {
+                if d > anchor_date { out.push(d); }
+            }
+        }
+    }
+    out
+}
+
+/// Hard cap on month/year rule iterations (~833 years of monthly steps) — a
+/// safety net so malformed data can never spin the generator.
+const MAX_OCCURRENCE_STEPS: i64 = 10_000;
+
+/// Dates `base + k*step_days` (k >= 0) that fall inside `[from, last]`,
+/// fast-forwarded so the loop only visits candidates in range.
+fn arithmetic_dates(base: NaiveDate, step_days: i64, from: NaiveDate, last: NaiveDate) -> Vec<NaiveDate> {
+    let mut out = Vec::new();
+    if base > last || step_days <= 0 {
+        return out;
+    }
+    // First k with base + k*step >= from (delta may be negative).
+    let delta = (from - base).num_days();
+    let k_min = if delta <= 0 { 0 } else { (delta + step_days - 1) / step_days };
+    let mut d = base + TimeDelta::days(k_min * step_days);
+    while d <= last {
+        out.push(d);
+        d += TimeDelta::days(step_days);
+    }
+    out
+}
+
+/// First date on or after `d` whose weekday matches `day_of_week` (0=Sunday..6=Saturday).
+fn first_day_on_or_after(d: NaiveDate, day_of_week: i64) -> NaiveDate {
+    let target = monday_based(day_of_week);
+    let offset = (target - d.weekday().num_days_from_monday() as i64 + 7) % 7;
+    d + TimeDelta::days(offset)
+}
+
+/// Our weekday numbering (0=Sunday..6=Saturday) → chrono's Monday-based index.
+fn monday_based(day_of_week: i64) -> i64 {
+    (day_of_week + 6) % 7
+}
+
+/// The `ordinal`-th occurrence of `day_of_week` inside one month, or None when
+/// that weekday does not appear often enough (e.g. a fifth Monday).
+fn nth_weekday_of_month(year: i32, month: u32, day_of_week: i64, ordinal: i64) -> Option<NaiveDate> {
+    if ordinal < 1 || !(1..=12).contains(&month) {
+        return None;
+    }
+    let target = monday_based(day_of_week);
+    let mut seen = 0i64;
+    for day in 1..=days_in_month(year as i64, month) {
+        let d = NaiveDate::from_ymd_opt(year, month, day)?;
+        if d.weekday().num_days_from_monday() as i64 == target {
+            seen += 1;
+            if seen == ordinal {
+                return Some(d);
+            }
+        }
+    }
+    None
+}
+
+/// Days in one calendar month (leap-year aware).
+fn days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        _ => 28,
+    }
+}
+
+fn is_leap_year(year: i64) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+/// `d` shifted by whole months, clamping the day to the target month's length.
+fn add_months(d: NaiveDate, months: i64) -> Option<NaiveDate> {
+    let total = d.year() as i64 * 12 + (d.month() - 1) as i64 + months;
+    // ±~29 million years — far beyond any real range, guards the date build.
+    if !(-350_000_000..=350_000_000).contains(&total) {
+        return None;
+    }
+    let year = total.div_euclid(12);
+    let month = (total.rem_euclid(12) + 1) as u32;
+    if !(i32::MIN as i64..=i32::MAX as i64).contains(&year) {
+        return None;
+    }
+    Some(clamp_day_to_month(NaiveDate::from_ymd_opt(year as i32, month, 1)?, d.day()))
+}
+
+/// `d` shifted by whole years (Feb 29 clamps to Feb 28 on non-leap targets).
+fn add_years(d: NaiveDate, years: i64) -> Option<NaiveDate> {
+    let year = d.year() as i64 + years;
+    if !(i32::MIN as i64..=i32::MAX as i64).contains(&year) {
+        return None;
+    }
+    let day = if d.month() == 2 && d.day() == 29 && !is_leap_year(year) { 28 } else { d.day() };
+    NaiveDate::from_ymd_opt(year as i32, d.month(), day)
+}
+
+/// `day` of the month containing `any_day_in_month`, clamped to its length.
+fn clamp_day_to_month(any_day_in_month: NaiveDate, day: u32) -> NaiveDate {
+    let day = day.min(days_in_month(any_day_in_month.year() as i64, any_day_in_month.month()));
+    NaiveDate::from_ymd_opt(any_day_in_month.year(), any_day_in_month.month(), day).unwrap_or(any_day_in_month)
+}
+
+/// Parse a stored Taskitty datetime (JS `toISOString()` → RFC-3339 UTC), with a
+/// bare-date fallback for defensively handling hand-edited rows.
+fn parse_iso_datetime(s: &str) -> Option<NaiveDateTime> {
+    if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
+        return Some(dt.naive_utc());
+    }
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").ok().and_then(|d| d.and_hms_opt(0, 0, 0))
+}
+
+/// Format a date with the anchor's time-of-day as Taskitty UTC ISO (millisecond precision).
+fn iso_utc(date: NaiveDate, time: &chrono::NaiveTime) -> String {
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        date.year(), date.month(), date.day(),
+        time.hour(), time.minute(), time.second(), time.nanosecond() / 1_000_000
+    )
 }
 
 /// Every non-deleted tag in the workspace (all boards), for calendar scope
@@ -999,4 +1347,130 @@ pub fn card_attachments(conn: &Connection, task_id: i64) -> Result<Vec<Attachmen
 pub fn card_cover(conn: &Connection, task_id: i64) -> Result<Option<Attachment>, Error> {
     let sql = "SELECT a.id, a.name, a.file FROM card c JOIN attachment a ON a.id = c.coverAttachmentId WHERE c.id = ? AND c.deleted = 0";
     conn.query_row(sql, params![task_id], |r| Ok(Attachment { id: int_(r, 0)?, name: str_(r, 1)?, file: r.get(2)?, ..Default::default() })).optional()
+}
+
+// ---------------------------------------------------------------------------
+// Recurrence expansion tests (task 85)
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod recurrence_tests {
+    use super::*;
+
+    fn dt(y: i32, m: u32, d: u32) -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap().and_hms_opt(9, 30, 0).unwrap()
+    }
+
+    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    /// Run the generator and render dates as `YYYY-MM-DD` strings for asserting.
+    fn got(anchor: NaiveDateTime, rule: &RecurrenceRule, end: Option<NaiveDate>, from: NaiveDate, to_excl: NaiveDate) -> Vec<String> {
+        occurrence_dates(anchor, rule, end, from, to_excl).iter().map(|d| d.format("%Y-%m-%d").to_string()).collect()
+    }
+
+    #[test]
+    fn daily_steps_within_range_and_skips_anchor_day() {
+        // 2026-07-01 is a Wednesday.
+        let rule = RecurrenceRule::new(2, Some("day"), 0, 0, 0);
+        assert_eq!(got(dt(2026, 7, 1), &rule, None, day(2026, 7, 1), day(2026, 7, 9)), vec!["2026-07-03", "2026-07-05", "2026-07-07"]);
+    }
+
+    #[test]
+    fn daily_respects_inclusive_end_date() {
+        let rule = RecurrenceRule::new(1, Some("day"), 0, 0, 0);
+        assert_eq!(got(dt(2026, 7, 1), &rule, Some(day(2026, 7, 4)), day(2026, 7, 1), day(2026, 8, 1)), vec!["2026-07-02", "2026-07-03", "2026-07-04"]);
+    }
+
+    #[test]
+    fn end_date_before_range_yields_nothing() {
+        let rule = RecurrenceRule::new(1, Some("day"), 0, 0, 0);
+        assert!(got(dt(2026, 7, 1), &rule, Some(day(2026, 6, 30)), day(2026, 7, 1), day(2026, 8, 1)).is_empty());
+    }
+
+    #[test]
+    fn weekly_repeats_on_anchor_weekday() {
+        let rule = RecurrenceRule::new(1, Some("week"), 0, 0, 0);
+        assert_eq!(got(dt(2026, 7, 1), &rule, None, day(2026, 7, 1), day(2026, 8, 1)), vec!["2026-07-08", "2026-07-15", "2026-07-22", "2026-07-29"]);
+    }
+
+    #[test]
+    fn weekly_with_weekday_starts_on_that_weekday() {
+        // Anchor Wed 2026-07-01, every week on Monday (dow=1): first Mon is Jul 6.
+        let rule = RecurrenceRule::new(1, Some("week"), 1, 0, 0);
+        assert_eq!(got(dt(2026, 7, 1), &rule, None, day(2026, 7, 1), day(2026, 8, 1)), vec!["2026-07-06", "2026-07-13", "2026-07-20", "2026-07-27"]);
+    }
+
+    #[test]
+    fn monthly_clamps_day_to_month_length() {
+        // Anchor 2026-01-31 → Feb 28 (non-leap), Mar 31, Apr 30.
+        let rule = RecurrenceRule::new(1, Some("month"), 0, 0, 0);
+        assert_eq!(got(dt(2026, 1, 31), &rule, None, day(2026, 1, 31), day(2026, 5, 1)), vec!["2026-02-28", "2026-03-31", "2026-04-30"]);
+    }
+
+    #[test]
+    fn monthly_ordinal_weekday() {
+        // Every month on the 2nd Monday: Jul 13, Aug 10, Sep 14 (2026).
+        let rule = RecurrenceRule::new(1, Some("month"), 1, 2, 0);
+        assert_eq!(got(dt(2026, 7, 1), &rule, None, day(2026, 7, 1), day(2026, 10, 1)), vec!["2026-07-13", "2026-08-10", "2026-09-14"]);
+    }
+
+    #[test]
+    fn yearly_repeats_same_month_day() {
+        let rule = RecurrenceRule::new(1, Some("year"), 0, 0, 0);
+        assert_eq!(got(dt(2026, 3, 15), &rule, None, day(2026, 3, 15), day(2030, 1, 1)), vec!["2027-03-15", "2028-03-15", "2029-03-15"]);
+    }
+
+    #[test]
+    fn yearly_feb_29_clamps_on_non_leap_years() {
+        let rule = RecurrenceRule::new(1, Some("year"), 0, 0, 0);
+        assert_eq!(got(dt(2024, 2, 29), &rule, None, day(2024, 2, 29), day(2028, 1, 1)), vec!["2025-02-28", "2026-02-28", "2027-02-28"]);
+    }
+
+    #[test]
+    fn yearly_fixed_month_of_year() {
+        // Anchor Mar 15, yearly in month 11 → Nov 15 each year.
+        let rule = RecurrenceRule::new(1, Some("year"), 0, 0, 11);
+        assert_eq!(got(dt(2026, 3, 15), &rule, None, day(2026, 3, 15), day(2029, 1, 1)), vec!["2026-11-15", "2027-11-15", "2028-11-15"]);
+    }
+
+    #[test]
+    fn occurrences_before_from_are_excluded() {
+        let rule = RecurrenceRule::new(1, Some("day"), 0, 0, 0);
+        assert_eq!(got(dt(2026, 6, 1), &rule, None, day(2026, 7, 1), day(2026, 7, 4)), vec!["2026-07-01", "2026-07-02", "2026-07-03"]);
+    }
+
+    #[test]
+    fn generation_is_bounded_for_long_ranges() {
+        // Five years of monthly occurrences: Jan 2026..Dec 2030 minus the anchor month.
+        let rule = RecurrenceRule::new(1, Some("month"), 0, 0, 0);
+        assert_eq!(occurrence_dates(dt(2026, 1, 1), &rule, None, day(2026, 1, 1), day(2031, 1, 1)).len(), 59);
+    }
+
+    #[test]
+    fn iso_utc_preserves_anchor_time() {
+        assert_eq!(iso_utc(day(2026, 7, 3), &chrono::NaiveTime::from_hms_opt(9, 30, 5).unwrap()), "2026-07-03T09:30:05.000Z");
+    }
+
+    #[test]
+    fn parse_iso_datetime_handles_rfc3339_and_bare_dates() {
+        assert_eq!(parse_iso_datetime("2026-07-01T09:30:00.000Z").unwrap().date(), day(2026, 7, 1));
+        assert_eq!(parse_iso_datetime("2026-07-01").unwrap().time(), chrono::NaiveTime::from_hms_opt(0, 0, 0).unwrap());
+        assert!(parse_iso_datetime("garbage").is_none());
+    }
+
+    #[test]
+    fn add_months_and_years_edge_cases() {
+        assert_eq!(add_months(day(2026, 12, 31), 1), Some(day(2027, 1, 31)));
+        assert_eq!(add_months(day(2024, 1, 31), 1), Some(day(2024, 2, 29))); // leap year
+        assert_eq!(add_years(day(2024, 2, 29), 4), Some(day(2028, 2, 29)));
+    }
+
+    #[test]
+    fn nth_weekday_of_month_missing_returns_none() {
+        // May 2026 has only four Mondays (4, 11, 18, 25) → fifth is None.
+        assert!(nth_weekday_of_month(2026, 5, 1, 5).is_none());
+        assert_eq!(nth_weekday_of_month(2026, 7, 1, 2), Some(day(2026, 7, 13)));
+    }
 }

@@ -9,7 +9,10 @@
 //! Clicking a chip opens that card's editor modal (via `app::reopen_editor`, which
 //! fetches non-resident cards first). Start/due chips are draggable onto another
 //! day to reschedule that date field (the time-of-day is kept); historical
-//! timestamps stay read-only.
+//! timestamps stay read-only. Recurring cards additionally render one chip per
+//! occurrence inside the visible range (task 85): those carry `is_occurrence`,
+//! get an `.occurrence` class, and are never drag-reschedulable — dragging one
+//! would rewrite the card's real date field.
 
 use std::collections::HashSet;
 
@@ -290,6 +293,10 @@ struct Chip {
     /// "Board / List" — the card's home, shown in the tooltip.
     loc: String,
     done: bool,
+    /// True when this chip is one synthesized occurrence of a recurring card's
+    /// rule (task 85). Such chips open the base card but must not be dragged —
+    /// rescheduling an occurrence would rewrite the card's real date field.
+    is_occurrence: bool,
     /// ISO value of the date field this chip represents ("" for fields without a
     /// stored timestamp) — keeps the time-of-day when drag-rescheduling.
     date: String,
@@ -543,7 +550,7 @@ fn chip_from(t: &CalendarTask, kind: ChipKind) -> Chip {
         ChipKind::Due => t.due_datetime.clone().unwrap_or_default(),
         _ => String::new(), // historical fields are not drag-reschedulable
     };
-    Chip { id: t.id, kind, name: t.name.clone(), loc, done: t.done, date }
+    Chip { id: t.id, kind, name: t.name.clone(), loc, done: t.done, is_occurrence: t.is_occurrence, date }
 }
 
 /// Chips for one grid day (`key` = `YYYY-MM-DD`): every enabled date field of
@@ -565,16 +572,22 @@ fn chips_for_day(tasks: &[CalendarTask], filter: &CalendarDateFilter, key: &str)
 
 /// Number of cards with at least one enabled date field inside one month — the
 /// year view's month cells show this per month (distinct cards, not chip count:
-/// a card with start and due in the same month counts once).
+/// a card with start and due in the same month counts once). Recurrence
+/// occurrences (task 85) are counted as their base card, so a recurring card
+/// with several occurrence rows in one month still counts once.
 fn month_chip_count(tasks: &[CalendarTask], filter: &CalendarDateFilter, year: u32, mon: u32) -> usize {
     let prefix = format!("{year:04}-{mon:02}");
-    tasks.iter().filter(|t| {
+    let mut ids = HashSet::new();
+    for t in tasks.iter().filter(|t| {
         (filter.start && t.has_start_date && t.start_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
             || (filter.due && t.has_due_date && t.due_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
             || (filter.added && t.added_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
             || (filter.finished && t.done_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
             || (filter.released && t.released_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
-    }).count()
+    }) {
+        ids.insert(t.id); // base card and its occurrence rows share the id → counted once
+    }
+    ids.len()
 }
 
 /// Fallback cap used until the grid's real capacity is measured by
@@ -1094,20 +1107,24 @@ fn DayCellView(
 
 fn ChipView(m: AppModel, c: &Chip, suppress_click: RwSignal<bool>, set_pending_drag: WriteSignal<Option<PendingDrag>>) -> impl IntoView {
     let cls = format!(
-        "{}{}",
+        "{}{}{}",
         c.kind.classes(),
-        if c.done { " done" } else { "" }
+        if c.done { " done" } else { "" },
+        // Recurrence occurrences (task 85) get their own class for styling and
+        // e2e targeting; they are read-only chips of the base card.
+        if c.is_occurrence { " occurrence" } else { "" }
     );
     let title = format!("{} — {}", c.kind.label(), c.loc);
     // Lift the chip's data out before moving it into the (non-'static) handlers;
     // `reopen_editor` fetches the card if it is not resident in the board graph
     // or detail cache. Only start/due chips are draggable — historical
-    // timestamps stay read-only.
+    // timestamps stay read-only, and recurrence occurrences never drag at all:
+    // rescheduling one would rewrite the base card's real date field.
     let chip_id = c.id;
     let kind = c.kind;
     let name = c.name.clone();
     let date_iso = c.date.clone();
-    let draggable = matches!(kind, ChipKind::Start | ChipKind::Due);
+    let draggable = matches!(kind, ChipKind::Start | ChipKind::Due) && !c.is_occurrence;
     view! {
         <span class=cls title=title style=format!("--chip-color:{};", c.kind.color())
             on:pointerdown=move |ev| {
@@ -1135,6 +1152,7 @@ mod tests {
         CalendarTask {
             id: 1, board_id: 2, board_name: "Board".into(), list_name: "List".into(),
             name: name.into(), has_color: false, color: None, done: false,
+            is_occurrence: false,
             has_start_date: false, start_datetime: None,
             has_due_date: false, due_datetime: None,
             added_datetime: None, done_datetime: None, released_datetime: None,
@@ -1300,5 +1318,54 @@ mod tests {
         let mut filter_added = CalendarDateFilter::default();
         filter_added.added = true;
         assert_eq!(month_chip_count(std::slice::from_ref(&t2), &filter_added, 2026, 9), 1);
+    }
+
+    #[test]
+    fn occurrence_rows_render_as_read_only_chips() {
+        // A synthesized recurrence row (task 85) carries only its anchored field
+        // plus is_occurrence — it must produce exactly one chip flagged as an
+        // occurrence, and nothing for the fields it does not carry.
+        let mut t = task("Recurring");
+        t.is_occurrence = true;
+        t.has_due_date = true;
+        t.due_datetime = Some("2026-10-05T17:00:00.000Z".into());
+        let filter = CalendarDateFilter::default();
+
+        let chips = chips_for_day(std::slice::from_ref(&t), &filter, "2026-10-05");
+        assert_eq!(chips.len(), 1);
+        assert_eq!(chips[0].kind, ChipKind::Due);
+        assert!(chips[0].is_occurrence); // read-only: no drag handlers attached
+        assert_eq!(chips[0].id, 1); // still opens the base card's editor
+
+        // The row carries no start date — no chip for it on any other day.
+        assert!(chips_for_day(std::slice::from_ref(&t), &filter, "2026-10-04").is_empty());
+    }
+
+    #[test]
+    fn month_chip_count_counts_recurring_card_and_its_occurrences_once() {
+        // Base card row (anchor) plus two synthesized occurrence rows of the same
+        // card in one month count as a single card.
+        let mut base = task("Recurring");
+        base.has_due_date = true;
+        base.due_datetime = Some("2026-10-05T17:00:00.000Z".into());
+        let mut occ_a = base.clone();
+        occ_a.is_occurrence = true;
+        occ_a.due_datetime = Some("2026-10-12T17:00:00.000Z".into());
+        let mut occ_b = base.clone();
+        occ_b.is_occurrence = true;
+        occ_b.due_datetime = Some("2026-10-19T17:00:00.000Z".into());
+
+        let filter = CalendarDateFilter::default();
+        let tasks = [base.clone(), occ_a.clone(), occ_b.clone()];
+        assert_eq!(month_chip_count(&tasks, &filter, 2026, 10), 1); // one card, three rows
+        assert_eq!(month_chip_count(&tasks, &filter, 2026, 11), 0);
+
+        // A different recurring card in the same month counts separately.
+        let mut other = task("Other Recurring");
+        other.id = 9;
+        other.has_due_date = true;
+        other.due_datetime = Some("2026-10-20T17:00:00.000Z".into());
+        let tasks2 = [base, occ_a, occ_b, other];
+        assert_eq!(month_chip_count(&tasks2, &filter, 2026, 10), 2);
     }
 }

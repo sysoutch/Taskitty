@@ -70,6 +70,12 @@
         color: var(--muted);
     }
 
+    /* Dark-mode chip text keeps the pale tint (the base rule in views/_reports.scss
+       is the light-mode value). */
+    .cal-chip {
+        color: color-mix(in srgb, var(--chip-color) 60%, white);
+    }
+
     .ms-progress {
         background: color-mix(in srgb, var(--accent) 25%, var(--surface));
     }

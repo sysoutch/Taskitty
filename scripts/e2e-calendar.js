@@ -164,7 +164,10 @@ async function main() {
     await cdp.call("Network.setCacheDisabled", { cacheDisabled: true });
 
     // --- Step 0: start from a clean persisted state ---------------------------
-    await evalRetry(cdp, `localStorage.removeItem('taskitty.calendar-view'); localStorage.removeItem('taskitty.calendar-scope-filter'); location.reload(); true`);
+    // The date-field filter is reset too: with start/due disabled (a persisted
+    // user preference) the drag step below would find no draggable chips and
+    // silently skip. Default = { added:false, start:true, due:true, ... }.
+    await evalRetry(cdp, `localStorage.removeItem('taskitty.calendar-view'); localStorage.removeItem('taskitty.calendar-scope-filter'); localStorage.removeItem('taskitty.calendar-date-filter'); location.reload(); true`);
     await sleep(2500);
     await injectInvoke(cdp);
     await waitFor(cdp, `!!document.querySelector('.rail-btn[title="Calendar"]')`, "app rail after reset reload");
@@ -402,9 +405,13 @@ async function main() {
     // --- Step 10: chip drag + post-drag refetch -------------------------------
     await cdp.eval(`Array.from(document.querySelectorAll('.cal-view-toggle button')).find((b) => b.textContent.trim() === 'Month').click(); true`);
     await waitFor(cdp, `!document.querySelector('.cal-week-panel') && document.querySelectorAll('.cal-month-panel .cal-cell[data-day]').length > 0`, "month grid (drag)");
+    // The month refetch is async: wait for the unfiltered summary to settle so
+    // chips are read from this month's data, not the stale week range.
+    await waitFor(cdp, `(function () { const el = document.querySelector('.cal-summary > span:first-child strong'); return el && Number(el.textContent) === ${unfiltered}; })()`, "month summary settled (drag)");
 
     const dragChip = await cdp.eval(`(() => {
-        const el = document.querySelector('.cal-month-panel .cal-chip.start') || document.querySelector('.cal-month-panel .cal-chip.due');
+        // Recurrence-occurrence chips (task 85) are read-only — drag a real card chip.
+        const el = document.querySelector('.cal-month-panel .cal-chip.start:not(.occurrence)') || document.querySelector('.cal-month-panel .cal-chip.due:not(.occurrence)');
         if (!el) return null;
         const cell = el.closest('.cal-cell');
         return { name: el.textContent.trim(), kind: el.classList.contains('start') ? 'start' : 'due', day: cell.dataset.day };
@@ -423,7 +430,8 @@ async function main() {
         })()`);
         assert(dragTarget !== null, "drag target cell");
 
-        const countChips = (day) => cdp.eval(`Array.from(document.querySelectorAll('.cal-cell[data-day=${quoted(day)}] .cal-chip.' + ${quoted(dragChip.kind)})).filter((c) => c.textContent.trim() === ${quoted(dragChip.name)}).length`);
+        // Occurrence chips (task 85) share the base card's name+kind — exclude them so counts track real cards only.
+        const countChips = (day) => cdp.eval(`Array.from(document.querySelectorAll('.cal-cell[data-day=${quoted(day)}] .cal-chip.' + ${quoted(dragChip.kind)} + ':not(.occurrence)')).filter((c) => c.textContent.trim() === ${quoted(dragChip.name)}).length`);
         const beforeSource = await countChips(dragChip.day);
         const beforeTarget = await countChips(dragTarget.day);
 
@@ -431,7 +439,7 @@ async function main() {
         // moves (drop-target highlight follows), up over the destination cell.
         const dragScript = (fromDay, tx, ty) => `(async () => {
             const fire = (el, type, x, y) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y, pointerId: 7, isPrimary: true }));
-            const chipEl = Array.from(document.querySelectorAll('.cal-cell[data-day=${quoted(fromDay)}] .cal-chip.' + ${quoted(dragChip.kind)})).find((c) => c.textContent.trim() === ${quoted(dragChip.name)});
+            const chipEl = Array.from(document.querySelectorAll('.cal-cell[data-day=${quoted(fromDay)}] .cal-chip.' + ${quoted(dragChip.kind)} + ':not(.occurrence)')).find((c) => c.textContent.trim() === ${quoted(dragChip.name)});
             if (!chipEl) return { error: 'chip element not found' };
             const rect = chipEl.getBoundingClientRect();
             const sx = rect.left + rect.width / 2;
@@ -452,8 +460,10 @@ async function main() {
         assert(dragMove.highlighted === dragTarget.day, "drop-target highlight followed pointer", dragMove);
 
         // The post-drag refetch must move exactly one chip of this name+kind.
+        // Note: the attribute value is quoted — an unquoted [data-day=2026-09-01]
+        // is not a valid CSS selector and querySelectorAll throws on every poll.
         await waitFor(cdp, `(function () {
-            const inDay = (day) => Array.from(document.querySelectorAll('.cal-cell[data-day=' + day + '] .cal-chip.' + ${quoted(dragChip.kind)})).filter((c) => c.textContent.trim() === ${quoted(dragChip.name)}).length;
+            const inDay = (day) => Array.from(document.querySelectorAll('.cal-cell[data-day="' + day + '"] .cal-chip.' + ${quoted(dragChip.kind)} + ':not(.occurrence)')).filter((c) => c.textContent.trim() === ${quoted(dragChip.name)}).length;
             return inDay(${quoted(dragTarget.day)}) === ${beforeTarget + 1} && inDay(${quoted(dragChip.day)}) === ${beforeSource - 1};
         })()`, "chip moved to target day after refetch");
         const movedStatus = await cdp.eval(`document.querySelector('.status')?.textContent || null`);
@@ -472,7 +482,7 @@ async function main() {
         const restoreMove = await cdp.eval(dragScript(dragTarget.day, originCenter.x, originCenter.y));
         assert(!restoreMove.error && restoreMove.highlighted === dragChip.day, "restore drag highlight", restoreMove);
         await waitFor(cdp, `(function () {
-            const inDay = (day) => Array.from(document.querySelectorAll('.cal-cell[data-day=' + day + '] .cal-chip.' + ${quoted(dragChip.kind)})).filter((c) => c.textContent.trim() === ${quoted(dragChip.name)}).length;
+            const inDay = (day) => Array.from(document.querySelectorAll('.cal-cell[data-day="' + day + '"] .cal-chip.' + ${quoted(dragChip.kind)} + ':not(.occurrence)')).filter((c) => c.textContent.trim() === ${quoted(dragChip.name)}).length;
             return inDay(${quoted(dragChip.day)}) === ${beforeSource} && inDay(${quoted(dragTarget.day)}) === ${beforeTarget};
         })()`, "chip restored to original day");
         report.steps.drag.restored = true;
