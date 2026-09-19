@@ -175,7 +175,8 @@ fn render_with(source: &str, inline: bool) -> String {
     out
 }
 
-fn push_text(out: &mut String, text: &str, inline: bool) {
+/// Pushes plain text: escaped, with newlines collapsed to spaces in inline mode.
+fn push_plain(out: &mut String, text: &str, inline: bool) {
     if !inline {
         escape_html_into(text, out);
         return;
@@ -190,6 +191,71 @@ fn push_text(out: &mut String, text: &str, inline: bool) {
             escape_char(ch, out);
         }
     }
+}
+
+/// Pushes text while turning Taskitty reference tokens (`#tk:board-<id>`,
+/// `#tk:list-<id>`, `#tk:task-<id>`) into clickable anchors. The host surface
+/// (card title, editor preview) intercepts clicks on `.tk-ref` to navigate;
+/// everything else is escaped exactly like plain text.
+fn push_text(out: &mut String, text: &str, inline: bool) {
+    let mut rest = text;
+    while let Some((start, end, kind, id)) = find_tk_ref(rest) {
+        push_plain(out, &rest[..start], inline);
+        // The token itself only ever contains `#`, letters, digits, ':' and '-',
+        // so it can be emitted verbatim inside the anchor.
+        out.push_str(&format!(
+            "<a class=\"tk-ref\" data-tk-kind=\"{kind}\" data-tk-id=\"{id}\">{token}</a>",
+            token = &rest[start..end]
+        ));
+        rest = &rest[end..];
+    }
+    push_plain(out, rest, inline);
+}
+
+/// Finds the first Taskitty reference token in `text`: `#tk:board-<id>`,
+/// `#tk:list-<id>` or `#tk:task-<id>` with a positive integer id. Returns the
+/// byte range plus the kind and parsed id. The prefix and kind are matched
+/// case-insensitively; the digit run must end at a non-alphanumeric boundary so
+/// `#tk:task-15x` is not read as task 15, and zero or overflowing ids do not match.
+fn find_tk_ref(text: &str) -> Option<(usize, usize, &'static str, i64)> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'#' || !text.get(i + 1..i + 4).map_or(false, |p| p.eq_ignore_ascii_case("tk:")) {
+            i += 1;
+            continue;
+        }
+        let kind_start = i + 4;
+        let mut j = kind_start;
+        while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+            j += 1;
+        }
+        if j == kind_start || j >= bytes.len() || bytes[j] != b'-' {
+            i += 1;
+            continue;
+        }
+        let kind: &'static str = match text[kind_start..j].to_ascii_lowercase().as_str() {
+            "board" => "board",
+            "list" => "list",
+            "task" => "task",
+            _ => { i += 1; continue; }
+        };
+        j += 1; // skip '-'
+        let digits_start = j;
+        while j < bytes.len() && bytes[j].is_ascii_digit() {
+            j += 1;
+        }
+        if j == digits_start || (j < bytes.len() && bytes[j].is_ascii_alphanumeric()) {
+            i += 1;
+            continue;
+        }
+        let id = match text[digits_start..j].parse::<i64>() {
+            Ok(v) if v > 0 => v,
+            _ => { i += 1; continue; }
+        };
+        return Some((i, j, kind, id));
+    }
+    None
 }
 
 /// Escapes the five HTML-significant characters.
@@ -743,6 +809,55 @@ mod tests {
         let html = render("<script>alert('x')</script>");
         assert!(!html.contains("<script"), "{html}");
         assert!(html.contains("&lt;script&gt;"), "{html}");
+    }
+
+    #[test]
+    fn tk_ref_tokens_become_links() {
+        let html = render_rich_inline("see #tk:board-3 and #tk:list-6 plus #tk:task-153");
+        assert_eq!(
+            html,
+            "see <a class=\"tk-ref\" data-tk-kind=\"board\" data-tk-id=\"3\">#tk:board-3</a> \
+             and <a class=\"tk-ref\" data-tk-kind=\"list\" data-tk-id=\"6\">#tk:list-6</a> \
+             plus <a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"153\">#tk:task-153</a>"
+        );
+    }
+
+    #[test]
+    fn tk_ref_links_in_block_mode() {
+        let html = render_rich("open #tk:list-6\nthen #tk:task-153");
+        assert!(html.contains("<a class=\"tk-ref\" data-tk-kind=\"list\" data-tk-id=\"6\">#tk:list-6</a>"), "{html}");
+        assert!(html.contains("<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"153\">#tk:task-153</a>"), "{html}");
+    }
+
+    #[test]
+    fn tk_ref_requires_a_valid_shape() {
+        // unknown kind, missing digits, zero id and a trailing alnum stay plain text
+        assert_eq!(render_rich_inline("#tk:project-2"), "#tk:project-2");
+        assert_eq!(render_rich_inline("#tk:board-"), "#tk:board-");
+        assert_eq!(render_rich_inline("#tk:task-0"), "#tk:task-0");
+        assert_eq!(render_rich_inline("x #tk:task-15y"), "x #tk:task-15y");
+    }
+
+    #[test]
+    fn tk_ref_is_case_insensitive_and_keeps_original_text() {
+        let html = render_rich_inline("#TK:Board-7");
+        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"board\" data-tk-id=\"7\">#TK:Board-7</a>");
+    }
+
+    #[test]
+    fn tk_ref_escaping_still_applies_around_tokens() {
+        let html = render_rich_inline("a & b #tk:list-6 < c");
+        assert_eq!(
+            html,
+            "a &amp; b <a class=\"tk-ref\" data-tk-kind=\"list\" data-tk-id=\"6\">#tk:list-6</a> &lt; c"
+        );
+    }
+
+    #[test]
+    fn tk_ref_inside_emphasis_still_links() {
+        let html = render_rich_inline("*see #tk:task-9*");
+        assert!(html.contains("<em>"), "{html}");
+        assert!(html.contains("<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"9\">#tk:task-9</a>"), "{html}");
     }
 
     #[test]

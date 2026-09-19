@@ -1204,6 +1204,19 @@ textarea {
     cursor: pointer;
 }
 
+/* Taskitty reference tokens (#tk:board-/list-/task-) — app navigation links */
+.card-title a.tk-ref {
+    padding: 0 4px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.card-title a.tk-ref:hover {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
 .card-title code {
     padding: 0 4px;
     border-radius: 4px;

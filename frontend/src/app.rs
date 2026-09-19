@@ -1320,6 +1320,106 @@ where
     true
 }
 
+/// Resolves the kind/id of a rendered Taskitty reference token (a `.tk-ref`
+/// anchor produced from `#tk:board-<id>` / `#tk:list-<id>` / `#tk:task-<id>`)
+/// at or above the event target — mirrors [`anchor_url_from_event`].
+pub fn tk_ref_from_event<T>(ev: &T) -> Option<(String, i64)>
+where
+    T: wasm_bindgen::JsCast,
+{
+    let ev = ev.unchecked_ref::<web_sys::Event>();
+    let el = ev.target()?.dyn_into::<web_sys::Element>().ok()?;
+    let anchor = el.closest("a.tk-ref").ok()??;
+    let kind = anchor.get_attribute("data-tk-kind")?;
+    let id: i64 = anchor.get_attribute("data-tk-id")?.parse().ok()?;
+    Some((kind, id))
+}
+
+/// Intercepts a click on a rendered `#tk:` reference token and navigates to the
+/// referenced board, list or task. Swallows the event so the host element (board
+/// card, editor preview) does not treat it as an item activation. Returns `true`
+/// when a reference was handled.
+pub fn handle_tk_ref_click<T>(ev: &T, m: AppModel) -> bool
+where
+    T: wasm_bindgen::JsCast,
+{
+    let Some((kind, id)) = tk_ref_from_event(ev) else { return false };
+    let ev = ev.unchecked_ref::<web_sys::Event>();
+    ev.prevent_default();
+    ev.stop_propagation();
+    leptos::task::spawn_local(async move { navigate_tk_ref(m, kind, id).await });
+    true
+}
+
+/// Navigates to a Taskitty reference target: board → Boards view + select; list
+/// → open the owning board and center on the column; task → open its board/list
+/// and focus the card in the editor. Mirrors [`go_to_moved_list`] for the jump.
+pub async fn navigate_tk_ref(m: AppModel, kind: String, id: i64) {
+    match kind.as_str() {
+        "board" => {
+            // The sidebar summary is authoritative once loaded; only trust an
+            // unknown id while it is still empty (initial load in flight).
+            let boards = m.boards.get();
+            if !boards.is_empty() && !boards.iter().any(|b| b.id == id) {
+                set_status(m, format!("Board #{id} not found"));
+                return;
+            }
+            center_on_list_in_board(m, id, 0);
+        }
+        "list" => match find_board_for_list(m.clone(), id).await {
+            Ok(board_id) => center_on_list_in_board(m, board_id, id),
+            Err(e) => set_status(m, e),
+        },
+        _ => {
+            ensure_detail(m, id).await;
+            let Some(task) = find_resident_or_cached(m, id) else {
+                set_status(m, format!("Task #{id} not found"));
+                return;
+            };
+            if let Ok(board_id) = find_board_for_list(m.clone(), task.list_id).await {
+                center_on_list_in_board(m, board_id, task.list_id);
+            }
+            reopen_editor(m, id).await;
+        }
+    }
+}
+
+/// Finds the board containing `list_id`: the open board graph first, then every
+/// sidebar summary. Returns an error message when no loaded board contains it.
+async fn find_board_for_list(m: AppModel, list_id: i64) -> Result<i64, String> {
+    if let Some(board) = m.board.get_untracked() {
+        if board.lists.iter().any(|l| l.id == list_id) {
+            return Ok(board.id);
+        }
+    }
+    for b in m.boards.get() {
+        if b.lists.iter().any(|l| l.id == list_id) {
+            return Ok(b.id);
+        }
+    }
+    Err(format!("List #{list_id} not found"))
+}
+
+/// Switches to the Boards view, selects `board_id` (when needed) and centers
+/// `list_id` in the viewport — with retries while a fresh board pages in. A list
+/// id of 0 skips centering (plain board selection).
+fn center_on_list_in_board(m: AppModel, board_id: i64, list_id: i64) {
+    if m.active_view.get_untracked() != MainView::Boards {
+        m.active_view.set(MainView::Boards);
+    }
+    let same_board = m.selected.get_untracked() == board_id;
+    if !same_board {
+        select_board(m, board_id);
+        if list_id > 0 {
+            // The board DOM is rebuilt asynchronously by the lazy load (a fresh
+            // board may page in slowly), so retry until the column shell exists.
+            wait_then_center_list(m, list_id, 60);
+        }
+    } else if list_id > 0 && !crate::board::center_on_list(list_id) {
+        wait_then_center_list(m, list_id, 25);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Due-date conversion: local `datetime-local` ⇄ Taskitty UTC ISO-8601
 // ---------------------------------------------------------------------------

@@ -2593,7 +2593,7 @@ leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some
             }
         >
             {move || cover_src.get().map(|src| view! { <img class="card-cover" src=src alt="" /> }.into_any()).unwrap_or_else(|| view! {}.into_any())}
-            <div class="card-top"><div class="card-title" on:click=move |ev| { let _ = crate::app::handle_rich_link_click(&ev); } inner_html=title_html></div><span class="drag-grip">{ "⠿" }</span>
+            <div class="card-top"><div class="card-title" on:click=move |ev| { if !crate::app::handle_tk_ref_click(&ev, m.clone()) { let _ = crate::app::handle_rich_link_click(&ev); } } inner_html=title_html></div><span class="drag-grip">{ "⠿" }</span>
                 <details class="context-menu dismiss-on-outside task-context" on:click=move |ev| { close_context_menu_peers(); stop_propagation(&ev) } on:contextmenu=move |ev| open_context_menu(&ev, ".task-context")>
                     <summary title="Task options"><EllipsisVertical size=17 /></summary>
                     <div class="context-popover">

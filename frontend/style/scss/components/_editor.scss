@@ -833,6 +833,18 @@
    cursor: pointer;
 }
 
+/* Taskitty reference tokens (#tk:board-/list-/task-) — app navigation links */
+.field-preview a.tk-ref {
+   padding: 0 4px;
+   border-radius: 4px;
+   background: color-mix(in srgb, var(--accent) 12%, transparent);
+   text-decoration: none;
+}
+
+.field-preview a.tk-ref:hover {
+   background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
 .field-preview code {
    padding: 1px 4px;
    border-radius: 4px;

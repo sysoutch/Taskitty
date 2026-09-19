@@ -69,6 +69,11 @@ fn open_editor_rich_link<T>(ev: &T, m: AppModel)
 where
     T: wasm_bindgen::JsCast,
 {
+    // Taskitty reference tokens (`#tk:` links) navigate inside the app instead
+    // of opening a browser.
+    if crate::app::handle_tk_ref_click(ev, m) {
+        return;
+    }
     let Some(href) = crate::app::anchor_url_from_event(ev) else { return };
     let ev = ev.unchecked_ref::<web_sys::Event>();
     ev.prevent_default();
