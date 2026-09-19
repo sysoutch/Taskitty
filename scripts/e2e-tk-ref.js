@@ -250,7 +250,7 @@ async function main() {
         // Delete the fixture cards even when a step failed.
         for (const c of created) {
             try {
-                const res = await fetch(`${BASE_URL}/browser-api/tasks/${c.id}`, { method: "DELETE", headers: { origin: "http://127.0.0.1:3000" } });
+                const res = await fetch(`${BASE_URL}/browser-api/tasks/${c.id}`, { method: "DELETE", headers: { origin: BASE_URL } });
                 console.log(`[tk-ref-e2e] cleanup DELETE ${c.id} -> HTTP ${res.status}`);
             } catch (e) {
                 console.warn(`[tk-ref-e2e] cleanup failed for card ${c.id}: ${e.message}`);
