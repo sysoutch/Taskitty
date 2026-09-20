@@ -17,6 +17,7 @@ mod markdown;
 mod notes;
 mod outlook;
 mod report;
+mod tk_preview;
 mod workspace;
 pub mod ipc;
 

@@ -69,6 +69,7 @@ fn close_transient_surfaces(m: AppModel) {
     m.comments_pinned.set(false);
     m.done_note_task.set(None);
     m.editing.set(None);
+    crate::tk_preview::hide(m);
 }
 
 /// Desktop pointer-drag state. WebView2 does not consistently begin native
@@ -311,6 +312,8 @@ pub struct AppModel {
     pub workspaces: RwSignal<Vec<crate::ipc::WorkspaceEntry>>,
     /// Named groups for categorizing workspaces (registry order = display order).
     pub workspace_groups: RwSignal<Vec<crate::ipc::WorkspaceGroup>>,
+    /// Hover-preview payload for `#tk:` reference links (None = hidden); see [`crate::tk_preview`].
+    pub tk_preview: RwSignal<Option<crate::tk_preview::TkPreview>>,
     /// Display name of the workspace currently open (sidebar header).
     pub active_workspace_name: RwSignal<String>,
     /// User-selected visual theme; persisted locally by the browser shell later.
@@ -1416,7 +1419,7 @@ where
 /// attributes. Numeric kinds carry their id; workspace refs carry the canonical
 /// registry path (workspaces are keyed by path, not numeric id); group refs
 /// carry the stable alias or a legacy numeric-id string.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum TkRef {
     Board(i64),
     List(i64),
@@ -1438,6 +1441,12 @@ where
     let ev = ev.unchecked_ref::<web_sys::Event>();
     let el = ev.target()?.dyn_into::<web_sys::Element>().ok()?;
     let anchor = el.closest("a.tk-ref").ok()??;
+    tk_ref_from_element(&anchor)
+}
+
+/// Resolves a rendered `#tk:` reference token from an `.tk-ref` anchor element —
+/// the shared core of [`tk_ref_from_event`] and the hover-preview handlers.
+pub fn tk_ref_from_element(anchor: &web_sys::Element) -> Option<TkRef> {
     let kind = anchor.get_attribute("data-tk-kind")?;
     match kind.as_str() {
         "workspace" => Some(TkRef::Workspace(anchor.get_attribute("data-tk-path")?.to_string())),
@@ -1467,6 +1476,7 @@ where
     let ev = ev.unchecked_ref::<web_sys::Event>();
     ev.prevent_default();
     ev.stop_propagation();
+    crate::tk_preview::hide(m); // the preview must not survive navigation.
     leptos::task::spawn_local(async move { navigate_tk_ref(m, ref_).await });
     true
 }
@@ -2108,6 +2118,7 @@ pub fn App() -> impl IntoView {
         settings_open: RwSignal::new(false),
         workspaces: RwSignal::new(Vec::new()),
         workspace_groups: RwSignal::new(Vec::new()),
+        tk_preview: RwSignal::new(None),
         active_workspace_name: RwSignal::new("My workspace".to_string()),
         theme: RwSignal::new(saved_theme),
         dark_mode: RwSignal::new(saved_dark),
@@ -2343,8 +2354,11 @@ pub fn App() -> impl IntoView {
             on:pointermove=move |ev| crate::board::pointer_drag_move(m, ev.client_x(), ev.client_y())
             on:pointerup=move |ev| crate::board::pointer_drag_finish(m, ev.client_x(), ev.client_y())
             on:pointercancel=move |_| crate::board::pointer_drag_cancel(m)
+            on:pointerover=move |ev| crate::tk_preview::pointer_over(m, &*ev)
+            on:pointerout=move |ev| crate::tk_preview::pointer_out(m, &*ev)
         >
             {crate::board::DragGhost(m)}
+            {crate::tk_preview::TkPreviewOverlay(m.clone())}
             {crate::board::TaskMoveOverlay(m)}
             { if let Some((task_id, _)) = detached_comments {
                 m.comments_task_id.set(Some(task_id));
