@@ -940,6 +940,9 @@ pub struct WorkspaceEntry {
     pub name: String,
     /// Absolute path of the database file.
     pub path: String,
+    /// Stable reference alias for `#tk:workspace-<alias>` refs (never changes on rename).
+    #[serde(default)]
+    pub alias: String,
     /// True for the workspace currently open in this app instance.
     pub active: bool,
     /// True for the built-in default (cannot be removed).
@@ -954,6 +957,9 @@ pub struct WorkspaceEntry {
 pub struct WorkspaceGroup {
     pub id: i64,
     pub name: String,
+    /// Stable reference alias for `#tk:workspacegroup-<alias>` refs (never changes on rename).
+    #[serde(default)]
+    pub alias: String,
 }
 
 /// One entry of a folder listing (`list_dir`).

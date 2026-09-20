@@ -310,6 +310,21 @@
     white-space: nowrap;
 }
 
+/* Stable #tk: reference token shown on workspace rows and group headers */
+.ws-ref-token {
+    overflow: hidden;
+    color: var(--muted);
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 10px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ws-group-head .ws-ref-token {
+    color: var(--text-soft);
+    opacity: .75;
+}
+
 .ws-row>.muted {
     align-self: start;
     padding: 4px 7px;

@@ -150,6 +150,14 @@ fn ws_row(m: AppModel, w: ipc::WorkspaceEntry, groups: Vec<ipc::WorkspaceGroup>)
     let remove_path = assign_path.clone(); // for the remove button (the picker closure moves `assign_path`)
     let current_group = w.group_id; // Copy: drives the select's value
     let is_default = w.default;
+    let alias = w.alias.clone();
+    // Stable ref token shown under the path (survives renames and duplicate names).
+    let ref_token = if alias.is_empty() {
+        view! {}.into_any()
+    } else {
+        let token = format!("#tk:workspace-{alias}");
+        view! { <code class="ws-ref-token" title="Stable reference token (survives renames)">{token}</code> }.into_any()
+    };
     // Group picker: "" = ungrouped; options come from the current group list.
     let group_select = view! {
         <select class="ws-group-select" title="Move to a group (or leave ungrouped)"
@@ -179,6 +187,7 @@ fn ws_row(m: AppModel, w: ipc::WorkspaceEntry, groups: Vec<ipc::WorkspaceGroup>)
                     leptos::task::spawn_local(async move { app::switch_to_workspace(m, p).await });
                 }>{name}</button>
                 <span class="ws-path">{path_label}</span>
+                {ref_token}
             </div>
             {group_select}
             {trailing}
@@ -204,10 +213,19 @@ fn ws_group_block(m: AppModel, g: ipc::WorkspaceGroup, members: Vec<ipc::Workspa
     let rename_name = name.clone(); // captured by the rename handler
     let delete_name = name.clone(); // captured by the delete handler
     let id = g.id;
+    let alias = g.alias.clone();
+    // Stable ref token shown next to the group name (survives renames).
+    let ref_token = if alias.is_empty() {
+        view! {}.into_any()
+    } else {
+        let token = format!("#tk:workspacegroup-{alias}");
+        view! { <code class="ws-ref-token" title="Stable reference token (survives renames)">{token}</code> }.into_any()
+    };
     view! {
-        <div class="ws-group" data-tk-group-id={id.to_string()}>
+        <div class="ws-group" data-tk-group-id={id.to_string()} data-tk-group-alias={alias}>
             <div class="row ws-group-head">
                 <span class="ws-group-name">{name}</span>
+                {ref_token}
                 <span class="muted small">{members.len().to_string()}</span>
                 <button class="icon-btn" title="Rename group" on:click=move |_| {
                     let Some(window) = web_sys::window() else { return; };
@@ -240,11 +258,19 @@ fn ws_ungrouped_block(m: AppModel, members: Vec<ipc::WorkspaceEntry>, groups: Ve
     }
 }
 
-/// Scrolls the named workspace group block into view and flashes it — the landing target for `#tk:workspacegroup-<id>` clicks. Returns false when the block is not mounted yet (the caller retries).
-pub fn center_on_workspace_group(id: i64) -> bool {
+/// Scrolls the workspace group block into view and flashes it — the landing target for `#tk:workspacegroup-<alias>` clicks. Tries the stable alias attribute first, then a legacy numeric id (cards written before aliases existed). Returns false when the block is not mounted yet (the caller retries).
+pub fn center_on_workspace_group(key: &str) -> bool {
     let Some(window) = web_sys::window() else { return false };
     let Some(doc) = window.document() else { return false };
-    let Ok(Some(el)) = doc.query_selector(&format!(".ws-group[data-tk-group-id=\"{id}\"]")) else { return false };
+    // Stable alias first; legacy numeric ids from cards written before aliases.
+    let el = match doc.query_selector(&format!(".ws-group[data-tk-group-alias=\"{key}\"]")).ok().flatten() {
+        Some(el) => el,
+        None if key.parse::<i64>().is_ok() => match doc.query_selector(&format!(".ws-group[data-tk-group-id=\"{key}\"]")).ok().flatten() {
+            Some(el) => el,
+            None => return false,
+        },
+        None => return false,
+    };
     let _ = el.scroll_into_view();
     // Drop the class first so a second click on the same ref restarts the animation.
     let _ = el.class_list().remove(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str("tk-flash")));

@@ -906,7 +906,7 @@ fn list_workspaces(state: State<'_, AppState>) -> Vec<workspace::WorkspaceEntry>
     let reg_file = workspace::registry_file();
     let reg = workspace::Registry::load(&reg_file);
     let db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
-    reg.workspaces.iter().map(|p| workspace::entry_for(p, &db_guard.path, workspace::group_id_for(&reg, p))).collect()
+    reg.workspaces.iter().map(|p| workspace::entry_for(&reg, p, &db_guard.path)).collect()
 }
 
 /// Recursively collects `.sqlite` / `.taskitty` files under `dir_path`.
@@ -936,8 +936,8 @@ fn add_workspace(path: String, state: State<'_, AppState>) -> Result<workspace::
     if !reg.workspaces.iter().any(|x| workspace::same_path_str(x, &path_str)) {
         reg.workspaces.push(path_str.clone());
     }
-    reg.save(&reg_file)?;
-    Ok(workspace::entry_for(&path_str, &db_guard.path, workspace::group_id_for(&reg, &path_str)))
+    reg.save(&reg_file)?; // backfills the new workspace's stable alias before writing
+    Ok(workspace::entry_for(&reg, &path_str, &db_guard.path))
 }
 
 /// Creates a new empty workspace database in the data directory and registers it.
@@ -959,8 +959,8 @@ fn create_workspace(name: String, state: State<'_, AppState>) -> Result<workspac
     if !reg.workspaces.iter().any(|x| workspace::same_path_str(x, &path_str)) {
         reg.workspaces.push(path_str.clone());
     }
-    reg.save(&reg_file)?;
-    Ok(workspace::entry_for(&path_str, &db_guard.path, workspace::group_id_for(&reg, &path_str)))
+    reg.save(&reg_file)?; // backfills the new workspace's stable alias before writing
+    Ok(workspace::entry_for(&reg, &path_str, &db_guard.path))
 }
 
 /// Opens `path` as the active workspace (registering it first when needed).
@@ -976,7 +976,7 @@ fn switch_workspace(path: String, state: State<'_, AppState>) -> Result<workspac
     if workspace::same_path_str(&db_guard.path.to_string_lossy(), &p.to_string_lossy()) {
         // Already active: just report it, no registry churn.
         let reg = workspace::Registry::load(&workspace::registry_file());
-        return Ok(workspace::entry_for(p.to_string_lossy().as_ref(), &db_guard.path, workspace::group_id_for(&reg, p.to_string_lossy().as_ref())));
+        return Ok(workspace::entry_for(&reg, p.to_string_lossy().as_ref(), &db_guard.path));
     }
     let new_db = AppDb::open(&p).map_err(|e| format!("cannot open {}: {e}", p.display()))?;
     *db_guard = new_db;
@@ -988,8 +988,8 @@ fn switch_workspace(path: String, state: State<'_, AppState>) -> Result<workspac
         reg.workspaces.push(path_str.clone());
     }
     reg.active = Some(path_str.clone());
-    reg.save(&reg_file)?;
-    Ok(workspace::entry_for(p.to_string_lossy().as_ref(), &db_guard.path, workspace::group_id_for(&reg, &path_str)))
+    reg.save(&reg_file)?; // backfills the new workspace's stable alias before writing
+    Ok(workspace::entry_for(&reg, p.to_string_lossy().as_ref(), &db_guard.path))
 }
 
 /// Removes a workspace from the list (the file itself is never deleted). The
@@ -1011,6 +1011,8 @@ fn forget_workspace(path: String, state: State<'_, AppState>) -> Result<(), Stri
     let reg_file = workspace::registry_file();
     let mut reg = workspace::Registry::load(&reg_file);
     reg.workspaces.retain(|x| !workspace::same_path_str(x, &path_str));
+    // Free the alias too so a re-registered file can derive a fresh one.
+    workspace::forget_alias(&mut reg, &path_str);
     if reg.active.as_deref().map(|a| workspace::same_path_str(a, &path_str)) == Some(true) {
         reg.active = Some(default_path.to_string_lossy().into_owned());
     }

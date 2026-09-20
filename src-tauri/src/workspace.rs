@@ -17,6 +17,11 @@ use std::path::{Path, PathBuf};
 pub struct WorkspaceGroup {
     pub id: i64,
     pub name: String,
+    /// Stable reference alias (`#tk:workspacegroup-<alias>`). Derived from the
+    /// display name when the group is created and then persisted — renaming the
+    /// group never changes its alias.
+    #[serde(default)]
+    pub alias: String,
 }
 
 /// One row of the workspace list shown to the user (IPC payload).
@@ -26,6 +31,10 @@ pub struct WorkspaceEntry {
     pub name: String,
     /// Absolute path of the database file.
     pub path: String,
+    /// Stable reference alias (`#tk:workspace-<alias>`). Derived from the display
+    /// name at first registration and persisted in the registry — it never changes
+    /// when the workspace is renamed.
+    pub alias: String,
     /// True for the workspace currently open in this app instance.
     pub active: bool,
     /// True for the built-in default (`taskitty.sqlite`), which cannot be removed.
@@ -72,18 +81,28 @@ pub struct Registry {
     /// Workspace path → group id. Workspaces without an entry are ungrouped.
     #[serde(default)]
     pub group_of: std::collections::HashMap<String, i64>,
+    /// Stable reference alias per workspace (registry path spelling → slug), used by
+    /// `#tk:workspace-<alias>` refs. Backfilled from the display name at first sight;
+    /// persisted afterwards so renaming a workspace never changes its alias.
+    #[serde(default)]
+    pub aliases: std::collections::HashMap<String, String>,
 }
 
 impl Registry {
     pub fn load(file: &Path) -> Self {
-        std::fs::read_to_string(file)
+        let mut reg: Registry = std::fs::read_to_string(file)
             .ok()
             .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // Old files predate aliases: derive them now so every entry is addressable.
+        reg.backfill_aliases();
+        reg
     }
 
-    /// Persists the registry (creates parent folders as needed).
-    pub fn save(&self, file: &Path) -> Result<(), String> {
+    /// Persists the registry (creates parent folders as needed). Backfills any
+    /// missing stable aliases first, so a save always stores a complete registry.
+    pub fn save(&mut self, file: &Path) -> Result<(), String> {
+        self.backfill_aliases();
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
         }
@@ -104,6 +123,81 @@ impl Registry {
             None => { self.members.retain(|path, _| !same_path_str(path, workspace_path)); }
         }
     }
+
+    /// Fills in every missing stable alias so each group and workspace is addressable by
+    /// `#tk:` ref. Aliases derive from the CURRENT display name only at first sight; once
+    /// stored they are kept forever (renames never touch them). Collisions get a `-2`,
+    /// `-3`… suffix in registry order, which makes the result deterministic for a given file.
+    pub fn backfill_aliases(&mut self) {
+        // Groups: alias lives on the group itself (its own namespace — refs use a different kind).
+        let mut taken: std::collections::HashSet<String> =
+            self.groups.iter().map(|g| g.alias.to_lowercase()).collect();
+        for group in &mut self.groups {
+            if !group.alias.trim().is_empty() {
+                continue;
+            }
+            let base = alias_from_name(&group.name).unwrap_or_else(|| format!("group-{}", group.id));
+            group.alias = unique_alias(base, &taken);
+            taken.insert(group.alias.to_lowercase());
+        }
+
+        // Workspaces: path → alias map (registry spelling of the path as key).
+        let mut taken: std::collections::HashSet<String> =
+            self.aliases.values().map(|a| a.to_lowercase()).collect();
+        for path in self.workspaces.iter() {
+            if self.aliases.iter().any(|(key, _)| same_path_str(key, path)) {
+                continue;
+            }
+            let base = alias_from_name(&display_name(Path::new(path))).unwrap_or_else(|| "workspace".to_string());
+            let alias = unique_alias(base, &taken);
+            taken.insert(alias.to_lowercase());
+            self.aliases.insert(path.clone(), alias);
+        }
+    }
+}
+
+/// Derives a stable reference alias from a display name: lowercase ASCII slug where every
+/// run of non-alphanumeric characters collapses to a single `-` (so spaces, punctuation and
+/// unicode all become token-safe). Returns `None` when nothing usable remains — callers pick
+/// a fallback. The result is what makes `#tk:` refs work for names that contain whitespace.
+pub fn alias_from_name(name: &str) -> Option<String> {
+    let mut slug = String::new();
+    for ch in name.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+        } else if !slug.ends_with('-') && !slug.is_empty() {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() { None } else { Some(slug) }
+}
+
+/// Picks an unused variant of `base` against the taken set (case-insensitive): on a
+/// collision appends `-2`, `-3`, … until the alias is free.
+fn unique_alias(base: String, taken: &std::collections::HashSet<String>) -> String {
+    if !taken.contains(&base.to_lowercase()) {
+        return base;
+    }
+    let mut n = 2u32;
+    loop {
+        let candidate = format!("{base}-{n}");
+        if !taken.contains(&candidate.to_lowercase()) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+/// The stable alias registered for `path` (case-insensitive on Windows/macOS, like every
+/// other path comparison here). `None` when the workspace is not registered.
+pub fn alias_for(reg: &Registry, path: &str) -> Option<String> {
+    reg.aliases.iter().find(|(key, _)| same_path_str(key, path)).map(|(_, alias)| alias.clone())
+}
+
+/// Removes a workspace's alias entry (used when the workspace is forgotten).
+pub fn forget_alias(reg: &mut Registry, path: &str) {
+    reg.aliases.retain(|key, _| !same_path_str(key, path));
 }
 
 /// True for file names that can be a Taskitty workspace database.
@@ -168,15 +262,17 @@ pub fn sanitize_workspace_name(input: &str) -> String {
     if trimmed.is_empty() { "workspace".to_string() } else { trimmed.to_string() }
 }
 
-/// Prepares one row for `list_workspaces`.
-pub fn entry_for(path: &str, active_path: &Path, group_id: Option<i64>) -> WorkspaceEntry {
+/// Prepares one row for `list_workspaces`: display name, stable alias and group
+/// assignment all come from the registry.
+pub fn entry_for(reg: &Registry, path: &str, active_path: &Path) -> WorkspaceEntry {
     let default = same_path_str(path, &default_db_path().to_string_lossy());
     WorkspaceEntry {
         name: display_name(Path::new(path)),
         path: path.to_string(),
+        alias: alias_for(reg, path).unwrap_or_else(|| "workspace".into()),
         active: same_path_str(path, &active_path.to_string_lossy()),
         default,
-        group_id,
+        group_id: group_id_for(reg, path),
     }
 }
 
@@ -186,7 +282,9 @@ pub fn next_group_id(reg: &Registry) -> i64 {
 }
 
 /// Creates a named group. Names are trimmed; empty names and duplicates
-/// (case-insensitive, like the path comparisons above) are rejected.
+/// (case-insensitive, like the path comparisons above) are rejected. The stable
+/// alias is derived from the name at creation only — it is persisted with the
+/// group and never changes when the group is renamed.
 pub fn create_group(reg: &mut Registry, name: &str) -> Result<WorkspaceGroup, String> {
     let clean = name.trim();
     if clean.is_empty() {
@@ -195,12 +293,16 @@ pub fn create_group(reg: &mut Registry, name: &str) -> Result<WorkspaceGroup, St
     if reg.groups.iter().any(|g| g.name.eq_ignore_ascii_case(clean)) {
         return Err(format!("a group named “{clean}” already exists"));
     }
-    let group = WorkspaceGroup { id: next_group_id(reg), name: clean.to_string() };
+    let id = next_group_id(reg);
+    let taken: std::collections::HashSet<String> = reg.groups.iter().map(|g| g.alias.to_lowercase()).collect();
+    let base = alias_from_name(clean).unwrap_or_else(|| format!("group-{id}"));
+    let group = WorkspaceGroup { id, name: clean.to_string(), alias: unique_alias(base, &taken) };
     reg.groups.push(group.clone());
     Ok(group)
 }
 
-/// Renames a group; its workspaces keep their assignment.
+/// Renames a group; its workspaces keep their assignment and — importantly for
+/// `#tk:workspacegroup-<alias>` refs — so does its stable alias.
 pub fn rename_group(reg: &mut Registry, id: i64, name: &str) -> Result<WorkspaceGroup, String> {
     let clean = name.trim();
     if clean.is_empty() {
@@ -560,7 +662,7 @@ mod tests {
     fn registry_roundtrip_and_corrupt_file_falls_back_to_empty() {
         let file = temp_dir().join("workspaces.json");
 
-        let reg = Registry { workspaces: vec!["a".into(), "b".into()], active: Some("b".into()), ..Default::default() };
+        let mut reg = Registry { workspaces: vec!["a".into(), "b".into()], active: Some("b".into()), ..Default::default() };
         reg.save(&file).unwrap();
         let loaded = Registry::load(&file);
         assert_eq!(loaded.workspaces, vec!["a", "b"]);
@@ -748,16 +850,97 @@ mod tests {
     }
 
     #[test]
-    fn entry_for_carries_the_group_id() {
+    fn entry_for_carries_group_and_alias() {
         let mut reg = Registry::default();
         reg.workspaces.push("C:\\data\\a.sqlite".into());
         create_group(&mut reg, "Work").unwrap();
         assign_workspace(&mut reg, "C:\\data\\a.sqlite", Some(1)).unwrap();
+        reg.backfill_aliases();
 
-        let with_group = entry_for("C:\\data\\a.sqlite", Path::new("C:\\data\\other.sqlite"), group_id_for(&reg, "C:\\data\\a.sqlite"));
+        let with_group = entry_for(&reg, "C:\\data\\a.sqlite", Path::new("C:\\data\\other.sqlite"));
         assert_eq!(with_group.group_id, Some(1));
-        let ungrouped = entry_for("C:\\data\\b.sqlite", Path::new("C:\\data\\other.sqlite"), None);
+        assert_eq!(with_group.alias, "a");
+        // Unregistered paths still produce a row (ungrouped, fallback alias).
+        let ungrouped = entry_for(&reg, "C:\\data\\b.sqlite", Path::new("C:\\data\\other.sqlite"));
         assert_eq!(ungrouped.group_id, None);
+    }
+
+    #[test]
+    fn alias_from_name_slugifies_display_names() {
+        assert_eq!(alias_from_name("URage").as_deref(), Some("urage"));
+        assert_eq!(alias_from_name("My Project!").as_deref(), Some("my-project"));
+        assert_eq!(alias_from_name("a--b  c").as_deref(), Some("a-b-c"));
+        assert_eq!(alias_from_name("Taskitty-Rust").as_deref(), Some("taskitty-rust"));
+        // Nothing usable remains → None (callers pick a fallback).
+        assert_eq!(alias_from_name("..."), None);
+        assert_eq!(alias_from_name("   "), None);
+    }
+
+    #[test]
+    fn group_alias_is_unique_and_stable_across_renames() {
+        let mut reg = Registry::default();
+        let g1 = create_group(&mut reg, "Work").unwrap();
+        assert_eq!(g1.alias, "work");
+        // Same slug from a differently-spelled name gets the -2 suffix.
+        let g2 = create_group(&mut reg, "Work 2").unwrap();
+        assert_eq!(g2.alias, "work-2");
+        let g3 = create_group(&mut reg, "Work-2").unwrap();
+        assert_eq!(g3.alias, "work-2-2");
+
+        // Renaming never changes the alias — that is what keeps refs stable.
+        rename_group(&mut reg, g1.id, "Renamed Projects").unwrap();
+        let renamed = reg.groups.iter().find(|g| g.id == g1.id).unwrap();
+        assert_eq!(renamed.name.as_str(), "Renamed Projects");
+        assert_eq!(renamed.alias, "work");
+
+        // A name with no slug-usable characters falls back to group-<id>.
+        let g4 = create_group(&mut reg, "!!!").unwrap();
+        assert_eq!(g4.alias, format!("group-{}", g4.id));
+    }
+
+    #[test]
+    fn registry_backfills_aliases_for_old_files_and_persists_them() {
+        let file = temp_dir().join("old-aliases.json");
+        // A pre-alias registry: workspaces + two same-named groups, no alias fields anywhere.
+        std::fs::write(
+            &file,
+            r#"{"workspaces":["C:\\data\\a.sqlite","D:\\other\\b.taskitty"],"groups":[{"id":1,"name":"My Group"},{"id":2,"name":"my group"}]}"#,
+        )
+        .unwrap();
+
+        let mut reg = Registry::load(&file);
+        assert_eq!(alias_for(&reg, "C:\\data\\a.sqlite").as_deref(), Some("a"));
+        assert_eq!(alias_for(&reg, "D:\\other\\b.taskitty").as_deref(), Some("b"));
+        // Duplicate display names get deterministic collision suffixes in registry order.
+        assert_eq!(reg.groups[0].alias.as_str(), "my-group");
+        assert_eq!(reg.groups[1].alias.as_str(), "my-group-2");
+
+        // Saving persists the derived aliases; a reload keeps them (stable).
+        reg.save(&file).unwrap();
+        let mut back = Registry::load(&file);
+        assert_eq!(back.aliases, reg.aliases);
+        assert_eq!(back.groups[0].alias.as_str(), "my-group");
+        assert_eq!(back.groups[1].alias.as_str(), "my-group-2");
+
+        // Renaming a group afterwards does not touch its alias.
+        rename_group(&mut back, 1, "Totally Different").unwrap();
+        assert_eq!(back.groups[0].alias.as_str(), "my-group");
+    }
+
+    #[test]
+    fn workspace_alias_collisions_get_suffixed_in_registry_order() {
+        let mut reg = Registry::default();
+        // Same file stem in two different folders → same display name.
+        reg.workspaces.push("C:\\one\\a.sqlite".into());
+        reg.workspaces.push("D:\\two\\a.sqlite".into());
+        reg.backfill_aliases();
+
+        assert_eq!(alias_for(&reg, "C:\\one\\a.sqlite").as_deref(), Some("a"));
+        assert_eq!(alias_for(&reg, "D:\\two\\a.sqlite").as_deref(), Some("a-2"));
+
+        // Forgetting a workspace frees its alias entry.
+        forget_alias(&mut reg, "C:\\one\\a.sqlite");
+        assert_eq!(alias_for(&reg, "c:\\ONE\\A.SQLITE"), None);
     }
 }
 

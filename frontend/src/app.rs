@@ -869,14 +869,14 @@ fn wait_then_center_list(m: AppModel, list_id: i64, attempts_left: u32) {
 }
 
 /// Retries [`crate::workspace::center_on_workspace_group`] on a timer — the Workspaces view (and its group blocks) may not be mounted yet right after a view switch. Surfaces "not found" when every attempt misses.
-fn wait_then_center_group(m: AppModel, group_id: i64, attempts_left: u32) {
+fn wait_then_center_group(m: AppModel, group_key: String, attempts_left: u32) {
     let Some(window) = web_sys::window() else { return };
     let callback = Closure::once_into_js(move || {
-        if !crate::workspace::center_on_workspace_group(group_id) {
+        if !crate::workspace::center_on_workspace_group(&group_key) {
             if attempts_left > 1 {
-                wait_then_center_group(m, group_id, attempts_left - 1);
+                wait_then_center_group(m, group_key.clone(), attempts_left - 1);
             } else {
-                set_status(m, format!("Workspace group #{group_id} not found"));
+                set_status(m, format!("Workspace group #{group_key} not found"));
             }
         }
     });
@@ -1414,15 +1414,17 @@ where
 
 /// A rendered `#tk:` reference target resolved from a `.tk-ref` anchor's data
 /// attributes. Numeric kinds carry their id; workspace refs carry the canonical
-/// registry path (workspaces are keyed by path, not numeric id).
+/// registry path (workspaces are keyed by path, not numeric id); group refs
+/// carry the stable alias or a legacy numeric-id string.
 #[derive(Debug, Clone)]
 pub enum TkRef {
     Board(i64),
     List(i64),
     Task(i64),
     Workspace(String),
-    /// Workspace group id (groups are keyed by numeric id; names may contain spaces).
-    WorkspaceGroup(i64),
+    /// Workspace group key: the stable alias (preferred) or a legacy numeric id
+    /// from cards written before aliases existed.
+    WorkspaceGroup(String),
 }
 
 /// Resolves a rendered Taskitty reference token (a `.tk-ref` anchor produced
@@ -1439,13 +1441,14 @@ where
     let kind = anchor.get_attribute("data-tk-kind")?;
     match kind.as_str() {
         "workspace" => Some(TkRef::Workspace(anchor.get_attribute("data-tk-path")?.to_string())),
+        // Group keys are stable aliases (or legacy numeric ids) — keep the raw string.
+        "workspacegroup" => Some(TkRef::WorkspaceGroup(anchor.get_attribute("data-tk-id")?.to_string())),
         _ => {
             let id: i64 = anchor.get_attribute("data-tk-id")?.parse().ok()?;
             Some(match kind.as_str() {
                 "board" => TkRef::Board(id),
                 "list" => TkRef::List(id),
                 "task" => TkRef::Task(id),
-                "workspacegroup" => TkRef::WorkspaceGroup(id),
                 _ => return None,
             })
         }
@@ -1475,18 +1478,22 @@ where
 pub async fn navigate_tk_ref(m: AppModel, ref_: TkRef) {
     match ref_ {
         TkRef::Workspace(path) => switch_to_workspace(m, path).await,
-        TkRef::WorkspaceGroup(id) => {
-            // The group list is authoritative once loaded; only trust an unknown id
-            // while it is still empty (initial load in flight).
+        TkRef::WorkspaceGroup(key) => {
+            // The key is a stable alias or a legacy numeric id; the group list is
+            // authoritative once loaded (only trust an unknown key while it is still
+            // empty, i.e. initial load in flight).
             let groups = m.workspace_groups.get();
-            if !groups.is_empty() && !groups.iter().any(|g| g.id == id) {
-                set_status(m, format!("Workspace group #{id} not found"));
+            let known = groups.iter().any(|g| {
+                (!g.alias.is_empty() && g.alias.eq_ignore_ascii_case(&key)) || g.id.to_string() == key
+            });
+            if !groups.is_empty() && !known {
+                set_status(m, format!("Workspace group #{key} not found"));
                 return;
             }
             if m.active_view.get_untracked() != MainView::Workspaces {
                 m.active_view.set(MainView::Workspaces);
             }
-            wait_then_center_group(m, id, 25);
+            wait_then_center_group(m, key, 25);
         }
         TkRef::Board(id) => {
             // The sidebar summary is authoritative once loaded; only trust an
@@ -1541,10 +1548,13 @@ pub fn tk_names(m: &AppModel) -> crate::markdown::TkNames {
         .workspaces
         .get()
         .iter()
-        .map(|w| (w.name.clone(), w.path.clone()))
+        .map(|w| crate::markdown::WorkspaceName { name: w.name.clone(), path: w.path.clone(), alias: w.alias.clone() })
         .collect();
     for g in m.workspace_groups.get().iter() {
-        names.groups.insert(g.id, g.name.clone());
+        names.groups.insert(g.id, g.name.clone()); // legacy numeric refs keep resolving
+        if !g.alias.is_empty() {
+            names.group_aliases.insert(g.alias.to_lowercase(), g.name.clone());
+        }
     }
     names
 }

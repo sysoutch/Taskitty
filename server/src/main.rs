@@ -170,7 +170,7 @@ async fn browser_set_task_hidden(headers: HeaderMap, State(state): State<Browser
 async fn browser_workspaces() -> Result<Json<Vec<workspace::WorkspaceEntry>>, (StatusCode, String)> {
     let reg = workspace::Registry::load(&workspace::registry_file());
     let active_path: std::path::PathBuf = reg.active.clone().map(Into::into).unwrap_or_else(workspace::default_db_path);
-    Ok(Json(reg.workspaces.iter().map(|p| workspace::entry_for(p, &active_path, workspace::group_id_for(&reg, p))).collect()))
+    Ok(Json(reg.workspaces.iter().map(|p| workspace::entry_for(&reg, p, &active_path)).collect()))
 }
 
 /// GET /browser-api/workspace-groups — mirrors the desktop `list_workspace_groups`
