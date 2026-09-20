@@ -868,6 +868,21 @@ fn wait_then_center_list(m: AppModel, list_id: i64, attempts_left: u32) {
     let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 120);
 }
 
+/// Retries [`crate::workspace::center_on_workspace_group`] on a timer — the Workspaces view (and its group blocks) may not be mounted yet right after a view switch. Surfaces "not found" when every attempt misses.
+fn wait_then_center_group(m: AppModel, group_id: i64, attempts_left: u32) {
+    let Some(window) = web_sys::window() else { return };
+    let callback = Closure::once_into_js(move || {
+        if !crate::workspace::center_on_workspace_group(group_id) {
+            if attempts_left > 1 {
+                wait_then_center_group(m, group_id, attempts_left - 1);
+            } else {
+                set_status(m, format!("Workspace group #{group_id} not found"));
+            }
+        }
+    });
+    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 120);
+}
+
 pub async fn create_new_board(m: AppModel, name: String) {
     crate::ipc::dbg_log(&format!("create_board start name={name:?}")).await;
     match crate::ipc::create_board(name, None).await {
@@ -1406,11 +1421,13 @@ pub enum TkRef {
     List(i64),
     Task(i64),
     Workspace(String),
+    /// Workspace group id (groups are keyed by numeric id; names may contain spaces).
+    WorkspaceGroup(i64),
 }
 
 /// Resolves a rendered Taskitty reference token (a `.tk-ref` anchor produced
 /// from `#tk:board-<id>` / `#tk:list-<id>` / `#tk:task-<id>` /
-/// `#tk:workspace-<name-or-path>`) at or above the event target — mirrors
+/// `#tk:workspacegroup-<id>` / `#tk:workspace-<name-or-path>`) at or above the event target — mirrors
 /// [`anchor_url_from_event`].
 pub fn tk_ref_from_event<T>(ev: &T) -> Option<TkRef>
 where
@@ -1428,6 +1445,7 @@ where
                 "board" => TkRef::Board(id),
                 "list" => TkRef::List(id),
                 "task" => TkRef::Task(id),
+                "workspacegroup" => TkRef::WorkspaceGroup(id),
                 _ => return None,
             })
         }
@@ -1457,6 +1475,19 @@ where
 pub async fn navigate_tk_ref(m: AppModel, ref_: TkRef) {
     match ref_ {
         TkRef::Workspace(path) => switch_to_workspace(m, path).await,
+        TkRef::WorkspaceGroup(id) => {
+            // The group list is authoritative once loaded; only trust an unknown id
+            // while it is still empty (initial load in flight).
+            let groups = m.workspace_groups.get();
+            if !groups.is_empty() && !groups.iter().any(|g| g.id == id) {
+                set_status(m, format!("Workspace group #{id} not found"));
+                return;
+            }
+            if m.active_view.get_untracked() != MainView::Workspaces {
+                m.active_view.set(MainView::Workspaces);
+            }
+            wait_then_center_group(m, id, 25);
+        }
         TkRef::Board(id) => {
             // The sidebar summary is authoritative once loaded; only trust an
             // unknown id while it is still empty (initial load in flight).
@@ -1487,9 +1518,10 @@ pub async fn navigate_tk_ref(m: AppModel, ref_: TkRef) {
 
 /// Snapshots display names for resolving `#tk:` reference tokens at render time:
 /// sidebar board summaries, the open board graph and the task detail cache (the
-/// freshest source — it wins on conflicts), plus the workspace registry. Reads
-/// are untracked: labels are best-effort and fall back to raw token text when a
-/// target is not loaded yet.
+/// freshest source — it wins on conflicts), plus the workspace registry and its
+/// named groups. Board/task reads are untracked (labels are best-effort); the
+/// workspace/group reads are tracked so card titles re-render once that data
+/// arrives late (it loads asynchronously at startup).
 pub fn tk_names(m: &AppModel) -> crate::markdown::TkNames {
     let mut names = crate::markdown::TkNames::empty();
     let open_board = m.board.get_untracked();
@@ -1507,10 +1539,13 @@ pub fn tk_names(m: &AppModel) -> crate::markdown::TkNames {
     }
     names.workspaces = m
         .workspaces
-        .get_untracked()
+        .get()
         .iter()
         .map(|w| (w.name.clone(), w.path.clone()))
         .collect();
+    for g in m.workspace_groups.get().iter() {
+        names.groups.insert(g.id, g.name.clone());
+    }
     names
 }
 
@@ -2251,6 +2286,10 @@ pub fn App() -> impl IntoView {
         }
     });
 
+    // Known workspaces + groups (drives the Workspaces view, sidebar header and
+    // #tk: ref resolution) — desktop via Tauri IPC, browser mode via /browser-api.
+    leptos::task::spawn_local(async move { refresh_workspaces(m).await });
+
     if crate::ipc::is_tauri() {
         // Workspace-wide data (Unity loads milestones/members for the whole app).
         leptos::task::spawn_local(async move {
@@ -2269,8 +2308,6 @@ pub fn App() -> impl IntoView {
         // Profile identity of the active workspace (rail avatar initial).
         leptos::task::spawn_local(async move { refresh_my_member(m).await });
 
-        // Known workspaces (drives the Workspaces view and the sidebar header).
-        leptos::task::spawn_local(async move { refresh_workspaces(m).await });
         leptos::task::spawn_local(async move { if let Ok(maximized) = crate::ipc::window_is_maximized().await { m.window_maximized.set(maximized); } });
     } else {
         //set_status(m, "Browser mode: board reads plus creating boards, lists, and tasks are available.");

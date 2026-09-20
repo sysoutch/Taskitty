@@ -5612,6 +5612,21 @@ textarea {
   border-top: 1px dashed var(--line);
 }
 
+/* #tk:workspacegroup-<id> navigation target: brief highlight when a ref click lands here */
+.ws-group.tk-flash {
+  animation: ws-group-flash 1.4s ease-out;
+}
+
+@keyframes ws-group-flash {
+  0% {
+    background-color: color-mix(in srgb, var(--accent) 26%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: none;
+  }
+}
 .ws-group-head {
   justify-content: flex-start;
   gap: 8px;

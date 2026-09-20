@@ -975,6 +975,7 @@ pub struct DirListing {
 
 /// `list_workspaces()` → known databases; the default is first, `active` = open now.
 pub async fn list_workspaces() -> Result<Vec<WorkspaceEntry>, String> {
+    if !is_tauri() { return browser_get("/browser-api/workspaces").await; }
     invoke("list_workspaces", Map::new()).await
 }
 
@@ -1010,6 +1011,7 @@ pub async fn forget_workspace(path: String) -> Result<(), String> {
 
 /// `list_workspace_groups()` → named groups in registry order.
 pub async fn list_workspace_groups() -> Result<Vec<WorkspaceGroup>, String> {
+    if !is_tauri() { return browser_get("/browser-api/workspace-groups").await; }
     invoke("list_workspace_groups", Map::new()).await
 }
 

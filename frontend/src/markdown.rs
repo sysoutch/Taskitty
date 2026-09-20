@@ -58,6 +58,8 @@ pub struct TkNames {
     pub tasks: HashMap<i64, String>,
     /// Registered workspaces as (display name, path) pairs in registry order.
     pub workspaces: Vec<(String, String)>,
+    /// Workspace group id → group name.
+    pub groups: HashMap<i64, String>,
 }
 
 impl TkNames {
@@ -74,6 +76,8 @@ enum TkToken<'a> {
     Task(i64),
     /// Workspace display name or path, exactly as written.
     Workspace(&'a str),
+    /// Workspace group id (groups are keyed by numeric id; names may contain spaces).
+    WorkspaceGroup(i64),
 }
 
 /// Converts Markdown to display HTML while treating input HTML as plain text.
@@ -240,8 +244,8 @@ fn push_plain(out: &mut String, text: &str, inline: bool) {
 }
 
 /// Pushes text while turning Taskitty reference tokens (`#tk:board-<id>`,
-/// `#tk:list-<id>`, `#tk:task-<id>` and `#tk:workspace-<name-or-path>`) into
-/// clickable anchors. When a token resolves against `names` the anchor shows
+/// `#tk:list-<id>`, `#tk:task-<id>`, `#tk:workspacegroup-<id>` and
+/// `#tk:workspace-<name-or-path>`) into clickable anchors. When a token resolves against `names` the anchor shows
 /// the referenced item's display name; numeric refs that do not resolve keep
 /// the raw token as label (clicking surfaces "not found"), while workspace
 /// refs without a registry hit stay plain text. The host surface (card title,
@@ -255,6 +259,7 @@ fn push_text(out: &mut String, text: &str, inline: bool, names: &TkNames) {
             TkToken::Board(id) => push_id_ref(out, "board", id, names.boards.get(&id), &rest[start..end]),
             TkToken::List(id) => push_id_ref(out, "list", id, names.lists.get(&id), &rest[start..end]),
             TkToken::Task(id) => push_id_ref(out, "task", id, names.tasks.get(&id), &rest[start..end]),
+            TkToken::WorkspaceGroup(id) => push_id_ref(out, "workspacegroup", id, names.groups.get(&id), &rest[start..end]),
             TkToken::Workspace(ref_) => match resolve_workspace(names, ref_) {
                 Some((name, path)) => out.push_str(&format!(
                     "<a class=\"tk-ref\" data-tk-kind=\"workspace\" data-tk-path=\"{}\">{}</a>",
@@ -281,8 +286,8 @@ fn push_id_ref(out: &mut String, kind: &'static str, id: i64, label: Option<&Str
 }
 
 /// Finds the first Taskitty reference token in `text`: `#tk:board-<id>`,
-/// `#tk:list-<id>` and `#tk:task-<id>` take a positive integer id;
-/// `#tk:workspace-<ref>` takes a display name or database path (a run of word
+/// `#tk:list-<id>`, `#tk:task-<id>` and `#tk:workspacegroup-<id>` take a positive
+/// integer id; `#tk:workspace-<ref>` takes a display name or database path (a run of word
 /// characters plus the path separators `\ / : . -`). Returns the byte range
 /// plus the parsed token. The prefix and kind are matched case-insensitively;
 /// for numeric kinds the digit run must end at a non-alphanumeric boundary so
@@ -308,7 +313,7 @@ fn find_tk_ref<'a>(text: &'a str) -> Option<(usize, usize, TkToken<'a>)> {
         let kind = text[kind_start..j].to_ascii_lowercase();
         j += 1; // skip '-'
         match kind.as_str() {
-            "board" | "list" | "task" => {
+            "board" | "list" | "task" | "workspacegroup" => {
                 let digits_start = j;
                 while j < bytes.len() && bytes[j].is_ascii_digit() {
                     j += 1;
@@ -324,6 +329,7 @@ fn find_tk_ref<'a>(text: &'a str) -> Option<(usize, usize, TkToken<'a>)> {
                 return Some((i, j, match kind.as_str() {
                     "board" => TkToken::Board(id),
                     "list" => TkToken::List(id),
+                    "workspacegroup" => TkToken::WorkspaceGroup(id),
                     _ => TkToken::Task(id),
                 }));
             }
@@ -1033,6 +1039,35 @@ mod tests {
         names.workspaces.push(("Foo".into(), "C:\\Data\\foo.sqlite".into()));
         let html = render_rich_inline_named("#TK:WORKSPACE-FOO", &names);
         assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspace\" data-tk-path=\"C:\\Data\\foo.sqlite\">Foo</a>");
+    }
+
+    #[test]
+    fn tk_ref_workspace_group_resolves_by_id() {
+        let mut names = TkNames::empty();
+        names.groups.insert(2, "Personal".into());
+        let html = render_rich_inline_named("see #tk:workspacegroup-2 for details", &names);
+        assert_eq!(
+            html,
+            "see <a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"2\">Personal</a> for details"
+        );
+    }
+
+    #[test]
+    fn tk_ref_workspace_group_unknown_id_keeps_raw_token_label() {
+        // Like other numeric kinds: unknown ids stay links, clicking surfaces "not found".
+        let html = render_rich_inline_named("#tk:workspacegroup-99", &TkNames::empty());
+        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"99\">#tk:workspacegroup-99</a>");
+    }
+
+    #[test]
+    fn tk_ref_workspace_group_requires_a_valid_shape() {
+        // Missing digits and zero ids stay plain text; the kind is case-insensitive.
+        assert_eq!(render_rich_inline_named("#tk:workspacegroup-", &TkNames::empty()), "#tk:workspacegroup-");
+        assert_eq!(render_rich_inline_named("#tk:workspacegroup-0", &TkNames::empty()), "#tk:workspacegroup-0");
+        let mut names = TkNames::empty();
+        names.groups.insert(4, "Work".into());
+        let html = render_rich_inline_named("#TK:WORKSPACEGROUP-4", &names);
+        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"4\">Work</a>");
     }
 
     #[test]

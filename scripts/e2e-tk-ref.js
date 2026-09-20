@@ -10,15 +10,16 @@
 //
 // What it does:
 //   1. Discovers the first board that has at least one list and at least one task via /browser-api.
-//   2. Loads the app headlessly, then creates four temporary cards in the shortest of its first three
+//   2. Loads the app headlessly, then creates temporary cards in the shortest of its first three
 //      lists (same-origin fetch from inside the page so the server's write-origin check passes):
 //        - a title containing #tk:task-<id> pointing at an existing card on that board,
 //        - a title containing #tk:list-<id> pointing at another column of the same board,
 //        - invalid tokens (#tk:board-0 / #tk:nope-1) which must stay plain text,
-//        - a valid #tk:board-<id> plus an unknown #tk:workspace-<name> (no registry in browser mode).
+//        - a valid #tk:board-<id> plus an unknown #tk:workspace-<name>,
+//        - (when the registry has workspaces/groups) known #tk:workspace- and #tk:workspacegroup- refs.
 //   3. Reloads and verifies rendering + clicks each rendered .tk-ref anchor:
-//        - resolved display names: task/list/board anchors show the referenced item's NAME, not the token,
-//        - unknown workspace tokens stay plain text (workspace IPC is Tauri-only),
+//        - resolved display names: task/list/board/workspace/group anchors show the referenced item's NAME, not the token,
+//        - unknown workspace tokens stay plain text (no registry hit),
 //        - task token -> editor opens showing the REFERENCED card's title (proves navigation AND that
 //          the click is swallowed -- otherwise the host card's own editor would open),
 //        - list token -> the column ends up centered in the .lists viewport (mirrors center_on_list math),
@@ -90,6 +91,22 @@ async function discoverTarget(baseUrl) {
         if (targetTask) return { board, lists, targetTask, totals, leftovers };
     }
     throw new Error("no board with a task found via /browser-api -- nothing to test");
+}
+
+// Pick a #tk:workspace- ref that resolves against the registry: prefer the active workspace's
+// display name (unique + token-safe), fall back to any unique safe name, then to the path form.
+// Returns null when no registered workspace can be addressed by token at all.
+function pickWorkspaceRef(workspaces) {
+    const isTokenSafe = (s) => typeof s === "string" && /^[A-Za-z0-9_\-./:\\]+$/.test(s);
+    const safe = workspaces.filter((w) => isTokenSafe(w.name));
+    const ordered = [...safe].sort((a, b) => Number(b.active || false) - Number(a.active || false));
+    for (const w of ordered) {
+        const dupes = workspaces.filter((x) => String(x.name).toLowerCase() === w.name.toLowerCase()).length;
+        if (dupes === 1) return { ref: `#tk:workspace-${w.name}`, label: w.name, via: "name" };
+    }
+    const w = workspaces.find((x) => x.active) || workspaces[0];
+    if (w && isTokenSafe(w.path)) return { ref: `#tk:workspace-${w.path}`, label: w.name, via: "path" };
+    return null;
 }
 
 // Same-origin write from inside the page (the server rejects writes without the local page origin).
@@ -185,12 +202,27 @@ async function main() {
             const status = await page.evaluate(async (id) => (await fetch(`/browser-api/tasks/${id}`, { method: "DELETE" })).status, l.id);
             console.log(`[tk-ref-e2e] pre-cleanup DELETE leftover ${l.id} -> HTTP ${status}`);
         }
+        // Registry data for workspace/group refs (read-only GETs; no origin check needed).
+        const workspaces = await (await fetch(`${BASE_URL}/browser-api/workspaces`)).json();
+        const groupsRaw = await (await fetch(`${BASE_URL}/browser-api/workspace-groups`)).json();
+        const wsRefInfo = pickWorkspaceRef(Array.isArray(workspaces) ? workspaces : []);
+        const group = Array.isArray(groupsRaw) && groupsRaw.length ? groupsRaw[0] : null;
+        console.log(`[tk-ref-e2e] registry: ${Array.isArray(workspaces) ? workspaces.length : 0} workspace(s), ${group ? `group "${group.name}" (id=${group.id})` : "no groups"}`);
+
         const names = {
             taskRef: `e2e-tk task-ref #tk:task-${target.targetTask.id}`,
             listRef: `e2e-tk list-ref #tk:list-${listB.id}`,
             invalid: "e2e-tk invalid #tk:board-0 and #tk:nope-1",
             boardRef: `e2e-tk board-ref #tk:board-${board.id} plus #tk:workspace-Nope`,
         };
+        if (wsRefInfo) names.wsRef = `e2e-tk ws-ref ${wsRefInfo.ref}`;
+        if (group) {
+            names.groupRef = `e2e-tk group-ref #tk:workspacegroup-${group.id}`;
+        } else {
+            // No groups in the registry: an unknown id must still render as a raw-token link,
+            // and clicking it surfaces "not found" (after the load-in-flight retries).
+            names.groupRefUnknown = "e2e-tk group-unknown #tk:workspacegroup-987654";
+        }
         for (const [key, name] of Object.entries(names)) {
             const id = await apiInPage(page, "POST", "/browser-api/tasks", { list_id: fixtureList.id, name });
             created.push({ key, id, name });
@@ -234,8 +266,12 @@ async function main() {
 
         // --- resolved display names -------------------------------------------------
         // Numeric refs must show the referenced item's NAME instead of the raw token;
-        // the unknown workspace ref has no registry hit in browser mode and stays plain.
-        const labelCheck = await page.evaluate(({ taskCardId, targetTaskId, listCardId, listBId, boardRefCardId, boardId }) => {
+        // known workspace/group refs resolve against the registry (served in browser mode
+        // via /browser-api), and the unknown workspace ref has no registry hit, so it stays plain.
+        const wsCardId = created.find((c) => c.key === "wsRef") ? String(created.find((c) => c.key === "wsRef").id) : null;
+        const groupCardEntry = created.find((c) => c.key === "groupRef") || created.find((c) => c.key === "groupRefUnknown");
+        const groupCardId = groupCardEntry ? String(groupCardEntry.id) : null;
+        const labelCheck = await page.evaluate(({ taskCardId, targetTaskId, listCardId, listBId, boardRefCardId, boardId, wsCardId, groupCardId }) => {
             const byCard = (id) => document.querySelector(`[data-task-id="${id}"] .card-title`);
             const taskAnchor = byCard(taskCardId)?.querySelector(`a.tk-ref[data-tk-kind="task"][data-tk-id="${targetTaskId}"]`);
             const listAnchor = byCard(listCardId)?.querySelector(`a.tk-ref[data-tk-kind="list"][data-tk-id="${listBId}"]`);
@@ -243,12 +279,19 @@ async function main() {
             const boardCard = byCard(boardRefCardId);
             if (!boardCard) return null;
             const boardAnchor = boardCard.querySelector(`a.tk-ref[data-tk-kind="board"][data-tk-id="${boardId}"]`);
+            const wsAnchor = wsCardId ? byCard(wsCardId)?.querySelector('a.tk-ref[data-tk-kind="workspace"]') : null;
+            const groupTitleEl = groupCardId ? byCard(groupCardId) : null;
+            const groupAnchor = groupTitleEl ? groupTitleEl.querySelector('a.tk-ref[data-tk-kind="workspacegroup"]') : null;
             return {
                 taskLabel: taskAnchor.textContent,
                 listLabel: listAnchor.textContent,
                 boardAnchors: boardCard.querySelectorAll("a.tk-ref").length,
                 boardLabel: boardAnchor ? boardAnchor.textContent : null,
                 workspacePlain: boardCard.textContent.includes("#tk:workspace-Nope"),
+                wsLabel: wsAnchor ? wsAnchor.textContent : (wsCardId ? "missing" : null),
+                groupLabel: groupAnchor ? groupAnchor.textContent : (groupCardId ? "missing" : null),
+                // Diagnostics for failure analysis: the raw title HTML of the group fixture card.
+                groupTitleHtml: groupTitleEl ? groupTitleEl.innerHTML : "(card not found)",
             };
         }, {
             taskCardId: String(created.find((c) => c.key === "taskRef").id),
@@ -257,6 +300,8 @@ async function main() {
             listBId: String(listB.id),
             boardRefCardId: String(created.find((c) => c.key === "boardRef").id),
             boardId: String(board.id),
+            wsCardId,
+            groupCardId,
         });
         if (!labelCheck) throw new Error("fixture cards not found for display-name checks");
         if (labelCheck.taskLabel !== target.targetTask.name) {
@@ -269,7 +314,32 @@ async function main() {
             throw new Error(`board card: ${labelCheck.boardAnchors} anchors, label="${labelCheck.boardLabel}", expected exactly one anchor named "${board.name}"`);
         }
         if (!labelCheck.workspacePlain) throw new Error("unknown workspace token did not stay plain text");
-        console.log(`[tk-ref-e2e] resolved display names: task="${labelCheck.taskLabel}" list="${labelCheck.listLabel}" board="${labelCheck.boardLabel}" [ok]`);
+        // The registry (workspaces/groups) may load after the first paint, and Leptos re-renders replace
+        // DOM nodes — poll until both anchors show their resolved labels (or time out with diagnostics).
+        const expectedWsLabel = wsRefInfo ? wsRefInfo.label : null;
+        const expectedGroupLabel = groupCardEntry ? (group ? group.name : "#tk:workspacegroup-987654") : null;
+        for (let attempt = 0; ; attempt++) {
+            const wsOk = !expectedWsLabel || labelCheck.wsLabel === expectedWsLabel;
+            const groupOk = !expectedGroupLabel || labelCheck.groupLabel === expectedGroupLabel;
+            if (wsOk && groupOk) break;
+            if (attempt >= 20) {
+                throw new Error(`workspace/group labels did not resolve within ~10s: ws="${labelCheck.wsLabel}" (expected "${expectedWsLabel}") group="${labelCheck.groupLabel}" (expected "${expectedGroupLabel}") groupTitleHtml=${JSON.stringify(labelCheck.groupTitleHtml)}`);
+            }
+            await sleep(500);
+            const retry = await page.evaluate(({ wsCardId, groupCardId }) => {
+                const byCard = (id) => document.querySelector(`[data-task-id="${id}"] .card-title`);
+                const wsAnchor = wsCardId ? byCard(wsCardId)?.querySelector('a.tk-ref[data-tk-kind="workspace"]') : null;
+                const groupTitleEl = groupCardId ? byCard(groupCardId) : null;
+                const groupAnchor = groupTitleEl ? groupTitleEl.querySelector('a.tk-ref[data-tk-kind="workspacegroup"]') : null;
+                return {
+                    wsLabel: wsAnchor ? wsAnchor.textContent : (wsCardId ? "missing" : null),
+                    groupLabel: groupAnchor ? groupAnchor.textContent : (groupCardId ? "missing" : null),
+                    groupTitleHtml: groupTitleEl ? groupTitleEl.innerHTML : "(card not found)",
+                };
+            }, { wsCardId, groupCardId });
+            Object.assign(labelCheck, retry);
+        }
+        console.log(`[tk-ref-e2e] resolved display names: task="${labelCheck.taskLabel}" list="${labelCheck.listLabel}" board="${labelCheck.boardLabel}"${wsRefInfo ? ` workspace="${labelCheck.wsLabel}" (${wsRefInfo.via})` : ""}${groupCardEntry ? ` group="${labelCheck.groupLabel}"` : ""} [ok]`);
 
         // --- task token: editor opens for the REFERENCED card -------------------------
         const t1 = created.find((c) => c.key === "taskRef");
@@ -312,6 +382,32 @@ async function main() {
         console.log(`[tk-ref-e2e] list token centered column ${listB.id} (scrollLeft=${centered.actual}) [ok]`);
         await page.screenshot({ path: path.join(OUT_DIR, "list-token-centered.png") });
 
+        // --- group token: Workspaces view + centered, flashed group block --------------
+        if (groupCardEntry) {
+            await ensureFixtureMounted(page, groupCardEntry.name);
+            const clickedGroup = await clickTkRef(page, groupCardEntry.name, "workspacegroup");
+            if (clickedGroup !== "clicked") throw new Error(`group-token fixture: ${clickedGroup}`);
+            if (group) {
+                // Known id: the view switches to Workspaces and center_on_workspace_group retries every
+                // 120ms until the block mounts, then scrolls it into view and adds .tk-flash.
+                await waitFor(page, (gid) => {
+                    const el = document.querySelector(`.ws-group[data-tk-group-id="${gid}"]`);
+                    if (!el || !el.classList.contains("tk-flash")) return false;
+                    const r = el.getBoundingClientRect();
+                    return r.top < window.innerHeight && r.bottom > 0; // visible in the viewport
+                }, "group block centered + flashed", 15000, String(group.id));
+                console.log(`[tk-ref-e2e] group token opened Workspaces view and flashed group "${group.name}" (id=${group.id}) [ok]`);
+                await page.screenshot({ path: path.join(OUT_DIR, "group-token-centered.png") });
+            } else {
+                // Unknown id with an empty registry: the click retries centering (~25 x 120ms) and then
+                // surfaces "not found". Assert that message specifically...
+                await waitFor(page, () => /Workspace group #987654 not found/.test(document.querySelector(".status span")?.textContent || ""), "group not-found status", 15000);
+                console.log('[tk-ref-e2e] unknown group id surfaced "not found" status [ok]');
+                // ...then wait for the toast to auto-clear (6s) so the final generic audit stays clean.
+                await waitFor(page, () => !(document.querySelector(".status span")?.textContent || "").includes("not found"), "group not-found status cleared", 15000);
+            }
+        }
+
         // No error status may have surfaced from any of the navigations.
         const statusText = await page.evaluate(() => { const el = document.querySelector(".status span"); return el ? el.textContent.trim() : ""; });
         if (/not found|could not/i.test(statusText)) throw new Error(`unexpected error status after tk-ref navigation: "${statusText}"`);
@@ -329,6 +425,8 @@ async function main() {
             fixtureList: fixtureList.id,
             listB: listB.id,
             targetTask: target.targetTask.id,
+            workspaceRef: wsRefInfo ? { ref: wsRefInfo.ref, label: wsRefInfo.label, via: wsRefInfo.via } : null,
+            groupTarget: group ? { id: group.id, name: group.name } : "unknown-987654",
             createdCards: created,
             resolvedLabels: labelCheck,
             editorTitleShown: editorTitle,

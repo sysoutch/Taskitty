@@ -4,6 +4,7 @@
 
 use leptos::prelude::*;
 use lucide_leptos::{Folder, Pencil, Trash2, X};
+use wasm_bindgen::JsCast;
 
 use crate::app::{self, AppModel};
 use crate::ipc;
@@ -204,7 +205,7 @@ fn ws_group_block(m: AppModel, g: ipc::WorkspaceGroup, members: Vec<ipc::Workspa
     let delete_name = name.clone(); // captured by the delete handler
     let id = g.id;
     view! {
-        <div class="ws-group">
+        <div class="ws-group" data-tk-group-id={id.to_string()}>
             <div class="row ws-group-head">
                 <span class="ws-group-name">{name}</span>
                 <span class="muted small">{members.len().to_string()}</span>
@@ -237,6 +238,23 @@ fn ws_ungrouped_block(m: AppModel, members: Vec<ipc::WorkspaceEntry>, groups: Ve
             <div class="ws-known-grid">{ members.into_iter().map(|w| ws_row(m, w, groups.clone())).collect::<Vec<_>>() }</div>
         </div>
     }
+}
+
+/// Scrolls the named workspace group block into view and flashes it — the landing target for `#tk:workspacegroup-<id>` clicks. Returns false when the block is not mounted yet (the caller retries).
+pub fn center_on_workspace_group(id: i64) -> bool {
+    let Some(window) = web_sys::window() else { return false };
+    let Some(doc) = window.document() else { return false };
+    let Ok(Some(el)) = doc.query_selector(&format!(".ws-group[data-tk-group-id=\"{id}\"]")) else { return false };
+    let _ = el.scroll_into_view();
+    // Drop the class first so a second click on the same ref restarts the animation.
+    let _ = el.class_list().remove(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str("tk-flash")));
+    if let Some(window) = web_sys::window() {
+        let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
+            let _ = el.class_list().add(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str("tk-flash")));
+        });
+        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(cb.unchecked_ref(), 50);
+    }
+    true
 }
 
 /// One row of the folder browser (folder, database file or other file).

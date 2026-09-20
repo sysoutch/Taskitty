@@ -164,6 +164,21 @@ async fn browser_set_task_hidden(headers: HeaderMap, State(state): State<Browser
     state.db.with_conn(|conn| mutate::set_task_hidden(conn, id, body.hidden)).map(|_| Json(json!(null))).map_err(db_error)
 }
 
+/// GET /browser-api/workspaces — mirrors the desktop `list_workspaces` command so
+/// browser mode can resolve #tk:workspace- refs and show the known-workspaces list.
+/// Read-only against the global registry (workspaces.json); no origin check needed.
+async fn browser_workspaces() -> Result<Json<Vec<workspace::WorkspaceEntry>>, (StatusCode, String)> {
+    let reg = workspace::Registry::load(&workspace::registry_file());
+    let active_path: std::path::PathBuf = reg.active.clone().map(Into::into).unwrap_or_else(workspace::default_db_path);
+    Ok(Json(reg.workspaces.iter().map(|p| workspace::entry_for(p, &active_path, workspace::group_id_for(&reg, p))).collect()))
+}
+
+/// GET /browser-api/workspace-groups — mirrors the desktop `list_workspace_groups`
+/// command (registry order = display order). Read-only.
+async fn browser_workspace_groups() -> Result<Json<Vec<workspace::WorkspaceGroup>>, (StatusCode, String)> {
+    Ok(Json(workspace::Registry::load(&workspace::registry_file()).groups))
+}
+
 /// Resolve Trunk's output from this crate's manifest path rather than the
 /// process working directory. `cargo run -p server` runs from the workspace
 /// root, where a literal `../frontend/dist` pointed outside this repository
@@ -189,6 +204,8 @@ async fn main() {
         .route("/browser-api/tasks/{id}/cover", get(browser_card_cover))
         .route("/browser-api/calendar-tasks", get(browser_calendar_tasks))
         .route("/browser-api/tags", get(browser_all_tags))
+        .route("/browser-api/workspaces", get(browser_workspaces))
+        .route("/browser-api/workspace-groups", get(browser_workspace_groups))
 
 
         .route("/browser-api/boards", post(browser_create_board))
