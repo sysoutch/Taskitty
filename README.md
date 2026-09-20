@@ -33,6 +33,32 @@ own safe server contract; the editing features above are desktop-only.
 
 Each workspace remembers a **profile** — the member you work as: click the avatar at the bottom of the left rail to pick an existing member or create one (the choice is stored per workspace in `workspaces.json`). Board settings have a **Members** tab that assigns workspace members to a board; comments created from the desktop are attributed to your profile, falling back to the first member when it is unset.
 
+### Native local voice
+
+Task quick-add supports a fully local, Python-free voice path. The desktop app
+records the selected microphone in WebView2, decodes and resamples the clip to
+16 kHz mono PCM, and transcribes it in-process with `whisper-rs`/whisper.cpp.
+Common commands such as "Create a card called Buy milk" are reduced to the
+editable title, and optional Kokoro ONNX speech reads back a short confirmation.
+The title is still reviewed and sent explicitly; voice input never writes a
+card merely because speech recognition guessed a command.
+
+Voice-command interpretation defaults to deterministic, offline command rules.
+**Settings > Voice & AI** can instead opt into a local Ollama server or any
+OpenAI-compatible `/v1` endpoint. Taskitty can discover provider models and test
+the selected model before use. Non-secret settings are stored in
+`%APPDATA%\taskitty\voice-llm.json`; optional API keys are stored in Windows
+Credential Manager and are never returned to the WebView. If a selected LLM is
+unreachable or returns an invalid title, Taskitty retains the transcript and
+falls back to the local rules parser rather than losing the draft.
+
+Native local is the default in **Settings > Voice & AI**. The existing ComfyUI
+Whisper workflow remains an opt-in STT backend. Model files are not committed,
+bundled, or silently downloaded: **Install native models** explicitly downloads
+Whisper `large-v3-turbo`, quantized Kokoro v1.0, and `af_heart` (about 1.7 GB)
+into `%APPDATA%\taskitty\models\{whisper,kokoro}`. These device-local files and
+preferences do not alter the Unity-compatible SQLite schema.
+
 ### Local automation API
 
 `taskitty-api` is a separate, localhost-only HTTP process for scripts and
@@ -387,7 +413,7 @@ The Rust port tracks the original Unity app (`C:\Files\git\Taskitty\Assets\URage
 _The newest parity work (DnD rewrite + calendar/milestones/reporter tabs + card filters + attachments + workflow flags) compiles clean and passes backend + filter unit tests; the live visual pass in the webview is still pending._
 
 ### Partial — modelled, not fully usable
-- **Themes**: title-bar selector provides the Taskitty family (Taskitty, Taskitty 2, Orange, Purple, Green) plus Paper light palettes through shared CSS variables; dark mode is a separate toggle that derives each theme's dark palette from its hue and accent tokens. The selected palette applies to the document root immediately and is restored from browser-local storage on the next launch; it does not alter the Unity-compatible database. The selector is deliberately outside Tauri's native drag-region mechanism and listens to both native `input` and `change`, so choosing an option reaches the reactive state.
+- **Themes**: title-bar selector provides the Taskitty family (Taskitty, Blue, Orange, Purple, Green) plus Paper light palettes through shared CSS variables; dark mode is a separate toggle that derives each theme's dark palette from its hue and accent tokens. The selected palette applies to the document root immediately and is restored from browser-local storage on the next launch; it does not alter the Unity-compatible database. The selector is deliberately outside Tauri's native drag-region mechanism and listens to both native `input` and `change`, so choosing an option reaches the reactive state.
 - **Transient surfaces and theme accents**: Escape closes explicitly marked native context/popover menus plus settings, card editing, and comments. Clicking outside closes those popovers and every in-app modal/sheet; persistent `details` foldouts stay open while users work. Inner controls stop clicks leaking to their backdrop. The rail logo and primary/action selection accents use per-theme gradient/accent variables rather than a fixed violet, so every theme stays coherent.
 - **Compact task editor**: task title, due date, and compact Done/Doing/On hold/Released buttons are immediately available. Description remains open; schedule, tags, members, checklists, move/visibility, and attachments are labeled foldouts with counts/status hints. Attachment BLOBs are fetched only when their foldout opens. Comment history is not duplicated in the form: its Activity row opens the focused comments overlay for composing, pinning, or opening a separate window.
 - **Paper theme coverage**: Paper is a full light theme, not merely a light shell. Its final surface layer remaps legacy dark panels in boards, calendar, milestones, reports/roadmap, notes, workspaces, menus, controls, and settings so foreground text remains readable.

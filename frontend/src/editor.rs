@@ -13,7 +13,7 @@ use taskitty_model::{Attachment, Checklist, Member, Tag, Task};
 use wasm_bindgen::{closure::Closure, JsCast};
 
 use crate::app::{
-    confirm, due_to_local_input, local_input_to_due, reopen_editor, set_status, AppModel,
+    confirm, due_to_local_input, local_input_to_due, now_ms, reopen_editor, set_status, AppModel,
 };
 
 /// Renders the modal overlay while `m.editing` is Some.
@@ -190,7 +190,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                         ></textarea>
                         <span class="ed-count">{move || format!("{}/255", m.edit_title.get().chars().count())}</span>
                     </div>
-                    {move || if m.edit_title.get().trim().is_empty() { view! {}.into_any() } else { let html = crate::markdown::render_rich_inline(&m.edit_title.get()); view! { <div class="field-preview" on:click=move |ev| open_editor_rich_link(&ev, m.clone()) inner_html=html></div> }.into_any() }}
+                    {move || if m.edit_title.get().trim().is_empty() { view! {}.into_any() } else { let html = crate::markdown::render_rich_inline_named(&m.edit_title.get(), &crate::app::tk_names(&m)); view! { <div class="field-preview" on:click=move |ev| open_editor_rich_link(&ev, m.clone()) inner_html=html></div> }.into_any() }}
                 </div>
 
                 <section class="ed-card ed-context">
@@ -223,7 +223,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                         <span class="ed-count">{move || format!("{}/5000", m.edit_desc.get().chars().count())}</span>
                     </header>
                     {move || if desc_preview.get() {
-                        let html = crate::markdown::render_rich(&m.edit_desc.get());
+                        let html = crate::markdown::render_rich_named(&m.edit_desc.get(), &crate::app::tk_names(&m));
                         view! { <div class="field-preview ed-desc-preview" on:click=move |ev| open_editor_rich_link(&ev, m.clone()) inner_html=html></div> }.into_any()
                     } else {
                         view! {
@@ -688,7 +688,6 @@ fn apply_markdown(m: AppModel, kind: MdKind) {
 
 /// Relative "x ago" label for the Activity card's latest comment.
 fn relative_time(iso_utc: &str) -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
     let seconds = iso_utc.parse::<i64>().ok().or_else(|| {
         // ISO-8601 UTC ("2025-01-02T03:04:05Z" or with fractional seconds).
         let digits: String = iso_utc.chars().filter(|c| c.is_ascii_digit()).take(14).collect();
@@ -710,7 +709,8 @@ fn relative_time(iso_utc: &str) -> String {
         Some(era_day * 86400 + h as i64 * 3600 + mi as i64 * 60 + s as i64)
     });
     let Some(secs) = seconds else { return String::new() };
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    // Portable clock: SystemTime/Instant panic on wasm32-unknown-unknown.
+    let now = (now_ms() / 1000) as i64;
     let diff = (secs - now).abs();
     if diff < 60 { "just now".to_string() } else if diff < 3600 { format!("{}m ago", diff / 60) } else if diff < 86400 { format!("{}h ago", diff / 3600) } else { format!("{}d ago", diff / 86400) }
 }

@@ -47,6 +47,7 @@ web-sys = {
         "HtmlInputElement",
         "HtmlAnchorElement",
         "HtmlElement",
+        "HtmlAudioElement",
         "Node",
         "NodeList",
         "HtmlTextAreaElement",

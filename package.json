@@ -7,6 +7,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "agent": "tsx src/agent.mts",
     "test": "cargo test --workspace",
+    "e2e:browser": "node scripts/e2e-browser-editor.js",
+    "e2e:browser:export": "node scripts/e2e-browser-editor.js wasm-fix-regression --export",
     "check": "cargo check --workspace && cargo check -p taskitty-frontend --target wasm32-unknown-unknown",
     "wasm": "node scripts/run-trunk.js build",
     "wasm:release": "node scripts/run-trunk.js build --release --cargo-profile wasm",

@@ -309,6 +309,8 @@ pub struct AppModel {
     pub settings_open: RwSignal<bool>,
     /// Workspaces known to the backend (default first; `active` = open now).
     pub workspaces: RwSignal<Vec<crate::ipc::WorkspaceEntry>>,
+    /// Named groups for categorizing workspaces (registry order = display order).
+    pub workspace_groups: RwSignal<Vec<crate::ipc::WorkspaceGroup>>,
     /// Display name of the workspace currently open (sidebar header).
     pub active_workspace_name: RwSignal<String>,
     /// User-selected visual theme; persisted locally by the browser shell later.
@@ -337,10 +339,28 @@ pub struct AppModel {
 // ---------------------------------------------------------------------------
 
 pub fn set_status(m: AppModel, msg: impl Into<String>) {
+    set_status_for(m, msg.into(), 6_000);
+}
+
+/// Status for an in-flight operation (e.g. local Whisper transcription). Unlike
+/// `set_status` it is not cleared after a few seconds: the message stays until
+/// a newer status replaces it, so long-running work never looks dead. The
+/// safety timeout only fires when nothing else updated the status first.
+pub fn set_busy_status(m: AppModel, msg: impl Into<String>) {
+    set_status_for(m, msg.into(), 15 * 60_000);
+}
+
+/// Status for a failed operation. Errors stay visible long enough to be read —
+/// the default six-second toast was routinely missed next to slow workflows.
+pub fn set_error_status(m: AppModel, msg: impl Into<String>) {
+    set_status_for(m, msg.into(), 30_000);
+}
+
+fn set_status_for(m: AppModel, msg: String, timeout_ms: i32) {
     // A fresh message replaces any pending "Go there…" action so a stale jump
     // target can never surface next to an unrelated toast.
     m.move_notice.set(None);
-    m.status.set(msg.into());
+    m.status.set(msg);
     m.status_gen.update(|generation| *generation = generation.wrapping_add(1));
     let generation = m.status_gen.get_untracked();
     if let Some(window) = web_sys::window() {
@@ -351,7 +371,7 @@ pub fn set_status(m: AppModel, msg: impl Into<String>) {
         });
         let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
             callback.unchecked_ref(),
-            6_000,
+            timeout_ms,
         );
     }
 }
@@ -411,7 +431,7 @@ pub async fn refresh_boards(m: AppModel) -> Result<(), String> {
     Ok(())
 }
 
-/// Reloads the list of known workspaces (and the active workspace's name).
+/// Reloads the list of known workspaces, their named groups and the active workspace's name.
 pub async fn refresh_workspaces(m: AppModel) {
     match crate::ipc::list_workspaces().await {
         Ok(list) => {
@@ -421,6 +441,11 @@ pub async fn refresh_workspaces(m: AppModel) {
             m.workspaces.set(list);
         }
         Err(e) => set_status(m, format!("failed to load workspaces: {e}")),
+    }
+    match crate::ipc::list_workspace_groups().await {
+        Ok(groups) => m.workspace_groups.set(groups),
+        // Groups are optional decoration; the workspace list is the source of truth.
+        Err(_) => {}
     }
 }
 
@@ -531,6 +556,58 @@ pub fn request_forget_workspace(m: AppModel, name: String, path: String) {
         return;
     }
     leptos::task::spawn_local(async move { forget_workspace_flow(m, path).await });
+}
+
+/// Creates a named group for categorizing workspaces.
+pub async fn create_group_flow(m: AppModel, name: String) {
+    match crate::ipc::create_workspace_group(name).await {
+        Ok(group) => {
+            refresh_workspaces(m).await;
+            set_status(m, format!("created group “{}”", group.name));
+        }
+        Err(e) => set_status(m, format!("cannot create group: {e}")),
+    }
+}
+
+/// Renames a group (its workspaces keep their assignment).
+pub async fn rename_group_flow(m: AppModel, id: i64, name: String) {
+    match crate::ipc::rename_workspace_group(id, name).await {
+        Ok(group) => {
+            refresh_workspaces(m).await;
+            set_status(m, format!("renamed group to “{}”", group.name));
+        }
+        Err(e) => set_status(m, format!("cannot rename group: {e}")),
+    }
+}
+
+/// Deletes a group; its workspaces become ungrouped but stay registered.
+pub async fn delete_group_flow(m: AppModel, id: i64) {
+    match crate::ipc::delete_workspace_group(id).await {
+        Ok(()) => {
+            refresh_workspaces(m).await;
+            set_status(m, "group deleted");
+        }
+        Err(e) => set_status(m, format!("cannot delete group: {e}")),
+    }
+}
+
+/// Confirmation + deletion in one step (usable as a single-expression click handler).
+pub fn request_delete_group(m: AppModel, id: i64, name: String) {
+    let msg = format!(
+        "Delete the “{name}” group? Its workspaces stay registered and simply become ungrouped."
+    );
+    if !confirm(&msg) {
+        return;
+    }
+    leptos::task::spawn_local(async move { delete_group_flow(m, id).await });
+}
+
+/// Moves a workspace into a group (`None` = ungrouped).
+pub async fn assign_workspace_to_group_flow(m: AppModel, path: String, group_id: Option<i64>) {
+    match crate::ipc::assign_workspace_to_group(path, group_id).await {
+        Ok(()) => refresh_workspaces(m).await,
+        Err(e) => set_status(m, format!("cannot move workspace to group: {e}")),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1320,10 +1397,22 @@ where
     true
 }
 
-/// Resolves the kind/id of a rendered Taskitty reference token (a `.tk-ref`
-/// anchor produced from `#tk:board-<id>` / `#tk:list-<id>` / `#tk:task-<id>`)
-/// at or above the event target — mirrors [`anchor_url_from_event`].
-pub fn tk_ref_from_event<T>(ev: &T) -> Option<(String, i64)>
+/// A rendered `#tk:` reference target resolved from a `.tk-ref` anchor's data
+/// attributes. Numeric kinds carry their id; workspace refs carry the canonical
+/// registry path (workspaces are keyed by path, not numeric id).
+#[derive(Debug, Clone)]
+pub enum TkRef {
+    Board(i64),
+    List(i64),
+    Task(i64),
+    Workspace(String),
+}
+
+/// Resolves a rendered Taskitty reference token (a `.tk-ref` anchor produced
+/// from `#tk:board-<id>` / `#tk:list-<id>` / `#tk:task-<id>` /
+/// `#tk:workspace-<name-or-path>`) at or above the event target — mirrors
+/// [`anchor_url_from_event`].
+pub fn tk_ref_from_event<T>(ev: &T) -> Option<TkRef>
 where
     T: wasm_bindgen::JsCast,
 {
@@ -1331,32 +1420,44 @@ where
     let el = ev.target()?.dyn_into::<web_sys::Element>().ok()?;
     let anchor = el.closest("a.tk-ref").ok()??;
     let kind = anchor.get_attribute("data-tk-kind")?;
-    let id: i64 = anchor.get_attribute("data-tk-id")?.parse().ok()?;
-    Some((kind, id))
+    match kind.as_str() {
+        "workspace" => Some(TkRef::Workspace(anchor.get_attribute("data-tk-path")?.to_string())),
+        _ => {
+            let id: i64 = anchor.get_attribute("data-tk-id")?.parse().ok()?;
+            Some(match kind.as_str() {
+                "board" => TkRef::Board(id),
+                "list" => TkRef::List(id),
+                "task" => TkRef::Task(id),
+                _ => return None,
+            })
+        }
+    }
 }
 
 /// Intercepts a click on a rendered `#tk:` reference token and navigates to the
-/// referenced board, list or task. Swallows the event so the host element (board
-/// card, editor preview) does not treat it as an item activation. Returns `true`
-/// when a reference was handled.
+/// referenced board, list, task or workspace. Swallows the event so the host
+/// element (board card, editor preview) does not treat it as an item activation.
+/// Returns `true` when a reference was handled.
 pub fn handle_tk_ref_click<T>(ev: &T, m: AppModel) -> bool
 where
     T: wasm_bindgen::JsCast,
 {
-    let Some((kind, id)) = tk_ref_from_event(ev) else { return false };
+    let Some(ref_) = tk_ref_from_event(ev) else { return false };
     let ev = ev.unchecked_ref::<web_sys::Event>();
     ev.prevent_default();
     ev.stop_propagation();
-    leptos::task::spawn_local(async move { navigate_tk_ref(m, kind, id).await });
+    leptos::task::spawn_local(async move { navigate_tk_ref(m, ref_).await });
     true
 }
 
 /// Navigates to a Taskitty reference target: board → Boards view + select; list
 /// → open the owning board and center on the column; task → open its board/list
-/// and focus the card in the editor. Mirrors [`go_to_moved_list`] for the jump.
-pub async fn navigate_tk_ref(m: AppModel, kind: String, id: i64) {
-    match kind.as_str() {
-        "board" => {
+/// and focus the card in the editor; workspace → switch the active workspace.
+/// Mirrors [`go_to_moved_list`] for the jump.
+pub async fn navigate_tk_ref(m: AppModel, ref_: TkRef) {
+    match ref_ {
+        TkRef::Workspace(path) => switch_to_workspace(m, path).await,
+        TkRef::Board(id) => {
             // The sidebar summary is authoritative once loaded; only trust an
             // unknown id while it is still empty (initial load in flight).
             let boards = m.boards.get();
@@ -1366,11 +1467,11 @@ pub async fn navigate_tk_ref(m: AppModel, kind: String, id: i64) {
             }
             center_on_list_in_board(m, id, 0);
         }
-        "list" => match find_board_for_list(m.clone(), id).await {
+        TkRef::List(id) => match find_board_for_list(m.clone(), id).await {
             Ok(board_id) => center_on_list_in_board(m, board_id, id),
             Err(e) => set_status(m, e),
         },
-        _ => {
+        TkRef::Task(id) => {
             ensure_detail(m, id).await;
             let Some(task) = find_resident_or_cached(m, id) else {
                 set_status(m, format!("Task #{id} not found"));
@@ -1382,6 +1483,35 @@ pub async fn navigate_tk_ref(m: AppModel, kind: String, id: i64) {
             reopen_editor(m, id).await;
         }
     }
+}
+
+/// Snapshots display names for resolving `#tk:` reference tokens at render time:
+/// sidebar board summaries, the open board graph and the task detail cache (the
+/// freshest source — it wins on conflicts), plus the workspace registry. Reads
+/// are untracked: labels are best-effort and fall back to raw token text when a
+/// target is not loaded yet.
+pub fn tk_names(m: &AppModel) -> crate::markdown::TkNames {
+    let mut names = crate::markdown::TkNames::empty();
+    let open_board = m.board.get_untracked();
+    for board in m.boards.get_untracked().iter().chain(open_board.as_ref()) {
+        names.boards.insert(board.id, board.name.clone());
+        for list in &board.lists {
+            names.lists.insert(list.id, list.name.clone());
+            for task in &list.tasks {
+                names.tasks.insert(task.id, task.name.clone());
+            }
+        }
+    }
+    for (id, task) in m.task_details.get_untracked().iter() {
+        names.tasks.insert(*id, task.name.clone());
+    }
+    names.workspaces = m
+        .workspaces
+        .get_untracked()
+        .iter()
+        .map(|w| (w.name.clone(), w.path.clone()))
+        .collect();
+    names
 }
 
 /// Finds the board containing `list_id`: the open board graph first, then every
@@ -1540,7 +1670,7 @@ fn is_known_wordmark(wordmark: &str) -> bool {
 const THEME_OPTIONS: [(&str, &str); 6] = [
     ("paper", "Paper"),
     ("taskitty", "Taskitty"),
-    ("taskitty2", "Taskitty 2"),
+    ("taskitty2", "Taskitty Blue"),
     ("taskitty-orange", "Taskitty Orange"),
     ("taskitty-purple", "Taskitty Purple"),
     ("taskitty-green", "Taskitty Green"),
@@ -1590,6 +1720,42 @@ fn load_dark_mode(legacy_default: bool) -> bool {
 }
 
 pub const DEFAULT_COMFYUI_URL: &str = "http://127.0.0.1:8188";
+pub const DEFAULT_VOICE_BACKEND: &str = "native";
+
+/// Native local inference is the product default. ComfyUI remains available
+/// for users who deliberately select their existing server workflow.
+pub fn load_voice_backend() -> String {
+    web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item("taskitty.voice-backend").ok().flatten())
+        .filter(|backend| matches!(backend.as_str(), "native" | "comfyui"))
+        .unwrap_or_else(|| DEFAULT_VOICE_BACKEND.into())
+}
+
+pub fn save_voice_backend(backend: &str) {
+    if let Some(window) = web_sys::window() {
+        if let Ok(Some(storage)) = window.local_storage() {
+            let value = if backend == "comfyui" { "comfyui" } else { "native" };
+            let _ = storage.set_item("taskitty.voice-backend", value);
+        }
+    }
+}
+
+pub fn load_spoken_voice_confirmations() -> bool {
+    web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item("taskitty.voice-spoken-confirmations").ok().flatten())
+        .map(|value| value != "0")
+        .unwrap_or(true)
+}
+
+fn save_spoken_voice_confirmations(enabled: bool) {
+    if let Some(window) = web_sys::window() {
+        if let Ok(Some(storage)) = window.local_storage() {
+            let _ = storage.set_item("taskitty.voice-spoken-confirmations", if enabled { "1" } else { "0" });
+        }
+    }
+}
 
 /// Integration endpoints are device-local UI preferences, never workspace data.
 pub fn load_comfyui_url() -> String {
@@ -1896,6 +2062,7 @@ pub fn App() -> impl IntoView {
         list_search_query: RwSignal::new(HashMap::new()),
         settings_open: RwSignal::new(false),
         workspaces: RwSignal::new(Vec::new()),
+        workspace_groups: RwSignal::new(Vec::new()),
         active_workspace_name: RwSignal::new("My workspace".to_string()),
         theme: RwSignal::new(saved_theme),
         dark_mode: RwSignal::new(saved_dark),
@@ -2584,6 +2751,20 @@ fn detached_comments_context() -> Option<(i64, i64)> {
 /// on every open.
 fn SettingsOverlay(m: AppModel) -> impl IntoView {
     let active_tab = RwSignal::new("general");
+    let voice_backend = RwSignal::new(load_voice_backend());
+    let spoken_confirmations = RwSignal::new(load_spoken_voice_confirmations());
+    let native_voice = RwSignal::new(crate::ipc::NativeVoiceStatus::default());
+    let native_voice_error = RwSignal::new(String::new());
+    let native_installing = RwSignal::new(false);
+    let llm_provider = RwSignal::new("rules".to_string());
+    let llm_base_url = RwSignal::new("http://127.0.0.1:11434".to_string());
+    let llm_model = RwSignal::new("qwen3:8b".to_string());
+    let llm_api_key = RwSignal::new(String::new());
+    let llm_has_api_key = RwSignal::new(false);
+    let llm_models = RwSignal::new(Vec::<String>::new());
+    let llm_busy = RwSignal::new(false);
+    let llm_message = RwSignal::new(String::new());
+    let llm_error = RwSignal::new(String::new());
     let comfyui_url = RwSignal::new(load_comfyui_url());
     let scan_prefix = RwSignal::new("192.168.1".to_string());
     let scan_results = RwSignal::new(Vec::<String>::new());
@@ -2608,6 +2789,23 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
         match crate::ipc::api_token().await {
             Ok(t) => token.set(t),
             Err(e) => set_status(m, format!("could not load the API token: {e}")),
+        }
+    });
+    leptos::task::spawn_local(async move {
+        match crate::ipc::native_voice_status().await {
+            Ok(model_status) => { let _ = native_voice.try_set(model_status); }
+            Err(error) => { let _ = native_voice_error.try_set(error); }
+        }
+    });
+    leptos::task::spawn_local(async move {
+        match crate::ipc::voice_llm_settings().await {
+            Ok(settings) => {
+                let _ = llm_provider.try_set(settings.provider);
+                let _ = llm_base_url.try_set(settings.base_url);
+                let _ = llm_model.try_set(settings.model);
+                let _ = llm_has_api_key.try_set(settings.has_api_key);
+            }
+            Err(error) => { let _ = llm_error.try_set(error); }
         }
     });
 
@@ -2759,7 +2957,119 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
 
                         <div class="settings-api-grid" class:hidden=move || active_tab.get() != "voice">
                             <section class="settings-section settings-server-card">
-                                <header><div><h3>"ComfyUI transcription"</h3><p class="muted">"Recorded task audio is sent only when you select Transcribe."</p></div></header>
+                                <header><div><h3>"Voice engine"</h3><p class="muted">"Native Whisper and Kokoro run inside Taskitty. ComfyUI is retained as an optional transcription backend."</p></div><span class=move || if voice_backend.get() == "native" { "settings-live-badge" } else { "settings-private" }>{move || if voice_backend.get() == "native" { "Default" } else { "Optional" }}</span></header>
+                                <label class="field"><span>"Speech-to-text backend"</span><select class="text" prop:value=move || voice_backend.get() on:change=move |ev| { let backend = event_target_value(&ev); save_voice_backend(&backend); voice_backend.set(backend); }><option value="native">"Native local (Whisper)"</option><option value="comfyui">"ComfyUI server"</option></select></label>
+                                <button class="dark-toggle-row tasks-toggle-row" type="button" aria-pressed=move || spoken_confirmations.get().to_string() on:click=move |_| { spoken_confirmations.update(|enabled| *enabled = !*enabled); save_spoken_voice_confirmations(spoken_confirmations.get_untracked()); }>
+                                    <span class="dark-toggle-icon">"♪"</span>
+                                    <span class="dark-toggle-copy"><strong>"Spoken confirmation"</strong><small>{move || if spoken_confirmations.get() { "On — Kokoro reads back a short confirmation" } else { "Off — transcription stays silent" }}</small></span>
+                                    <span class="dark-switch" aria-hidden="true"></span>
+                                </button>
+                            </section>
+                            <section class="settings-section settings-server-card">
+                                <header><div><h3>"Local models"</h3><p class="muted">"Stored outside your Taskitty databases and loaded only for voice actions."</p></div><div class=move || if native_voice.get().ready { "api-status on" } else { "api-status off" }><span class=move || if native_voice.get().ready { "api-dot on" } else { "api-dot off" }></span><strong>{move || if native_voice.get().ready { "Installed" } else { "Not installed" }}</strong></div></header>
+                                <div class="settings-server-detail"><div><span>"WHISPER"</span><strong>{move || if native_voice.get().whisper_ready { "large-v3-turbo ready" } else { "large-v3-turbo missing" }}</strong></div><div><span>"KOKORO"</span><strong>{move || if native_voice.get().kokoro_ready { "int8 + af_heart ready" } else { "int8 + voice missing" }}</strong></div></div>
+                                <p class="muted">{move || if native_voice.get().models_dir.is_empty() { "Checking the local model folder…".to_string() } else { format!("Model folder: {}", native_voice.get().models_dir) }}</p>
+                                {move || (!native_voice_error.get().is_empty()).then(|| view! { <p class="settings-error">{native_voice_error.get()}</p> })}
+                                <button class="btn primary" type="button" disabled=move || native_installing.get() || native_voice.get().ready on:click=move |_| {
+                                    if !confirm("Download the native Whisper large-v3-turbo and Kokoro int8 models? This uses about 1.7 GB of network and disk space.") { return; }
+                                    native_installing.set(true);
+                                    native_voice_error.set(String::new());
+                                    leptos::task::spawn_local(async move {
+                                        match crate::ipc::install_native_voice_models().await {
+                                            Ok(model_status) => { let _ = native_voice.try_set(model_status); set_status(m, "Native voice models installed"); }
+                                            Err(error) => { let _ = native_voice_error.try_set(error); }
+                                        }
+                                        let _ = native_installing.try_set(false);
+                                    });
+                                }>{move || if native_installing.get() { "Downloading…" } else if native_voice.get().ready { "Models installed" } else { "Install native models (~1.7 GB)" }}</button>
+                            </section>
+                            <section class="settings-section settings-server-card settings-llm-card">
+                                <header><div><h3>"Voice command LLM"</h3><p class="muted">"Optionally turns natural speech into a card-title draft. The draft is always shown for review before creation."</p></div><span class=move || if llm_provider.get() == "rules" { "settings-live-badge" } else { "settings-private" }>{move || if llm_provider.get() == "rules" { "Offline" } else { "Opt-in" }}</span></header>
+                                <label class="field">
+                                    <span>"Provider"</span>
+                                    <select class="text" aria-label="Voice command LLM provider" prop:value=move || llm_provider.get() on:change=move |ev| {
+                                        let provider = event_target_value(&ev);
+                                        let old_url = llm_base_url.get_untracked();
+                                        llm_provider.set(provider.clone());
+                                        llm_models.set(Vec::new());
+                                        llm_message.set(String::new());
+                                        if provider == "ollama" && (old_url.is_empty() || old_url.contains("1234") || old_url.contains("api.openai.com")) {
+                                            llm_base_url.set("http://127.0.0.1:11434".into());
+                                            llm_model.set("qwen3:8b".into());
+                                        } else if provider == "openai-compatible" && (old_url.is_empty() || old_url.contains("11434")) {
+                                            llm_base_url.set("http://127.0.0.1:1234/v1".into());
+                                            llm_model.set(String::new());
+                                        }
+                                    }>
+                                        <option value="rules">"Built-in command rules"</option>
+                                        <option value="ollama">"Ollama (local)"</option>
+                                        <option value="openai-compatible">"OpenAI-compatible"</option>
+                                    </select>
+                                </label>
+                                <div class:hidden=move || llm_provider.get() == "rules">
+                                    <label class="field"><span>"Base URL"</span><input class="text" type="url" aria-label="Voice LLM base URL" prop:value=move || llm_base_url.get() on:input=move |ev| llm_base_url.set(event_target_value(&ev)) /></label>
+                                    <label class="field"><span>"Model"</span><input class="text" list="voice-llm-models" aria-label="Voice LLM model" prop:value=move || llm_model.get() on:input=move |ev| llm_model.set(event_target_value(&ev)) /><datalist id="voice-llm-models">{move || llm_models.get().into_iter().map(|model| view! { <option value=model></option> }).collect::<Vec<_>>()}</datalist></label>
+                                    <label class="field"><span>"API key (optional for local servers)"</span><input class="text" type="password" autocomplete="off" aria-label="Voice LLM API key" placeholder=move || if llm_has_api_key.get() { "Saved in Windows Credential Manager" } else { "Not set" } prop:value=move || llm_api_key.get() on:input=move |ev| llm_api_key.set(event_target_value(&ev)) /></label>
+                                </div>
+                                <p class="muted">{move || if llm_provider.get() == "rules" { "No network calls. Supports commands such as 'Create a card called Buy milk'.".to_string() } else if llm_provider.get() == "ollama" { "Task text is sent only to the Ollama URL above.".to_string() } else { "Task text is sent only to the configured compatible API. Keys are never stored in the WebView.".to_string() }}</p>
+                                {move || (!llm_message.get().is_empty()).then(|| view! { <p class="settings-success">{llm_message.get()}</p> })}
+                                {move || (!llm_error.get().is_empty()).then(|| view! { <p class="settings-error">{llm_error.get()}</p> })}
+                                <div class="row settings-llm-actions">
+                                    <button class="btn primary" type="button" disabled=move || llm_busy.get() on:click=move |_| {
+                                        llm_busy.set(true); llm_error.set(String::new()); llm_message.set(String::new());
+                                        let key = llm_api_key.get_untracked();
+                                        leptos::task::spawn_local(async move {
+                                            match crate::ipc::save_voice_llm_settings(llm_provider.get_untracked(), llm_base_url.get_untracked(), llm_model.get_untracked(), (!key.is_empty()).then_some(key)).await {
+                                                Ok(settings) => { llm_has_api_key.set(settings.has_api_key); llm_api_key.set(String::new()); llm_message.set("Provider settings saved".into()); }
+                                                Err(error) => llm_error.set(error),
+                                            }
+                                            llm_busy.set(false);
+                                        });
+                                    }>{move || if llm_busy.get() { "Working..." } else { "Save provider" }}</button>
+                                    <button class="btn" type="button" disabled=move || llm_busy.get() || llm_provider.get() == "rules" on:click=move |_| {
+                                        llm_busy.set(true); llm_error.set(String::new()); llm_message.set(String::new());
+                                        let key = llm_api_key.get_untracked();
+                                        leptos::task::spawn_local(async move {
+                                            match crate::ipc::save_voice_llm_settings(llm_provider.get_untracked(), llm_base_url.get_untracked(), llm_model.get_untracked(), (!key.is_empty()).then_some(key)).await {
+                                                Ok(settings) => {
+                                                    llm_has_api_key.set(settings.has_api_key); llm_api_key.set(String::new());
+                                                    match crate::ipc::list_voice_llm_models().await { Ok(models) => { let count = models.len(); llm_models.set(models); llm_message.set(format!("Found {count} available models")); }, Err(error) => llm_error.set(error) }
+                                                }
+                                                Err(error) => llm_error.set(error),
+                                            }
+                                            llm_busy.set(false);
+                                        });
+                                    }>"Refresh models"</button>
+                                    <button class="btn" type="button" disabled=move || llm_busy.get() on:click=move |_| {
+                                        llm_busy.set(true); llm_error.set(String::new()); llm_message.set(String::new());
+                                        let key = llm_api_key.get_untracked();
+                                        leptos::task::spawn_local(async move {
+                                            match crate::ipc::save_voice_llm_settings(llm_provider.get_untracked(), llm_base_url.get_untracked(), llm_model.get_untracked(), (!key.is_empty()).then_some(key)).await {
+                                                Ok(settings) => {
+                                                    llm_has_api_key.set(settings.has_api_key); llm_api_key.set(String::new());
+                                                    match crate::ipc::test_voice_llm_provider().await { Ok(message) => llm_message.set(message), Err(error) => llm_error.set(error) }
+                                                }
+                                                Err(error) => llm_error.set(error),
+                                            }
+                                            llm_busy.set(false);
+                                        });
+                                    }>"Test"</button>
+                                    {move || llm_has_api_key.get().then(|| view! {
+                                        <button class="btn" type="button" disabled=move || llm_busy.get() on:click=move |_| {
+                                            llm_busy.set(true); llm_error.set(String::new());
+                                            leptos::task::spawn_local(async move {
+                                                match crate::ipc::clear_voice_llm_api_key().await {
+                                                    Ok(settings) => { llm_has_api_key.set(settings.has_api_key); llm_message.set("Saved API key removed".into()); }
+                                                    Err(error) => llm_error.set(error),
+                                                }
+                                                llm_busy.set(false);
+                                            });
+                                        }>"Clear saved key"</button>
+                                    })}
+                                </div>
+                            </section>
+                            <section class="settings-section settings-server-card">
+                                <header><div><h3>"ComfyUI transcription"</h3><p class="muted">"Optional fallback. Recorded task audio is sent only when ComfyUI is selected and you choose Transcribe."</p></div></header>
                                 <label class="field"><span>"ComfyUI URL"</span><input class="text" type="url" prop:value=move || comfyui_url.get() on:input=move |ev| { let url = event_target_value(&ev); comfyui_url.set(url.clone()); save_comfyui_url(&url); } /></label>
                                 <p class="muted">"Default: http://127.0.0.1:8188. This setting stays on this device."</p>
                             </section>

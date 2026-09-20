@@ -10,12 +10,15 @@
 //
 // What it does:
 //   1. Discovers the first board that has at least one list and at least one task via /browser-api.
-//   2. Loads the app headlessly, then creates three temporary cards in its first list (same-origin
-//      fetch from inside the page so the server's write-origin check passes):
+//   2. Loads the app headlessly, then creates four temporary cards in the shortest of its first three
+//      lists (same-origin fetch from inside the page so the server's write-origin check passes):
 //        - a title containing #tk:task-<id> pointing at an existing card on that board,
 //        - a title containing #tk:list-<id> pointing at another column of the same board,
-//        - invalid tokens (#tk:board-0 / #tk:nope-1) which must stay plain text.
-//   3. Reloads and clicks each rendered .tk-ref anchor:
+//        - invalid tokens (#tk:board-0 / #tk:nope-1) which must stay plain text,
+//        - a valid #tk:board-<id> plus an unknown #tk:workspace-<name> (no registry in browser mode).
+//   3. Reloads and verifies rendering + clicks each rendered .tk-ref anchor:
+//        - resolved display names: task/list/board anchors show the referenced item's NAME, not the token,
+//        - unknown workspace tokens stay plain text (workspace IPC is Tauri-only),
 //        - task token -> editor opens showing the REFERENCED card's title (proves navigation AND that
 //          the click is swallowed -- otherwise the host card's own editor would open),
 //        - list token -> the column ends up centered in the .lists viewport (mirrors center_on_list math),
@@ -70,13 +73,21 @@ async function discoverTarget(baseUrl) {
         const b = await (await fetch(`${baseUrl}/browser-api/boards/${board.id}/lists`)).json();
         const lists = Array.isArray(b.lists) ? b.lists : [];
         if (!lists.length) continue;
+        // First page of every list: task_total drives fixture-column picking, the rows supply a target
+        // task, and any "e2e-tk" leftovers from a crashed earlier run are collected for pre-cleanup.
         let targetTask = null;
+        const totals = new Map();
+        const leftovers = [];
         for (const list of lists) {
             const lp = await (await fetch(`${baseUrl}/browser-api/lists/${list.id}/page?offset=0&limit=50`)).json();
             const tasks = Array.isArray(lp.tasks) ? lp.tasks : [];
-            if (!targetTask && tasks.length) targetTask = { id: tasks[0].id, name: tasks[0].name, list_id: list.id };
+            totals.set(list.id, typeof lp.task_total === "number" ? lp.task_total : tasks.length);
+            for (const t of tasks) {
+                if (String(t.name || "").startsWith("e2e-tk ")) leftovers.push({ id: t.id, list_id: list.id });
+                else if (!targetTask) targetTask = { id: t.id, name: t.name, list_id: list.id };
+            }
         }
-        if (targetTask) return { board, lists, targetTask };
+        if (targetTask) return { board, lists, targetTask, totals, leftovers };
     }
     throw new Error("no board with a task found via /browser-api -- nothing to test");
 }
@@ -94,10 +105,28 @@ async function apiInPage(page, method, urlPath, body) {
     }, { method, urlPath, body });
 }
 
+// Defensive safety net: columns are windowed-rendered (per-column virtual scroll), so after any
+// navigation make sure the fixture host column is back in the horizontal viewport and the named card
+// is mounted before clicking it. With fixtures in a short seeded column this returns almost
+// immediately; for long columns it restores the leftmost view first.
+async function ensureFixtureMounted(page, name) {
+    const prefix = name.split(" #tk:")[0];
+    await page.evaluate(() => { const vp = document.querySelector(".lists"); if (vp) vp.scrollLeft = 0; });
+    await waitFor(
+        page,
+        (p) => [...document.querySelectorAll(".card")].some((c) => (c.querySelector(".card-title")?.textContent || "").includes(p)),
+        `fixture card "${prefix}" mounted`,
+        15000,
+        prefix
+    );
+}
+
 // Find the fixture card by title text and click its .tk-ref anchor of `kind`.
 async function clickTkRef(page, name, kind) {
     return page.evaluate(({ name, kind }) => {
-        const card = [...document.querySelectorAll(".card")].find((c) => (c.querySelector(".card-title")?.textContent || "").includes(name));
+        // Match on the stable prefix before the first token: resolvable refs render as display names.
+        const prefix = name.split(" #tk:")[0];
+        const card = [...document.querySelectorAll(".card")].find((c) => (c.querySelector(".card-title")?.textContent || "").includes(prefix));
         if (!card) return "no-card";
         const a = card.querySelector(`a.tk-ref[data-tk-kind="${kind}"]`);
         if (!a) return "no-anchor";
@@ -112,10 +141,23 @@ async function main() {
 
     const target = await discoverTarget(BASE_URL);
     const board = target.board;
-    // List A hosts the fixture cards; list B is the centering destination (prefer a different column).
-    const listA = target.lists[0];
-    const listB = target.lists.length > 1 ? target.lists[target.lists.length - 1] : listA;
-    console.log(`[tk-ref-e2e] board=${board.id} "${board.name}" lists=[${target.lists.map((l) => l.id).join(",")}] targetTask=${target.targetTask.id}`);
+    // Fixture cards live in the shortest of the board's first three columns -- exactly the ones
+    // open_board_lazy seeds with data on load. A short column loads fully in one page and its whole row
+    // space stays inside the per-column card window, so fixtures remain mounted across navigation. Long
+    // columns only keep their top rows resident: cards appended at the bottom become spacers after the
+    // initial render and never remount without a real scroll event (per-column virtualization), which
+    // would make clicking them flaky.
+    const seedCandidates = target.lists.slice(0, 3).filter((l) => !l.hidden);
+    let fixtureList = (seedCandidates.length ? seedCandidates : [target.lists[0]])[0];
+    for (const l of seedCandidates) {
+        if ((target.totals.get(l.id) ?? Infinity) < (target.totals.get(fixtureList.id) ?? Infinity)) fixtureList = l;
+    }
+    // List B is the centering destination: prefer a different column than the fixture host.
+    let listB = target.lists.length > 1 ? target.lists[target.lists.length - 1] : fixtureList;
+    if (listB.id === fixtureList.id && target.lists.length > 1) {
+        listB = target.lists.find((l) => l.id !== fixtureList.id);
+    }
+    console.log(`[tk-ref-e2e] board=${board.id} "${board.name}" lists=[${target.lists.map((l) => l.id).join(",")}] fixtureList=${fixtureList.id}(total ${target.totals.get(fixtureList.id)}) listB=${listB.id} targetTask=${target.targetTask.id}`);
 
     const browser = await chromium.launch({ headless: true, executablePath });
     let created = [];
@@ -138,13 +180,19 @@ async function main() {
         console.log("[tk-ref-e2e] app loaded, board rendered");
 
         // --- create fixture cards -------------------------------------------------
+        // Remove fixtures a crashed earlier run left in the host column so it stays short and unambiguous.
+        for (const l of target.leftovers.filter((x) => x.list_id === fixtureList.id)) {
+            const status = await page.evaluate(async (id) => (await fetch(`/browser-api/tasks/${id}`, { method: "DELETE" })).status, l.id);
+            console.log(`[tk-ref-e2e] pre-cleanup DELETE leftover ${l.id} -> HTTP ${status}`);
+        }
         const names = {
             taskRef: `e2e-tk task-ref #tk:task-${target.targetTask.id}`,
             listRef: `e2e-tk list-ref #tk:list-${listB.id}`,
             invalid: "e2e-tk invalid #tk:board-0 and #tk:nope-1",
+            boardRef: `e2e-tk board-ref #tk:board-${board.id} plus #tk:workspace-Nope`,
         };
         for (const [key, name] of Object.entries(names)) {
-            const id = await apiInPage(page, "POST", "/browser-api/tasks", { list_id: listA.id, name });
+            const id = await apiInPage(page, "POST", "/browser-api/tasks", { list_id: fixtureList.id, name });
             created.push({ key, id, name });
             console.log(`[tk-ref-e2e] created ${key} card id=${id}`);
         }
@@ -162,11 +210,15 @@ async function main() {
             await waitFor(page, (ids) => [...document.querySelectorAll(".list[data-list-id]")].some((el) => ids.includes(el.getAttribute("data-list-id"))), "target board columns", 20000, myListIds);
         }
 
-        // Wait until all three fixture cards are rendered.
+        // Wait until all fixture cards are rendered. Match on the stable text prefix before
+        // the first token: resolvable #tk: refs render as display names, not raw tokens.
         await waitFor(page, (names) => {
             const titles = [...document.querySelectorAll(".card-title")].map((el) => el.textContent || "");
-            return Object.values(names).every((n) => titles.some((t) => t.includes(n)));
-        }, "all three fixture cards rendered", 30000, names);
+            return Object.values(names).every((n) => {
+                const prefix = n.split(" #tk:")[0];
+                return titles.some((t) => t.includes(prefix));
+            });
+        }, "all fixture cards rendered", 30000, names);
         console.log("[tk-ref-e2e] fixture cards visible");
 
         // --- invalid tokens must stay plain text ------------------------------------
@@ -180,8 +232,48 @@ async function main() {
         if (invalidCheck.anchors !== 0) throw new Error(`invalid tokens produced ${invalidCheck.anchors} .tk-ref anchors -- they must stay plain text`);
         console.log("[tk-ref-e2e] invalid tokens render as plain text [ok]");
 
+        // --- resolved display names -------------------------------------------------
+        // Numeric refs must show the referenced item's NAME instead of the raw token;
+        // the unknown workspace ref has no registry hit in browser mode and stays plain.
+        const labelCheck = await page.evaluate(({ taskCardId, targetTaskId, listCardId, listBId, boardRefCardId, boardId }) => {
+            const byCard = (id) => document.querySelector(`[data-task-id="${id}"] .card-title`);
+            const taskAnchor = byCard(taskCardId)?.querySelector(`a.tk-ref[data-tk-kind="task"][data-tk-id="${targetTaskId}"]`);
+            const listAnchor = byCard(listCardId)?.querySelector(`a.tk-ref[data-tk-kind="list"][data-tk-id="${listBId}"]`);
+            if (!taskAnchor || !listAnchor) return null;
+            const boardCard = byCard(boardRefCardId);
+            if (!boardCard) return null;
+            const boardAnchor = boardCard.querySelector(`a.tk-ref[data-tk-kind="board"][data-tk-id="${boardId}"]`);
+            return {
+                taskLabel: taskAnchor.textContent,
+                listLabel: listAnchor.textContent,
+                boardAnchors: boardCard.querySelectorAll("a.tk-ref").length,
+                boardLabel: boardAnchor ? boardAnchor.textContent : null,
+                workspacePlain: boardCard.textContent.includes("#tk:workspace-Nope"),
+            };
+        }, {
+            taskCardId: String(created.find((c) => c.key === "taskRef").id),
+            targetTaskId: String(target.targetTask.id),
+            listCardId: String(created.find((c) => c.key === "listRef").id),
+            listBId: String(listB.id),
+            boardRefCardId: String(created.find((c) => c.key === "boardRef").id),
+            boardId: String(board.id),
+        });
+        if (!labelCheck) throw new Error("fixture cards not found for display-name checks");
+        if (labelCheck.taskLabel !== target.targetTask.name) {
+            throw new Error(`task token shows "${labelCheck.taskLabel}", expected referenced task name "${target.targetTask.name}"`);
+        }
+        if (labelCheck.listLabel !== listB.name) {
+            throw new Error(`list token shows "${labelCheck.listLabel}", expected list name "${listB.name}"`);
+        }
+        if (labelCheck.boardAnchors !== 1 || labelCheck.boardLabel !== board.name) {
+            throw new Error(`board card: ${labelCheck.boardAnchors} anchors, label="${labelCheck.boardLabel}", expected exactly one anchor named "${board.name}"`);
+        }
+        if (!labelCheck.workspacePlain) throw new Error("unknown workspace token did not stay plain text");
+        console.log(`[tk-ref-e2e] resolved display names: task="${labelCheck.taskLabel}" list="${labelCheck.listLabel}" board="${labelCheck.boardLabel}" [ok]`);
+
         // --- task token: editor opens for the REFERENCED card -------------------------
         const t1 = created.find((c) => c.key === "taskRef");
+        await ensureFixtureMounted(page, t1.name);
         const clickedTask = await clickTkRef(page, t1.name, "task");
         if (clickedTask !== "clicked") throw new Error(`task-token fixture: ${clickedTask}`);
         await waitFor(page, () => !!document.querySelector(".overlay .editor") && !!document.querySelector("#ed-title"), "editor opened by task token", 20000);
@@ -196,6 +288,7 @@ async function main() {
 
         // --- list token: column centered in the viewport ------------------------------
         const t2 = created.find((c) => c.key === "listRef");
+        await ensureFixtureMounted(page, t2.name);
         const clickedList = await clickTkRef(page, t2.name, "list");
         if (clickedList !== "clicked") throw new Error(`list-token fixture: ${clickedList}`);
         // center_on_list is immediate when the column shell exists; allow one retry tick anyway.
@@ -233,10 +326,11 @@ async function main() {
             pass: passName,
             url: BASE_URL,
             board: board.id,
-            listA: listA.id,
+            fixtureList: fixtureList.id,
             listB: listB.id,
             targetTask: target.targetTask.id,
             createdCards: created,
+            resolvedLabels: labelCheck,
             editorTitleShown: editorTitle,
             centered,
             statusText,

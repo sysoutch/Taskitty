@@ -255,7 +255,7 @@
 .ws-row {
     position: relative;
     display: grid;
-    grid-template-columns: 42px minmax(0, 1fr) auto;
+    grid-template-columns: 42px minmax(0, 1fr) auto auto;
     gap: 12px;
     min-height: 86px;
     padding: 13px;
@@ -347,6 +347,39 @@
     max-width: none;
     border: 0;
     background: transparent;
+}
+
+/* Workspace groups */
+.ws-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ws-group+.ws-group {
+    margin-top: 14px;
+    padding-top: 13px;
+    border-top: 1px dashed var(--line);
+}
+
+.ws-group-head {
+    justify-content: flex-start;
+    gap: 8px;
+}
+
+.ws-group-name {
+    color: var(--text-soft);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+}
+
+.ws-row .ws-group-select {
+    align-self: center;
+    max-width: 150px;
+    padding: 4px 8px;
+    font-size: 12px;
 }
 
 .ws-pathbar {

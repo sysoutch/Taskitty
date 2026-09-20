@@ -108,6 +108,95 @@ async function main() {
     const evidence = [];
     evidence.push(await shot(cdp, 1, "startup"));
 
+    // Native voice defaults and model-management surface. The dedicated
+    // voice-install pass performs the explicit, potentially long model install.
+    if (pass.startsWith("voice-settings")) {
+        const previousBackend = await cdp.eval(`localStorage.getItem('taskitty.voice-backend')`);
+        await cdp.eval(`localStorage.removeItem('taskitty.voice-backend'); document.querySelector('.rail-btn[title="Settings"]')?.click()`);
+        await waitFor(cdp, "!!document.querySelector('.settings-panel')", "Preferences panel");
+        await cdp.eval(`Array.from(document.querySelectorAll('.settings-tabs button')).find((node) => node.textContent.includes('Voice & AI'))?.click()`);
+        await waitFor(cdp, `Array.from(document.querySelectorAll('.settings-section h3')).some((node) => node.textContent === 'Local models')`, "native voice settings");
+        const directNativeStatus = await cdp.eval(`window.__TAURI__.core.invoke('native_voice_status')`);
+        if (directNativeStatus.ready) {
+            await waitFor(cdp, `Array.from(document.querySelectorAll('button')).some((node) => node.textContent.includes('Models installed'))`, "installed model status");
+        }
+        const state = await cdp.eval(`(async () => ({
+            selectedBackend: Array.from(document.querySelectorAll('select')).find((node) => Array.from(node.options).some((option) => option.value === 'native'))?.value || null,
+            voiceTabSelected: document.querySelector('.settings-tabs button.active')?.textContent.trim() || null,
+            spokenToggle: (() => { const node = Array.from(document.querySelectorAll('.dark-toggle-row')).find((item) => item.textContent.includes('Spoken confirmation')); return node ? { pressed: node.getAttribute('aria-pressed'), text: node.textContent.trim() } : null; })(),
+            localModelsVisible: Array.from(document.querySelectorAll('.settings-section')).some((node) => node.textContent.includes('Local models') && getComputedStyle(node).display !== 'none'),
+            installAction: Array.from(document.querySelectorAll('button')).find((node) => node.textContent.includes('Install native models'))?.textContent.trim() || null,
+            nativeStatus: await window.__TAURI__.core.invoke('native_voice_status'),
+            llmProvider: document.querySelector('select[aria-label="Voice command LLM provider"]')?.value || null,
+            llmKeyInputType: document.querySelector('input[aria-label="Voice LLM API key"]')?.type || null,
+            ruleInterpretation: await window.__TAURI__.core.invoke('interpret_voice_command', { text: 'Create a card called Buy milk' }),
+            comfyFallbackVisible: Array.from(document.querySelectorAll('.settings-section h3')).some((node) => node.textContent === 'ComfyUI transcription'),
+        }))()`);
+        evidence.push(await shot(cdp, 2, "native-voice"));
+        await cdp.eval(previousBackend == null
+            ? `localStorage.removeItem('taskitty.voice-backend')`
+            : `localStorage.setItem('taskitty.voice-backend', ${quoted(previousBackend)})`);
+        const report = { pass, evidence, state, browserEvents: cdp.events };
+        fs.writeFileSync(path.join(evidenceDir, "report.json"), JSON.stringify(report, null, 2));
+        fs.writeFileSync(path.join(evidenceDir, "browser-events.json"), JSON.stringify(cdp.events, null, 2));
+        cdp.close();
+        process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+        return;
+    }
+
+    if (pass.startsWith("voice-install")) {
+        await cdp.eval(`document.querySelector('.rail-btn[title="Settings"]')?.click()`);
+        await waitFor(cdp, "!!document.querySelector('.settings-panel')", "Preferences panel");
+        await cdp.eval(`Array.from(document.querySelectorAll('.settings-tabs button')).find((node) => node.textContent.includes('Voice & AI'))?.click()`);
+        await waitFor(cdp, `Array.from(document.querySelectorAll('.settings-section h3')).some((node) => node.textContent === 'Local models')`, "native voice settings");
+        const before = await cdp.eval(`(() => {
+            const button = Array.from(document.querySelectorAll('button')).find((node) => node.textContent.includes('Install native models'));
+            return { label: button?.textContent.trim() || null, disabled: button?.disabled ?? null };
+        })()`);
+        if (!before.disabled) {
+            await cdp.eval(`Array.from(document.querySelectorAll('button')).find((node) => node.textContent.includes('Install native models'))?.click()`);
+            for (let attempt = 0; attempt < 14400; attempt += 1) {
+                const state = await cdp.eval(`(() => {
+                    const section = Array.from(document.querySelectorAll('.settings-section')).find((node) => node.textContent.includes('Local models'));
+                    const button = section ? Array.from(section.querySelectorAll('button')).find((node) => node.textContent.includes('Downloading') || node.textContent.includes('Models installed') || node.textContent.includes('Install native models')) : null;
+                    return { label: button?.textContent.trim() || null, error: section?.querySelector('.settings-error')?.textContent.trim() || null };
+                })()`);
+                if (state.error) throw new Error(`Native model install failed: ${state.error}`);
+                if (state.label === 'Models installed') break;
+                if (attempt === 14399) throw new Error('Timed out waiting for native voice model installation');
+                await sleep(500);
+            }
+        }
+        const installed = await cdp.eval(`(() => {
+            const section = Array.from(document.querySelectorAll('.settings-section')).find((node) => node.textContent.includes('Local models'));
+            return { text: section?.textContent.trim() || null };
+        })()`);
+        const state = { before, ...installed };
+        evidence.push(await shot(cdp, 2, "models-installed"));
+        const report = { pass, evidence, state, browserEvents: cdp.events };
+        fs.writeFileSync(path.join(evidenceDir, "report.json"), JSON.stringify(report, null, 2));
+        fs.writeFileSync(path.join(evidenceDir, "browser-events.json"), JSON.stringify(cdp.events, null, 2));
+        cdp.close();
+        process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+        return;
+    }
+
+    if (pass.startsWith("voice-credential")) {
+        const state = await cdp.eval(`(async () => {
+            const saved = await window.__TAURI__.core.invoke('save_voice_llm_settings', {
+                provider: 'rules', baseUrl: 'http://127.0.0.1:11434', model: 'qwen3:8b', apiKey: 'taskitty-e2e-temporary-key'
+            });
+            const cleared = await window.__TAURI__.core.invoke('clear_voice_llm_api_key');
+            return { savedApiKey: saved.hasApiKey, clearedApiKey: cleared.hasApiKey, secretReadBack: false };
+        })()`);
+        const report = { pass, evidence, state, browserEvents: cdp.events };
+        fs.writeFileSync(path.join(evidenceDir, "report.json"), JSON.stringify(report, null, 2));
+        fs.writeFileSync(path.join(evidenceDir, "browser-events.json"), JSON.stringify(cdp.events, null, 2));
+        cdp.close();
+        process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+        return;
+    }
+
     // Focused privacy/interaction proof for the Preferences workspace. Never
     // return the credential itself: asserting the input type is sufficient to
     // prove that the default surface masks it.

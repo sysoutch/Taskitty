@@ -13,12 +13,12 @@ use either_of::Either;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use leptos::prelude::*;
 use lucide_leptos::{Check, Copy, Download, EllipsisVertical, Eye, FileText, ListX, MessageSquare, Mic, Pause, Play, Search, Send, Star, Tags, Trash2, X};
-use js_sys::{Array, Function, Object, Promise, Reflect};
+use js_sys::{Array, Float32Array, Function, Object, Promise, Reflect};
 use std::sync::Arc;
 use taskitty_model::{Board, Tag, Task};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 
-use crate::app::{confirm, event_target_value, now_ms, refresh_board, refresh_boards, set_status, stop_propagation, AppModel, PointerDrag};
+use crate::app::{confirm, event_target_value, now_ms, refresh_board, refresh_boards, set_busy_status, set_error_status, set_status, stop_propagation, AppModel, PointerDrag};
 
 /// Opens the element's existing contextual `<details>` menu on a native
 /// right-click, preserving the same menu for pointer and keyboard users.
@@ -78,6 +78,87 @@ async fn recorded_blob_base64(blob: JsValue) -> Result<String, String> {
     let buffer = wasm_bindgen_futures::JsFuture::from(blob.array_buffer()).await
         .map_err(|_| "could not read the recorded audio")?;
     Ok(STANDARD.encode(js_sys::Uint8Array::new(&buffer).to_vec()))
+}
+
+/// Decodes the browser's MediaRecorder output in WebView2, mixes it to mono,
+/// and linearly resamples it to Whisper's required 16 kHz PCM format. This
+/// keeps codec/container handling in Chromium while native inference receives
+/// a small, stable WAV contract rather than WebM/Opus.
+async fn recorded_blob_pcm_base64(blob: JsValue) -> Result<String, String> {
+    let blob = blob.dyn_into::<web_sys::Blob>().map_err(|_| "recorded audio is unavailable")?;
+    let buffer = wasm_bindgen_futures::JsFuture::from(blob.array_buffer()).await
+        .map_err(|_| "could not read the recorded audio")?;
+    let window = web_sys::window().ok_or("window unavailable")?;
+    let constructor = Reflect::get(window.as_ref(), &JsValue::from_str("AudioContext"))
+        .or_else(|_| Reflect::get(window.as_ref(), &JsValue::from_str("webkitAudioContext")))
+        .map_err(|_| "Web Audio decoding is unavailable")?
+        .dyn_into::<Function>().map_err(|_| "Web Audio decoding is unavailable")?;
+    let context = Reflect::construct(&constructor, &Array::new()).map_err(|_| "could not create an audio decoder")?;
+    let decoded = browser_method(&context, "decodeAudioData", &Array::of1(&buffer))?
+        .dyn_into::<Promise>().map_err(|_| "could not decode the recording")?;
+    let decoded = wasm_bindgen_futures::JsFuture::from(decoded).await
+        .map_err(|_| "the recorded audio format could not be decoded")?;
+    let sample_rate = Reflect::get(&decoded, &JsValue::from_str("sampleRate")).ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let channels = Reflect::get(&decoded, &JsValue::from_str("numberOfChannels")).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
+    let frames = Reflect::get(&decoded, &JsValue::from_str("length")).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
+    if sample_rate <= 0.0 || channels == 0 || frames == 0 { return Err("decoded recording contains no audio".into()); }
+    let mut source = Vec::with_capacity(channels);
+    for channel in 0..channels {
+        let values = browser_method(&decoded, "getChannelData", &Array::of1(&JsValue::from_f64(channel as f64)))?;
+        source.push(Float32Array::new(&values));
+    }
+    let output_frames = ((frames as f64 * 16_000.0 / sample_rate).round() as usize).max(1);
+    let mut pcm = Vec::with_capacity(output_frames);
+    for output_index in 0..output_frames {
+        let position = output_index as f64 * sample_rate / 16_000.0;
+        let left = (position.floor() as usize).min(frames - 1);
+        let right = (left + 1).min(frames - 1);
+        let fraction = (position - left as f64) as f32;
+        let mut mixed = 0.0f32;
+        for channel in &source {
+            mixed += channel.get_index(left as u32) * (1.0 - fraction) + channel.get_index(right as u32) * fraction;
+        }
+        pcm.push((mixed / channels as f32).clamp(-1.0, 1.0));
+    }
+    let _ = browser_method(&context, "close", &Array::new());
+    let data_bytes = (pcm.len() * 2) as u32;
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&16_000u32.to_le_bytes());
+    wav.extend_from_slice(&(16_000u32 * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    for sample in pcm {
+        wav.extend_from_slice(&((sample * i16::MAX as f32).round() as i16).to_le_bytes());
+    }
+    Ok(STANDARD.encode(wav))
+}
+
+fn voice_task_title(transcript: &str) -> String {
+    let text = transcript.trim().trim_end_matches(['.', '!', '?']).trim();
+    let lower = text.to_ascii_lowercase();
+    for prefix in ["create a card called ", "create a task called ", "add a card called ", "add a task called ", "create card ", "create task ", "add card ", "add task "] {
+        if lower.starts_with(prefix) {
+            return text[prefix.len()..].trim_matches(['\"', '\'', ' ']).to_string();
+        }
+    }
+    text.to_string()
+}
+
+async fn speak_voice_confirmation(text: String, player: RwSignal<Option<web_sys::HtmlAudioElement>>) -> Result<(), String> {
+    let wav = crate::ipc::synthesize_speech_native(format!("Ready to create {text}")).await?;
+    let audio = web_sys::HtmlAudioElement::new_with_src(&format!("data:audio/wav;base64,{wav}"))
+        .map_err(|_| "could not create the speech player")?;
+    let _ = audio.play().map_err(|_| "could not play the spoken confirmation")?;
+    player.set(Some(audio));
+    Ok(())
 }
 
 /// Requests permission before enumerating inputs. Device labels are deliberately
@@ -1512,8 +1593,8 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
                         <button type="button" on:click=move |_| set_status(m, "Use Workflow routing below the board header")><Play size=14 />"Workflow routing"</button>
                         <button type="button" on:click=move |_| set_status(m, "Use Bulk list operations below the board header")><Copy size=14 />"Bulk list operations"</button>
                         <div class="context-section">"Export"</div>
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(export_md_id, "board", "single", None, None, &m2.card_filter.get()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&f.filename, &f.markdown).is_ok()) { set_status(m2, "Markdown export download started"); } else { set_status(m2, "could not start markdown download"); } }, Err(e) => set_status(m2, format!("could not export board: {e}")) } }); }><FileText size=14 />"Export markdown (board)"</button>
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(export_md_id, "board", "lists", None, None, &m2.card_filter.get()).await { Ok(files) => { if files.is_empty() { set_status(m2, "no Markdown files to export"); } else if download_files_sequential(&files).is_ok() { set_status(m2, format!("{} Markdown file(s) downloaded", files.len())); } else { set_status(m2, "could not start markdown download"); } }, Err(e) => set_status(m2, format!("could not export board: {e}")) } }); }><FileText size=14 />"Export markdown (board, lists & tasks)"</button>
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(export_md_id, "board", "single", None, None, &m2.card_filter.get_untracked()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&f.filename, &f.markdown).is_ok()) { set_status(m2, "Markdown export download started"); } else { set_status(m2, "could not start markdown download"); } }, Err(e) => set_status(m2, format!("could not export board: {e}")) } }); }><FileText size=14 />"Export markdown (board)"</button>
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(export_md_id, "board", "lists", None, None, &m2.card_filter.get_untracked()).await { Ok(files) => { if files.is_empty() { set_status(m2, "no Markdown files to export"); } else if download_files_sequential(&files).await.is_ok() { set_status(m2, format!("{} Markdown file(s) downloaded", files.len())); } else { set_status(m2, "could not start markdown download"); } }, Err(e) => set_status(m2, format!("could not export board: {e}")) } }); }><FileText size=14 />"Export markdown (board, lists & tasks)"</button>
                         <button type="button" on:click=move |_| match download_board_export(&export_text_board, false) { Ok(()) => set_status(m.clone(), "Text export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) }><Download size=14 />"Export text"</button>
                         <button type="button" on:click=move |_| match download_board_export(&export_html_board, true) { Ok(()) => set_status(m.clone(), "HTML export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) }><Download size=14 />"Export HTML"</button>
                     </div>
@@ -1675,13 +1756,37 @@ fn download_board_export(board: &Board, html: bool) -> Result<(), String> {
     download_text_file(if html { "taskitty-board.html" } else { "taskitty-board.md" }, &content)
 }
 
+/// Non-blocking pause between programmatic downloads. `std::thread::sleep` is
+/// unimplemented on wasm32-unknown-unknown (it panics at runtime), so the wait
+/// is a JS timer awaited through a promise instead.
+async fn download_delay(ms: u64) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let Some(window) = web_sys::window() else { return };
+        // `new Promise((resolve, _reject) => setTimeout(resolve, ms))` — the timer
+        // callback must call `resolve`, otherwise this await never completes and
+        // every later download in a sequential batch is skipped. The closure is
+        // JS-owned (`once_into_js`) so it outlives the executor frame; same pattern
+        // as the other timers in this file.
+        let promise = js_sys::Promise::new(&mut |resolve: js_sys::Function, _reject: js_sys::Function| {
+            let timer_cb = Closure::<dyn FnMut()>::once_into_js(move || {
+                let _ = resolve.call0(&wasm_bindgen::JsValue::NULL);
+            });
+            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(timer_cb.unchecked_ref(), ms as i32);
+        });
+        let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    { std::thread::sleep(std::time::Duration::from_millis(ms)); }
+}
+
 /// Downloads several text files one after another. Browsers throttle rapid,
 /// programmatic downloads, so a short pause between each click keeps them from
 /// being silently dropped (used by the per-list Markdown export).
-fn download_files_sequential(files: &[crate::ipc::ExportFile]) -> Result<(), String> {
+async fn download_files_sequential(files: &[crate::ipc::ExportFile]) -> Result<(), String> {
     for file in files {
         download_text_file(&file.filename, &file.markdown)?;
-        std::thread::sleep(std::time::Duration::from_millis(350));
+        download_delay(350).await;
     }
     Ok(())
 }
@@ -1733,6 +1838,10 @@ fn ListView(m: AppModel, lid: i64) -> AnyView {
     let recorder_slot = RwSignal::new(None::<JsValue>);
     let recording_url = RwSignal::new(None::<String>);
     let recording_blob = RwSignal::new(None::<JsValue>);
+    // True while a transcription request is in flight: keeps the Transcribe
+    // button disabled and labelled so slow local inference never looks dead.
+    let transcribing = RwSignal::new(false);
+    let speech_player = RwSignal::new(None::<web_sys::HtmlAudioElement>);
     view! {
         <section
 class="list"
@@ -1929,24 +2038,66 @@ on:dragend=move |_| m.dragging_list.set(None)
                     <div class="draft-audio-preview">
                         <audio controls src=url.clone()></audio>
                         <div class="draft-audio-actions">
-                            <button class="btn quiet" type="button" disabled=move || recording_blob.get().is_none() on:click=move |_| {
+                            <button class="btn quiet" type="button" disabled=move || recording_blob.get().is_none() || transcribing.get() on:click=move |_| {
                                 let Some(blob) = recording_blob.get_untracked() else { return };
+                                if transcribing.get_untracked() { return }
+                                transcribing.set(true);
                                 let m2 = m.clone();
                                 leptos::task::spawn_local(async move {
-                                    set_status(m2, "Sending recorded audio to Whisper…");
-                                    let result = match recorded_blob_base64(blob).await {
-                                        Ok(audio) => crate::ipc::transcribe_audio(crate::app::load_comfyui_url(), audio).await,
-                                        Err(error) => Err(error),
+                                    let backend = crate::app::load_voice_backend();
+                                    // Busy status persists until the result replaces it — a six-second
+                                    // toast made local inference (model load + CPU decode) look dead.
+                                    set_busy_status(m2, if backend == "comfyui" { "Sending recorded audio to ComfyUI Whisper…" } else { "Transcribing locally with Whisper… (first run loads the model)" });
+                                    let started = std::time::Instant::now();
+                                    crate::ipc::dbg_log(&format!("voice transcribe start backend={backend}")).await;
+                                    let result = if backend == "comfyui" {
+                                        match recorded_blob_base64(blob).await {
+                                            Ok(audio) => crate::ipc::transcribe_audio(crate::app::load_comfyui_url(), audio).await,
+                                            Err(error) => Err(error),
+                                        }
+                                    } else {
+                                        match recorded_blob_pcm_base64(blob).await {
+                                            Ok(audio) => {
+                                                crate::ipc::dbg_log(&format!("voice pcm ready ({} b64 chars); invoking native whisper", audio.len())).await;
+                                                crate::ipc::transcribe_audio_native(audio).await
+                                            }
+                                            Err(error) => Err(error),
+                                        }
                                     };
+                                    let elapsed = started.elapsed().as_secs_f32();
                                     match result {
                                         Ok(text) => {
-                                            m2.drafts.update(|drafts| { drafts.insert(lid, text); });
-                                            set_status(m2, "Whisper transcription is ready to send");
+                                            crate::ipc::dbg_log(&format!("voice transcribe ok in {elapsed:.1}s: {text:?}")).await;
+                                            let (title, interpretation_note) = match crate::ipc::interpret_voice_command(text.clone()).await {
+                                                Ok(command) => {
+                                                    let note = if command.provider == "rules" {
+                                                        "Whisper transcription is ready to review and send".to_string()
+                                                    } else {
+                                                        format!("Whisper transcript interpreted by {}; review before sending", command.provider)
+                                                    };
+                                                    (command.title, note)
+                                                }
+                                                Err(error) => (
+                                                    voice_task_title(&text),
+                                                    format!("LLM interpretation failed ({error}); using the local command rules"),
+                                                ),
+                                            };
+                                            m2.drafts.update(|drafts| { drafts.insert(lid, title.clone()); });
+                                            set_status(m2, format!("{interpretation_note} (took {elapsed:.0}s)"));
+                                            if crate::app::load_spoken_voice_confirmations() {
+                                                if let Err(error) = speak_voice_confirmation(title, speech_player).await {
+                                                    set_error_status(m2, format!("transcription ready; spoken confirmation failed: {error}"));
+                                                }
+                                            }
                                         }
-                                        Err(error) => set_status(m2, format!("transcription failed: {error}")),
+                                        Err(error) => {
+                                            crate::ipc::dbg_log(&format!("voice transcribe failed after {elapsed:.1}s: {error}")).await;
+                                            set_error_status(m2, format!("transcription failed after {elapsed:.0}s: {error}"));
+                                        }
                                     }
+                                    transcribing.set(false);
                                 });
-                            }><FileText size=15 />"Transcribe"</button>
+                            }><FileText size=15 />{move || if transcribing.get() { "Transcribing…".to_string() } else { "Transcribe".to_string() }}</button>
                             <button class="btn quiet" type="button" title="Remove recording" on:click=move |_| {
                                 if let Some(url) = recording_url.get_untracked() { let _ = web_sys::Url::revoke_object_url(&url); }
                                 recording_url.set(None);
@@ -2069,6 +2220,22 @@ on:dragend=move |_| m.dragging_list.set(None)
         </section>
     }
     .into_any()
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::voice_task_title;
+
+    #[test]
+    fn extracts_explicit_create_command_title() {
+        assert_eq!(voice_task_title("Create a card called Buy milk."), "Buy milk");
+        assert_eq!(voice_task_title("add task 'Review roadmap'"), "Review roadmap");
+    }
+
+    #[test]
+    fn preserves_plain_dictation() {
+        assert_eq!(voice_task_title("Buy milk"), "Buy milk");
+    }
 }
 
 async fn add_task_flow(m: AppModel, list_id: i64, name: String, images: Vec<String>) {
@@ -2251,7 +2418,7 @@ async fn import_default_tags(m: AppModel, board_id: i64) {
 }
 
 /// The list ids (in board order) that should have a column shell right now — the `For` keys of [`BoardArea`]. A new id mounts a fresh
-/// shell; existing ids keep their DOM across data changes. Hidden lists drop out only while "hide hidden" is on.
+/// shell; existing ids keep their DOM across data changes. Hidden lists drop out only while "show hidden" is on.
 fn column_list_keys(m: AppModel) -> Vec<i64> {
     let f = m.card_filter.get();
     m.column_space.get().into_iter()
@@ -2550,8 +2717,9 @@ fn TaskCard(m: AppModel, t: &taskitty_model::Task, list_id: i64, position: i64) 
     // `classes!` is gone in this Leptos version — compute static classes instead.
     let card_class: &'static str = if done { "card done" } else { "card" };
     let due_class: String = if has_due_date && due_iso < overdue_now { "badge due overdue".to_string() } else { "badge due".to_string() };
-    // Rich Markdown title (sanitised); links inside are intercepted by the click handler below.
-    let title_html = crate::markdown::render_rich_inline(&t.name);
+    // Rich Markdown title (sanitised); #tk: refs show resolved display names and
+    // links inside are intercepted by the click handler below.
+    let title_html = crate::markdown::render_rich_inline_named(&t.name, &crate::app::tk_names(&m));
     view! {
         <div
 class=card_class
@@ -2835,6 +3003,7 @@ fn FilterPanel(m: AppModel, b: Board) -> AnyView {
                 {version_chips(m, version_opts)}
             </section>
             {move || {
+                // TODO change to "show_hidden" and invert the logic in the filter, so the checkbox label matches the actual state.
                 let hide_hidden = m.card_filter.get().hide_hidden;
                 view! {
                     <label class="filter-hidden">
@@ -2845,7 +3014,7 @@ fn FilterPanel(m: AppModel, b: Board) -> AnyView {
                                 m.card_filter.update(|f| f.hide_hidden = !f.hide_hidden);
                             }
                         />
-                        {"Hide hidden cards & lists".to_string()}
+                        {"Show hidden cards & lists".to_string()}
                     </label>
                 }
                 .into_any()

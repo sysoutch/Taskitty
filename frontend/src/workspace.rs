@@ -3,7 +3,7 @@
 //! folder browser (`list_dir` — the backend exposes no native dialogs).
 
 use leptos::prelude::*;
-use lucide_leptos::{Folder, X};
+use lucide_leptos::{Folder, Pencil, Trash2, X};
 
 use crate::app::{self, AppModel};
 use crate::ipc;
@@ -92,6 +92,16 @@ async fn submit_new(m: AppModel, name_input: RwSignal<String>) {
     app::create_and_open_workspace(m, n).await;
 }
 
+/// Validates and submits the "new group" name input.
+async fn submit_new_group(m: AppModel, name_input: RwSignal<String>) {
+    let n = name_input.get().trim().to_string();
+    if n.is_empty() {
+        return;
+    }
+    name_input.set(String::new());
+    app::create_group_flow(m, n).await;
+}
+
 /// Writes a project-local automation config only after an explicit overwrite
 /// confirmation. The active registered workspace is the source of truth; the
 /// folder comes from the same user-navigated browser used for database import, and `board` becomes the recorded default board.
@@ -129,17 +139,35 @@ fn is_db_file(name: &str) -> bool {
 
 /// One row of the known-workspaces list. The parent rebuilds rows whenever
 /// `m.workspaces` changes, so plain (non-reactive) data from `w` is enough.
-fn ws_row(m: AppModel, w: ipc::WorkspaceEntry) -> impl IntoView {
+fn ws_row(m: AppModel, w: ipc::WorkspaceEntry, groups: Vec<ipc::WorkspaceGroup>) -> impl IntoView {
     let row_class = if w.active { "ws-row active" } else { "ws-row" };
     let name = w.name.clone();
     let path_label = w.path.clone();
     let open_title = format!("Open {}", w.path);
     let open_path = w.path.clone(); // captured by the open handler
+    let assign_path = w.path.clone(); // captured by the group picker
+    let remove_path = assign_path.clone(); // for the remove button (the picker closure moves `assign_path`)
+    let current_group = w.group_id; // Copy: drives the select's value
+    let is_default = w.default;
+    // Group picker: "" = ungrouped; options come from the current group list.
+    let group_select = view! {
+        <select class="ws-group-select" title="Move to a group (or leave ungrouped)"
+            prop:value=move || current_group.map(|id| id.to_string()).unwrap_or_default()
+            on:change=move |ev| {
+                let raw = app::event_target_value(&ev);
+                let gid = if raw.is_empty() { None } else { raw.parse::<i64>().ok() };
+                let p = assign_path.clone();
+                leptos::task::spawn_local(async move { app::assign_workspace_to_group_flow(m, p, gid).await });
+            }>
+            <option value="">{"(no group)"}</option>
+            { groups.iter().map(|g| view! { <option value=g.id.to_string()>{g.name.clone()}</option> }).collect::<Vec<_>>() }
+        </select>
+    };
     // Trailing cell: the default workspace is locked, others get a remove button.
-    let trailing = if w.default {
+    let trailing = if is_default {
         view! { <span class="muted small">default</span> }.into_any()
     } else {
-        remove_button(m, w.name.clone(), w.path.clone()).into_any()
+        remove_button(m, name.clone(), remove_path).into_any()
     };
     view! {
         <div class=row_class>
@@ -151,6 +179,7 @@ fn ws_row(m: AppModel, w: ipc::WorkspaceEntry) -> impl IntoView {
                 }>{name}</button>
                 <span class="ws-path">{path_label}</span>
             </div>
+            {group_select}
             {trailing}
         </div>
     }
@@ -164,6 +193,49 @@ fn remove_button(m: AppModel, name: String, path: String) -> impl IntoView {
             let path = path.clone();
             app::request_forget_workspace(m, name, path);
         }><X size=17 /></button>
+    }
+}
+
+/// One group block in the known-workspaces list: a header with rename/delete
+/// actions and the workspaces assigned to the group.
+fn ws_group_block(m: AppModel, g: ipc::WorkspaceGroup, members: Vec<ipc::WorkspaceEntry>, groups: Vec<ipc::WorkspaceGroup>) -> impl IntoView {
+    let name = g.name.clone(); // consumed by the header text below
+    let rename_name = name.clone(); // captured by the rename handler
+    let delete_name = name.clone(); // captured by the delete handler
+    let id = g.id;
+    view! {
+        <div class="ws-group">
+            <div class="row ws-group-head">
+                <span class="ws-group-name">{name}</span>
+                <span class="muted small">{members.len().to_string()}</span>
+                <button class="icon-btn" title="Rename group" on:click=move |_| {
+                    let Some(window) = web_sys::window() else { return; };
+                    let Ok(Some(updated)) = window.prompt_with_message_and_default("Rename group", &rename_name) else { return; };
+                    let updated = updated.trim().to_string();
+                    if updated.is_empty() || updated == rename_name { return; }
+                    let m2 = m;
+                    leptos::task::spawn_local(async move { app::rename_group_flow(m2, id, updated).await });
+                }><Pencil size=14 /></button>
+                <button class="icon-btn danger" title="Delete group (its workspaces stay registered)" on:click=move |_| {
+                    let m2 = m;
+                    app::request_delete_group(m2, id, delete_name.clone());
+                }><Trash2 size=14 /></button>
+            </div>
+            <div class="ws-known-grid">{ members.into_iter().map(|w| ws_row(m, w, groups.clone())).collect::<Vec<_>>() }</div>
+        </div>
+    }
+}
+
+/// The "Ungrouped" block: workspaces not assigned to any group.
+fn ws_ungrouped_block(m: AppModel, members: Vec<ipc::WorkspaceEntry>, groups: Vec<ipc::WorkspaceGroup>) -> impl IntoView {
+    view! {
+        <div class="ws-group">
+            <div class="row ws-group-head">
+                <span class="ws-group-name">"Ungrouped"</span>
+                <span class="muted small">{members.len().to_string()}</span>
+            </div>
+            <div class="ws-known-grid">{ members.into_iter().map(|w| ws_row(m, w, groups.clone())).collect::<Vec<_>>() }</div>
+        </div>
     }
 }
 
@@ -239,6 +311,8 @@ fn picked_bar(m: AppModel, path: String) -> impl IntoView {
 pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
     // Local UI state for the "add existing" browser.
     let new_name = RwSignal::new(String::new());
+    // Name typed into the "add group" input of the known-workspaces section.
+    let new_group_name = RwSignal::new(String::new());
     // Folder currently shown in the browser ("" = current working directory).
     let browse_path = RwSignal::new(String::new());
     let listing: RwSignal<Option<ipc::DirListing>> = RwSignal::new(None);
@@ -267,6 +341,7 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
 
             <section class="ws-overview">
                 <article><span>"REGISTERED"</span><strong>{move || m.workspaces.get().len()}</strong><small>"workspace databases"</small></article>
+                <article><span>"GROUPS"</span><strong>{move || m.workspace_groups.get().len()}</strong><small>"workspace groups"</small></article>
                 <article class="active"><span>"CURRENT WORKSPACE"</span><strong>{move || m.active_workspace_name.get()}</strong><small>"Boards and reports read from here"</small></article>
                 <article><span>"STORAGE"</span><strong>"Local"</strong><small>"Unity-compatible SQLite files"</small></article>
             </section>
@@ -274,14 +349,37 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
             // --- known workspaces -------------------------------------------------
             <section class="ws-section ws-known-section">
                 <h4 class="ws-section-title"><span>Known workspaces</span><span>{move || m.workspaces.get().len()}</span></h4>
-                <div class="ws-known-grid">{ move || {
-                        let list = m.workspaces.get();
-                        if list.is_empty() {
-                            view! { <p class="muted small">{ "Loading…" }</p> }.into_any()
-                        } else {
-                            list.into_iter().map(|w| ws_row(m, w)).collect::<Vec<_>>().into_any()
+                { move || {
+                    let list = m.workspaces.get();
+                    if list.is_empty() {
+                        view! { <p class="muted small">{ "Loading…" }</p> }.into_any()
+                    } else {
+                        let groups = m.workspace_groups.get();
+                        let mut blocks = Vec::new();
+                        for g in &groups {
+                            let members: Vec<ipc::WorkspaceEntry> = list.iter().filter(|w| w.group_id == Some(g.id)).cloned().collect();
+                            blocks.push(ws_group_block(m, g.clone(), members, groups.clone()).into_any());
                         }
-                    }}</div>
+                        let ungrouped: Vec<ipc::WorkspaceEntry> = list.iter().filter(|w| w.group_id.is_none()).cloned().collect();
+                        if !ungrouped.is_empty() {
+                            blocks.push(ws_ungrouped_block(m, ungrouped, groups.clone()).into_any());
+                        }
+                        blocks.into_any()
+                    }
+                }}
+                <div class="row ws-new-row">
+                    <input class="text" placeholder="New group name…"
+                        prop:value=move || new_group_name.get()
+                        on:input=move |ev| new_group_name.set(app::event_target_value(&ev))
+                        on:keydown=move |ev| {
+                            if ev.key() == "Enter" {
+                                let m2 = m;
+                                leptos::task::spawn_local(async move { submit_new_group(m2, new_group_name).await });
+                            }
+                        }
+                    />
+                    <button class="btn" type="button" on:click=move |_| { let m2 = m; leptos::task::spawn_local(async move { submit_new_group(m2, new_group_name).await }); }>{ "Add group" }</button>
+                </div>
             </section>
 
             // --- create new ---------------------------------------------------------

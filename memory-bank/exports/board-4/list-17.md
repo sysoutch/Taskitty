@@ -1,6 +1,6 @@
 # List: Done (id=17)
 
-> Exported from Taskitty at `2026-09-15T15:29:55.520Z` (no filters applied)
+> Exported from Taskitty at `2026-09-19T21:51:27.914Z` (no filters applied)
 
 Board: **Calendar** (id=4)
 
@@ -14,3 +14,6 @@ Board: **Calendar** (id=4)
 - **Also add "Year" and "Day" to the "Month" and "Week" toggle buttons** (id=141)
 - **Expand recurring cards into per-occurrence chips** (id=85)
 - **Show milestone due dates as calendar chips** (id=84)
+- **Commit the leftover calendar_recurring_occurrences_expand_through_sql backend test from task 85 — it still sits uncommitted in src-tauri/src/lib.rs (working tree) and was deliberately excluded from this card's commit** (id=151)
+- **in light themes, the task font isnt readable, we need a darker version of the font there, do it dynamically not hardcoded** (id=147)
+- **when i click a day in month or week view it should go to day view of that day** (id=152)

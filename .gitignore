@@ -30,6 +30,7 @@ frontend/css/tailwind.css
 # =========================
 *.log
 logs/
+memory-bank/exports/
 tmp/
 temp/
 

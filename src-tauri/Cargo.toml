@@ -24,4 +24,8 @@ axum = { workspace = true }
 tokio = { workspace = true }
 getrandom = { workspace = true }
 reqwest = { workspace = true }
+whisper-rs = { workspace = true }
+kokoro-en = { workspace = true }
+hound = { workspace = true }
+keyring = { workspace = true }
 taskitty-model = { workspace = true }

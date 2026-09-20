@@ -773,6 +773,81 @@ pub async fn transcribe_audio(comfy_url: String, data_b64: String) -> Result<Str
     invoke("transcribe_audio", args).await
 }
 
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeVoiceStatus {
+    pub models_dir: String,
+    pub whisper_ready: bool,
+    pub kokoro_ready: bool,
+    pub ready: bool,
+}
+
+pub async fn native_voice_status() -> Result<NativeVoiceStatus, String> {
+    invoke("native_voice_status", Map::new()).await
+}
+
+pub async fn install_native_voice_models() -> Result<NativeVoiceStatus, String> {
+    invoke("install_native_voice_models", Map::new()).await
+}
+
+pub async fn transcribe_audio_native(data_b64: String) -> Result<String, String> {
+    invoke("transcribe_audio_native", one("dataB64", Value::String(data_b64))).await
+}
+
+pub async fn synthesize_speech_native(text: String) -> Result<String, String> {
+    invoke("synthesize_speech_native", one("text", Value::String(text))).await
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceLlmSettings {
+    pub provider: String,
+    pub base_url: String,
+    pub model: String,
+    pub has_api_key: bool,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceCommandInterpretation {
+    pub title: String,
+    pub provider: String,
+}
+
+pub async fn voice_llm_settings() -> Result<VoiceLlmSettings, String> {
+    invoke("voice_llm_settings", Map::new()).await
+}
+
+pub async fn save_voice_llm_settings(
+    provider: String,
+    base_url: String,
+    model: String,
+    api_key: Option<String>,
+) -> Result<VoiceLlmSettings, String> {
+    let mut args = Map::new();
+    args.insert("provider".into(), Value::String(provider));
+    args.insert("baseUrl".into(), Value::String(base_url));
+    args.insert("model".into(), Value::String(model));
+    args.insert("apiKey".into(), api_key.map_or(Value::Null, Value::String));
+    invoke("save_voice_llm_settings", args).await
+}
+
+pub async fn clear_voice_llm_api_key() -> Result<VoiceLlmSettings, String> {
+    invoke("clear_voice_llm_api_key", Map::new()).await
+}
+
+pub async fn list_voice_llm_models() -> Result<Vec<String>, String> {
+    invoke("list_voice_llm_models", Map::new()).await
+}
+
+pub async fn test_voice_llm_provider() -> Result<String, String> {
+    invoke("test_voice_llm_provider", Map::new()).await
+}
+
+pub async fn interpret_voice_command(text: String) -> Result<VoiceCommandInterpretation, String> {
+    invoke("interpret_voice_command", one("text", Value::String(text))).await
+}
+
 pub async fn scan_comfyui_instances(subnet_prefix: String) -> Result<Vec<String>, String> {
     invoke("scan_comfyui_instances", one("subnetPrefix", Value::String(subnet_prefix))).await
 }
@@ -869,6 +944,16 @@ pub struct WorkspaceEntry {
     pub active: bool,
     /// True for the built-in default (cannot be removed).
     pub default: bool,
+    /// Group id when the workspace is assigned to a named group (None = ungrouped).
+    #[serde(default)]
+    pub group_id: Option<i64>,
+}
+
+/// One named group that categorizes workspaces (`list_workspace_groups`).
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct WorkspaceGroup {
+    pub id: i64,
+    pub name: String,
 }
 
 /// One entry of a folder listing (`list_dir`).
@@ -921,6 +1006,39 @@ pub async fn switch_workspace(path: String) -> Result<WorkspaceEntry, String> {
 /// `forget_workspace(path)` → remove from the list (the file is kept on disk).
 pub async fn forget_workspace(path: String) -> Result<(), String> {
     invoke::<()>("forget_workspace", one("path", Value::String(path))).await
+}
+
+/// `list_workspace_groups()` → named groups in registry order.
+pub async fn list_workspace_groups() -> Result<Vec<WorkspaceGroup>, String> {
+    invoke("list_workspace_groups", Map::new()).await
+}
+
+/// `create_workspace_group(name)` → new group (empty/duplicate names are rejected).
+pub async fn create_workspace_group(name: String) -> Result<WorkspaceGroup, String> {
+    invoke("create_workspace_group", one("name", Value::String(name))).await
+}
+
+/// `rename_workspace_group(id, name)` → renamed group (members keep their assignment).
+pub async fn rename_workspace_group(id: i64, name: String) -> Result<WorkspaceGroup, String> {
+    let mut args = Map::new();
+    args.insert("id".into(), Value::from(id));
+    args.insert("name".into(), Value::String(name));
+    invoke("rename_workspace_group", args).await
+}
+
+/// `delete_workspace_group(id)` → group removed; its workspaces become ungrouped.
+pub async fn delete_workspace_group(id: i64) -> Result<(), String> {
+    invoke::<()>("delete_workspace_group", one("id", Value::from(id))).await
+}
+
+/// `assign_workspace_to_group(path, groupId)` → move a workspace into a group (null = ungrouped).
+pub async fn assign_workspace_to_group(path: String, group_id: Option<i64>) -> Result<(), String> {
+    let mut args = Map::new();
+    args.insert("path".into(), Value::String(path));
+    if let Some(gid) = group_id {
+        args.insert("groupId".into(), Value::from(gid));
+    }
+    invoke::<()>("assign_workspace_to_group", args).await
 }
 
 /// Writes `taskitty.json` in a user-selected project folder for a registered workspace.

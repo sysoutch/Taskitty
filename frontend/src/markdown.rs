@@ -1,5 +1,7 @@
 //! Safe CommonMark rendering for generated reports and task card content.
 
+use std::collections::HashMap;
+
 use pulldown_cmark::{html, Event, Options, Parser, Tag, TagEnd};
 
 /// Extensions used for task titles/descriptions: GFM tables, strikethrough,
@@ -21,13 +23,57 @@ fn rich_options() -> Options {
 /// handlers, `javascript:` URLs, iframes — is stripped or escaped. Block-level
 /// output (paragraphs, lists, code blocks).
 pub fn render_rich(source: &str) -> String {
-    render_with(source, false)
+    render_with(source, false, &TkNames::empty())
+}
+
+/// Like [`render_rich`] but resolves `#tk:` reference tokens against `names`,
+/// so anchors show the referenced item's display name instead of the raw token.
+pub fn render_rich_named(source: &str, names: &TkNames) -> String {
+    render_with(source, false, names)
 }
 
 /// Like [`render_rich`] but without paragraph/heading wrappers and with line
 /// breaks collapsed to spaces — for single-line surfaces such as card titles.
 pub fn render_rich_inline(source: &str) -> String {
-    render_with(source, true)
+    render_with(source, true, &TkNames::empty())
+}
+
+/// Like [`render_rich_inline`] but resolves `#tk:` reference tokens against
+/// `names` (display names instead of raw token text).
+pub fn render_rich_inline_named(source: &str, names: &TkNames) -> String {
+    render_with(source, true, names)
+}
+
+/// Display-name lookup table for `#tk:` reference tokens. Callers snapshot it
+/// from loaded app data at render time (see [`crate::app::tk_names`]); anything
+/// absent falls back to the raw token text — except workspace refs, which need
+/// a registry hit and stay plain text when unresolvable.
+#[derive(Clone, Default)]
+pub struct TkNames {
+    /// Board id → board name.
+    pub boards: HashMap<i64, String>,
+    /// List id → list name.
+    pub lists: HashMap<i64, String>,
+    /// Task id → task title.
+    pub tasks: HashMap<i64, String>,
+    /// Registered workspaces as (display name, path) pairs in registry order.
+    pub workspaces: Vec<(String, String)>,
+}
+
+impl TkNames {
+    /// No names known — every token renders as its raw text.
+    pub fn empty() -> Self {
+        Self::default()
+    }
+}
+
+/// A `#tk:` reference token found in text (see [`find_tk_ref`]).
+enum TkToken<'a> {
+    Board(i64),
+    List(i64),
+    Task(i64),
+    /// Workspace display name or path, exactly as written.
+    Workspace(&'a str),
 }
 
 /// Converts Markdown to display HTML while treating input HTML as plain text.
@@ -40,7 +86,7 @@ pub fn render(source: &str) -> String {
     output
 }
 
-fn render_with(source: &str, inline: bool) -> String {
+fn render_with(source: &str, inline: bool, names: &TkNames) -> String {
     let mut out = String::new();
     // Raw HTML inside an `HtmlBlock` arrives line by line; buffer it so a tag
     // split across lines is sanitised as one fragment.
@@ -135,7 +181,7 @@ fn render_with(source: &str, inline: bool) -> String {
                 // Image inner text is not rendered; text inside a dropped
                 // container (script/style/…) is suppressed entirely.
                 if dropped_html.is_none() && matches!(&img, Img::None) {
-                    push_text(&mut out, &text, inline);
+                    push_text(&mut out, &text, inline, names);
                 }
             }
             Event::Code(code) => {
@@ -194,30 +240,55 @@ fn push_plain(out: &mut String, text: &str, inline: bool) {
 }
 
 /// Pushes text while turning Taskitty reference tokens (`#tk:board-<id>`,
-/// `#tk:list-<id>`, `#tk:task-<id>`) into clickable anchors. The host surface
-/// (card title, editor preview) intercepts clicks on `.tk-ref` to navigate;
-/// everything else is escaped exactly like plain text.
-fn push_text(out: &mut String, text: &str, inline: bool) {
+/// `#tk:list-<id>`, `#tk:task-<id>` and `#tk:workspace-<name-or-path>`) into
+/// clickable anchors. When a token resolves against `names` the anchor shows
+/// the referenced item's display name; numeric refs that do not resolve keep
+/// the raw token as label (clicking surfaces "not found"), while workspace
+/// refs without a registry hit stay plain text. The host surface (card title,
+/// editor preview) intercepts clicks on `.tk-ref` to navigate; everything else
+/// is escaped exactly like plain text.
+fn push_text(out: &mut String, text: &str, inline: bool, names: &TkNames) {
     let mut rest = text;
-    while let Some((start, end, kind, id)) = find_tk_ref(rest) {
+    while let Some((start, end, token)) = find_tk_ref(rest) {
         push_plain(out, &rest[..start], inline);
-        // The token itself only ever contains `#`, letters, digits, ':' and '-',
-        // so it can be emitted verbatim inside the anchor.
-        out.push_str(&format!(
-            "<a class=\"tk-ref\" data-tk-kind=\"{kind}\" data-tk-id=\"{id}\">{token}</a>",
-            token = &rest[start..end]
-        ));
+        match token {
+            TkToken::Board(id) => push_id_ref(out, "board", id, names.boards.get(&id), &rest[start..end]),
+            TkToken::List(id) => push_id_ref(out, "list", id, names.lists.get(&id), &rest[start..end]),
+            TkToken::Task(id) => push_id_ref(out, "task", id, names.tasks.get(&id), &rest[start..end]),
+            TkToken::Workspace(ref_) => match resolve_workspace(names, ref_) {
+                Some((name, path)) => out.push_str(&format!(
+                    "<a class=\"tk-ref\" data-tk-kind=\"workspace\" data-tk-path=\"{}\">{}</a>",
+                    escape_html(&path),
+                    escape_html(&name)
+                )),
+                // No registry hit (unknown name/path, ambiguous stem, or no
+                // workspace list loaded): keep the raw token as plain text.
+                None => push_plain(out, &rest[start..end], inline),
+            },
+        }
         rest = &rest[end..];
     }
     push_plain(out, rest, inline);
 }
 
+/// Emits a numeric `#tk:` anchor: the resolved display name when known, else
+/// the raw token (unknown ids stay links — clicking surfaces "not found").
+fn push_id_ref(out: &mut String, kind: &'static str, id: i64, label: Option<&String>, raw: &str) {
+    let text = label.map(|l| escape_html(l)).unwrap_or_else(|| escape_html(raw));
+    out.push_str(&format!(
+        "<a class=\"tk-ref\" data-tk-kind=\"{kind}\" data-tk-id=\"{id}\">{text}</a>"
+    ));
+}
+
 /// Finds the first Taskitty reference token in `text`: `#tk:board-<id>`,
-/// `#tk:list-<id>` or `#tk:task-<id>` with a positive integer id. Returns the
-/// byte range plus the kind and parsed id. The prefix and kind are matched
-/// case-insensitively; the digit run must end at a non-alphanumeric boundary so
-/// `#tk:task-15x` is not read as task 15, and zero or overflowing ids do not match.
-fn find_tk_ref(text: &str) -> Option<(usize, usize, &'static str, i64)> {
+/// `#tk:list-<id>` and `#tk:task-<id>` take a positive integer id;
+/// `#tk:workspace-<ref>` takes a display name or database path (a run of word
+/// characters plus the path separators `\ / : . -`). Returns the byte range
+/// plus the parsed token. The prefix and kind are matched case-insensitively;
+/// for numeric kinds the digit run must end at a non-alphanumeric boundary so
+/// `#tk:task-15x` is not read as task 15, and zero or overflowing ids do not
+/// match.
+fn find_tk_ref<'a>(text: &'a str) -> Option<(usize, usize, TkToken<'a>)> {
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -234,28 +305,79 @@ fn find_tk_ref(text: &str) -> Option<(usize, usize, &'static str, i64)> {
             i += 1;
             continue;
         }
-        let kind: &'static str = match text[kind_start..j].to_ascii_lowercase().as_str() {
-            "board" => "board",
-            "list" => "list",
-            "task" => "task",
-            _ => { i += 1; continue; }
-        };
+        let kind = text[kind_start..j].to_ascii_lowercase();
         j += 1; // skip '-'
-        let digits_start = j;
-        while j < bytes.len() && bytes[j].is_ascii_digit() {
-            j += 1;
-        }
-        if j == digits_start || (j < bytes.len() && bytes[j].is_ascii_alphanumeric()) {
-            i += 1;
-            continue;
-        }
-        let id = match text[digits_start..j].parse::<i64>() {
-            Ok(v) if v > 0 => v,
+        match kind.as_str() {
+            "board" | "list" | "task" => {
+                let digits_start = j;
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if j == digits_start || (j < bytes.len() && bytes[j].is_ascii_alphanumeric()) {
+                    i += 1;
+                    continue;
+                }
+                let id = match text[digits_start..j].parse::<i64>() {
+                    Ok(v) if v > 0 => v,
+                    _ => { i += 1; continue; }
+                };
+                return Some((i, j, match kind.as_str() {
+                    "board" => TkToken::Board(id),
+                    "list" => TkToken::List(id),
+                    _ => TkToken::Task(id),
+                }));
+            }
+            "workspace" => {
+                let ref_start = j;
+                let mut end = ref_start;
+                for (idx, ch) in text[ref_start..].char_indices() {
+                    if is_workspace_ref_char(ch) {
+                        // `idx` is relative to the slice — convert back to an absolute byte index.
+                        end = ref_start + idx + ch.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                // Trim trailing sentence punctuation so "see #tk:workspace-Foo."
+                // still links Foo (file names cannot end in '.' or ',').
+                while end > ref_start && matches!(text.as_bytes()[end - 1], b'.' | b',') {
+                    end -= 1;
+                }
+                if end == ref_start {
+                    i += 1;
+                    continue;
+                }
+                return Some((i, end, TkToken::Workspace(&text[ref_start..end])));
+            }
             _ => { i += 1; continue; }
-        };
-        return Some((i, j, kind, id));
+        }
     }
     None
+}
+
+/// Characters allowed in a `#tk:workspace-` reference: word characters plus the
+/// separators paths use (`\ / : . -`). Whitespace ends the run, so multi-word
+/// names are not addressable by name — use the path form instead.
+fn is_workspace_ref_char(ch: char) -> bool {
+    ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.' | '\\' | '/' | ':')
+}
+
+/// Resolves a `#tk:workspace-` reference against the registered workspaces: an
+/// exact path match (case-insensitive) wins, then a unique display-name match.
+/// Unknown or ambiguous refs resolve to nothing and stay plain text.
+fn resolve_workspace(names: &TkNames, ref_: &str) -> Option<(String, String)> {
+    if let Some((name, path)) = names.workspaces.iter().find(|(_, p)| p.eq_ignore_ascii_case(ref_)) {
+        return Some((name.clone(), path.clone()));
+    }
+    let by_name: Vec<&(String, String)> = names
+        .workspaces
+        .iter()
+        .filter(|(n, _)| n.eq_ignore_ascii_case(ref_))
+        .collect();
+    match by_name.len() {
+        1 => Some((by_name[0].0.clone(), by_name[0].1.clone())),
+        _ => None,
+    }
 }
 
 /// Escapes the five HTML-significant characters.
@@ -858,6 +980,89 @@ mod tests {
         let html = render_rich_inline("*see #tk:task-9*");
         assert!(html.contains("<em>"), "{html}");
         assert!(html.contains("<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"9\">#tk:task-9</a>"), "{html}");
+    }
+
+    #[test]
+    fn tk_ref_workspace_resolves_by_unique_name() {
+        let mut names = TkNames::empty();
+        names.workspaces.push(("Taskitty-Rust".into(), "C:\\Data\\Taskitty-Rust.sqlite".into()));
+        let html = render_rich_inline_named("open #tk:workspace-Taskitty-Rust now", &names);
+        assert_eq!(
+            html,
+            "open <a class=\"tk-ref\" data-tk-kind=\"workspace\" \
+             data-tk-path=\"C:\\Data\\Taskitty-Rust.sqlite\">Taskitty-Rust</a> now"
+        );
+    }
+
+    #[test]
+    fn tk_ref_workspace_resolves_by_path_case_insensitive() {
+        let mut names = TkNames::empty();
+        names.workspaces.push(("Docs".into(), "C:\\Data\\docs.sqlite".into()));
+        let html = render_rich_inline_named("#tk:workspace-c:\\data\\DOCS.SQLITE", &names);
+        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspace\" data-tk-path=\"C:\\Data\\docs.sqlite\">Docs</a>");
+    }
+
+    #[test]
+    fn tk_ref_workspace_ambiguous_name_stays_plain() {
+        let mut names = TkNames::empty();
+        names.workspaces.push(("Documentation".into(), "C:\\A\\Documentation.sqlite".into()));
+        names.workspaces.push(("Documentation".into(), "C:\\B\\Documentation.sqlite".into()));
+        assert_eq!(render_rich_inline_named("see #tk:workspace-Documentation", &names), "see #tk:workspace-Documentation");
+    }
+
+    #[test]
+    fn tk_ref_workspace_unknown_stays_plain() {
+        // No registry data at all (browser mode) and unknown names both stay plain text.
+        assert_eq!(render_rich_inline_named("x #tk:workspace-Nope", &TkNames::empty()), "x #tk:workspace-Nope");
+        let mut names = TkNames::empty();
+        names.workspaces.push(("Foo".into(), "C:\\Data\\foo.sqlite".into()));
+        assert_eq!(render_rich_inline_named("x #tk:workspace-Other", &names), "x #tk:workspace-Other");
+    }
+
+    #[test]
+    fn tk_ref_workspace_trims_sentence_punctuation() {
+        let mut names = TkNames::empty();
+        names.workspaces.push(("Foo".into(), "C:\\Data\\foo.sqlite".into()));
+        let html = render_rich_inline_named("done #tk:workspace-Foo.", &names);
+        assert_eq!(html, "done <a class=\"tk-ref\" data-tk-kind=\"workspace\" data-tk-path=\"C:\\Data\\foo.sqlite\">Foo</a>.");
+    }
+
+    #[test]
+    fn tk_ref_workspace_kind_is_case_insensitive() {
+        let mut names = TkNames::empty();
+        names.workspaces.push(("Foo".into(), "C:\\Data\\foo.sqlite".into()));
+        let html = render_rich_inline_named("#TK:WORKSPACE-FOO", &names);
+        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspace\" data-tk-path=\"C:\\Data\\foo.sqlite\">Foo</a>");
+    }
+
+    #[test]
+    fn tk_ref_numeric_shows_resolved_display_name() {
+        let mut names = TkNames::empty();
+        names.boards.insert(3, "Inbox".into());
+        names.lists.insert(6, "Doing".into());
+        names.tasks.insert(153, "Ship the thing".into());
+        let html = render_rich_inline_named("#tk:board-3 #tk:list-6 #tk:task-153", &names);
+        assert_eq!(
+            html,
+            "<a class=\"tk-ref\" data-tk-kind=\"board\" data-tk-id=\"3\">Inbox</a> \
+             <a class=\"tk-ref\" data-tk-kind=\"list\" data-tk-id=\"6\">Doing</a> \
+             <a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"153\">Ship the thing</a>"
+        );
+    }
+
+    #[test]
+    fn tk_ref_numeric_unknown_id_keeps_raw_token_label() {
+        // Unknown numeric ids stay links (clicking surfaces "not found"); only the label degrades.
+        let html = render_rich_inline_named("#tk:task-999", &TkNames::empty());
+        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"999\">#tk:task-999</a>");
+    }
+
+    #[test]
+    fn tk_ref_resolved_name_is_html_escaped() {
+        let mut names = TkNames::empty();
+        names.tasks.insert(7, "A&B <draft>".into());
+        let html = render_rich_inline_named("#tk:task-7", &names);
+        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"7\">A&amp;B &lt;draft&gt;</a>");
     }
 
     #[test]

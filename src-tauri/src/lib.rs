@@ -7,8 +7,10 @@
 pub mod api;
 pub mod db;
 pub mod mutate;
+pub mod llm;
 pub mod query;
 pub mod schema;
+pub mod voice;
 pub mod workspace;
 
 use rusqlite::Connection;
@@ -904,7 +906,7 @@ fn list_workspaces(state: State<'_, AppState>) -> Vec<workspace::WorkspaceEntry>
     let reg_file = workspace::registry_file();
     let reg = workspace::Registry::load(&reg_file);
     let db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
-    reg.workspaces.iter().map(|p| workspace::entry_for(p, &db_guard.path)).collect()
+    reg.workspaces.iter().map(|p| workspace::entry_for(p, &db_guard.path, workspace::group_id_for(&reg, p))).collect()
 }
 
 /// Recursively collects `.sqlite` / `.taskitty` files under `dir_path`.
@@ -935,7 +937,7 @@ fn add_workspace(path: String, state: State<'_, AppState>) -> Result<workspace::
         reg.workspaces.push(path_str.clone());
     }
     reg.save(&reg_file)?;
-    Ok(workspace::entry_for(&path_str, &db_guard.path))
+    Ok(workspace::entry_for(&path_str, &db_guard.path, workspace::group_id_for(&reg, &path_str)))
 }
 
 /// Creates a new empty workspace database in the data directory and registers it.
@@ -958,7 +960,7 @@ fn create_workspace(name: String, state: State<'_, AppState>) -> Result<workspac
         reg.workspaces.push(path_str.clone());
     }
     reg.save(&reg_file)?;
-    Ok(workspace::entry_for(&path_str, &db_guard.path))
+    Ok(workspace::entry_for(&path_str, &db_guard.path, workspace::group_id_for(&reg, &path_str)))
 }
 
 /// Opens `path` as the active workspace (registering it first when needed).
@@ -973,7 +975,8 @@ fn switch_workspace(path: String, state: State<'_, AppState>) -> Result<workspac
     let mut db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
     if workspace::same_path_str(&db_guard.path.to_string_lossy(), &p.to_string_lossy()) {
         // Already active: just report it, no registry churn.
-        return Ok(workspace::entry_for(p.to_string_lossy().as_ref(), &db_guard.path));
+        let reg = workspace::Registry::load(&workspace::registry_file());
+        return Ok(workspace::entry_for(p.to_string_lossy().as_ref(), &db_guard.path, workspace::group_id_for(&reg, p.to_string_lossy().as_ref())));
     }
     let new_db = AppDb::open(&p).map_err(|e| format!("cannot open {}: {e}", p.display()))?;
     *db_guard = new_db;
@@ -986,7 +989,7 @@ fn switch_workspace(path: String, state: State<'_, AppState>) -> Result<workspac
     }
     reg.active = Some(path_str.clone());
     reg.save(&reg_file)?;
-    Ok(workspace::entry_for(p.to_string_lossy().as_ref(), &db_guard.path))
+    Ok(workspace::entry_for(p.to_string_lossy().as_ref(), &db_guard.path, workspace::group_id_for(&reg, &path_str)))
 }
 
 /// Removes a workspace from the list (the file itself is never deleted). The
@@ -1012,6 +1015,53 @@ fn forget_workspace(path: String, state: State<'_, AppState>) -> Result<(), Stri
         reg.active = Some(default_path.to_string_lossy().into_owned());
     }
     reg.save(&reg_file)?;
+    Ok(())
+}
+
+/// Lists the named workspace groups in registry order.
+#[tauri::command]
+fn list_workspace_groups() -> Vec<workspace::WorkspaceGroup> {
+    let reg = workspace::Registry::load(&workspace::registry_file());
+    reg.groups
+}
+
+/// Creates a named group for categorizing workspaces.
+#[tauri::command]
+fn create_workspace_group(name: String) -> Result<workspace::WorkspaceGroup, String> {
+    let file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&file);
+    let group = workspace::create_group(&mut reg, &name)?;
+    reg.save(&file)?;
+    Ok(group)
+}
+
+/// Renames a group (its workspaces keep their assignment).
+#[tauri::command]
+fn rename_workspace_group(id: i64, name: String) -> Result<workspace::WorkspaceGroup, String> {
+    let file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&file);
+    let group = workspace::rename_group(&mut reg, id, &name)?;
+    reg.save(&file)?;
+    Ok(group)
+}
+
+/// Deletes a group; its workspaces become ungrouped but stay registered.
+#[tauri::command]
+fn delete_workspace_group(id: i64) -> Result<(), String> {
+    let file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&file);
+    workspace::delete_group(&mut reg, id)?;
+    reg.save(&file)?;
+    Ok(())
+}
+
+/// Moves a registered workspace into a group (`groupId` null = ungrouped).
+#[tauri::command]
+fn assign_workspace_to_group(path: String, group_id: Option<i64>) -> Result<(), String> {
+    let file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&file);
+    workspace::assign_workspace(&mut reg, &path, group_id)?;
+    reg.save(&file)?;
     Ok(())
 }
 
@@ -1286,6 +1336,11 @@ pub fn run() {
             list_boards, open_board, board_lists, list_page, task_detail, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, save_board_auto_assign_tags, remove_board,
             list_notes, create_note, save_note, remove_note,
             transcribe_audio, scan_comfyui_instances,
+            voice::native_voice_status, voice::install_native_voice_models,
+            voice::transcribe_audio_native, voice::synthesize_speech_native,
+            llm::voice_llm_settings, llm::save_voice_llm_settings,
+            llm::clear_voice_llm_api_key, llm::list_voice_llm_models,
+            llm::test_voice_llm_provider, llm::interpret_voice_command,
             add_list, rename_list, remove_list, set_list_hidden, move_all_tasks, minimize_window, start_window_drag, toggle_window_maximized, window_is_maximized, close_window, open_external_url,
             add_task, save_task, set_card_date, delete_task, copy_task, remove_all_checklists, remove_all_tags_from_card, set_task_hidden, toggle_done, toggle_doing, toggle_on_hold, toggle_released, move_task,
             card_attachments, card_cover, add_attachment, remove_attachment, save_attachment_metadata, set_card_cover,
@@ -1302,7 +1357,7 @@ pub fn run() {
             toggle_milestone_done, remove_milestone, import_milestones,
             link_card_to_milestone, unlink_card_from_milestone,
             calendar_tasks, list_all_tags, get_report_tasks, get_outlook_tasks,
-            list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config,
+            list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, rename_workspace_group, delete_workspace_group, assign_workspace_to_group,
             api_status, api_start, api_stop, api_token,
         ])
         .run(tauri::generate_context!())

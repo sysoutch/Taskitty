@@ -12,6 +12,13 @@
 
 use std::path::{Path, PathBuf};
 
+/// A named group that categorizes registered workspaces in the Workspaces view.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct WorkspaceGroup {
+    pub id: i64,
+    pub name: String,
+}
+
 /// One row of the workspace list shown to the user (IPC payload).
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct WorkspaceEntry {
@@ -23,6 +30,8 @@ pub struct WorkspaceEntry {
     pub active: bool,
     /// True for the built-in default (`taskitty.sqlite`), which cannot be removed.
     pub default: bool,
+    /// Group id when the workspace is assigned to a named group (None = ungrouped).
+    pub group_id: Option<i64>,
 }
 
 /// One entry of a folder listing (workspace browser).
@@ -57,6 +66,12 @@ pub struct Registry {
     /// so the choice is stored next to each workspace it applies to.
     #[serde(default)]
     pub members: std::collections::HashMap<String, i64>, // profile selection
+    /// Named groups for categorizing workspaces (registry order = display order).
+    #[serde(default)]
+    pub groups: Vec<WorkspaceGroup>,
+    /// Workspace path → group id. Workspaces without an entry are ungrouped.
+    #[serde(default)]
+    pub group_of: std::collections::HashMap<String, i64>,
 }
 
 impl Registry {
@@ -154,14 +169,93 @@ pub fn sanitize_workspace_name(input: &str) -> String {
 }
 
 /// Prepares one row for `list_workspaces`.
-pub fn entry_for(path: &str, active_path: &Path) -> WorkspaceEntry {
+pub fn entry_for(path: &str, active_path: &Path, group_id: Option<i64>) -> WorkspaceEntry {
     let default = same_path_str(path, &default_db_path().to_string_lossy());
     WorkspaceEntry {
         name: display_name(Path::new(path)),
         path: path.to_string(),
         active: same_path_str(path, &active_path.to_string_lossy()),
         default,
+        group_id,
     }
+}
+
+/// The id a new group should get (max existing id + 1, starting at 1).
+pub fn next_group_id(reg: &Registry) -> i64 {
+    reg.groups.iter().map(|g| g.id).max().unwrap_or(0) + 1
+}
+
+/// Creates a named group. Names are trimmed; empty names and duplicates
+/// (case-insensitive, like the path comparisons above) are rejected.
+pub fn create_group(reg: &mut Registry, name: &str) -> Result<WorkspaceGroup, String> {
+    let clean = name.trim();
+    if clean.is_empty() {
+        return Err("group name cannot be empty".into());
+    }
+    if reg.groups.iter().any(|g| g.name.eq_ignore_ascii_case(clean)) {
+        return Err(format!("a group named “{clean}” already exists"));
+    }
+    let group = WorkspaceGroup { id: next_group_id(reg), name: clean.to_string() };
+    reg.groups.push(group.clone());
+    Ok(group)
+}
+
+/// Renames a group; its workspaces keep their assignment.
+pub fn rename_group(reg: &mut Registry, id: i64, name: &str) -> Result<WorkspaceGroup, String> {
+    let clean = name.trim();
+    if clean.is_empty() {
+        return Err("group name cannot be empty".into());
+    }
+    if reg.groups.iter().any(|g| g.id != id && g.name.eq_ignore_ascii_case(clean)) {
+        return Err(format!("a group named “{clean}” already exists"));
+    }
+    let group = reg
+        .groups
+        .iter_mut()
+        .find(|g| g.id == id)
+        .ok_or_else(|| format!("no workspace group with id {id}"))?;
+    group.name = clean.to_string();
+    Ok(group.clone())
+}
+
+/// Deletes a group. Its workspaces become ungrouped but stay registered.
+pub fn delete_group(reg: &mut Registry, id: i64) -> Result<(), String> {
+    if !reg.groups.iter().any(|g| g.id == id) {
+        return Err(format!("no workspace group with id {id}"));
+    }
+    reg.groups.retain(|g| g.id != id);
+    reg.group_of.retain(|_, gid| *gid != id);
+    Ok(())
+}
+
+/// Assigns a registered workspace to a group (`None` = ungrouped). The mapping
+/// is stored under the registry's own spelling of the path.
+pub fn assign_workspace(reg: &mut Registry, path: &str, group_id: Option<i64>) -> Result<(), String> {
+    let key = reg
+        .workspaces
+        .iter()
+        .find(|x| same_path_str(x, path.trim()))
+        .ok_or_else(|| "workspace is not registered".to_string())?;
+    match group_id {
+        Some(gid) => {
+            if !reg.groups.iter().any(|g| g.id == gid) {
+                return Err(format!("no workspace group with id {gid}"));
+            }
+            reg.group_of.insert(key.clone(), gid);
+        }
+        None => {
+            reg.group_of.retain(|k, _| !same_path_str(k, path.trim()));
+        }
+    }
+    Ok(())
+}
+
+/// Group id for a workspace path (None = ungrouped or not registered).
+pub fn group_id_for(reg: &Registry, path: &str) -> Option<i64> {
+    reg.workspaces
+        .iter()
+        .find(|x| same_path_str(x, path))
+        .and_then(|key| reg.group_of.get(key).copied())
 }
 
 /// Ensures the registry starts with the default database and adds any
@@ -577,6 +671,93 @@ mod tests {
             dir.to_string_lossy().as_ref(), "C:\\other.sqlite", true, None, None, None, None, &registry,
         ).unwrap_err();
         assert!(unregistered.contains("registered"));
+    }
+
+    #[test]
+    fn group_lifecycle_create_rename_delete() {
+        let mut reg = Registry::default();
+        reg.workspaces.push("C:\\data\\a.sqlite".into());
+
+        // Create: ids start at 1, names are trimmed.
+        let g1 = create_group(&mut reg, "  Work  ").unwrap();
+        assert_eq!((g1.id, g1.name.as_str()), (1, "Work"));
+        let dup = create_group(&mut reg, "work");
+        assert!(dup.unwrap_err().contains("already exists"));
+        assert!(create_group(&mut reg, "   ").unwrap_err().contains("empty"));
+
+        // Rename: keeps the id and rejects duplicates.
+        let renamed = rename_group(&mut reg, 1, "Projects").unwrap();
+        assert_eq!((renamed.id, renamed.name.as_str()), (1, "Projects"));
+        assert!(rename_group(&mut reg, 99, "X").is_err());
+
+        // Delete: unknown ids fail.
+        assert!(delete_group(&mut reg, 42).unwrap_err().contains("no workspace group"));
+        delete_group(&mut reg, 1).unwrap();
+        assert!(reg.groups.is_empty() && reg.group_of.is_empty());
+    }
+
+    #[test]
+    fn assign_workspace_tracks_groups_and_ungroups() {
+        let mut reg = Registry::default();
+        reg.workspaces.push("C:\\data\\a.sqlite".into());
+        reg.workspaces.push("C:\\data\\b.sqlite".into());
+        create_group(&mut reg, "Work").unwrap(); // id 1
+        create_group(&mut reg, "Home").unwrap(); // id 2
+
+        assert!(assign_workspace(&mut reg, "C:\\nope.sqlite", Some(1)).is_err());
+        assert!(assign_workspace(&mut reg, "C:\\data\\a.sqlite", Some(7)).is_err());
+
+        assign_workspace(&mut reg, "c:\\data\\A.SQLITE", Some(1)).unwrap(); // case-insensitive match
+        assert_eq!(group_id_for(&reg, "C:\\data\\a.sqlite"), Some(1));
+        assert_eq!(group_id_for(&reg, "C:\\data\\b.sqlite"), None);
+
+        // Reassign to another group.
+        assign_workspace(&mut reg, "C:\\data\\a.sqlite", Some(2)).unwrap();
+        assert_eq!(group_id_for(&reg, "C:\\data\\a.sqlite"), Some(2));
+
+        // Ungroup again; other workspaces keep their groups.
+        assign_workspace(&mut reg, "C:\\data\\b.sqlite", Some(1)).unwrap();
+        assign_workspace(&mut reg, "C:\\data\\a.sqlite", None).unwrap();
+        assert_eq!(group_id_for(&reg, "C:\\data\\a.sqlite"), None);
+        assert_eq!(group_id_for(&reg, "C:\\data\\b.sqlite"), Some(1));
+
+        // Deleting a group ungroups its members but keeps the workspaces.
+        delete_group(&mut reg, 1).unwrap();
+        assert_eq!(group_id_for(&reg, "C:\\data\\b.sqlite"), None);
+        assert_eq!(reg.workspaces.len(), 2);
+    }
+
+    #[test]
+    fn registry_backfills_missing_group_fields_from_old_files() {
+        let file = temp_dir().join("old-workspaces.json");
+        // A pre-groups registry: no `groups` / `groupOf` keys at all.
+        std::fs::write(&file, r#"{"workspaces":["C:\\data\\a.sqlite"],"active":"C:\\data\\a.sqlite"}"#).unwrap();
+
+        let mut reg = Registry::load(&file);
+        assert_eq!(reg.workspaces, vec!["C:\\data\\a.sqlite".to_string()]);
+        assert!(reg.groups.is_empty());
+        assert!(reg.group_of.is_empty());
+
+        // Saving again round-trips the new fields.
+        create_group(&mut reg, "Work").unwrap();
+        assign_workspace(&mut reg, "C:\\data\\a.sqlite", Some(1)).unwrap();
+        reg.save(&file).unwrap();
+        let back = Registry::load(&file);
+        assert_eq!(back.groups.len(), 1);
+        assert_eq!(group_id_for(&back, "C:\\data\\a.sqlite"), Some(1));
+    }
+
+    #[test]
+    fn entry_for_carries_the_group_id() {
+        let mut reg = Registry::default();
+        reg.workspaces.push("C:\\data\\a.sqlite".into());
+        create_group(&mut reg, "Work").unwrap();
+        assign_workspace(&mut reg, "C:\\data\\a.sqlite", Some(1)).unwrap();
+
+        let with_group = entry_for("C:\\data\\a.sqlite", Path::new("C:\\data\\other.sqlite"), group_id_for(&reg, "C:\\data\\a.sqlite"));
+        assert_eq!(with_group.group_id, Some(1));
+        let ungrouped = entry_for("C:\\data\\b.sqlite", Path::new("C:\\data\\other.sqlite"), None);
+        assert_eq!(ungrouped.group_id, None);
     }
 }
 
