@@ -26,6 +26,22 @@
   --surface: #181d23;
   --surface-raised: #1d232a;
   --surface-hover: #242b34;
+  --panel: #151a20; /* report-family panels (calendar cells, milestone cats, rep/outlook cards) */
+  /* Component surface tints for base rules that used to carry hardcoded dark
+     literals (card 172): sidebar row hover/selection, rail button states,
+     icon-button hovers, board-summary chips, the workflow chip and the rail
+     border. Neutral values are those old literals so the default theme is
+     unchanged; every light theme overrides them below. */
+  --row-hover-bg: #1d232a;
+  --row-selected-bg: #2a2f37;
+  --rail-hover-bg: #181c22;
+  --rail-active-bg: #20252d;
+  --rail-active-color: #fff;
+  --icon-hover-bg: #2a3038;
+  --summary-chip-bg: #151a20;
+  --summary-chip-color: var(--muted);
+  --workflow-chip-bg: #11171d;
+  --rail-border: #20242a;
   --line: #2b323b;
   --line-strong: #39424d;
   --text: #f4f5f7;
@@ -49,6 +65,8 @@
   --surface: #fff;
   --surface-raised: #fff;
   --surface-hover: #edf1f4;
+  --panel: #f8fafc;
+  --list-bg: #eef2f5; /* board list columns */
   --line: #c8d0d8;
   --line-strong: #aeb9c4;
   --text: #1f2933;
@@ -60,6 +78,18 @@
   --accent-gradient-end: #4d45aa;
   --danger: #c7374b;
   --success: #26834a;
+  /* Component surface tints (card 172) — values previously band-aided in
+     _paper-surfaces.scss. */
+  --row-hover-bg: #e7ecf1;
+  --row-selected-bg: color-mix(in srgb, var(--accent) 16%, #fff);
+  --rail-hover-bg: #e7ecf1;
+  --rail-active-bg: color-mix(in srgb, var(--accent) 16%, #fff);
+  --rail-active-color: var(--accent-hover);
+  --icon-hover-bg: #e7ecf1;
+  --summary-chip-bg: #eef2f5;
+  --summary-chip-color: var(--text-soft);
+  --workflow-chip-bg: var(--surface-raised);
+  --rail-border: var(--line);
 }
 
 /* Taskitty family: the app's signature light themes. Two shell variants —
@@ -76,6 +106,8 @@
   --surface: #fff;
   --surface-raised: #fffdf2;
   --surface-hover: #f7ecab;
+  --panel: #fdf7d8;
+  --list-bg: #fcf4c0; /* board list columns */
   --line: #e5d67c;
   --line-strong: #cdbb55;
   --text: #2d2609;
@@ -87,6 +119,18 @@
   --accent-gradient-end: #dd6408;
   --danger: #d6455c;
   --success: #2f9e44;
+  /* Component surface tints (card 172) — values previously band-aided in the
+     _taskitty-surfaces mixin. */
+  --row-hover-bg: #f5e9a6;
+  --row-selected-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+  --rail-hover-bg: #f5e9a6;
+  --rail-active-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+  --rail-active-color: var(--accent-hover);
+  --icon-hover-bg: #f5e9a6;
+  --summary-chip-bg: #efdf85;
+  --summary-chip-color: var(--text-soft);
+  --workflow-chip-bg: var(--surface-raised);
+  --rail-border: var(--line);
 }
 
 :root[data-theme=taskitty2] {
@@ -97,6 +141,8 @@
   --surface: #fff;
   --surface-raised: #fffdf2;
   --surface-hover: #abf7ed;
+  --panel: #ecfafd;
+  --list-bg: #d2f3fc; /* board list columns */
   --line: #7cd5e5;
   --line-strong: #5597cd;
   --text: #2d2609;
@@ -108,6 +154,18 @@
   --accent-gradient-end: #dd6408;
   --danger: #d6455c;
   --success: #2f9e44;
+  /* Component surface tints (card 172) — values previously band-aided in the
+     _taskitty-surfaces mixin. */
+  --row-hover-bg: #c6effa;
+  --row-selected-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+  --rail-hover-bg: #c6effa;
+  --rail-active-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+  --rail-active-color: var(--accent-hover);
+  --icon-hover-bg: #c6effa;
+  --summary-chip-bg: #bfeaf7;
+  --summary-chip-color: var(--text-soft);
+  --workflow-chip-bg: var(--surface-raised);
+  --rail-border: var(--line);
 }
 
 /* Taskitty color variants: the same light family as above, but each carries its
@@ -121,6 +179,8 @@
   --surface: #fff;
   --surface-raised: #fffaf0;
   --surface-hover: #f9ddb0;
+  --panel: #fdf6e8;
+  --list-bg: #fcf0d2; /* board list columns */
   --line: #eec98a;
   --line-strong: #d5a05a;
   --text: #2d2609;
@@ -132,6 +192,18 @@
   --accent-gradient-end: #0841dd;
   --danger: #d6455c;
   --success: #2f9e44;
+  /* Component surface tints (card 172) — values previously band-aided in the
+     _taskitty-surfaces mixin. */
+  --row-hover-bg: #f7dfb5;
+  --row-selected-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+  --rail-hover-bg: #f7dfb5;
+  --rail-active-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+  --rail-active-color: var(--accent-hover);
+  --icon-hover-bg: #f7dfb5;
+  --summary-chip-bg: #f1dd9c;
+  --summary-chip-color: var(--text-soft);
+  --workflow-chip-bg: var(--surface-raised);
+  --rail-border: var(--line);
 }
 
 :root[data-theme=taskitty-purple] {
@@ -142,6 +214,8 @@
   --surface: #fff;
   --surface-raised: #fdfaff;
   --surface-hover: #e0ccf8;
+  --panel: #f7f1fe;
+  --list-bg: #efe5fb; /* board list columns */
   --line: #d5bdf0;
   --line-strong: #b18ade;
   --text: #2d2609;
@@ -153,6 +227,18 @@
   --accent-gradient-end: #e9bf04;
   --danger: #d6455c;
   --success: #2f9e44;
+  /* Component surface tints (card 172) — values previously band-aided in the
+     _taskitty-surfaces mixin. */
+  --row-hover-bg: #e3d2fa;
+  --row-selected-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+  --rail-hover-bg: #e3d2fa;
+  --rail-active-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+  --rail-active-color: var(--accent-hover);
+  --icon-hover-bg: #e3d2fa;
+  --summary-chip-bg: #dbc7f4;
+  --summary-chip-color: var(--text-soft);
+  --workflow-chip-bg: var(--surface-raised);
+  --rail-border: var(--line);
 }
 
 :root[data-theme=taskitty-green] {
@@ -163,6 +249,8 @@
   --surface: #fff;
   --surface-raised: #fafffc;
   --surface-hover: #b8efcc;
+  --panel: #effbf4;
+  --list-bg: #ddf7e6; /* board list columns */
   --line: #93e2ae;
   --line-strong: #5cc488;
   --text: #2d2609;
@@ -174,6 +262,18 @@
   --accent-gradient-end: #dd6408;
   --danger: #d6455c;
   --success: #2f9e44;
+  /* Component surface tints (card 172) — values previously band-aided in the
+     _taskitty-surfaces mixin. */
+  --row-hover-bg: #bdf0cf;
+  --row-selected-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+  --rail-hover-bg: #bdf0cf;
+  --rail-active-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+  --rail-active-color: var(--accent-hover);
+  --icon-hover-bg: #bdf0cf;
+  --summary-chip-bg: #baeed2;
+  --summary-chip-color: var(--text-soft);
+  --workflow-chip-bg: var(--surface-raised);
+  --rail-border: var(--line);
 }
 
 /* Text tokens for elements rendered directly on the saturated --shell (board
@@ -229,6 +329,10 @@
   --surface: color-mix(in srgb, var(--accent) 5%, #12161d);
   --surface-raised: color-mix(in srgb, var(--accent) 7%, #171c25);
   --surface-hover: color-mix(in srgb, var(--accent) 12%, #1e2430);
+  /* Report-family panels follow the derived surface in dark mode (matches the
+     :root[data-dark] panel-group rule mirrored in runtime-overrides.css). */
+  --panel: var(--surface);
+  --list-bg: var(--surface);
   --line: color-mix(in srgb, var(--hue) 14%, #2a313b);
   --line-strong: color-mix(in srgb, var(--hue) 22%, #39424e);
   --text: #f2f4f8;
@@ -404,7 +508,7 @@ button {
   align-items: center;
   padding: 18px 0 16px;
   background: var(--rail);
-  border-right: 1px solid #20242a;
+  border-right: 1px solid var(--rail-border);
 }
 
 .brand-mark {
@@ -460,13 +564,13 @@ button {
 }
 
 .rail-btn:hover {
-  color: white;
-  background: #181c22;
+  color: var(--text);
+  background: var(--rail-hover-bg);
 }
 
 .rail-btn.active {
-  color: white;
-  background: #20252d;
+  color: var(--rail-active-color);
+  background: var(--rail-active-bg);
   box-shadow: inset 2px 0 var(--accent);
 }
 
@@ -607,13 +711,13 @@ button {
 }
 
 .board-row:hover {
-  color: white;
-  background: #1d232a;
+  color: var(--text);
+  background: var(--row-hover-bg);
 }
 
 .board-row.selected {
-  color: white;
-  background: #2a2f37;
+  color: var(--text);
+  background: var(--row-selected-bg);
 }
 
 .board-row.selected::before {
@@ -786,8 +890,8 @@ select:focus {
 .icon-btn:hover,
 .star-btn:hover,
 .modal-close:hover {
-  color: white;
-  background: #2a3038;
+  color: var(--text);
+  background: var(--icon-hover-bg);
 }
 
 .icon-btn.danger:hover {
@@ -954,9 +1058,10 @@ input.rename {
 
 .board-summary span {
   padding: 5px 8px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 99px;
-  background: #151a20;
+  color: var(--summary-chip-color);
+  background: var(--summary-chip-bg);
 }
 
 .board-actions {
@@ -1023,7 +1128,7 @@ input.rename {
   padding: 4px 6px 4px 10px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
-  background: #12161b;
+  background: var(--panel);
 }
 .list-head .list-search > svg {
   flex: none;
@@ -1098,7 +1203,7 @@ input.rename {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: #151a1f;
+  background: var(--list-bg);
   border: 1px solid var(--line);
   border-top: 3px solid #79838e;
   border-radius: 9px;
@@ -1402,7 +1507,7 @@ input.rename {
   max-height: 68vh;
   overflow-y: auto;
   padding: 5px;
-  background: #20262d;
+  background: var(--panel);
   border: 1px solid #4a5360;
   border-radius: 8px;
   box-shadow: 0 16px 34px rgba(0, 0, 0, 0.46);
@@ -1605,7 +1710,7 @@ input.rename {
 }
 
 .add-task input {
-  background: #12171c;
+  background: var(--surface);
   border-style: dashed;
 }
 
@@ -1922,8 +2027,8 @@ input.rename {
 }
 
 .status-close:hover {
-  color: white;
-  background: #353d47;
+  color: var(--text);
+  background: var(--icon-hover-bg);
 }
 
 .overlay {
@@ -2383,7 +2488,7 @@ textarea {
   justify-content: center;
   gap: 4px;
   padding: 7px 8px;
-  background: #151a20;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 8px;
   overflow: hidden;
@@ -2420,7 +2525,7 @@ textarea {
   flex-direction: column;
   gap: 5px;
   padding: 7px 8px;
-  background: #151a20;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 8px;
   overflow: hidden;
@@ -2568,7 +2673,7 @@ textarea {
   flex-direction: column;
   gap: 9px;
   padding: 12px 14px;
-  background: #151a20;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 9px;
 }
@@ -2663,7 +2768,7 @@ textarea {
 }
 
 .ms-add input {
-  background: #12171c;
+  background: var(--surface);
   border-style: dashed;
 }
 
@@ -2778,7 +2883,7 @@ textarea {
 .rep-filters {
   margin: 14px 30px 0;
   padding: 10px 12px;
-  background: #151a20;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 9px;
 }
@@ -2827,7 +2932,7 @@ textarea {
 .rep-document {
   margin: 14px 30px 30px;
   padding: 20px 22px;
-  background: #151a20;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 9px;
 }
@@ -2939,7 +3044,7 @@ textarea {
   min-height: 0;
   max-height: calc(100vh - 305px);
   padding: 12px;
-  background: #10151a;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-top: 3px solid var(--accent);
   border-radius: 8px;
@@ -3111,7 +3216,7 @@ textarea {
   flex-direction: column;
   gap: 4px;
   padding: 14px;
-  background: #151a20;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 9px;
 }
@@ -3155,7 +3260,7 @@ textarea {
 
 .outlook-panel {
   padding: 13px;
-  background: #151a20;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 9px;
 }
@@ -3321,9 +3426,9 @@ textarea {
   width: min(100%, 560px);
   margin-top: 12px;
   padding: 9px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
-  background: #11171d;
+  background: var(--workflow-chip-bg);
 }
 
 .workflow-settings summary {
@@ -3807,7 +3912,7 @@ textarea {
   padding: 8px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: #151b22;
+  background: var(--panel);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.38);
 }
 
@@ -5384,7 +5489,6 @@ textarea {
   align-items: center;
   gap: 10px;
   padding: 9px 12px;
-  background: #13181d;
   border: 1px solid var(--line);
   border-radius: 9px;
   min-width: 0;
@@ -5432,7 +5536,6 @@ textarea {
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  background: #13181d;
   border: 1px solid var(--line);
   border-radius: 9px;
 }
@@ -5454,7 +5557,6 @@ textarea {
   max-height: 300px;
   overflow-y: auto;
   padding: 6px;
-  background: #10151a;
   border: 1px solid var(--line);
   border-radius: 9px;
 }
@@ -5502,7 +5604,7 @@ textarea {
   gap: 10px;
   padding: 8px 12px;
   margin-top: 4px;
-  background: #13181d;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 9px;
 }
@@ -6062,7 +6164,7 @@ textarea {
   padding: 13px;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: #13181d;
+  background: var(--panel);
 }
 
 .recurrence-head {
@@ -6101,7 +6203,7 @@ textarea {
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: #10151a;
+  background: var(--panel);
 }
 
 .attachment-metadata summary {
@@ -10400,20 +10502,16 @@ textarea {
   color: var(--text);
   background: #fff;
 }
-:root[data-theme=paper] .list,
-:root[data-theme=paper] .cal-cell,
-:root[data-theme=paper] .cal-monthcell,
-:root[data-theme=paper] .ms-cat,
-:root[data-theme=paper] .rep-filters,
-:root[data-theme=paper] .rep-document,
-:root[data-theme=paper] .roadmap-quarter,
+:root[data-theme=paper] {
+  /* Panels that stay light. Most panel surfaces are now token-driven in the base
+     rules (--panel / --list-bg), so only these gradient/shell-tinted surfaces
+     need a flat remap here (.context-popover stays for its border-color). */
+}
 :root[data-theme=paper] .notes-list,
 :root[data-theme=paper] .note-markdown,
 :root[data-theme=paper] .ws-row,
 :root[data-theme=paper] .ws-pathbar,
 :root[data-theme=paper] .ws-browse-list,
-:root[data-theme=paper] .ws-picked,
-:root[data-theme=paper] .list-ops-menu,
 :root[data-theme=paper] .context-popover {
   color: var(--text);
   background: #f8fafc;
@@ -10426,9 +10524,6 @@ textarea {
   color: var(--text);
   background: #fff;
   border-color: var(--line);
-}
-:root[data-theme=paper] .list {
-  background: #eef2f5;
 }
 :root[data-theme=paper] .count {
   color: var(--text-soft);
@@ -10497,6 +10592,32 @@ textarea {
   color: var(--text);
 }
 :root[data-theme=paper] {
+  /* Selection/active states (.board-row hover/selected, .rail-btn hover/active),
+     icon-button hovers, .board-summary chips and the workflow chip are now
+     token-driven in the base rules (card 172) — no Paper overrides needed. */
+}
+:root[data-theme=paper] .user-avatar {
+  border-color: var(--line-strong);
+}
+:root[data-theme=paper] .add-card-btn {
+  color: var(--accent);
+  background: #fff;
+  border-color: var(--line-strong);
+  border-radius: 50%;
+}
+:root[data-theme=paper] .add-card-btn:hover {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+:root[data-theme=paper] {
+  /* Play marker tinted with the active accent. */
+}
+:root[data-theme=paper] .board-action-tools .workflow-settings summary::marker,
+:root[data-theme=paper] .board-action-tools .workflow-settings summary::-webkit-details-marker {
+  color: var(--accent);
+}
+:root[data-theme=paper] {
   /* Light scrollbars instead of the near-black neutral literals in
      _foundation.scss (the Taskitty family gets its tinted pair in
      _taskitty-surfaces.scss). Muted slate reads clearly on both the white
@@ -10541,20 +10662,16 @@ textarea {
   color: var(--text);
   background: #fff;
 }
-:root[data-theme=taskitty] .list,
-:root[data-theme=taskitty] .cal-cell,
-:root[data-theme=taskitty] .cal-monthcell,
-:root[data-theme=taskitty] .ms-cat,
-:root[data-theme=taskitty] .rep-filters,
-:root[data-theme=taskitty] .rep-document,
-:root[data-theme=taskitty] .roadmap-quarter,
+:root[data-theme=taskitty] {
+  /* Panels that stay light. Most panel surfaces are now token-driven in the base
+     rules (--panel / --list-bg), so only these gradient/shell-tinted surfaces
+     need a flat remap here (.context-popover stays for its border-color). */
+}
 :root[data-theme=taskitty] .notes-list,
 :root[data-theme=taskitty] .note-markdown,
 :root[data-theme=taskitty] .ws-row,
 :root[data-theme=taskitty] .ws-pathbar,
 :root[data-theme=taskitty] .ws-browse-list,
-:root[data-theme=taskitty] .ws-picked,
-:root[data-theme=taskitty] .list-ops-menu,
 :root[data-theme=taskitty] .context-popover {
   color: var(--text);
   background: #fdf7d8;
@@ -10567,9 +10684,6 @@ textarea {
   color: var(--text);
   background: #fff;
   border-color: var(--line);
-}
-:root[data-theme=taskitty] .list {
-  background: #fcf4c0;
 }
 :root[data-theme=taskitty] .count {
   color: var(--text-soft);
@@ -10638,35 +10752,9 @@ textarea {
   color: var(--text);
 }
 :root[data-theme=taskitty] {
-  /* Selection/active states and the remaining legacy dark chips: tinted
-     surfaces instead of the hardcoded near-black literals, so nothing reads
-     as a black chip on the Taskitty shell (see reference mockup
-     artifacts/ui-review/board_taskitty_theme.png). */
-}
-:root[data-theme=taskitty] .board-row {
-  color: var(--text-soft);
-}
-:root[data-theme=taskitty] .board-row:hover {
-  color: var(--text);
-  background: #f5e9a6;
-}
-:root[data-theme=taskitty] .board-row.selected {
-  color: var(--text);
-  background: color-mix(in srgb, var(--accent) 18%, #fff);
-}
-:root[data-theme=taskitty] .app-rail {
-  border-right-color: var(--line);
-}
-:root[data-theme=taskitty] .rail-btn {
-  color: var(--muted);
-}
-:root[data-theme=taskitty] .rail-btn:hover {
-  color: var(--text);
-  background: #f5e9a6;
-}
-:root[data-theme=taskitty] .rail-btn.active {
-  color: var(--accent-hover);
-  background: color-mix(in srgb, var(--accent) 18%, #fff);
+  /* Selection/active backgrounds (.board-row hover/selected, .rail-btn
+     hover/active), icon-button hovers, .board-summary chips and the workflow
+     chip are now token-driven in the base rules (card 172). */
 }
 :root[data-theme=taskitty] .user-avatar {
   border-color: var(--line-strong);
@@ -10685,18 +10773,6 @@ textarea {
   color: var(--text);
   background: #f5e9a6;
 }
-:root[data-theme=taskitty] .icon-btn:hover,
-:root[data-theme=taskitty] .star-btn:hover,
-:root[data-theme=taskitty] .modal-close:hover,
-:root[data-theme=taskitty] .status-close:hover {
-  color: var(--text);
-  background: #f5e9a6;
-}
-:root[data-theme=taskitty] .board-summary span {
-  color: var(--text-soft);
-  background: #efdf85;
-  border-color: var(--line-strong);
-}
 :root[data-theme=taskitty] .add-card-btn {
   color: var(--accent);
   background: #fff;
@@ -10707,10 +10783,6 @@ textarea {
   color: #fff;
   background: var(--accent);
   border-color: var(--accent);
-}
-:root[data-theme=taskitty] .workflow-settings {
-  background: var(--surface-raised);
-  border-color: var(--line-strong);
 }
 :root[data-theme=taskitty] .board-action-tools .workflow-settings summary {
   color: var(--text-soft);
@@ -10763,20 +10835,16 @@ textarea {
   color: var(--text);
   background: #fff;
 }
-:root[data-theme=taskitty2] .list,
-:root[data-theme=taskitty2] .cal-cell,
-:root[data-theme=taskitty2] .cal-monthcell,
-:root[data-theme=taskitty2] .ms-cat,
-:root[data-theme=taskitty2] .rep-filters,
-:root[data-theme=taskitty2] .rep-document,
-:root[data-theme=taskitty2] .roadmap-quarter,
+:root[data-theme=taskitty2] {
+  /* Panels that stay light. Most panel surfaces are now token-driven in the base
+     rules (--panel / --list-bg), so only these gradient/shell-tinted surfaces
+     need a flat remap here (.context-popover stays for its border-color). */
+}
 :root[data-theme=taskitty2] .notes-list,
 :root[data-theme=taskitty2] .note-markdown,
 :root[data-theme=taskitty2] .ws-row,
 :root[data-theme=taskitty2] .ws-pathbar,
 :root[data-theme=taskitty2] .ws-browse-list,
-:root[data-theme=taskitty2] .ws-picked,
-:root[data-theme=taskitty2] .list-ops-menu,
 :root[data-theme=taskitty2] .context-popover {
   color: var(--text);
   background: #ecfafd;
@@ -10789,9 +10857,6 @@ textarea {
   color: var(--text);
   background: #fff;
   border-color: var(--line);
-}
-:root[data-theme=taskitty2] .list {
-  background: #d2f3fc;
 }
 :root[data-theme=taskitty2] .count {
   color: var(--text-soft);
@@ -10860,35 +10925,9 @@ textarea {
   color: var(--text);
 }
 :root[data-theme=taskitty2] {
-  /* Selection/active states and the remaining legacy dark chips: tinted
-     surfaces instead of the hardcoded near-black literals, so nothing reads
-     as a black chip on the Taskitty shell (see reference mockup
-     artifacts/ui-review/board_taskitty_theme.png). */
-}
-:root[data-theme=taskitty2] .board-row {
-  color: var(--text-soft);
-}
-:root[data-theme=taskitty2] .board-row:hover {
-  color: var(--text);
-  background: #c6effa;
-}
-:root[data-theme=taskitty2] .board-row.selected {
-  color: var(--text);
-  background: color-mix(in srgb, var(--accent) 18%, #fff);
-}
-:root[data-theme=taskitty2] .app-rail {
-  border-right-color: var(--line);
-}
-:root[data-theme=taskitty2] .rail-btn {
-  color: var(--muted);
-}
-:root[data-theme=taskitty2] .rail-btn:hover {
-  color: var(--text);
-  background: #c6effa;
-}
-:root[data-theme=taskitty2] .rail-btn.active {
-  color: var(--accent-hover);
-  background: color-mix(in srgb, var(--accent) 18%, #fff);
+  /* Selection/active backgrounds (.board-row hover/selected, .rail-btn
+     hover/active), icon-button hovers, .board-summary chips and the workflow
+     chip are now token-driven in the base rules (card 172). */
 }
 :root[data-theme=taskitty2] .user-avatar {
   border-color: var(--line-strong);
@@ -10907,18 +10946,6 @@ textarea {
   color: var(--text);
   background: #c6effa;
 }
-:root[data-theme=taskitty2] .icon-btn:hover,
-:root[data-theme=taskitty2] .star-btn:hover,
-:root[data-theme=taskitty2] .modal-close:hover,
-:root[data-theme=taskitty2] .status-close:hover {
-  color: var(--text);
-  background: #c6effa;
-}
-:root[data-theme=taskitty2] .board-summary span {
-  color: var(--text-soft);
-  background: #bfeaf7;
-  border-color: var(--line-strong);
-}
 :root[data-theme=taskitty2] .add-card-btn {
   color: var(--accent);
   background: #fff;
@@ -10929,10 +10956,6 @@ textarea {
   color: #fff;
   background: var(--accent);
   border-color: var(--accent);
-}
-:root[data-theme=taskitty2] .workflow-settings {
-  background: var(--surface-raised);
-  border-color: var(--line-strong);
 }
 :root[data-theme=taskitty2] .board-action-tools .workflow-settings summary {
   color: var(--text-soft);
@@ -10985,20 +11008,16 @@ textarea {
   color: var(--text);
   background: #fff;
 }
-:root[data-theme=taskitty-orange] .list,
-:root[data-theme=taskitty-orange] .cal-cell,
-:root[data-theme=taskitty-orange] .cal-monthcell,
-:root[data-theme=taskitty-orange] .ms-cat,
-:root[data-theme=taskitty-orange] .rep-filters,
-:root[data-theme=taskitty-orange] .rep-document,
-:root[data-theme=taskitty-orange] .roadmap-quarter,
+:root[data-theme=taskitty-orange] {
+  /* Panels that stay light. Most panel surfaces are now token-driven in the base
+     rules (--panel / --list-bg), so only these gradient/shell-tinted surfaces
+     need a flat remap here (.context-popover stays for its border-color). */
+}
 :root[data-theme=taskitty-orange] .notes-list,
 :root[data-theme=taskitty-orange] .note-markdown,
 :root[data-theme=taskitty-orange] .ws-row,
 :root[data-theme=taskitty-orange] .ws-pathbar,
 :root[data-theme=taskitty-orange] .ws-browse-list,
-:root[data-theme=taskitty-orange] .ws-picked,
-:root[data-theme=taskitty-orange] .list-ops-menu,
 :root[data-theme=taskitty-orange] .context-popover {
   color: var(--text);
   background: #fdf6e8;
@@ -11011,9 +11030,6 @@ textarea {
   color: var(--text);
   background: #fff;
   border-color: var(--line);
-}
-:root[data-theme=taskitty-orange] .list {
-  background: #fcf0d2;
 }
 :root[data-theme=taskitty-orange] .count {
   color: var(--text-soft);
@@ -11082,35 +11098,9 @@ textarea {
   color: var(--text);
 }
 :root[data-theme=taskitty-orange] {
-  /* Selection/active states and the remaining legacy dark chips: tinted
-     surfaces instead of the hardcoded near-black literals, so nothing reads
-     as a black chip on the Taskitty shell (see reference mockup
-     artifacts/ui-review/board_taskitty_theme.png). */
-}
-:root[data-theme=taskitty-orange] .board-row {
-  color: var(--text-soft);
-}
-:root[data-theme=taskitty-orange] .board-row:hover {
-  color: var(--text);
-  background: #f7dfb5;
-}
-:root[data-theme=taskitty-orange] .board-row.selected {
-  color: var(--text);
-  background: color-mix(in srgb, var(--accent) 18%, #fff);
-}
-:root[data-theme=taskitty-orange] .app-rail {
-  border-right-color: var(--line);
-}
-:root[data-theme=taskitty-orange] .rail-btn {
-  color: var(--muted);
-}
-:root[data-theme=taskitty-orange] .rail-btn:hover {
-  color: var(--text);
-  background: #f7dfb5;
-}
-:root[data-theme=taskitty-orange] .rail-btn.active {
-  color: var(--accent-hover);
-  background: color-mix(in srgb, var(--accent) 18%, #fff);
+  /* Selection/active backgrounds (.board-row hover/selected, .rail-btn
+     hover/active), icon-button hovers, .board-summary chips and the workflow
+     chip are now token-driven in the base rules (card 172). */
 }
 :root[data-theme=taskitty-orange] .user-avatar {
   border-color: var(--line-strong);
@@ -11129,18 +11119,6 @@ textarea {
   color: var(--text);
   background: #f7dfb5;
 }
-:root[data-theme=taskitty-orange] .icon-btn:hover,
-:root[data-theme=taskitty-orange] .star-btn:hover,
-:root[data-theme=taskitty-orange] .modal-close:hover,
-:root[data-theme=taskitty-orange] .status-close:hover {
-  color: var(--text);
-  background: #f7dfb5;
-}
-:root[data-theme=taskitty-orange] .board-summary span {
-  color: var(--text-soft);
-  background: #f1dd9c;
-  border-color: var(--line-strong);
-}
 :root[data-theme=taskitty-orange] .add-card-btn {
   color: var(--accent);
   background: #fff;
@@ -11151,10 +11129,6 @@ textarea {
   color: #fff;
   background: var(--accent);
   border-color: var(--accent);
-}
-:root[data-theme=taskitty-orange] .workflow-settings {
-  background: var(--surface-raised);
-  border-color: var(--line-strong);
 }
 :root[data-theme=taskitty-orange] .board-action-tools .workflow-settings summary {
   color: var(--text-soft);
@@ -11207,20 +11181,16 @@ textarea {
   color: var(--text);
   background: #fff;
 }
-:root[data-theme=taskitty-purple] .list,
-:root[data-theme=taskitty-purple] .cal-cell,
-:root[data-theme=taskitty-purple] .cal-monthcell,
-:root[data-theme=taskitty-purple] .ms-cat,
-:root[data-theme=taskitty-purple] .rep-filters,
-:root[data-theme=taskitty-purple] .rep-document,
-:root[data-theme=taskitty-purple] .roadmap-quarter,
+:root[data-theme=taskitty-purple] {
+  /* Panels that stay light. Most panel surfaces are now token-driven in the base
+     rules (--panel / --list-bg), so only these gradient/shell-tinted surfaces
+     need a flat remap here (.context-popover stays for its border-color). */
+}
 :root[data-theme=taskitty-purple] .notes-list,
 :root[data-theme=taskitty-purple] .note-markdown,
 :root[data-theme=taskitty-purple] .ws-row,
 :root[data-theme=taskitty-purple] .ws-pathbar,
 :root[data-theme=taskitty-purple] .ws-browse-list,
-:root[data-theme=taskitty-purple] .ws-picked,
-:root[data-theme=taskitty-purple] .list-ops-menu,
 :root[data-theme=taskitty-purple] .context-popover {
   color: var(--text);
   background: #f7f1fe;
@@ -11233,9 +11203,6 @@ textarea {
   color: var(--text);
   background: #fff;
   border-color: var(--line);
-}
-:root[data-theme=taskitty-purple] .list {
-  background: #efe5fb;
 }
 :root[data-theme=taskitty-purple] .count {
   color: var(--text-soft);
@@ -11304,35 +11271,9 @@ textarea {
   color: var(--text);
 }
 :root[data-theme=taskitty-purple] {
-  /* Selection/active states and the remaining legacy dark chips: tinted
-     surfaces instead of the hardcoded near-black literals, so nothing reads
-     as a black chip on the Taskitty shell (see reference mockup
-     artifacts/ui-review/board_taskitty_theme.png). */
-}
-:root[data-theme=taskitty-purple] .board-row {
-  color: var(--text-soft);
-}
-:root[data-theme=taskitty-purple] .board-row:hover {
-  color: var(--text);
-  background: #e3d2fa;
-}
-:root[data-theme=taskitty-purple] .board-row.selected {
-  color: var(--text);
-  background: color-mix(in srgb, var(--accent) 18%, #fff);
-}
-:root[data-theme=taskitty-purple] .app-rail {
-  border-right-color: var(--line);
-}
-:root[data-theme=taskitty-purple] .rail-btn {
-  color: var(--muted);
-}
-:root[data-theme=taskitty-purple] .rail-btn:hover {
-  color: var(--text);
-  background: #e3d2fa;
-}
-:root[data-theme=taskitty-purple] .rail-btn.active {
-  color: var(--accent-hover);
-  background: color-mix(in srgb, var(--accent) 18%, #fff);
+  /* Selection/active backgrounds (.board-row hover/selected, .rail-btn
+     hover/active), icon-button hovers, .board-summary chips and the workflow
+     chip are now token-driven in the base rules (card 172). */
 }
 :root[data-theme=taskitty-purple] .user-avatar {
   border-color: var(--line-strong);
@@ -11351,18 +11292,6 @@ textarea {
   color: var(--text);
   background: #e3d2fa;
 }
-:root[data-theme=taskitty-purple] .icon-btn:hover,
-:root[data-theme=taskitty-purple] .star-btn:hover,
-:root[data-theme=taskitty-purple] .modal-close:hover,
-:root[data-theme=taskitty-purple] .status-close:hover {
-  color: var(--text);
-  background: #e3d2fa;
-}
-:root[data-theme=taskitty-purple] .board-summary span {
-  color: var(--text-soft);
-  background: #dbc7f4;
-  border-color: var(--line-strong);
-}
 :root[data-theme=taskitty-purple] .add-card-btn {
   color: var(--accent);
   background: #fff;
@@ -11373,10 +11302,6 @@ textarea {
   color: #fff;
   background: var(--accent);
   border-color: var(--accent);
-}
-:root[data-theme=taskitty-purple] .workflow-settings {
-  background: var(--surface-raised);
-  border-color: var(--line-strong);
 }
 :root[data-theme=taskitty-purple] .board-action-tools .workflow-settings summary {
   color: var(--text-soft);
@@ -11429,20 +11354,16 @@ textarea {
   color: var(--text);
   background: #fff;
 }
-:root[data-theme=taskitty-green] .list,
-:root[data-theme=taskitty-green] .cal-cell,
-:root[data-theme=taskitty-green] .cal-monthcell,
-:root[data-theme=taskitty-green] .ms-cat,
-:root[data-theme=taskitty-green] .rep-filters,
-:root[data-theme=taskitty-green] .rep-document,
-:root[data-theme=taskitty-green] .roadmap-quarter,
+:root[data-theme=taskitty-green] {
+  /* Panels that stay light. Most panel surfaces are now token-driven in the base
+     rules (--panel / --list-bg), so only these gradient/shell-tinted surfaces
+     need a flat remap here (.context-popover stays for its border-color). */
+}
 :root[data-theme=taskitty-green] .notes-list,
 :root[data-theme=taskitty-green] .note-markdown,
 :root[data-theme=taskitty-green] .ws-row,
 :root[data-theme=taskitty-green] .ws-pathbar,
 :root[data-theme=taskitty-green] .ws-browse-list,
-:root[data-theme=taskitty-green] .ws-picked,
-:root[data-theme=taskitty-green] .list-ops-menu,
 :root[data-theme=taskitty-green] .context-popover {
   color: var(--text);
   background: #effbf4;
@@ -11455,9 +11376,6 @@ textarea {
   color: var(--text);
   background: #fff;
   border-color: var(--line);
-}
-:root[data-theme=taskitty-green] .list {
-  background: #ddf7e6;
 }
 :root[data-theme=taskitty-green] .count {
   color: var(--text-soft);
@@ -11526,35 +11444,9 @@ textarea {
   color: var(--text);
 }
 :root[data-theme=taskitty-green] {
-  /* Selection/active states and the remaining legacy dark chips: tinted
-     surfaces instead of the hardcoded near-black literals, so nothing reads
-     as a black chip on the Taskitty shell (see reference mockup
-     artifacts/ui-review/board_taskitty_theme.png). */
-}
-:root[data-theme=taskitty-green] .board-row {
-  color: var(--text-soft);
-}
-:root[data-theme=taskitty-green] .board-row:hover {
-  color: var(--text);
-  background: #bdf0cf;
-}
-:root[data-theme=taskitty-green] .board-row.selected {
-  color: var(--text);
-  background: color-mix(in srgb, var(--accent) 18%, #fff);
-}
-:root[data-theme=taskitty-green] .app-rail {
-  border-right-color: var(--line);
-}
-:root[data-theme=taskitty-green] .rail-btn {
-  color: var(--muted);
-}
-:root[data-theme=taskitty-green] .rail-btn:hover {
-  color: var(--text);
-  background: #bdf0cf;
-}
-:root[data-theme=taskitty-green] .rail-btn.active {
-  color: var(--accent-hover);
-  background: color-mix(in srgb, var(--accent) 18%, #fff);
+  /* Selection/active backgrounds (.board-row hover/selected, .rail-btn
+     hover/active), icon-button hovers, .board-summary chips and the workflow
+     chip are now token-driven in the base rules (card 172). */
 }
 :root[data-theme=taskitty-green] .user-avatar {
   border-color: var(--line-strong);
@@ -11573,18 +11465,6 @@ textarea {
   color: var(--text);
   background: #bdf0cf;
 }
-:root[data-theme=taskitty-green] .icon-btn:hover,
-:root[data-theme=taskitty-green] .star-btn:hover,
-:root[data-theme=taskitty-green] .modal-close:hover,
-:root[data-theme=taskitty-green] .status-close:hover {
-  color: var(--text);
-  background: #bdf0cf;
-}
-:root[data-theme=taskitty-green] .board-summary span {
-  color: var(--text-soft);
-  background: #baeed2;
-  border-color: var(--line-strong);
-}
 :root[data-theme=taskitty-green] .add-card-btn {
   color: var(--accent);
   background: #fff;
@@ -11595,10 +11475,6 @@ textarea {
   color: #fff;
   background: var(--accent);
   border-color: var(--accent);
-}
-:root[data-theme=taskitty-green] .workflow-settings {
-  background: var(--surface-raised);
-  border-color: var(--line-strong);
 }
 :root[data-theme=taskitty-green] .board-action-tools .workflow-settings summary {
   color: var(--text-soft);

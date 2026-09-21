@@ -243,7 +243,7 @@
   justify-content: center;
   gap: 4px;
   padding: 7px 8px;
-  background: #151a20;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 8px;
   overflow: hidden;
@@ -280,7 +280,7 @@
   flex-direction: column;
   gap: 5px;
   padding: 7px 8px;
-  background: #151a20;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 8px;
   overflow: hidden;
@@ -428,7 +428,7 @@
   flex-direction: column;
   gap: 9px;
   padding: 12px 14px;
-  background: #151a20;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 9px;
 }
@@ -523,7 +523,7 @@
 }
 
 .ms-add input {
-  background: #12171c;
+  background: var(--surface);
   border-style: dashed;
 }
 
@@ -638,7 +638,7 @@
 .rep-filters {
   margin: 14px 30px 0;
   padding: 10px 12px;
-  background: #151a20;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 9px;
 }
@@ -687,7 +687,7 @@
 .rep-document {
   margin: 14px 30px 30px;
   padding: 20px 22px;
-  background: #151a20;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 9px;
 }
@@ -799,7 +799,7 @@
   min-height: 0;
   max-height: calc(100vh - 305px);
   padding: 12px;
-  background: #10151a;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-top: 3px solid var(--accent);
   border-radius: 8px;
@@ -971,7 +971,7 @@
   flex-direction: column;
   gap: 4px;
   padding: 14px;
-  background: #151a20;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 9px;
 }
@@ -1015,7 +1015,7 @@
 
 .outlook-panel {
   padding: 13px;
-  background: #151a20;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 9px;
 }
@@ -1188,9 +1188,9 @@
   width: min(100%, 560px);
   margin-top: 12px;
   padding: 9px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
-  background: #11171d;
+  background: var(--workflow-chip-bg);
 }
 
 .workflow-settings summary {
@@ -1676,7 +1676,7 @@
   padding: 8px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: #151b22;
+  background: var(--panel);
   box-shadow: 0 12px 30px rgba(0, 0, 0, .38);
 }
 

@@ -86,8 +86,8 @@ select:focus {
 .icon-btn:hover,
 .star-btn:hover,
 .modal-close:hover {
-    color: white;
-    background: #2a3038;
+    color: var(--text);
+    background: var(--icon-hover-bg);
 }
 
 .icon-btn.danger:hover {

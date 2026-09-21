@@ -4,7 +4,7 @@
    mixin takes the tint literals so each shell family (warm yellow vs fresh
    cyan) keeps its own hue while every rule stays identical. */
 
-@mixin taskitty-light-surfaces($chrome-bg, $hover, $panel, $list-bg, $count-bg, $progress-bg, $summary-bg) {
+@mixin taskitty-light-surfaces($chrome-bg, $hover, $panel, $count-bg, $progress-bg) {
     color-scheme: light;
 
     .window-chrome {
@@ -25,20 +25,14 @@
         background: #fff;
     }
 
-    .list,
-    .cal-cell,
-    .cal-monthcell,
-    .ms-cat,
-    .rep-filters,
-    .rep-document,
-    .roadmap-quarter,
+    /* Panels that stay light. Most panel surfaces are now token-driven in the base
+       rules (--panel / --list-bg), so only these gradient/shell-tinted surfaces
+       need a flat remap here (.context-popover stays for its border-color). */
     .notes-list,
     .note-markdown,
     .ws-row,
     .ws-pathbar,
     .ws-browse-list,
-    .ws-picked,
-    .list-ops-menu,
     .context-popover {
         color: var(--text);
         background: #{$panel};
@@ -52,10 +46,6 @@
         color: var(--text);
         background: #fff;
         border-color: var(--line);
-    }
-
-    .list {
-        background: #{$list-bg};
     }
 
     .count {
@@ -136,41 +126,9 @@
         color: var(--text);
     }
 
-    /* Selection/active states and the remaining legacy dark chips: tinted
-       surfaces instead of the hardcoded near-black literals, so nothing reads
-       as a black chip on the Taskitty shell (see reference mockup
-       artifacts/ui-review/board_taskitty_theme.png). */
-    .board-row {
-        color: var(--text-soft);
-    }
-
-    .board-row:hover {
-        color: var(--text);
-        background: #{$hover};
-    }
-
-    .board-row.selected {
-        color: var(--text);
-        background: color-mix(in srgb, var(--accent) 18%, #fff);
-    }
-
-    .app-rail {
-        border-right-color: var(--line);
-    }
-
-    .rail-btn {
-        color: var(--muted);
-    }
-
-    .rail-btn:hover {
-        color: var(--text);
-        background: #{$hover};
-    }
-
-    .rail-btn.active {
-        color: var(--accent-hover);
-        background: color-mix(in srgb, var(--accent) 18%, #fff);
-    }
+    /* Selection/active backgrounds (.board-row hover/selected, .rail-btn
+       hover/active), icon-button hovers, .board-summary chips and the workflow
+       chip are now token-driven in the base rules (card 172). */
 
     .user-avatar {
         border-color: var(--line-strong);
@@ -193,20 +151,6 @@
         background: #{$hover};
     }
 
-    .icon-btn:hover,
-    .star-btn:hover,
-    .modal-close:hover,
-    .status-close:hover {
-        color: var(--text);
-        background: #{$hover};
-    }
-
-    .board-summary span {
-        color: var(--text-soft);
-        background: #{$summary-bg};
-        border-color: var(--line-strong);
-    }
-
     .add-card-btn {
         color: var(--accent);
         background: #fff;
@@ -218,11 +162,6 @@
         color: #fff;
         background: var(--accent);
         border-color: var(--accent);
-    }
-
-    .workflow-settings {
-        background: var(--surface-raised);
-        border-color: var(--line-strong);
     }
 
     .board-action-tools .workflow-settings summary {
@@ -262,26 +201,26 @@
 
 /* Warm yellow shell. */
 :root[data-theme="taskitty"] {
-    @include taskitty-light-surfaces(#fdf8dc, #f5e9a6, #fdf7d8, #fcf4c0, #efe293, #eadf9d, #efdf85);
+    @include taskitty-light-surfaces(#fdf8dc, #f5e9a6, #fdf7d8, #efe293, #eadf9d);
 }
 
 /* Fresh cyan shell. */
 :root[data-theme="taskitty2"] {
-    @include taskitty-light-surfaces(#dcfbfd, #c6effa, #ecfafd, #d2f3fc, #b5e9f6, #c8eff8, #bfeaf7);
+    @include taskitty-light-surfaces(#dcfbfd, #c6effa, #ecfafd, #b5e9f6, #c8eff8);
 }
 
 /* Warm orange variant. */
 :root[data-theme="taskitty-orange"] {
-    @include taskitty-light-surfaces(#fdf3e0, #f7dfb5, #fdf6e8, #fcf0d2, #f3dfa8, #efdc9f, #f1dd9c);
+    @include taskitty-light-surfaces(#fdf3e0, #f7dfb5, #fdf6e8, #f3dfa8, #efdc9f);
 }
 
 /* Soft violet variant. */
 :root[data-theme="taskitty-purple"] {
-    @include taskitty-light-surfaces(#f4edfd, #e3d2fa, #f7f1fe, #efe5fb, #dcc6f5, #d8c2f3, #dbc7f4);
+    @include taskitty-light-surfaces(#f4edfd, #e3d2fa, #f7f1fe, #dcc6f5, #d8c2f3);
 }
 
 /* Fresh green variant. */
 :root[data-theme="taskitty-green"] {
-    @include taskitty-light-surfaces(#e4fbec, #bdf0cf, #effbf4, #ddf7e6, #bcefd0, #b5edcb, #baeed2);
+    @include taskitty-light-surfaces(#e4fbec, #bdf0cf, #effbf4, #bcefd0, #b5edcb);
 }
 

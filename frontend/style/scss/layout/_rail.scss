@@ -7,7 +7,7 @@
     align-items: center;
     padding: 18px 0 16px;
     background: var(--rail);
-    border-right: 1px solid #20242a;
+    border-right: 1px solid var(--rail-border);
 }
 
 .brand-mark {
@@ -63,13 +63,13 @@
 }
 
 .rail-btn:hover {
-    color: white;
-    background: #181c22;
+    color: var(--text);
+    background: var(--rail-hover-bg);
 }
 
 .rail-btn.active {
-    color: white;
-    background: #20252d;
+    color: var(--rail-active-color);
+    background: var(--rail-active-bg);
     box-shadow: inset 2px 0 var(--accent);
 }
 

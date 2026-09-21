@@ -53,7 +53,6 @@
     align-items: center;
     gap: 10px;
     padding: 9px 12px;
-    background: #13181d;
     border: 1px solid var(--line);
     border-radius: 9px;
     min-width: 0;
@@ -101,7 +100,6 @@
     align-items: center;
     gap: 8px;
     padding: 8px 12px;
-    background: #13181d;
     border: 1px solid var(--line);
     border-radius: 9px;
 }
@@ -123,7 +121,6 @@
     max-height: 300px;
     overflow-y: auto;
     padding: 6px;
-    background: #10151a;
     border: 1px solid var(--line);
     border-radius: 9px;
 }
@@ -171,7 +168,7 @@
     gap: 10px;
     padding: 8px 12px;
     margin-top: 4px;
-    background: #13181d;
+    background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 9px;
 }
@@ -747,7 +744,7 @@
     padding: 13px;
     border: 1px solid var(--line);
     border-radius: 9px;
-    background: #13181d;
+    background: var(--panel);
 }
 
 .recurrence-head {
@@ -787,7 +784,7 @@
     padding: 8px 10px;
     border: 1px solid var(--line);
     border-radius: 7px;
-    background: #10151a;
+    background: var(--panel);
 }
 
 .attachment-metadata summary {

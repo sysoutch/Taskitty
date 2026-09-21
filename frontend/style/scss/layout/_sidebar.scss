@@ -120,13 +120,13 @@
 }
 
 .board-row:hover {
-    color: white;
-    background: #1d232a;
+    color: var(--text);
+    background: var(--row-hover-bg);
 }
 
 .board-row.selected {
-    color: white;
-    background: #2a2f37;
+    color: var(--text);
+    background: var(--row-selected-bg);
 }
 
 .board-row.selected::before {

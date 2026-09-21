@@ -6,6 +6,24 @@
     --surface: #181d23;
     --surface-raised: #1d232a;
     --surface-hover: #242b34;
+    --panel: #151a20; /* report-family panels (calendar cells, milestone cats, rep/outlook cards) */
+
+    /* Component surface tints for base rules that used to carry hardcoded dark
+       literals (card 172): sidebar row hover/selection, rail button states,
+       icon-button hovers, board-summary chips, the workflow chip and the rail
+       border. Neutral values are those old literals so the default theme is
+       unchanged; every light theme overrides them below. */
+    --row-hover-bg: #1d232a;
+    --row-selected-bg: #2a2f37;
+    --rail-hover-bg: #181c22;
+    --rail-active-bg: #20252d;
+    --rail-active-color: #fff;
+    --icon-hover-bg: #2a3038;
+    --summary-chip-bg: #151a20;
+    --summary-chip-color: var(--muted);
+    --workflow-chip-bg: #11171d;
+    --rail-border: #20242a;
+
     --line: #2b323b;
     --line-strong: #39424d;
     --text: #f4f5f7;
@@ -29,6 +47,8 @@
     --surface: #fff;
     --surface-raised: #fff;
     --surface-hover: #edf1f4;
+    --panel: #f8fafc;
+    --list-bg: #eef2f5; /* board list columns */
     --line: #c8d0d8;
     --line-strong: #aeb9c4;
     --text: #1f2933;
@@ -40,6 +60,19 @@
     --accent-gradient-end: #4d45aa;
     --danger: #c7374b;
     --success: #26834a;
+
+    /* Component surface tints (card 172) — values previously band-aided in
+       _paper-surfaces.scss. */
+    --row-hover-bg: #e7ecf1;
+    --row-selected-bg: color-mix(in srgb, var(--accent) 16%, #fff);
+    --rail-hover-bg: #e7ecf1;
+    --rail-active-bg: color-mix(in srgb, var(--accent) 16%, #fff);
+    --rail-active-color: var(--accent-hover);
+    --icon-hover-bg: #e7ecf1;
+    --summary-chip-bg: #eef2f5;
+    --summary-chip-color: var(--text-soft);
+    --workflow-chip-bg: var(--surface-raised);
+    --rail-border: var(--line);
 }
 
 /* Taskitty family: the app's signature light themes. Two shell variants —
@@ -57,6 +90,8 @@
     --surface: #fff;
     --surface-raised: #fffdf2;
     --surface-hover: #f7ecab;
+    --panel: #fdf7d8;
+    --list-bg: #fcf4c0; /* board list columns */
     --line: #e5d67c;
     --line-strong: #cdbb55;
     --text: #2d2609;
@@ -68,6 +103,19 @@
     --accent-gradient-end: #dd6408;
     --danger: #d6455c;
     --success: #2f9e44;
+
+    /* Component surface tints (card 172) — values previously band-aided in the
+       _taskitty-surfaces mixin. */
+    --row-hover-bg: #f5e9a6;
+    --row-selected-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+    --rail-hover-bg: #f5e9a6;
+    --rail-active-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+    --rail-active-color: var(--accent-hover);
+    --icon-hover-bg: #f5e9a6;
+    --summary-chip-bg: #efdf85;
+    --summary-chip-color: var(--text-soft);
+    --workflow-chip-bg: var(--surface-raised);
+    --rail-border: var(--line);
 }
 
 :root[data-theme="taskitty2"] {
@@ -78,6 +126,8 @@
     --surface: #fff;
     --surface-raised: #fffdf2;
     --surface-hover: #abf7ed;
+    --panel: #ecfafd;
+    --list-bg: #d2f3fc; /* board list columns */
     --line: #7cd5e5;
     --line-strong: #5597cd;
     --text: #2d2609;
@@ -89,6 +139,19 @@
     --accent-gradient-end: #dd6408;
     --danger: #d6455c;
     --success: #2f9e44;
+
+    /* Component surface tints (card 172) — values previously band-aided in the
+       _taskitty-surfaces mixin. */
+    --row-hover-bg: #c6effa;
+    --row-selected-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+    --rail-hover-bg: #c6effa;
+    --rail-active-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+    --rail-active-color: var(--accent-hover);
+    --icon-hover-bg: #c6effa;
+    --summary-chip-bg: #bfeaf7;
+    --summary-chip-color: var(--text-soft);
+    --workflow-chip-bg: var(--surface-raised);
+    --rail-border: var(--line);
 }
 
 /* Taskitty color variants: the same light family as above, but each carries its
@@ -103,6 +166,8 @@
     --surface: #fff;
     --surface-raised: #fffaf0;
     --surface-hover: #f9ddb0;
+    --panel: #fdf6e8;
+    --list-bg: #fcf0d2; /* board list columns */
     --line: #eec98a;
     --line-strong: #d5a05a;
     --text: #2d2609;
@@ -114,6 +179,19 @@
     --accent-gradient-end: #0841dd;
     --danger: #d6455c;
     --success: #2f9e44;
+
+    /* Component surface tints (card 172) — values previously band-aided in the
+       _taskitty-surfaces mixin. */
+    --row-hover-bg: #f7dfb5;
+    --row-selected-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+    --rail-hover-bg: #f7dfb5;
+    --rail-active-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+    --rail-active-color: var(--accent-hover);
+    --icon-hover-bg: #f7dfb5;
+    --summary-chip-bg: #f1dd9c;
+    --summary-chip-color: var(--text-soft);
+    --workflow-chip-bg: var(--surface-raised);
+    --rail-border: var(--line);
 }
 
 :root[data-theme="taskitty-purple"] {
@@ -124,6 +202,8 @@
     --surface: #fff;
     --surface-raised: #fdfaff;
     --surface-hover: #e0ccf8;
+    --panel: #f7f1fe;
+    --list-bg: #efe5fb; /* board list columns */
     --line: #d5bdf0;
     --line-strong: #b18ade;
     --text: #2d2609;
@@ -135,6 +215,19 @@
     --accent-gradient-end: #e9bf04;
     --danger: #d6455c;
     --success: #2f9e44;
+
+    /* Component surface tints (card 172) — values previously band-aided in the
+       _taskitty-surfaces mixin. */
+    --row-hover-bg: #e3d2fa;
+    --row-selected-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+    --rail-hover-bg: #e3d2fa;
+    --rail-active-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+    --rail-active-color: var(--accent-hover);
+    --icon-hover-bg: #e3d2fa;
+    --summary-chip-bg: #dbc7f4;
+    --summary-chip-color: var(--text-soft);
+    --workflow-chip-bg: var(--surface-raised);
+    --rail-border: var(--line);
 }
 
 :root[data-theme="taskitty-green"] {
@@ -145,6 +238,8 @@
     --surface: #fff;
     --surface-raised: #fafffc;
     --surface-hover: #b8efcc;
+    --panel: #effbf4;
+    --list-bg: #ddf7e6; /* board list columns */
     --line: #93e2ae;
     --line-strong: #5cc488;
     --text: #2d2609;
@@ -156,6 +251,19 @@
     --accent-gradient-end: #dd6408;
     --danger: #d6455c;
     --success: #2f9e44;
+
+    /* Component surface tints (card 172) — values previously band-aided in the
+       _taskitty-surfaces mixin. */
+    --row-hover-bg: #bdf0cf;
+    --row-selected-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+    --rail-hover-bg: #bdf0cf;
+    --rail-active-bg: color-mix(in srgb, var(--accent) 18%, #fff);
+    --rail-active-color: var(--accent-hover);
+    --icon-hover-bg: #bdf0cf;
+    --summary-chip-bg: #baeed2;
+    --summary-chip-color: var(--text-soft);
+    --workflow-chip-bg: var(--surface-raised);
+    --rail-border: var(--line);
 }
 
 /* Text tokens for elements rendered directly on the saturated --shell (board
@@ -211,6 +319,10 @@
     --surface: color-mix(in srgb, var(--accent) 5%, #12161d);
     --surface-raised: color-mix(in srgb, var(--accent) 7%, #171c25);
     --surface-hover: color-mix(in srgb, var(--accent) 12%, #1e2430);
+    /* Report-family panels follow the derived surface in dark mode (matches the
+       :root[data-dark] panel-group rule mirrored in runtime-overrides.css). */
+    --panel: var(--surface);
+    --list-bg: var(--surface);
     --line: color-mix(in srgb, var(--hue) 14%, #2a313b);
     --line-strong: color-mix(in srgb, var(--hue) 22%, #39424e);
     --text: #f2f4f8;

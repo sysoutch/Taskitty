@@ -2,10 +2,8 @@
   "name": "taskitty",
   "private": true,
   "version": "0.1.0",
-  "description": "Taskitty for Rust - TypeScript typings and tooling (the UI itself is Leptos/wasm; see Cargo workspace)",
+  "description": "Taskitty for Rust - Node tooling around the Leptos/wasm UI and Tauri app (see Cargo workspace)",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json",
-    "agent": "tsx src/agent.mts",
     "test": "cargo test --workspace",
     "e2e:browser": "node scripts/e2e-browser-editor.js",
     "e2e:browser:export": "node scripts/e2e-browser-editor.js wasm-fix-regression --export",
@@ -77,13 +75,9 @@
   },
   "devDependencies": {
     "sass": "^1.103.1",
-    "tailwindcss": "^3.4.17",
-    "tsx": "^4.21.0",
-    "typescript": "^5.5.0"
+    "tailwindcss": "^3.4.17"
   },
   "dependencies": {
-    "@cline/sdk": "^0.0.82",
-    "dotenv": "^17.4.2",
     "playwright-core": "^1.63.0"
   }
 }

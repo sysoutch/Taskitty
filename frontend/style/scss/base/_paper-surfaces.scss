@@ -22,20 +22,14 @@
         background: #fff;
     }
 
-    .list,
-    .cal-cell,
-    .cal-monthcell,
-    .ms-cat,
-    .rep-filters,
-    .rep-document,
-    .roadmap-quarter,
+    /* Panels that stay light. Most panel surfaces are now token-driven in the base
+       rules (--panel / --list-bg), so only these gradient/shell-tinted surfaces
+       need a flat remap here (.context-popover stays for its border-color). */
     .notes-list,
     .note-markdown,
     .ws-row,
     .ws-pathbar,
     .ws-browse-list,
-    .ws-picked,
-    .list-ops-menu,
     .context-popover {
         color: var(--text);
         background: #f8fafc;
@@ -49,10 +43,6 @@
         color: var(--text);
         background: #fff;
         border-color: var(--line);
-    }
-
-    .list {
-        background: #eef2f5;
     }
 
     .count {
@@ -132,6 +122,33 @@
     /* Selected filter chips keep dark text on the pale accent tint. */
     .chip.active {
         color: var(--text);
+    }
+
+    /* Selection/active states (.board-row hover/selected, .rail-btn hover/active),
+       icon-button hovers, .board-summary chips and the workflow chip are now
+       token-driven in the base rules (card 172) — no Paper overrides needed. */
+
+    .user-avatar {
+        border-color: var(--line-strong);
+    }
+
+    .add-card-btn {
+        color: var(--accent);
+        background: #fff;
+        border-color: var(--line-strong);
+        border-radius: 50%;
+    }
+
+    .add-card-btn:hover {
+        color: #fff;
+        background: var(--accent);
+        border-color: var(--accent);
+    }
+
+    /* Play marker tinted with the active accent. */
+    .board-action-tools .workflow-settings summary::marker,
+    .board-action-tools .workflow-settings summary::-webkit-details-marker {
+        color: var(--accent);
     }
 
     /* Light scrollbars instead of the near-black neutral literals in
