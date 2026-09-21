@@ -1027,12 +1027,26 @@ fn list_workspace_groups() -> Vec<workspace::WorkspaceGroup> {
     reg.groups
 }
 
-/// Creates a named group for categorizing workspaces.
+/// Creates a named group for categorizing workspaces. `parent_id` is the id of
+/// the parent folder (`None` = top-level). Old callers that omit it get a
+/// top-level group.
 #[tauri::command]
-fn create_workspace_group(name: String) -> Result<workspace::WorkspaceGroup, String> {
+fn create_workspace_group(name: String, parent_id: Option<i64>) -> Result<workspace::WorkspaceGroup, String> {
     let file = workspace::registry_file();
     let mut reg = workspace::Registry::load(&file);
-    let group = workspace::create_group(&mut reg, &name)?;
+    let group = workspace::create_group(&mut reg, &name, parent_id)?;
+    reg.save(&file)?;
+    Ok(group)
+}
+
+/// Moves a group to a new parent folder (`parent_id` null = top-level). The
+/// group's workspaces keep their assignment. Rejects moving a group under
+/// itself or one of its subfolders.
+#[tauri::command]
+fn move_workspace_group(id: i64, parent_id: Option<i64>) -> Result<workspace::WorkspaceGroup, String> {
+    let file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&file);
+    let group = workspace::move_group(&mut reg, id, parent_id)?;
     reg.save(&file)?;
     Ok(group)
 }
@@ -1359,7 +1373,7 @@ pub fn run() {
             toggle_milestone_done, remove_milestone, import_milestones,
             link_card_to_milestone, unlink_card_from_milestone,
             calendar_tasks, list_all_tags, get_report_tasks, get_outlook_tasks,
-            list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, rename_workspace_group, delete_workspace_group, assign_workspace_to_group,
+            list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, delete_workspace_group, assign_workspace_to_group,
             api_status, api_start, api_stop, api_token,
         ])
         .run(tauri::generate_context!())

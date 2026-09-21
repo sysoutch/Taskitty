@@ -396,6 +396,21 @@
     gap: 8px;
 }
 
+/* Nested folders: indent subfolders under their parent. */
+.ws-group .ws-group {
+    margin-top: 10px;
+    padding-left: 14px;
+    border-left: 1px solid var(--line);
+}
+
+/* Move-to-folder picker in the group header. */
+.ws-group-move-select {
+    align-self: center;
+    max-width: 160px;
+    padding: 4px 8px;
+    font-size: 12px;
+}
+
 .ws-group-name {
     color: var(--text-soft);
     font-size: 12px;

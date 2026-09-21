@@ -93,14 +93,14 @@ async fn submit_new(m: AppModel, name_input: RwSignal<String>) {
     app::create_and_open_workspace(m, n).await;
 }
 
-/// Validates and submits the "new group" name input.
+/// Validates and submits the "new group" name input (top-level folder).
 async fn submit_new_group(m: AppModel, name_input: RwSignal<String>) {
     let n = name_input.get().trim().to_string();
     if n.is_empty() {
         return;
     }
     name_input.set(String::new());
-    app::create_group_flow(m, n).await;
+    app::create_group_flow(m, n, None).await;
 }
 
 /// Writes a project-local automation config only after an explicit overwrite
@@ -138,6 +138,47 @@ fn is_db_file(name: &str) -> bool {
     lower.ends_with(".sqlite") || lower.ends_with(".taskitty")
 }
 
+/// Is `ancestor_id` an ancestor of `descendant_id` (walking up the `parent_id`
+/// chain)? Returns true for the group itself as well, so it doubles as a
+/// "self or descendant" check.
+fn is_ancestor_of(groups: &[ipc::WorkspaceGroup], ancestor_id: i64, descendant_id: i64) -> bool {
+    let mut current = descendant_id;
+    loop {
+        match groups.iter().find(|g| g.id == current) {
+            None => return false,
+            Some(g) => {
+                if g.id == ancestor_id {
+                    return true;
+                }
+                match g.parent_id {
+                    None => return false,
+                    Some(parent) => current = parent,
+                }
+            }
+        }
+    }
+}
+
+/// Display path of a folder, walking up to the root (e.g. "Work / Web").
+fn group_path(groups: &[ipc::WorkspaceGroup], id: i64) -> String {
+    let mut path = Vec::new();
+    let mut current = id;
+    loop {
+        match groups.iter().find(|g| g.id == current) {
+            None => break,
+            Some(g) => {
+                path.push(g.name.clone());
+                match g.parent_id {
+                    None => break,
+                    Some(parent) => current = parent,
+                }
+            }
+        }
+    }
+    path.reverse();
+    path.join(" / ")
+}
+
 /// One row of the known-workspaces list. The parent rebuilds rows whenever
 /// `m.workspaces` changes, so plain (non-reactive) data from `w` is enough.
 fn ws_row(m: AppModel, w: ipc::WorkspaceEntry, groups: Vec<ipc::WorkspaceGroup>) -> impl IntoView {
@@ -169,7 +210,7 @@ fn ws_row(m: AppModel, w: ipc::WorkspaceEntry, groups: Vec<ipc::WorkspaceGroup>)
                 leptos::task::spawn_local(async move { app::assign_workspace_to_group_flow(m, p, gid).await });
             }>
             <option value="">{"(no group)"}</option>
-            { groups.iter().map(|g| view! { <option value=g.id.to_string()>{g.name.clone()}</option> }).collect::<Vec<_>>() }
+            { groups.iter().map(|g| view! { <option value=g.id.to_string()>{group_path(&groups, g.id)}</option> }).collect::<Vec<_>>() }
         </select>
     };
     // Trailing cell: the default workspace is locked, others get a remove button.
@@ -206,13 +247,15 @@ fn remove_button(m: AppModel, name: String, path: String) -> impl IntoView {
     }
 }
 
-/// One group block in the known-workspaces list: a header with rename/delete
-/// actions and the workspaces assigned to the group.
-fn ws_group_block(m: AppModel, g: ipc::WorkspaceGroup, members: Vec<ipc::WorkspaceEntry>, groups: Vec<ipc::WorkspaceGroup>) -> impl IntoView {
+/// One group (folder) block in the known-workspaces list, rendered recursively
+/// so subfolders nest inside their parent. The header offers rename, delete,
+/// a "new subfolder" action and a move-to-folder picker.
+fn ws_group_tree(m: AppModel, g: ipc::WorkspaceGroup, list: Vec<ipc::WorkspaceEntry>, groups: Vec<ipc::WorkspaceGroup>) -> impl IntoView {
     let name = g.name.clone(); // consumed by the header text below
     let rename_name = name.clone(); // captured by the rename handler
     let delete_name = name.clone(); // captured by the delete handler
     let id = g.id;
+    let parent_id = g.parent_id;
     let alias = g.alias.clone();
     // Stable ref token shown next to the group name (survives renames).
     let ref_token = if alias.is_empty() {
@@ -221,12 +264,46 @@ fn ws_group_block(m: AppModel, g: ipc::WorkspaceGroup, members: Vec<ipc::Workspa
         let token = format!("#tk:workspacegroup-{alias}");
         view! { <code class="ws-ref-token" title="Stable reference token (survives renames)">{token}</code> }.into_any()
     };
+    let members: Vec<ipc::WorkspaceEntry> = list.iter().filter(|w| w.group_id == Some(id)).cloned().collect();
+    let subgroups: Vec<ipc::WorkspaceGroup> = groups.iter().filter(|x| x.parent_id == Some(id)).cloned().collect();
+    // Move-to-folder picker: top level plus every folder that is not this
+    // folder or one of its subfolders (prevents cycles).
+    let move_select: AnyView = view! {
+        <select class="ws-group-move-select" title="Move folder to another location (top level or another folder)"
+            prop:value=move || parent_id.map(|id| id.to_string()).unwrap_or_default()
+            on:change=move |ev| {
+                let raw = app::event_target_value(&ev);
+                let new_parent = if raw.is_empty() { None } else { raw.parse::<i64>().ok() };
+                let m2 = m;
+                leptos::task::spawn_local(async move { app::move_group_flow(m2, id, new_parent).await });
+            }>
+            <option value="">{"(top level)"}</option>
+            { groups.iter().filter(|x| !is_ancestor_of(&groups, id, x.id)).map(|x| view! { <option value=x.id.to_string()>{group_path(&groups, x.id)}</option> }).collect::<Vec<_>>() }
+        </select>
+    }.into_any();
+
+    // Pre-render subfolders into concrete `AnyView`s so the recursive `view!`
+    // below does not need to resolve an opaque `impl IntoView` inside the macro.
+    let subgroups_views: Vec<AnyView> = subgroups
+        .into_iter()
+        .map(|s| ws_group_tree(m, s, list.clone(), groups.clone()).into_any())
+        .collect();
+
     view! {
         <div class="ws-group" data-tk-group-id={id.to_string()} data-tk-group-alias={alias}>
             <div class="row ws-group-head">
                 <span class="ws-group-name">{name}</span>
                 {ref_token}
                 <span class="muted small">{members.len().to_string()}</span>
+                {move_select}
+                <button class="icon-btn" title="New subfolder" on:click=move |_| {
+                    let Some(window) = web_sys::window() else { return; };
+                    let Ok(Some(raw)) = window.prompt_with_message_and_default("New subfolder name", "") else { return; };
+                    let raw = raw.trim().to_string();
+                    if raw.is_empty() { return; };
+                    let m2 = m;
+                    leptos::task::spawn_local(async move { app::create_group_flow(m2, raw, Some(id)).await });
+                }><Folder size=14 /></button>
                 <button class="icon-btn" title="Rename group" on:click=move |_| {
                     let Some(window) = web_sys::window() else { return; };
                     let Ok(Some(updated)) = window.prompt_with_message_and_default("Rename group", &rename_name) else { return; };
@@ -235,12 +312,13 @@ fn ws_group_block(m: AppModel, g: ipc::WorkspaceGroup, members: Vec<ipc::Workspa
                     let m2 = m;
                     leptos::task::spawn_local(async move { app::rename_group_flow(m2, id, updated).await });
                 }><Pencil size=14 /></button>
-                <button class="icon-btn danger" title="Delete group (its workspaces stay registered)" on:click=move |_| {
+                <button class="icon-btn danger" title="Delete group (its subfolders are removed; workspaces stay registered)" on:click=move |_| {
                     let m2 = m;
                     app::request_delete_group(m2, id, delete_name.clone());
                 }><Trash2 size=14 /></button>
             </div>
             <div class="ws-known-grid">{ members.into_iter().map(|w| ws_row(m, w, groups.clone())).collect::<Vec<_>>() }</div>
+            { subgroups_views }
         </div>
     }
 }
@@ -401,8 +479,9 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
                         let groups = m.workspace_groups.get();
                         let mut blocks = Vec::new();
                         for g in &groups {
-                            let members: Vec<ipc::WorkspaceEntry> = list.iter().filter(|w| w.group_id == Some(g.id)).cloned().collect();
-                            blocks.push(ws_group_block(m, g.clone(), members, groups.clone()).into_any());
+                            if g.parent_id.is_none() {
+                                blocks.push(ws_group_tree(m, g.clone(), list.clone(), groups.clone()).into_any());
+                            }
                         }
                         let ungrouped: Vec<ipc::WorkspaceEntry> = list.iter().filter(|w| w.group_id.is_none()).cloned().collect();
                         if !ungrouped.is_empty() {

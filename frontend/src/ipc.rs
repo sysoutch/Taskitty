@@ -953,6 +953,8 @@ pub struct WorkspaceEntry {
 }
 
 /// One named group that categorizes workspaces (`list_workspace_groups`).
+/// Groups are nestable: `parent_id = None` = top-level folder, otherwise the
+/// id of the parent folder.
 #[derive(Clone, Debug, serde::Deserialize)]
 pub struct WorkspaceGroup {
     pub id: i64,
@@ -960,6 +962,9 @@ pub struct WorkspaceGroup {
     /// Stable reference alias for `#tk:workspacegroup-<alias>` refs (never changes on rename).
     #[serde(default)]
     pub alias: String,
+    /// The id of the parent group (folder). `None` = top-level folder.
+    #[serde(default)]
+    pub parent_id: Option<i64>,
 }
 
 /// One entry of a folder listing (`list_dir`).
@@ -1021,9 +1026,26 @@ pub async fn list_workspace_groups() -> Result<Vec<WorkspaceGroup>, String> {
     invoke("list_workspace_groups", Map::new()).await
 }
 
-/// `create_workspace_group(name)` → new group (empty/duplicate names are rejected).
-pub async fn create_workspace_group(name: String) -> Result<WorkspaceGroup, String> {
-    invoke("create_workspace_group", one("name", Value::String(name))).await
+/// `create_workspace_group(name, parentId)` → new group (empty/duplicate names
+/// are rejected). `parentId` null = top-level folder.
+pub async fn create_workspace_group(name: String, parent_id: Option<i64>) -> Result<WorkspaceGroup, String> {
+    let mut args = Map::new();
+    args.insert("name".into(), Value::String(name));
+    if let Some(pid) = parent_id {
+        args.insert("parentId".into(), Value::from(pid));
+    }
+    invoke("create_workspace_group", args).await
+}
+
+/// `move_workspace_group(id, parentId)` → move a group to a new parent folder
+/// (null = top-level). The group's workspaces keep their assignment.
+pub async fn move_workspace_group(id: i64, parent_id: Option<i64>) -> Result<WorkspaceGroup, String> {
+    let mut args = Map::new();
+    args.insert("id".into(), Value::from(id));
+    if let Some(pid) = parent_id {
+        args.insert("parentId".into(), Value::from(pid));
+    }
+    invoke("move_workspace_group", args).await
 }
 
 /// `rename_workspace_group(id, name)` → renamed group (members keep their assignment).

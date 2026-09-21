@@ -406,8 +406,25 @@ fn workspace_content(m: &AppModel, path: &str) -> PreviewContent {
             if ws.active { badges.push("Active".to_string()); }
             if ws.default { badges.push("Default".to_string()); }
             let groups = m.workspace_groups.get_untracked();
-            if let Some(group_name) = ws.group_id.and_then(|gid| groups.iter().find(|g| g.id == gid)) {
-                badges.push(format!("Group: {}", group_name.name));
+            if let Some(gid) = ws.group_id {
+                let mut path = Vec::new();
+                let mut current = gid;
+                loop {
+                    match groups.iter().find(|g| g.id == current) {
+                        None => break,
+                        Some(g) => {
+                            path.push(g.name.clone());
+                            match g.parent_id {
+                                None => break,
+                                Some(parent) => current = parent,
+                            }
+                        }
+                    }
+                }
+                if !path.is_empty() {
+                    path.reverse();
+                    badges.push(format!("Folder: {}", path.join(" / ")));
+                }
             }
             // Board rows exist in memory only for the active workspace.
             let (items, more_count) = if ws.active {

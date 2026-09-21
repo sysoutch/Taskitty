@@ -561,14 +561,27 @@ pub fn request_forget_workspace(m: AppModel, name: String, path: String) {
     leptos::task::spawn_local(async move { forget_workspace_flow(m, path).await });
 }
 
-/// Creates a named group for categorizing workspaces.
-pub async fn create_group_flow(m: AppModel, name: String) {
-    match crate::ipc::create_workspace_group(name).await {
+/// Creates a named group for categorizing workspaces. `parent_id` is the id of
+/// the parent folder (`None` = top-level).
+pub async fn create_group_flow(m: AppModel, name: String, parent_id: Option<i64>) {
+    match crate::ipc::create_workspace_group(name, parent_id).await {
         Ok(group) => {
             refresh_workspaces(m).await;
             set_status(m, format!("created group “{}”", group.name));
         }
         Err(e) => set_status(m, format!("cannot create group: {e}")),
+    }
+}
+
+/// Moves a group to a new parent folder (`None` = top-level). Its workspaces
+/// keep their assignment.
+pub async fn move_group_flow(m: AppModel, id: i64, parent_id: Option<i64>) {
+    match crate::ipc::move_workspace_group(id, parent_id).await {
+        Ok(group) => {
+            refresh_workspaces(m).await;
+            set_status(m, format!("moved group “{}”", group.name));
+        }
+        Err(e) => set_status(m, format!("cannot move group: {e}")),
     }
 }
 
@@ -597,7 +610,7 @@ pub async fn delete_group_flow(m: AppModel, id: i64) {
 /// Confirmation + deletion in one step (usable as a single-expression click handler).
 pub fn request_delete_group(m: AppModel, id: i64, name: String) {
     let msg = format!(
-        "Delete the “{name}” group? Its workspaces stay registered and simply become ungrouped."
+        "Delete the “{name}” group? Its subfolders are removed too. Its workspaces stay registered and simply become ungrouped."
     );
     if !confirm(&msg) {
         return;

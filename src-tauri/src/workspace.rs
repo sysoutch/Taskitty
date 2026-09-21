@@ -13,6 +13,8 @@
 use std::path::{Path, PathBuf};
 
 /// A named group that categorizes registered workspaces in the Workspaces view.
+/// Groups are nestable: a group with `parent_id = None` is a top-level folder,
+/// and a group with `parent_id = Some(id)` is a subfolder of that group.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WorkspaceGroup {
     pub id: i64,
@@ -22,6 +24,10 @@ pub struct WorkspaceGroup {
     /// group never changes its alias.
     #[serde(default)]
     pub alias: String,
+    /// The id of the parent group (folder). `None` = top-level folder.
+    /// Old registries without this field deserialize as `None` (top-level).
+    #[serde(default)]
+    pub parent_id: Option<i64>,
 }
 
 /// One row of the workspace list shown to the user (IPC payload).
@@ -282,34 +288,48 @@ pub fn next_group_id(reg: &Registry) -> i64 {
 }
 
 /// Creates a named group. Names are trimmed; empty names and duplicates
-/// (case-insensitive, like the path comparisons above) are rejected. The stable
-/// alias is derived from the name at creation only — it is persisted with the
-/// group and never changes when the group is renamed.
-pub fn create_group(reg: &mut Registry, name: &str) -> Result<WorkspaceGroup, String> {
+/// (case-insensitive, like the path comparisons above) are rejected. The
+/// duplicate check is per-parent (siblings must be unique), so the same folder
+/// name may appear under different parents. The stable alias is derived from
+/// the name at creation only — it is persisted with the group and never changes
+/// when the group is renamed.
+pub fn create_group(reg: &mut Registry, name: &str, parent_id: Option<i64>) -> Result<WorkspaceGroup, String> {
     let clean = name.trim();
     if clean.is_empty() {
         return Err("group name cannot be empty".into());
     }
-    if reg.groups.iter().any(|g| g.name.eq_ignore_ascii_case(clean)) {
-        return Err(format!("a group named “{clean}” already exists"));
+    if let Some(pid) = parent_id {
+        if !reg.groups.iter().any(|g| g.id == pid) {
+            return Err(format!("no workspace group with id {pid}"));
+        }
+    }
+    if reg.groups.iter().any(|g| g.parent_id == parent_id && g.name.eq_ignore_ascii_case(clean)) {
+        return Err(format!("a group named “{clean}” already exists in this folder"));
     }
     let id = next_group_id(reg);
     let taken: std::collections::HashSet<String> = reg.groups.iter().map(|g| g.alias.to_lowercase()).collect();
     let base = alias_from_name(clean).unwrap_or_else(|| format!("group-{id}"));
-    let group = WorkspaceGroup { id, name: clean.to_string(), alias: unique_alias(base, &taken) };
+    let group = WorkspaceGroup { id, name: clean.to_string(), alias: unique_alias(base, &taken), parent_id };
     reg.groups.push(group.clone());
     Ok(group)
 }
 
 /// Renames a group; its workspaces keep their assignment and — importantly for
-/// `#tk:workspacegroup-<alias>` refs — so does its stable alias.
+/// `#tk:workspacegroup-<alias>` refs — so does its stable alias. The duplicate
+/// check is per-parent (siblings must be unique).
 pub fn rename_group(reg: &mut Registry, id: i64, name: &str) -> Result<WorkspaceGroup, String> {
     let clean = name.trim();
     if clean.is_empty() {
         return Err("group name cannot be empty".into());
     }
-    if reg.groups.iter().any(|g| g.id != id && g.name.eq_ignore_ascii_case(clean)) {
-        return Err(format!("a group named “{clean}” already exists"));
+    let parent_id = reg
+        .groups
+        .iter()
+        .find(|g| g.id == id)
+        .map(|g| g.parent_id)
+        .ok_or_else(|| format!("no workspace group with id {id}"))?;
+    if reg.groups.iter().any(|g| g.id != id && g.parent_id == parent_id && g.name.eq_ignore_ascii_case(clean)) {
+        return Err(format!("a group named “{clean}” already exists in this folder"));
     }
     let group = reg
         .groups
@@ -320,14 +340,68 @@ pub fn rename_group(reg: &mut Registry, id: i64, name: &str) -> Result<Workspace
     Ok(group.clone())
 }
 
-/// Deletes a group. Its workspaces become ungrouped but stay registered.
+/// Deletes a group and all of its subfolders (cascade). The workspaces assigned
+/// to any of them become ungrouped but stay registered.
 pub fn delete_group(reg: &mut Registry, id: i64) -> Result<(), String> {
     if !reg.groups.iter().any(|g| g.id == id) {
         return Err(format!("no workspace group with id {id}"));
     }
-    reg.groups.retain(|g| g.id != id);
-    reg.group_of.retain(|_, gid| *gid != id);
+    // Collect the group and every descendant (subfolder, sub-subfolder, …).
+    let mut to_delete: std::collections::HashSet<i64> = vec![id].into_iter().collect();
+    let mut stack = vec![id];
+    while let Some(current) = stack.pop() {
+        for g in reg.groups.iter() {
+            if g.parent_id == Some(current) && !to_delete.contains(&g.id) {
+                to_delete.insert(g.id);
+                stack.push(g.id);
+            }
+        }
+    }
+    reg.groups.retain(|g| !to_delete.contains(&g.id));
+    reg.group_of.retain(|_, gid| !to_delete.contains(gid));
     Ok(())
+}
+
+/// Is `ancestor_id` an ancestor of `descendant_id` (walking up the `parent_id`
+/// chain)? Returns true for the group itself as well, so it doubles as a
+/// "self or descendant" check.
+pub fn is_ancestor_of(reg: &Registry, ancestor_id: i64, descendant_id: i64) -> bool {
+    let mut current = descendant_id;
+    loop {
+        match reg.groups.iter().find(|g| g.id == current) {
+            None => return false,
+            Some(g) => {
+                if g.id == ancestor_id {
+                    return true;
+                }
+                match g.parent_id {
+                    None => return false,
+                    Some(parent) => current = parent,
+                }
+            }
+        }
+    }
+}
+
+/// Moves a group to a new parent folder (`None` = top-level). The group's
+/// workspaces keep their assignment. Rejects moving a group under itself or
+/// one of its own subfolders (which would create a cycle).
+pub fn move_group(reg: &mut Registry, id: i64, parent_id: Option<i64>) -> Result<WorkspaceGroup, String> {
+    if let Some(pid) = parent_id {
+        if !reg.groups.iter().any(|g| g.id == pid) {
+            return Err(format!("no workspace group with id {pid}"));
+        }
+        if is_ancestor_of(reg, id, pid) {
+            return Err("cannot move a folder under itself or one of its subfolders".into());
+        }
+    }
+    let group = reg
+        .groups
+        .iter_mut()
+        .find(|g| g.id == id)
+        .ok_or_else(|| format!("no workspace group with id {id}"))?;
+    group.parent_id = parent_id;
+    Ok(group.clone())
 }
 
 /// Assigns a registered workspace to a group (`None` = ungrouped). The mapping
@@ -781,11 +855,11 @@ mod tests {
         reg.workspaces.push("C:\\data\\a.sqlite".into());
 
         // Create: ids start at 1, names are trimmed.
-        let g1 = create_group(&mut reg, "  Work  ").unwrap();
+        let g1 = create_group(&mut reg, "  Work  ", None).unwrap();
         assert_eq!((g1.id, g1.name.as_str()), (1, "Work"));
-        let dup = create_group(&mut reg, "work");
+        let dup = create_group(&mut reg, "work", None);
         assert!(dup.unwrap_err().contains("already exists"));
-        assert!(create_group(&mut reg, "   ").unwrap_err().contains("empty"));
+        assert!(create_group(&mut reg, "   ", None).unwrap_err().contains("empty"));
 
         // Rename: keeps the id and rejects duplicates.
         let renamed = rename_group(&mut reg, 1, "Projects").unwrap();
@@ -803,8 +877,8 @@ mod tests {
         let mut reg = Registry::default();
         reg.workspaces.push("C:\\data\\a.sqlite".into());
         reg.workspaces.push("C:\\data\\b.sqlite".into());
-        create_group(&mut reg, "Work").unwrap(); // id 1
-        create_group(&mut reg, "Home").unwrap(); // id 2
+        create_group(&mut reg, "Work", None).unwrap(); // id 1
+        create_group(&mut reg, "Home", None).unwrap(); // id 2
 
         assert!(assign_workspace(&mut reg, "C:\\nope.sqlite", Some(1)).is_err());
         assert!(assign_workspace(&mut reg, "C:\\data\\a.sqlite", Some(7)).is_err());
@@ -841,7 +915,7 @@ mod tests {
         assert!(reg.group_of.is_empty());
 
         // Saving again round-trips the new fields.
-        create_group(&mut reg, "Work").unwrap();
+        create_group(&mut reg, "Work", None).unwrap();
         assign_workspace(&mut reg, "C:\\data\\a.sqlite", Some(1)).unwrap();
         reg.save(&file).unwrap();
         let back = Registry::load(&file);
@@ -853,7 +927,7 @@ mod tests {
     fn entry_for_carries_group_and_alias() {
         let mut reg = Registry::default();
         reg.workspaces.push("C:\\data\\a.sqlite".into());
-        create_group(&mut reg, "Work").unwrap();
+        create_group(&mut reg, "Work", None).unwrap();
         assign_workspace(&mut reg, "C:\\data\\a.sqlite", Some(1)).unwrap();
         reg.backfill_aliases();
 
@@ -879,12 +953,12 @@ mod tests {
     #[test]
     fn group_alias_is_unique_and_stable_across_renames() {
         let mut reg = Registry::default();
-        let g1 = create_group(&mut reg, "Work").unwrap();
+        let g1 = create_group(&mut reg, "Work", None).unwrap();
         assert_eq!(g1.alias, "work");
         // Same slug from a differently-spelled name gets the -2 suffix.
-        let g2 = create_group(&mut reg, "Work 2").unwrap();
+        let g2 = create_group(&mut reg, "Work 2", None).unwrap();
         assert_eq!(g2.alias, "work-2");
-        let g3 = create_group(&mut reg, "Work-2").unwrap();
+        let g3 = create_group(&mut reg, "Work-2", None).unwrap();
         assert_eq!(g3.alias, "work-2-2");
 
         // Renaming never changes the alias — that is what keeps refs stable.
@@ -894,8 +968,60 @@ mod tests {
         assert_eq!(renamed.alias, "work");
 
         // A name with no slug-usable characters falls back to group-<id>.
-        let g4 = create_group(&mut reg, "!!!").unwrap();
+        let g4 = create_group(&mut reg, "!!!", None).unwrap();
         assert_eq!(g4.alias, format!("group-{}", g4.id));
+    }
+
+    #[test]
+    fn groups_nest_as_folders_with_parent_validation() {
+        let mut reg = Registry::default();
+        reg.workspaces.push("C:\\\\data\\\\a.sqlite".into());
+        reg.workspaces.push("C:\\\\data\\\\b.sqlite".into());
+
+        // Top-level folders.
+        let work = create_group(&mut reg, "Work", None).unwrap();
+        let home = create_group(&mut reg, "Home", None).unwrap();
+
+        // A subfolder under "Work".
+        let web = create_group(&mut reg, "Web", Some(work.id)).unwrap();
+        assert_eq!(web.parent_id, Some(work.id));
+
+        // Same name is allowed under a different parent (per-parent uniqueness).
+        let web2 = create_group(&mut reg, "Web", Some(home.id)).unwrap();
+        assert_eq!(web2.parent_id, Some(home.id));
+        assert_ne!(web.id, web2.id); // distinct ids, same name, different parents
+
+        // Duplicate name under the SAME parent is rejected.
+        let dup = create_group(&mut reg, "web", Some(work.id));
+        assert!(dup.unwrap_err().contains("already exists"));
+
+        // A subfolder under a nonexistent parent is rejected.
+        let bad = create_group(&mut reg, "X", Some(999));
+        assert!(bad.unwrap_err().contains("no workspace group"));
+
+        // A deeper subfolder.
+        let sub = create_group(&mut reg, "Sub", Some(work.id)).unwrap();
+
+        // Moving a folder under itself or one of its subfolders is rejected.
+        assert!(move_group(&mut reg, work.id, Some(web.id)).is_err()); // web is a descendant
+        assert!(move_group(&mut reg, work.id, Some(sub.id)).is_err()); // sub is a descendant
+        assert!(move_group(&mut reg, work.id, Some(work.id)).is_err()); // itself
+        assert!(move_group(&mut reg, work.id, Some(999)).is_err()); // unknown parent
+
+        // Move a folder to a new parent (and back to top level).
+        move_group(&mut reg, web.id, Some(home.id)).unwrap();
+        assert_eq!(reg.groups.iter().find(|g| g.id == web.id).unwrap().parent_id, Some(home.id));
+        move_group(&mut reg, web.id, None).unwrap();
+        assert_eq!(reg.groups.iter().find(|g| g.id == web.id).unwrap().parent_id, None);
+
+        // Deleting a folder cascades to its subfolders and ungroups all members.
+        assign_workspace(&mut reg, "C:\\\\data\\\\a.sqlite", Some(work.id)).unwrap();
+        assign_workspace(&mut reg, "C:\\\\data\\\\b.sqlite", Some(sub.id)).unwrap();
+        delete_group(&mut reg, work.id).unwrap();
+        assert!(reg.groups.iter().all(|g| g.id != work.id && g.id != sub.id));
+        assert_eq!(group_id_for(&reg, "C:\\\\data\\\\a.sqlite"), None);
+        assert_eq!(group_id_for(&reg, "C:\\\\data\\\\b.sqlite"), None);
+        assert_eq!(reg.workspaces.len(), 2); // workspaces stay registered
     }
 
     #[test]
