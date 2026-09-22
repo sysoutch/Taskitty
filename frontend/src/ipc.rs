@@ -1029,6 +1029,12 @@ pub async fn list_workspace_groups() -> Result<Vec<WorkspaceGroup>, String> {
 /// `create_workspace_group(name, parentId)` → new group (empty/duplicate names
 /// are rejected). `parentId` null = top-level folder.
 pub async fn create_workspace_group(name: String, parent_id: Option<i64>) -> Result<WorkspaceGroup, String> {
+    if !is_tauri() {
+        return browser_post(
+            "/browser-api/workspace-groups",
+            serde_json::json!({ "name": name, "parent_id": parent_id }),
+        ).await;
+    }
     let mut args = Map::new();
     args.insert("name".into(), Value::String(name));
     if let Some(pid) = parent_id {
@@ -1040,6 +1046,12 @@ pub async fn create_workspace_group(name: String, parent_id: Option<i64>) -> Res
 /// `move_workspace_group(id, parentId)` → move a group to a new parent folder
 /// (null = top-level). The group's workspaces keep their assignment.
 pub async fn move_workspace_group(id: i64, parent_id: Option<i64>) -> Result<WorkspaceGroup, String> {
+    if !is_tauri() {
+        return browser_post(
+            &format!("/browser-api/workspace-groups/{id}/move"),
+            serde_json::json!({ "parent_id": parent_id }),
+        ).await;
+    }
     let mut args = Map::new();
     args.insert("id".into(), Value::from(id));
     if let Some(pid) = parent_id {
@@ -1050,6 +1062,12 @@ pub async fn move_workspace_group(id: i64, parent_id: Option<i64>) -> Result<Wor
 
 /// `rename_workspace_group(id, name)` → renamed group (members keep their assignment).
 pub async fn rename_workspace_group(id: i64, name: String) -> Result<WorkspaceGroup, String> {
+    if !is_tauri() {
+        return browser_post(
+            &format!("/browser-api/workspace-groups/{id}/rename"),
+            serde_json::json!({ "name": name }),
+        ).await;
+    }
     let mut args = Map::new();
     args.insert("id".into(), Value::from(id));
     args.insert("name".into(), Value::String(name));
@@ -1058,11 +1076,20 @@ pub async fn rename_workspace_group(id: i64, name: String) -> Result<WorkspaceGr
 
 /// `delete_workspace_group(id)` → group removed; its workspaces become ungrouped.
 pub async fn delete_workspace_group(id: i64) -> Result<(), String> {
+    if !is_tauri() {
+        return browser_delete(&format!("/browser-api/workspace-groups/{id}")).await;
+    }
     invoke::<()>("delete_workspace_group", one("id", Value::from(id))).await
 }
 
 /// `assign_workspace_to_group(path, groupId)` → move a workspace into a group (null = ungrouped).
 pub async fn assign_workspace_to_group(path: String, group_id: Option<i64>) -> Result<(), String> {
+    if !is_tauri() {
+        return browser_post(
+            "/browser-api/workspace-groups/assign",
+            serde_json::json!({ "path": path, "group_id": group_id }),
+        ).await;
+    }
     let mut args = Map::new();
     args.insert("path".into(), Value::String(path));
     if let Some(gid) = group_id {

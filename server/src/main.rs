@@ -24,6 +24,8 @@ fn active_db() -> Result<AppDb, String> {
 
 fn db_error(error: rusqlite::Error) -> (StatusCode, String) { (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()) }
 
+fn reg_error(error: String) -> (StatusCode, String) { (StatusCode::BAD_REQUEST, error) }
+
 async fn browser_boards(State(state): State<BrowserState>) -> Result<Json<Vec<taskitty_model::Board>>, (StatusCode, String)> {
     state.db.with_conn(|conn| query::list_boards(conn)).map(Json).map_err(db_error)
 }
@@ -89,6 +91,10 @@ fn browser_write_origin(headers: &HeaderMap) -> Result<(), (StatusCode, String)>
 #[derive(serde::Deserialize)] struct NewBoard { name: String, description: Option<String> }
 #[derive(serde::Deserialize)] struct NewList { board_id: i64, name: String }
 #[derive(serde::Deserialize)] struct NewTask { list_id: i64, name: String }
+#[derive(serde::Deserialize)] struct NewGroup { name: String, parent_id: Option<i64> }
+#[derive(serde::Deserialize)] struct MoveGroupBody { parent_id: Option<i64> }
+#[derive(serde::Deserialize)] struct RenameGroupBody { name: String }
+#[derive(serde::Deserialize)] struct AssignGroupBody { path: String, group_id: Option<i64> }
 /// Body of POST /browser-api/boards/{id}/export-markdown — same fields as the desktop `export_markdown` command.
 #[derive(serde::Deserialize)] struct ExportBody { scope: taskitty_model::ExportScope, #[serde(default = "default_export_format")] format: taskitty_model::ExportFormat, list_id: Option<i64>, task_id: Option<i64>, filter: Option<taskitty_model::CardFilter> }
 
@@ -179,6 +185,62 @@ async fn browser_workspace_groups() -> Result<Json<Vec<workspace::WorkspaceGroup
     Ok(Json(workspace::Registry::load(&workspace::registry_file()).groups))
 }
 
+/// POST /browser-api/workspace-groups — mirrors the desktop `create_workspace_group`
+/// command. `parent_id` null = top-level folder.
+async fn browser_create_workspace_group(headers: HeaderMap, Json(body): Json<NewGroup>) -> Result<Json<workspace::WorkspaceGroup>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    let file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&file);
+    let group = workspace::create_group(&mut reg, &body.name, body.parent_id).map_err(reg_error)?;
+    reg.save(&file).map_err(reg_error)?;
+    Ok(Json(group))
+}
+
+/// POST /browser-api/workspace-groups/{id}/move — mirrors the desktop `move_workspace_group`
+/// command. `parent_id` null = top-level. Rejects moving a group under itself or a
+/// descendant (cycle).
+async fn browser_move_workspace_group(headers: HeaderMap, Path(id): Path<i64>, Json(body): Json<MoveGroupBody>) -> Result<Json<workspace::WorkspaceGroup>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    let file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&file);
+    let group = workspace::move_group(&mut reg, id, body.parent_id).map_err(reg_error)?;
+    reg.save(&file).map_err(reg_error)?;
+    Ok(Json(group))
+}
+
+/// POST /browser-api/workspace-groups/{id}/rename — mirrors the desktop `rename_workspace_group`
+/// command.
+async fn browser_rename_workspace_group(headers: HeaderMap, Path(id): Path<i64>, Json(body): Json<RenameGroupBody>) -> Result<Json<workspace::WorkspaceGroup>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    let file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&file);
+    let group = workspace::rename_group(&mut reg, id, &body.name).map_err(reg_error)?;
+    reg.save(&file).map_err(reg_error)?;
+    Ok(Json(group))
+}
+
+/// DELETE /browser-api/workspace-groups/{id} — mirrors the desktop `delete_workspace_group`
+/// command. The group's workspaces become ungrouped but stay registered.
+async fn browser_delete_workspace_group(headers: HeaderMap, Path(id): Path<i64>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    let file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&file);
+    workspace::delete_group(&mut reg, id).map_err(reg_error)?;
+    reg.save(&file).map_err(reg_error)?;
+    Ok(Json(json!(null)))
+}
+
+/// POST /browser-api/workspace-groups/assign — mirrors the desktop `assign_workspace_to_group`
+/// command. `group_id` null = ungrouped.
+async fn browser_assign_workspace_to_group(headers: HeaderMap, Json(body): Json<AssignGroupBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    let file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&file);
+    workspace::assign_workspace(&mut reg, &body.path, body.group_id).map_err(reg_error)?;
+    reg.save(&file).map_err(reg_error)?;
+    Ok(Json(json!(null)))
+}
+
 /// Resolve Trunk's output from this crate's manifest path rather than the
 /// process working directory. `cargo run -p server` runs from the workspace
 /// root, where a literal `../frontend/dist` pointed outside this repository
@@ -206,6 +268,11 @@ async fn main() {
         .route("/browser-api/tags", get(browser_all_tags))
         .route("/browser-api/workspaces", get(browser_workspaces))
         .route("/browser-api/workspace-groups", get(browser_workspace_groups))
+        .route("/browser-api/workspace-groups", post(browser_create_workspace_group))
+        .route("/browser-api/workspace-groups/{id}/move", post(browser_move_workspace_group))
+        .route("/browser-api/workspace-groups/{id}/rename", post(browser_rename_workspace_group))
+        .route("/browser-api/workspace-groups/{id}", delete(browser_delete_workspace_group))
+        .route("/browser-api/workspace-groups/assign", post(browser_assign_workspace_to_group))
 
 
         .route("/browser-api/boards", post(browser_create_board))
