@@ -2301,6 +2301,23 @@ pub fn App() -> impl IntoView {
         let _ = window.add_event_listener_with_callback("pointerup", pointer_listener.as_ref().unchecked_ref());
         let _ = window.add_event_listener_with_callback("pointercancel", pointer_listener.as_ref().unchecked_ref());
         pointer_listener.forget();
+
+        // Escape must close transient surfaces even when focus sits on <body>
+        // (e.g. right after a hover, with no click yet): keydown then targets
+        // body and never passes through .app, so the handler lives on window.
+        // Inline renames stopPropagation to keep their cancel-only behavior;
+        // list search closes itself first and lets this run as well — same as
+        // when the handler still lived on .app.
+        let escape_model = m;
+        let escape_listener = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            let keyboard = event.unchecked_ref::<web_sys::KeyboardEvent>();
+            if keyboard.key() == "Escape" {
+                keyboard.prevent_default();
+                close_transient_surfaces(escape_model);
+            }
+        }) as Box<dyn FnMut(_)>);
+        let _ = window.add_event_listener_with_callback("keydown", escape_listener.as_ref().unchecked_ref());
+        escape_listener.forget();
     }
 
     let detached_comments = detached_comments_context();
@@ -2357,12 +2374,6 @@ pub fn App() -> impl IntoView {
         .and_then(|element| element.closest("details.dismiss-on-outside[open]").ok().flatten())
                     .is_some();
                 if !is_inside_open_popover { close_open_popovers(); }
-            }
-            on:keydown=move |ev| {
-                if ev.key() == "Escape" {
-                    ev.prevent_default();
-                    close_transient_surfaces(m);
-                }
             }
             on:pointermove=move |ev| crate::board::pointer_drag_move(m, ev.client_x(), ev.client_y())
             on:pointerup=move |ev| crate::board::pointer_drag_finish(m, ev.client_x(), ev.client_y())
