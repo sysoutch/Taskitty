@@ -11,3 +11,21 @@
 # have much smaller frames and are unaffected either way.
 [target.wasm32-unknown-unknown]
 rustflags = ["-C", "link-arg=-z", "-C", "link-arg=stack-size=16777216"]
+
+# Optimized whisper.cpp for release builds on MSVC (card 133).
+#
+# The `cmake` crate (v0.1.58) has an MSVC workaround that overwrites
+# CMAKE_CXX_FLAGS_RELEASE / CMAKE_C_FLAGS_RELEASE with its own flag string
+# (`/utf-8 -nologo -MD -Brepro -W0`) while deliberately skipping optimization
+# flags, on the assumption that CMake's per-config defaults would still apply.
+# They do not: passing `-DCMAKE_CXX_FLAGS_RELEASE=...` replaces CMake's default
+# `/MD /O2 /Ob2 /DNDEBUG`, so a fresh Release configure of whisper-rs-sys
+# compiles ggml/whisper with cl.exe's *default* optimization level (/Od).
+# Result: release voice transcription ran ~9x slower than debug (132s vs 14.5s
+# for the same probe audio) and exceeded the app's 300s native timeout.
+# whisper-rs-sys forwards any CMAKE_* environment variable to CMake, and the
+# cmake crate skips its override when the variable is already defined — so
+# predefining these here restores proper /O2 codegen for release builds.
+[env]
+CMAKE_CXX_FLAGS_RELEASE = "/utf-8 /MD /O2 /Ob2 /DNDEBUG"
+CMAKE_C_FLAGS_RELEASE = "/utf-8 /MD /O2 /Ob2 /DNDEBUG"
