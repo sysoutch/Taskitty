@@ -42,7 +42,13 @@ async fn browser_list_page(State(state): State<BrowserState>, Path(id): Path<i64
 }
 
 async fn browser_task(State(state): State<BrowserState>, Path(id): Path<i64>) -> Result<Json<taskitty_model::Task>, (StatusCode, String)> {
-    state.db.with_conn(|conn| query::task_detail(conn, id)).map(Json).map_err(db_error)
+    // A missing card is a client-visible "not found" (hover previews rely on
+    // this), not a server fault — answer 404 instead of the generic 500.
+    match state.db.with_conn(|conn| query::task_detail(conn, id)) {
+        Ok(task) => Ok(Json(task)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Err((StatusCode::NOT_FOUND, format!("task {id} not found"))),
+        Err(error) => Err(db_error(error)),
+    }
 }
 
 /// Cover BLOBs are intentionally fetched separately from paged task rows so
