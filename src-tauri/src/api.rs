@@ -103,6 +103,45 @@ struct TaskMember { member_id: i64, workspace: Option<String> }
 #[derive(Deserialize)]
 struct UploadAttachment { name: String, data_base64: String, workspace: Option<String> }
 
+/// Request to create a new workflow database in Taskitty's data directory and register it
+/// (mirrors the desktop "New workspace" action). `group_id` / `group_alias` optionally assign
+/// the fresh workspace to a named group right away; the alias accepts `web-tools` or
+/// `#tk:workspacegroup-web-tools`.
+#[derive(Deserialize)]
+struct CreateWorkspace {
+    name: String,
+    #[serde(default)]
+    group_id: Option<i64>,
+    #[serde(default)]
+    group_alias: Option<String>,
+}
+
+/// Request to move a registered workspace into (or out of) a named group. The workspace is given
+/// by its registered path or stable alias (`#tk:workspace-<alias>`). Exactly one of `group_id`,
+/// `group_alias` (the target group) or `ungroup: true` must be provided.
+#[derive(Deserialize)]
+struct AssignWorkspaceGroup {
+    workspace: String,
+    #[serde(default)]
+    group_id: Option<i64>,
+    #[serde(default)]
+    group_alias: Option<String>,
+    #[serde(default)]
+    ungroup: Option<bool>,
+}
+
+/// Request to create a named workspace group (folder) in the registry — the API equivalent of
+/// the desktop "New folder" action. The optional parent is given by id or stable alias; omit
+/// both for a top-level folder.
+#[derive(Deserialize)]
+struct CreateWorkspaceGroup {
+    name: String,
+    #[serde(default)]
+    parent_id: Option<i64>,
+    #[serde(default)]
+    parent_alias: Option<String>,
+}
+
 /// Markdown export request. `scope` is `"board"`, `"list"` or `"task"`; the
 /// matching id (`list_id` / `task_id`) must be present for list/task scope.
 /// `format` is `"single"` (one combined file) or `"lists"` (one file per list,
@@ -163,6 +202,46 @@ fn workspace_for_config(explicit: Option<&str>) -> Result<String, ApiError> {
     }
 }
 
+/// Serializes read-modify-write cycles on `workspaces.json` across concurrent API requests.
+static REGISTRY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Resolves the target group of a request: an explicit id wins, otherwise the stable alias
+/// (`#tk:workspacegroup-<alias>` or bare alias). `(None, None)` means "no assignment requested".
+fn resolve_group(reg: &workspace::Registry, id: Option<i64>, alias: Option<&str>) -> Result<Option<i64>, ApiError> {
+    match (id, alias) {
+        (Some(_), Some(_)) => Err(ApiError::bad("pass either an id or an alias, not both")),
+        (Some(id), None) => {
+            if reg.groups.iter().any(|g| g.id == id) { Ok(Some(id)) } else { Err(ApiError::not_found(format!("no workspace group with id {id}"))) }
+        }
+        (None, Some(raw)) => {
+            let alias = raw.trim().strip_prefix("#tk:workspacegroup-").unwrap_or(raw.trim());
+            if alias.is_empty() { return Err(ApiError::bad("groupAlias is empty")); }
+            match reg.groups.iter().find(|g| g.alias.eq_ignore_ascii_case(alias)) {
+                Some(g) => Ok(Some(g.id)),
+                None => {
+                    let known: Vec<&str> = reg.groups.iter().map(|g| g.alias.as_str()).collect();
+                    Err(ApiError::not_found(format!("no workspace group with alias '{alias}' (known aliases: {})", known.join(", "))))
+                }
+            }
+        }
+        (None, None) => Ok(None),
+    }
+}
+
+/// Resolves a registered workspace by path or stable alias (`#tk:workspace-<alias>` or bare
+/// alias). Returns the registry's own spelling of the path.
+fn resolve_workspace_path(reg: &workspace::Registry, raw: &str) -> Result<String, ApiError> {
+    let trimmed = raw.trim();
+    if let Some(key) = reg.workspaces.iter().find(|x| workspace::same_path_str(x, trimmed)) {
+        return Ok(key.clone());
+    }
+    let alias = trimmed.strip_prefix("#tk:workspace-").unwrap_or(trimmed);
+    if let Some((key, _)) = reg.aliases.iter().find(|(_, a)| a.eq_ignore_ascii_case(alias)) {
+        return Ok(key.clone());
+    }
+    Err(ApiError::not_found(format!("workspace '{trimmed}' is not registered (no matching path or alias)")))
+}
+
 fn loaded_task(conn: &rusqlite::Connection, task_id: i64) -> Result<Task, ApiError> {
     let board_id: i64 = conn.query_row(
         "SELECT l.board_id FROM card c JOIN list l ON l.id = c.list_id WHERE c.id = ? AND c.deleted = 0",
@@ -192,6 +271,80 @@ async fn write_project_config(headers: HeaderMap, State(state): State<ApiState>,
         req.author_name.as_deref(),
     ).map_err(ApiError::bad)?;
     Ok(Json(json!({ "path": path })))
+}
+
+/// Lists every named workspace group with its stable alias and parent folder.
+async fn workspace_groups(headers: HeaderMap, State(state): State<ApiState>) -> Result<Json<Vec<workspace::WorkspaceGroup>>, ApiError> {
+    authorize(&headers, &state)?;
+    let reg = workspace::Registry::load(&workspace::registry_file());
+    Ok(Json(reg.groups))
+}
+
+/// Creates a named workspace group in the registry — the API equivalent of the desktop "New
+/// folder" action. The optional parent is given by id or stable alias; omit both for a top-level
+/// folder. Sibling names are unique (case-insensitive); the stable alias is derived from the name
+/// at creation only and never changes when the group is renamed.
+async fn create_workspace_group_api(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<CreateWorkspaceGroup>) -> Result<Json<workspace::WorkspaceGroup>, ApiError> {
+    authorize(&headers, &state)?;
+    if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
+    let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let reg_file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&reg_file);
+    let parent_id = resolve_group(&reg, req.parent_id, req.parent_alias.as_deref())?;
+    let group = workspace::create_group(&mut reg, &req.name, parent_id).map_err(ApiError::bad)?;
+    reg.save(&reg_file).map_err(ApiError::bad)?;
+    Ok(Json(group))
+}
+
+/// Creates a new empty workflow database in Taskitty's data directory and registers it — the API
+/// equivalent of the desktop "New workspace" action. A pre-existing file with that name is only
+/// adopted when it really is a Taskitty database. Optionally assigns the fresh workspace to a
+/// named group by id or stable alias.
+async fn create_workspace_api(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<CreateWorkspace>) -> Result<Json<workspace::WorkspaceEntry>, ApiError> {
+    authorize(&headers, &state)?;
+    if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
+    let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let safe_name = workspace::sanitize_workspace_name(&req.name);
+    let path = workspace::data_dir().join(format!("{safe_name}.sqlite"));
+    if !path.exists() {
+        // `AppDb::open` applies the Unity DDL, so a fresh file becomes a valid workspace.
+        AppDb::open(&path).map_err(|e| ApiError::bad(format!("cannot create {}: {e}", path.display())))?;
+    } else {
+        workspace::validate_taskitty_db(&path).map_err(ApiError::bad)?;
+    }
+    let reg_file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&reg_file);
+    let path_str = path.to_string_lossy().into_owned();
+    if !reg.workspaces.iter().any(|x| workspace::same_path_str(x, &path_str)) {
+        reg.workspaces.push(path_str.clone());
+    }
+    if let Some(group_id) = resolve_group(&reg, req.group_id, req.group_alias.as_deref())? {
+        workspace::assign_workspace(&mut reg, &path_str, Some(group_id)).map_err(ApiError::bad)?;
+    }
+    reg.save(&reg_file).map_err(ApiError::bad)?; // backfills the new workspace's stable alias before writing
+    Ok(Json(workspace::entry_for(&reg, &path_str, &workspace::default_db_path())))
+}
+
+/// Moves a registered workspace into a named group (or ungroups it with `ungroup: true`). The
+/// workspace is given by its registered path or stable alias; the group by id or stable alias.
+async fn assign_workspace_group(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<AssignWorkspaceGroup>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let reg_file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&reg_file);
+    let ws_key = resolve_workspace_path(&reg, &req.workspace)?;
+    let group_id = if req.ungroup.unwrap_or(false) {
+        None
+    } else {
+        match resolve_group(&reg, req.group_id, req.group_alias.as_deref())? {
+            Some(id) => Some(id),
+            None => return Err(ApiError::bad("pass groupId or groupAlias (or ungroup: true to remove the assignment)")),
+        }
+    };
+    workspace::assign_workspace(&mut reg, &ws_key, group_id).map_err(ApiError::bad)?;
+    reg.save(&reg_file).map_err(ApiError::bad)?;
+    let entry = workspace::entry_for(&reg, &ws_key, &workspace::default_db_path());
+    Ok(Json(json!({ "path": entry.path, "alias": entry.alias, "groupId": entry.group_id })))
 }
 
 async fn boards(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Vec<Board>>, ApiError> {
@@ -528,6 +681,10 @@ pub async fn serve(port: u16) -> Result<(), String> {
     let app = Router::new()
         .route("/v1/health", get(health))
         .route("/v1/project-config", post(write_project_config))
+        .route("/v1/workspace-groups", post(workspace_groups))
+        .route("/v1/workspace-groups/create", post(create_workspace_group_api))
+        .route("/v1/workspaces/create", post(create_workspace_api))
+        .route("/v1/workspaces/assign-group", post(assign_workspace_group))
         .route("/v1/boards", post(boards))
         .route("/v1/boards/{id}", post(board).patch(edit_board).delete(delete_board))
         .route("/v1/boards/create", post(create_board))

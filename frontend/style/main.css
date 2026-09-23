@@ -1005,6 +1005,7 @@ input.rename {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  position: relative; /* containing block for the floating combine bar (card 123) */
   background: var(--shell);
 }
 
@@ -1892,6 +1893,88 @@ input.rename {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 42%, transparent), 0 8px 22px rgba(0, 0, 0, 0.28);
   transform: translateY(3px);
+}
+
+/* Card multi-select (card 123): selected cards get an accent ring + badge; the
+   header toggle shows its active state. */
+.card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent), 0 8px 22px rgba(0, 0, 0, 0.28);
+}
+
+.card-select-badge {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: #fff;
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+}
+
+.filter-anchor .btn.select-active {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* Floating combine action bar (card 123): appears above the lists while cards
+   are selected. */
+.combine-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  z-index: 160;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px;
+  color: var(--text);
+  background: var(--surface-raised, #fff);
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+  border-radius: 12px;
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.35);
+  transform: translateX(-50%);
+}
+
+.combine-bar .combine-count {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.combine-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.combine-bar button:hover {
+  filter: brightness(1.08);
+}
+
+.combine-bar button.quiet {
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.14));
+}
+
+.combine-bar button.quiet:hover {
+  filter: none;
+  color: var(--text);
 }
 
 .drag-ghost {
@@ -5371,6 +5454,36 @@ textarea {
   transition: width 0.2s ease;
 }
 
+/* Split into cards (card 123): one row per checklist with items. */
+.ed-split-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+/* Armed split confirm (card 123): first click arms the row's button — icon + label change, accent fill; second click executes. */
+.ed-split-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.ed-split-confirm:hover {
+  filter: brightness(1.08);
+}
+
 /* Foldout bodies ---------------------------------------------------------------- */
 .ed-estimate-body {
   display: flex;
@@ -5804,7 +5917,8 @@ textarea {
   gap: 8px;
 }
 
-.ws-group + .ws-group {
+/* Top-level group blocks (and the ungrouped block) are separated by a dashed rule. */
+.ws-known-section > .ws-group + .ws-group {
   margin-top: 14px;
   padding-top: 13px;
   border-top: 1px dashed var(--line);
@@ -5830,11 +5944,78 @@ textarea {
   gap: 8px;
 }
 
-/* Nested folders: indent subfolders under their parent. */
-.ws-group .ws-group {
-  margin-top: 10px;
-  padding-left: 14px;
-  border-left: 1px solid var(--line);
+/* Expand/collapse chevron: points right while collapsed, down when expanded. */
+.ws-chev svg {
+  transition: transform 0.15s ease;
+}
+
+.ws-group:not(.collapsed) > .ws-group-head .ws-chev svg {
+  transform: rotate(90deg);
+}
+
+/* Colored folder mark on the group head (same visual language as card marks). */
+.ws-group-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  color: var(--accent-hover);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+
+/* Group name + count badges on one line, stable #tk token below. */
+.ws-group-title {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ws-group-title-row {
+  gap: 8px;
+}
+
+/* "N workspaces" / "M subgroups" pills on the group head. */
+.ws-badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: var(--text-soft);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+/* Children of a group (workspace cards + nested groups): indented under the
+   head with a dashed vertical connector line running down the left edge. */
+.ws-children {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-left: 14px;
+  padding-left: 16px;
+  border-left: 1px dashed var(--line-strong);
+}
+
+/* Horizontal dashed tick from the connector to each nested group head. */
+.ws-children > .ws-group {
+  position: relative;
+}
+
+.ws-children > .ws-group::before {
+  content: "";
+  position: absolute;
+  top: 16px;
+  left: -16px;
+  width: 16px;
+  border-top: 1px dashed var(--line-strong);
+}
+
+/* Collapsed groups hide their cards and nested trees. */
+.ws-group.collapsed .ws-children {
+  display: none;
 }
 
 /* Move-to-folder picker in the group header. */
@@ -5846,11 +6027,14 @@ textarea {
 }
 
 .ws-group-name {
+  overflow: hidden;
   color: var(--text-soft);
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ws-row .ws-group-select {
@@ -5869,6 +6053,9 @@ textarea {
 }
 
 @media (max-width: 900px) {
+  .ws-children {
+    margin-left: 8px;
+  }
   .ws-overview {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     padding-right: 16px;

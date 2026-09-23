@@ -368,7 +368,8 @@
     gap: 8px;
 }
 
-.ws-group+.ws-group {
+/* Top-level group blocks (and the ungrouped block) are separated by a dashed rule. */
+.ws-known-section > .ws-group + .ws-group {
     margin-top: 14px;
     padding-top: 13px;
     border-top: 1px dashed var(--line);
@@ -396,11 +397,78 @@
     gap: 8px;
 }
 
-/* Nested folders: indent subfolders under their parent. */
-.ws-group .ws-group {
-    margin-top: 10px;
-    padding-left: 14px;
-    border-left: 1px solid var(--line);
+/* Expand/collapse chevron: points right while collapsed, down when expanded. */
+.ws-chev svg {
+    transition: transform .15s ease;
+}
+
+.ws-group:not(.collapsed) > .ws-group-head .ws-chev svg {
+    transform: rotate(90deg);
+}
+
+/* Colored folder mark on the group head (same visual language as card marks). */
+.ws-group-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    color: var(--accent-hover);
+    background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+
+/* Group name + count badges on one line, stable #tk token below. */
+.ws-group-title {
+    display: grid;
+    align-content: center;
+    gap: 2px;
+    min-width: 0;
+}
+
+.ws-group-title-row {
+    gap: 8px;
+}
+
+/* "N workspaces" / "M subgroups" pills on the group head. */
+.ws-badge {
+    flex: none;
+    padding: 2px 8px;
+    border-radius: 999px;
+    color: var(--text-soft);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    font-size: 10.5px;
+    white-space: nowrap;
+}
+
+/* Children of a group (workspace cards + nested groups): indented under the
+   head with a dashed vertical connector line running down the left edge. */
+.ws-children {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-left: 14px;
+    padding-left: 16px;
+    border-left: 1px dashed var(--line-strong);
+}
+
+/* Horizontal dashed tick from the connector to each nested group head. */
+.ws-children > .ws-group {
+    position: relative;
+}
+
+.ws-children > .ws-group::before {
+    content: "";
+    position: absolute;
+    top: 16px;
+    left: -16px;
+    width: 16px;
+    border-top: 1px dashed var(--line-strong);
+}
+
+/* Collapsed groups hide their cards and nested trees. */
+.ws-group.collapsed .ws-children {
+    display: none;
 }
 
 /* Move-to-folder picker in the group header. */
@@ -412,11 +480,14 @@
 }
 
 .ws-group-name {
+    overflow: hidden;
     color: var(--text-soft);
     font-size: 12px;
     font-weight: 700;
     letter-spacing: .06em;
     text-transform: uppercase;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .ws-row .ws-group-select {
@@ -435,6 +506,10 @@
 }
 
 @media(max-width:900px) {
+    .ws-children {
+        margin-left: 8px
+    }
+
     .ws-overview {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         padding-right: 16px;

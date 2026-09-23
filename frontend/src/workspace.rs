@@ -2,8 +2,11 @@
 //! and register existing `.sqlite` / `.taskitty` databases through an in-app
 //! folder browser (`list_dir` — the backend exposes no native dialogs).
 
+use std::collections::HashSet;
+use std::sync::OnceLock;
+
 use leptos::prelude::*;
-use lucide_leptos::{Folder, Pencil, Trash2, X};
+use lucide_leptos::{ChevronRight, Folder, Pencil, Trash2, X};
 use wasm_bindgen::JsCast;
 
 use crate::app::{self, AppModel};
@@ -179,6 +182,33 @@ fn group_path(groups: &[ipc::WorkspaceGroup], id: i64) -> String {
     path.join(" / ")
 }
 
+/// Group ids currently collapsed in the Workspaces view (default: expanded).
+/// Kept app-wide so expand/collapse survives the list rebuild that follows any
+/// workspace/group data change. Must be created before mounting (see
+/// [`init_collapsed_groups`]) so the signal has no reactive owner and is never
+/// disposed with a transient view node.
+fn collapsed_groups() -> &'static RwSignal<HashSet<i64>> {
+    static COLLAPSED: OnceLock<RwSignal<HashSet<i64>>> = OnceLock::new();
+    COLLAPSED.get_or_init(|| RwSignal::new(HashSet::new()))
+}
+
+/// Creates the app-lifetime collapse-state signal outside any reactive context.
+/// Called from `main` before mounting so the signal is owned by nothing and
+/// cannot be disposed when views rebuild or unmount.
+pub fn init_collapsed_groups() {
+    let _ = collapsed_groups();
+}
+
+/// Toggles the expand/collapse state of one workspace group.
+fn toggle_group_collapsed(id: i64) {
+    let collapsed = collapsed_groups();
+    let mut next = collapsed.get_untracked().clone();
+    if !next.remove(&id) {
+        next.insert(id);
+    }
+    collapsed.set(next);
+}
+
 /// One row of the known-workspaces list. The parent rebuilds rows whenever
 /// `m.workspaces` changes, so plain (non-reactive) data from `w` is enough.
 fn ws_row(m: AppModel, w: ipc::WorkspaceEntry, groups: Vec<ipc::WorkspaceGroup>) -> impl IntoView {
@@ -248,8 +278,10 @@ fn remove_button(m: AppModel, name: String, path: String) -> impl IntoView {
 }
 
 /// One group (folder) block in the known-workspaces list, rendered recursively
-/// so subfolders nest inside their parent. The header offers rename, delete,
-/// a "new subfolder" action and a move-to-folder picker.
+/// so subgroups nest inside their parent as an expandable tree. Each head row
+/// offers an expand/collapse chevron, "N workspaces" / "M subgroups" badges and
+/// rename/delete/new-subgroup/move actions; children (workspace cards + nested
+/// groups) sit in a dashed-connector container that is hidden while collapsed.
 fn ws_group_tree(m: AppModel, g: ipc::WorkspaceGroup, list: Vec<ipc::WorkspaceEntry>, groups: Vec<ipc::WorkspaceGroup>) -> impl IntoView {
     let name = g.name.clone(); // consumed by the header text below
     let rename_name = name.clone(); // captured by the rename handler
@@ -266,6 +298,15 @@ fn ws_group_tree(m: AppModel, g: ipc::WorkspaceGroup, list: Vec<ipc::WorkspaceEn
     };
     let members: Vec<ipc::WorkspaceEntry> = list.iter().filter(|w| w.group_id == Some(id)).cloned().collect();
     let subgroups: Vec<ipc::WorkspaceGroup> = groups.iter().filter(|x| x.parent_id == Some(id)).cloned().collect();
+    // Count badges shown on the head row ("N workspaces" / "M subgroups").
+    let ws_badge = format!("{} {}", members.len(), if members.len() == 1 { "workspace" } else { "workspaces" });
+    let sg_count = subgroups.len();
+    let sg_badge: AnyView = if sg_count == 0 {
+        view! {}.into_any()
+    } else {
+        let text = format!("{} {}", sg_count, if sg_count == 1 { "subgroup" } else { "subgroups" });
+        view! { <span class="ws-badge">{text}</span> }.into_any()
+    };
     // Move-to-folder picker: top level plus every folder that is not this
     // folder or one of its subfolders (prevents cycles).
     let move_select: AnyView = view! {
@@ -282,19 +323,36 @@ fn ws_group_tree(m: AppModel, g: ipc::WorkspaceGroup, list: Vec<ipc::WorkspaceEn
         </select>
     }.into_any();
 
-    // Pre-render subfolders into concrete `AnyView`s so the recursive `view!`
+    // Pre-render subgroups into concrete `AnyView`s so the recursive `view!`
     // below does not need to resolve an opaque `impl IntoView` inside the macro.
     let subgroups_views: Vec<AnyView> = subgroups
         .into_iter()
         .map(|s| ws_group_tree(m, s, list.clone(), groups.clone()).into_any())
         .collect();
 
+    // Workspace cards + nested group trees live in one children container so a
+    // collapsed group can hide them all with the `.collapsed` class alone.
+    let children: AnyView = view! {
+        <div class="ws-children">
+            <div class="ws-known-grid">{ members.into_iter().map(|w| ws_row(m, w, groups.clone())).collect::<Vec<_>>() }</div>
+            { subgroups_views }
+        </div>
+    }.into_any();
+
     view! {
-        <div class="ws-group" data-tk-group-id={id.to_string()} data-tk-group-alias={alias}>
+        <div class=move || if collapsed_groups().get().contains(&id) { "ws-group collapsed" } else { "ws-group" } data-tk-group-id={id.to_string()} data-tk-group-alias={alias}>
             <div class="row ws-group-head">
-                <span class="ws-group-name">{name}</span>
-                {ref_token}
-                <span class="muted small">{members.len().to_string()}</span>
+                <button class="icon-btn ws-chev" title="Expand/collapse group" on:click=move |_| toggle_group_collapsed(id)><ChevronRight size=16 /></button>
+                <span class="ws-group-icon"><Folder size=15 /></span>
+                <div class="ws-group-title">
+                    <div class="row ws-group-title-row">
+                        <span class="ws-group-name">{name}</span>
+                        <span class="ws-badge">{ws_badge}</span>
+                        {sg_badge}
+                    </div>
+                    {ref_token}
+                </div>
+                <span class="spacer"></span>
                 {move_select}
                 <button class="icon-btn" title="New subfolder" on:click=move |_| {
                     let Some(window) = web_sys::window() else { return; };
@@ -317,8 +375,7 @@ fn ws_group_tree(m: AppModel, g: ipc::WorkspaceGroup, list: Vec<ipc::WorkspaceEn
                     app::request_delete_group(m2, id, delete_name.clone());
                 }><Trash2 size=14 /></button>
             </div>
-            <div class="ws-known-grid">{ members.into_iter().map(|w| ws_row(m, w, groups.clone())).collect::<Vec<_>>() }</div>
-            { subgroups_views }
+            {children}
         </div>
     }
 }

@@ -25,5 +25,8 @@ use leptos::prelude::*;
 
 fn main() {
     console_error_panic_hook::set_once();
+    // App-lifetime UI state must be created before mounting so it has no
+    // reactive owner and survives view rebuilds/unmounts.
+    workspace::init_collapsed_groups();
     mount_to_body(|| view! { <app::App /> });
 }
