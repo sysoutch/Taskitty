@@ -1218,6 +1218,14 @@
 .ed-progress { height: 5px; border-radius: 99px; overflow: hidden; background: color-mix(in srgb, var(--text) 10%, transparent); }
 .ed-progress i { display: block; height: 100%; border-radius: 99px; background: var(--accent); transition: width .2s ease; }
 
+/* Split into cards (card 123): one row per checklist with items. */
+.ed-split-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; }
+
+/* Armed split confirm (card 123): first click arms the row's button — icon + label change, accent fill; second click executes. */
+.ed-split-confirm { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; font-size: 12.5px; font-weight: 600; color: #fff; background: var(--accent); border: none; border-radius: 8px; cursor: pointer; }
+
+.ed-split-confirm:hover { filter: brightness(1.08); }
+
 /* Foldout bodies ---------------------------------------------------------------- */
 .ed-estimate-body { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
 .ed-move-body { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-top: 4px; }

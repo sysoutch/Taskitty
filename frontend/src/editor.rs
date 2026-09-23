@@ -5,7 +5,7 @@
 use leptos::prelude::*;
 use leptos_shadcn_ui::{Button, ButtonSize, ButtonVariant, Checkbox, Input};
 use lucide_leptos::{
-    Bold, Calendar, CalendarDays, ChartColumn, ChevronRight, Clock, Code, Eye, EyeOff, FileText,
+    Bold, Calendar, CalendarDays, ChartColumn, Check, ChevronRight, Clock, Code, Eye, EyeOff, FileText, Scissors,
     Italic, LayoutGrid, Link, List, ListOrdered, MessageSquare, Paperclip, Plus, Repeat, Save, Tag as TagIcon, Tags,
     Trash2, Underline, Users, X,
 };
@@ -135,6 +135,8 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
     let visibility_open = RwSignal::new(false);
     let desc_preview = RwSignal::new(false);
     let desc_help = RwSignal::new(false);
+    // Card 123 two-step split confirm: the checklist id whose "Split into cards" button is armed — first click changes its icon + label, second executes.
+    let split_armed = RwSignal::new(None::<i64>);
     // Member avatars come from the workspace member cache (board rows omit BLOBs).
     let member_profiles = m.members.get();
     let assignees: Vec<(String, Option<String>)> = t
@@ -410,6 +412,62 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                                 >+
                                 </Button>
                             </div>
+                        </section>
+
+                        <section class="ed-card">
+                            <header class="ed-card-head">
+                                <span class="ed-ico ico-blue" aria-hidden="true"><Scissors size=16 /></span>
+                                <div><h4>"Split"</h4><p>"Turn checklist items into separate cards."</p></div>
+                            </header>
+                            // Re-read from the live board graph (see `fresh_checklists`).
+                            { move || match fresh_checklists(m, t.list_id, id) {
+                                None => view! {}.into_any(),
+                                Some(cs) if cs.iter().all(|c| c.todos.is_empty()) => {
+                                    view! { <p class="muted small">"Add checklist items first — each one becomes its own card when split."</p> }.into_any()
+                                }
+                                Some(cs) => cs.iter().map(|c| {
+                                    let total = c.todos.len();
+                                    if total == 0 { return view! {}.into_any(); }
+                                    // Owned id: the click callback outlives this render pass.
+                                    let checklist_id = c.id;
+                                    // Card 123 two-step confirm: first click arms this row's button (icon + label change), second executes.
+                                    let armed = split_armed.get() == Some(checklist_id);
+                                    view! {
+                                        <div class="ed-split-row">
+                                            <span class="muted small">{format!("{} — {} item{}", c.name, total, if total == 1 { "" } else { "s" })}</span>
+                                            <Button
+                                                variant=ButtonVariant::Secondary
+                                                class=if armed { "ed-split-confirm".to_string() } else { String::new() }
+                                                on_click=Callback::new(move |_| {
+                                                    if split_armed.get_untracked() == Some(checklist_id) {
+                                                        // Armed → execute the split.
+                                                        split_armed.set(None);
+                                                        let m2 = m.clone();
+                                                        leptos::task::spawn_local(async move { split_task_flow(m2, id, checklist_id).await });
+                                                    } else {
+                                                        // First click → arm this row (replaces any other armed row) and auto-disarm after 3 s.
+                                                        split_armed.set(Some(checklist_id));
+                                                        if let Some(window) = web_sys::window() {
+                                                            let set = split_armed;
+                                                            let cb = Closure::once_into_js(move || {
+                                                                // Only disarm when this row is still the armed one.
+                                                                if set.get_untracked() == Some(checklist_id) {
+                                                                    set.set(None);
+                                                                }
+                                                            });
+                                                            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(cb.unchecked_ref(), 3000);
+                                                        }
+                                                    }
+                                                })
+                                            >{ if armed {
+                                                view! { <Check size={14} /> "Confirm split?" }.into_any()
+                                            } else {
+                                                view! { <Scissors size={14} /> "Split into cards" }.into_any()
+                                            }}</Button>
+                                        </div>
+                                    }.into_any()
+                                }).collect::<Vec<_>>().into_any(),
+                            }}
                         </section>
 
                         <section class="ed-card">
@@ -1285,6 +1343,50 @@ async fn add_checklist_flow(m: AppModel, card_id: i64, name: String) {
     }
     crate::app::refresh_task_details(m.clone(), card_id).await;
     reopen_editor(m, card_id).await;
+}
+
+/// Splits the card being edited into separate cards (card 123): every item of
+/// checklist `checklist_id` becomes a new task in the same list, then that
+/// checklist is removed from the source. The editor stays open on the source
+/// card so the result can be verified right away.
+async fn split_task_flow(m: AppModel, card_id: i64, checklist_id: i64) {
+    let list_id = m.editing.get_untracked().map(|t| t.list_id).unwrap_or(0);
+    // Read the live items from the board graph (same source the section renders).
+    let todos = fresh_checklists(m.clone(), list_id, card_id)
+        .and_then(|cs| cs.into_iter().find(|c| c.id == checklist_id).map(|c| c.todos));
+    let todos = match todos {
+        Some(items) if !items.is_empty() => items,
+        _ => { set_status(m, "that checklist has no items to split"); return; }
+    };
+    // One new card per item (in order), then drop the source checklist. When the list is fully
+    // resident, mirror each successful write into the in-memory board so the cards appear right
+    // away (same optimistic pattern as quick add); otherwise they stay on disk until paged in and
+    // only the counts update via the metadata refresh below.
+    let fully_resident = m.list_state.get_untracked().get(&list_id)
+        .is_some_and(|st| st.start == 0 && st.loaded as i64 >= st.total);
+    let mut created = 0usize;
+    for todo in &todos {
+        if let Some(new_id) = crate::ipc::add_task(list_id, todo.name.trim().to_string()).await.ok() {
+            created += 1;
+            if fully_resident {
+                m.board.update(|current| {
+                    let Some(board) = current else { return };
+                    let Some(list) = board.lists.iter_mut().find(|list| list.id == list_id) else { return };
+                    let position = list.tasks.len() as i64;
+                    list.tasks.push(Task { id: new_id, list_id, position, name: todo.name.trim().to_string(), ..Default::default() });
+                });
+                m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loaded += 1; st.total += 1; } });
+            }
+        }
+    }
+    if created == 0 { set_status(m, "could not create any split cards"); return; }
+    if fully_resident { m.board_gen.update(|g| *g = g.wrapping_add(1)); }
+    let checklist_removed = matches!(crate::ipc::remove_checklist(checklist_id).await, Ok(()));
+    // Re-sync the open board: metadata/counts for partially loaded lists, and a refetch of the now-extended resident prefix that replaces the optimistic stubs with full rows.
+    crate::app::refresh_board(m.clone()).await;
+    crate::app::refresh_task_details(m.clone(), card_id).await;
+    reopen_editor(m, card_id).await;
+    set_status(m, if created == todos.len() && checklist_removed { format!("split into {created} cards") } else { format!("split into {created} of {} items — some steps failed", todos.len()) });
 }
 
 async fn remove_checklist_flow(m: AppModel, checklist_id: i64) {

@@ -4,6 +4,7 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
+    position: relative; /* containing block for the floating combine bar (card 123) */
     background: var(--shell);
 }
 
@@ -866,6 +867,88 @@
     border-color: var(--accent);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 42%, transparent), 0 8px 22px rgba(0, 0, 0, .28);
     transform: translateY(3px);
+}
+
+/* Card multi-select (card 123): selected cards get an accent ring + badge; the
+   header toggle shows its active state. */
+.card.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent), 0 8px 22px rgba(0, 0, 0, .28);
+}
+
+.card-select-badge {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    color: #fff;
+    background: var(--accent);
+    border-radius: 50%;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, .35);
+}
+
+.filter-anchor .btn.select-active {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* Floating combine action bar (card 123): appears above the lists while cards
+   are selected. */
+.combine-bar {
+    position: absolute;
+    left: 50%;
+    bottom: 18px;
+    z-index: 160;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 14px;
+    color: var(--text);
+    background: var(--surface-raised, #fff);
+    border: 1px solid var(--border, rgba(0, 0, 0, .12));
+    border-radius: 12px;
+    box-shadow: 0 14px 38px rgba(0, 0, 0, .35);
+    transform: translateX(-50%);
+}
+
+.combine-bar .combine-count {
+    font-size: 12.5px;
+    font-weight: 650;
+    color: var(--muted);
+}
+
+.combine-bar button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #fff;
+    background: var(--accent);
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.combine-bar button:hover {
+    filter: brightness(1.08);
+}
+
+.combine-bar button.quiet {
+    color: var(--muted);
+    background: transparent;
+    border: 1px solid var(--border, rgba(0, 0, 0, .14));
+}
+
+.combine-bar button.quiet:hover {
+    filter: none;
+    color: var(--text);
 }
 
 .drag-ghost {

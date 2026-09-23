@@ -297,6 +297,12 @@ pub struct AppModel {
     pub dragging_list: RwSignal<Option<i64>>,
     /// The board currently being dragged to reorder sidebar rows (None = idle).
     pub dragging_board: RwSignal<Option<i64>>,
+    /// Card multi-select mode for combining cards (card 123). While active, card
+    /// clicks toggle selection instead of opening the editor; a floating action bar
+    /// offers "Combine into one".
+    pub select_mode: RwSignal<bool>,
+    /// Selected task ids in click order; drives the combine action bar.
+    pub selected_task_ids: RwSignal<Vec<i64>>,
     /// All milestone categories with nested milestones (global, not per board —
     /// Unity's milestones panel spans the whole workspace).
     pub milestones: RwSignal<Vec<MilestoneCategory>>,
@@ -2121,6 +2127,8 @@ pub fn App() -> impl IntoView {
         active_view: RwSignal::new(MainView::Boards),
         dragging_list: RwSignal::new(None),
         dragging_board: RwSignal::new(None),
+        select_mode: RwSignal::new(false),
+        selected_task_ids: RwSignal::new(Vec::new()),
         milestones: RwSignal::new(Vec::new()),
         members: RwSignal::new(Vec::new()),
         card_filter: RwSignal::new(crate::board::CardFilter::default()),

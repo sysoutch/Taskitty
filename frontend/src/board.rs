@@ -12,7 +12,7 @@
 use either_of::Either;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use leptos::prelude::*;
-use lucide_leptos::{Check, Copy, Download, EllipsisVertical, Eye, FileText, ListX, MessageSquare, Mic, Pause, Play, Search, Send, Star, Tags, Trash2, X};
+use lucide_leptos::{Check, Copy, Download, EllipsisVertical, Eye, FileText, GitMerge, ListX, MessageSquare, Mic, Pause, Play, Search, Send, SquareCheckBig, Star, Tags, Trash2, X};
 use js_sys::{Array, Float32Array, Function, Object, Promise, Reflect};
 use std::sync::Arc;
 use taskitty_model::{Board, Tag, Task};
@@ -1547,6 +1547,18 @@ pub fn BoardArea(m: AppModel) -> impl IntoView {
             } else {
                 view! {}.into_any()
             }}
+            // Card multi-select action bar (card 123): floats above the lists while
+            // select mode is active with at least one card selected.
+            {move || if m.select_mode.get() && !m.selected_task_ids.get().is_empty() {
+                let count = m.selected_task_ids.get().len();
+                view! {
+                    <div class="combine-bar">
+                        <span class="combine-count">{format!("{count} selected")}</span>
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { combine_tasks_flow(m2).await; }); }><GitMerge size={14} />{"Combine into one"}</button>
+                        <button class="quiet" type="button" on:click=move |_| m.selected_task_ids.set(Vec::new())>{"Clear"}</button>
+                    </div>
+                }.into_any()
+            } else { view! {}.into_any() }}
         </main>
     }
 }
@@ -1609,6 +1621,18 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
                         let n = m.card_filter.get().active_count();
                         if n == 0 { String::new() } else { format!("\u{B7} {n}") }
                     }}</button>
+                    // Card multi-select toggle (card 123): while active, card clicks
+                    // select instead of opening the editor; the combine bar acts on them.
+                    <button
+                        class="btn quiet"
+                        class:select-active=move || m.select_mode.get()
+                        title="Select multiple cards to combine them into one"
+                        type="button"
+                        on:click=move |_| {
+                            m.select_mode.update(|open| *open = !*open);
+                            if !m.select_mode.get() { m.selected_task_ids.set(Vec::new()); }
+                        }
+                    ><SquareCheckBig size={14} />{"Select"}</button>
                     // Overlay popover: a transparent full-window backdrop closes on
                     // click, the panel itself floats above the lists (z-index below
                     // the editor overlay).
@@ -2306,6 +2330,81 @@ async fn add_task_flow(m: AppModel, list_id: i64, name: String, images: Vec<Stri
     }
 }
 
+/// Combines the selected cards into one new card (card 123). The combined task is
+/// created at the end of the first selected card's list; its description carries a
+/// Markdown section per source (description + checklist items), tags are unioned
+/// across sources, and the originals are deleted. A move notice points to the
+/// combined card's column so it stays in view.
+async fn combine_tasks_flow(m: AppModel) {
+    let ids = m.selected_task_ids.get();
+    if ids.len() < 2 { set_status(m, "select at least two cards to combine"); return; }
+    // Full details (description + checklists) live in the detail cache — make sure
+    // every source card is loaded before reading them.
+    let mut sources: Vec<Task> = Vec::new();
+    for id in &ids {
+        crate::app::ensure_detail(m, *id).await;
+        if let Some(task) = crate::app::find_resident_or_cached(m, *id) { sources.push(task); }
+    }
+    if sources.len() < 2 { set_status(m, "could not load the selected cards — nothing combined"); return; }
+    let target_list_id = sources[0].list_id;
+    // Title: join up to three names with "+", then summarize the rest.
+    let name = if sources.len() <= 3 {
+        sources.iter().map(|t| t.name.trim()).filter(|n| !n.is_empty()).collect::<Vec<_>>().join(" + ")
+    } else {
+        format!("{} + {} more", sources[0].name.trim(), sources.len() - 1)
+    };
+    if name.is_empty() { set_status(m, "the selected cards have no names to combine"); return; }
+    // One Markdown section per source card: description plus checklist items.
+    let mut sections = Vec::new();
+    for t in &sources {
+        let heading = if t.name.trim().is_empty() { "(untitled)" } else { t.name.trim() };
+        let mut section = format!("## {heading}\n\n");
+        let desc = t.description.as_deref().map(str::trim).unwrap_or("");
+        section.push_str(if desc.is_empty() { "(no description)" } else { desc });
+        for c in &t.checklists {
+            if !c.todos.is_empty() {
+                let list_name = if c.name.trim().is_empty() { "Checklist" } else { c.name.trim() };
+                section.push_str(&format!("\n\n**{list_name}:**"));
+                for todo in &c.todos {
+                    let mark = if todo.done { "x" } else { " " };
+                    section.push_str(&format!("\n- [{}] {}", mark, todo.name.trim()));
+                }
+            }
+        }
+        sections.push(section);
+    }
+    let description = sections.join("\n\n---\n\n");
+    match crate::ipc::add_task(target_list_id, name).await {
+        Ok(new_id) => {
+            // add_task only takes a title — load the fresh row and save the combined description.
+            crate::app::ensure_detail(m, new_id).await;
+            if let Some(mut fresh) = crate::app::find_resident_or_cached(m, new_id) {
+                fresh.description = Some(description);
+                if let Err(e) = crate::ipc::save_task(&fresh).await { set_status(m, format!("combined card created but its description was not saved: {e}")); }
+            }
+            // Union of tags across all source cards.
+            let mut tag_ids: Vec<i64> = Vec::new();
+            for t in &sources { for tag in &t.tags { if !tag_ids.contains(&tag.id) { tag_ids.push(tag.id); } } }
+            for tag_id in tag_ids { let _ = crate::ipc::add_tag_to_card(new_id, tag_id).await; }
+            // Delete the originals (each from its own list).
+            let mut deleted = 0usize;
+            let mut failed: Vec<String> = Vec::new();
+            for t in &sources {
+                match crate::ipc::delete_task(t.id).await {
+                    Ok(()) => { deleted += 1; crate::app::remove_task_local(m.clone(), t.id); }
+                    Err(e) => failed.push(format!("{}: {e}", if t.name.trim().is_empty() { "(untitled)" } else { t.name.trim() })),
+                }
+            }
+            crate::app::refresh_one_list(m, target_list_id).await;
+            m.selected_task_ids.set(Vec::new());
+            m.select_mode.set(false);
+            if let Some(board) = m.board.get() { m.move_notice.set(Some(crate::app::MoveNotice { board_id: board.id, list_id: target_list_id })); }
+            set_status(m, if failed.is_empty() { format!("combined {deleted} cards into one") } else { format!("combined {deleted} of {} cards — could not delete: {}", sources.len(), failed.join("; ")) });
+        }
+        Err(e) => set_status(m, format!("could not create the combined card: {e}")),
+    }
+}
+
 async fn commit_rename_list(m: AppModel, id: i64) {
     let name = m.rename_text.get().trim().to_string();
     m.rename_target.set(None);
@@ -2728,8 +2827,9 @@ data-task-position=position.to_string()
 on:contextmenu=move |ev| { ev.stop_propagation(); open_context_menu(&ev, ".task-context"); }
 class:dragging=move || m.dragging_task.get_untracked() == Some(snapshot.id)
 class:drop-target=move || m.drag_hover_task.get() == Some(snapshot.id) && m.dragging_task.get() != Some(snapshot.id)
+class:selected=move || m.select_mode.get() && m.selected_task_ids.get().contains(&snapshot.id)
 on:pointerdown=move |ev| {
-if ev.button() == 0 {
+if ev.button() == 0 && !m.select_mode.get_untracked() {
 m.pointer_drag.set(Some(PointerDrag::Task(snapshot.id)));
 m.pointer_drag_origin.set(Some((ev.client_x(), ev.client_y())));
 }
@@ -2755,6 +2855,12 @@ leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some
             on:click=move |_| {
                 if m.suppress_card_click.get_untracked() {
                     m.suppress_card_click.set(false);
+                } else if m.select_mode.get() {
+                    // Select mode (card 123): toggle this card in the combine selection.
+                    let id = snapshot.id;
+                    m.selected_task_ids.update(|sel| {
+                        if let Some(pos) = sel.iter().position(|x| *x == id) { sel.remove(pos); } else { sel.push(id); }
+                    });
                 } else {
                     crate::app::open_editor(m.clone(), snapshot.clone());
                 }
@@ -2824,7 +2930,8 @@ crate::app::remove_task_local(m2.clone(), id); if let Some(l) = lid { crate::app
             } else {
                 view! {}.into_any()
             }}
-            <div class="card-quick-actions" on:click=move |ev| stop_propagation(&ev)>
+                        {move || if m.select_mode.get() && m.selected_task_ids.get().contains(&snapshot.id) { view! { <span class="card-select-badge" aria-hidden="true"><Check size={14} /></span> }.into_any() } else { view! {}.into_any() }}
+<div class="card-quick-actions" on:click=move |ev| stop_propagation(&ev)>
                 <button type="button" title="Task details and comments" on:click=move |_| crate::app::open_editor(m.clone(), details_task.clone())><FileText size=15 /></button>
                 <button type="button" title="Open comments" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { crate::app::ensure_detail(m2, snapshot.id).await }); m.comments_task_id.set(Some(snapshot.id)); m.comments_pinned.set(false); }><MessageSquare size=15 /></button>
                 <button class:active=snapshot.done type="button" title={if snapshot.done { "Unmark as done" } else { "Mark as done" }} on:click=move |_| { let m2=m.clone(); let id=snapshot.id; let source_list=list_id; leptos::task::spawn_local(async move { match crate::ipc::toggle_done(id).await { Ok(done) => { crate::app::reconcile_task(m2, id).await; if done { m2.done_note_task.set(Some(crate::app::DoneNoteTarget { task_id: id, source_list_id: source_list })); } }, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Check size=15 /></button>
