@@ -2096,6 +2096,43 @@ input.rename {
   overflow-wrap: anywhere;
 }
 
+/* Kitty Notifications (card 125): the sidekitty sticker sits at the left edge
+   of the toast and speaks the message from a speech bubble. Classic keeps the
+   plain text-only card above. Tokens only, so every theme + dark mode adapts. */
+.status.kitty {
+  padding-left: 8px;
+}
+
+.status-kitty-img {
+  width: 46px;
+  height: 46px;
+  flex: none;
+  object-fit: contain;
+}
+
+.status.kitty > span {
+  position: relative;
+  padding: 7px 12px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+}
+
+/* Bubble tail pointing at the kitty. */
+.status.kitty > span::after {
+  content: "";
+  position: absolute;
+  left: -5px;
+  bottom: 9px;
+  width: 9px;
+  height: 9px;
+  background: var(--surface);
+  border-left: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+  transform: rotate(45deg);
+}
+
 .status-close {
   width: 28px;
   height: 28px;
@@ -7511,6 +7548,76 @@ textarea {
 }
 
 .wordmark-option > strong {
+  color: var(--text);
+  font-size: 11px;
+}
+
+/* Notification style picker (Settings → Appearance, card 125). Same option-card
+   language as the wordmark picker above. */
+.notification-picker {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.notification-option {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text-soft);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.notification-option:hover,
+.notification-option.active {
+  border-color: var(--accent);
+}
+
+.notification-option.active {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 17%, transparent);
+}
+
+/* Mini toast mockups on a neutral chip (same slate as .wordmark-preview). */
+.notification-preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 86px;
+  height: 34px;
+  border-radius: 6px;
+  background: #626c7a;
+}
+
+.notification-preview img {
+  width: 30px;
+  height: auto;
+}
+
+/* Classic mockup: two plain text lines. */
+.notification-preview-classic i {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.75);
+}
+
+.notification-preview-classic i:first-child {
+  top: 10px;
+}
+
+.notification-preview-classic i:last-child {
+  top: 19px;
+  right: 34px;
+}
+
+.notification-option > strong {
   color: var(--text);
   font-size: 11px;
 }

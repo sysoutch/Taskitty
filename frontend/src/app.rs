@@ -330,6 +330,11 @@ pub struct AppModel {
     /// Wordmark variant from Settings → Appearance (`auto`/`blue`/`yellow`/
     /// `green`); persisted to localStorage.
     pub wordmark: RwSignal<String>,
+    /// Notification style for the hover-overlay toast (Settings → Appearance):
+    /// `"kitty"` renders the sidekitty sticker with the message in a speech
+    /// bubble, `"classic"` keeps the plain text-only card. Kitty is the default;
+    /// persisted to localStorage like the other preferences.
+    pub notification_style: RwSignal<String>,
     /// Workspace-level auto tag assignment (Settings → Tasks): when a task is
     /// saved, tags suggested from its text are assigned automatically. Combined
     /// with each board's own option — both must be enabled for it to run.
@@ -1735,6 +1740,19 @@ fn is_known_wordmark(wordmark: &str) -> bool {
     WORDMARK_OPTIONS.iter().any(|(key, _)| *key == wordmark)
 }
 
+/// Notification styles offered in Settings → Appearance: `(stored value, label)`.
+/// `"kitty"` is the default — the hover-overlay toast shows the sidekitty sticker
+/// speaking the message from a speech bubble; `"classic"` keeps the plain
+/// text-only card.
+const NOTIFICATION_OPTIONS: [(&str, &str); 2] = [
+    ("kitty", "Kitty Notifications"),
+    ("classic", "Classic"),
+];
+
+fn is_known_notification_style(style: &str) -> bool {
+    NOTIFICATION_OPTIONS.iter().any(|(key, _)| *key == style)
+}
+
 /// Every selectable theme in display order: `(data-theme value, label)`. All
 /// are light palettes; dark mode is a separate toggle (see `dark_mode`) that
 /// derives each theme's dark palette from its `--hue`/`--accent` tokens. The
@@ -2038,6 +2056,13 @@ pub fn App() -> impl IntoView {
         .and_then(|storage| storage.get_item("taskitty.wordmark").ok().flatten())
         .filter(|wordmark| is_known_wordmark(wordmark))
         .unwrap_or_else(|| "auto".to_string());
+    // Kitty Notifications ship as the default toast look; only an explicit stored
+    // "classic" restores the plain text-only card for users who prefer it.
+    let saved_notification_style = web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item("taskitty.notificationStyle").ok().flatten())
+        .filter(|style| is_known_notification_style(style))
+        .unwrap_or_else(|| "kitty".to_string());
     // Auto tag assignment ships enabled; only an explicit stored "0" turns it off.
     let saved_auto_assign = web_sys::window()
         .and_then(|window| window.local_storage().ok().flatten())
@@ -2144,6 +2169,7 @@ pub fn App() -> impl IntoView {
         theme: RwSignal::new(saved_theme),
         dark_mode: RwSignal::new(saved_dark),
         wordmark: RwSignal::new(saved_wordmark),
+        notification_style: RwSignal::new(saved_notification_style),
         auto_assign_tags_ws: RwSignal::new(saved_auto_assign),
         accent_overrides: RwSignal::new(accent_overrides),
         header_text_overrides: RwSignal::new(load_header_text_overrides()),
@@ -2224,6 +2250,18 @@ pub fn App() -> impl IntoView {
         if let Some(window) = web_sys::window() {
             if let Ok(Some(storage)) = window.local_storage() {
                 let _ = storage.set_item("taskitty.wordmark", &wordmark);
+            }
+        }
+    });
+
+    // Notification style (card 125): browser-shell state like the wordmark;
+    // persist it so the toast look survives reloads. The status bar re-renders
+    // reactively from the signal — no DOM attribute needed.
+    Effect::new(move |_| {
+        let style = m.notification_style.get();
+        if let Some(window) = web_sys::window() {
+            if let Ok(Some(storage)) = window.local_storage() {
+                let _ = storage.set_item("taskitty.notificationStyle", &style);
             }
         }
     });
@@ -2423,8 +2461,17 @@ pub fn App() -> impl IntoView {
             { move || if m.status.get().is_empty() {
                 view! {}.into_any()
             } else {
+                // Kitty Notifications (default): the sidekitty sticker speaks the
+                // message from a speech bubble; Classic keeps the plain text-only
+                // card. The choice lives in Settings → Appearance and persists to
+                // localStorage like the other preferences.
                 view! {
-                    <div class="status" role="status">
+                    <div class="status" role="status" class:kitty=move || m.notification_style.get() == "kitty">
+                        {move || if m.notification_style.get() == "kitty" {
+                            view! { <img class="status-kitty-img" src=sidekitty_src() alt="" aria-hidden="true" /> }.into_any()
+                        } else {
+                            view! {}.into_any()
+                        }}
                         <span>{m.status.get()}</span>
                         {move || m.move_notice.get().map(|notice| view! {
                             <button class="status-action" type="button" title="Jump to the card's new list" on:click=move |_| go_to_moved_list(m.clone(), notice)>{"Go there…"}</button>
@@ -2995,6 +3042,28 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                         view! {
                                             <button class="wordmark-option" class:active=move || m.wordmark.get() == selected_key type="button" on:click=move |_| m.wordmark.set(click_key.clone())>
                                                 <span class="wordmark-preview"><img alt="" src=move || if preview_key == "auto" { taskitty_wordmark_src(&m.theme.get(), "auto") } else { taskitty_wordmark_src("taskitty", &preview_key) } /></span>
+                                                <strong>{(*label).to_string()}</strong>
+                                            </button>
+                                        }
+                                    }).collect_view()}
+                                </div>
+                            </section>
+                            // Notification style (card 125): Kitty Notifications is the default —
+                            // the toast shows the sidekitty speaking the message from a speech
+                            // bubble; Classic keeps the plain text-only card.
+                            <section class="settings-section settings-notifications">
+                                <header><div><h3>"Notifications"</h3><p class="muted">"How status toasts appear. Kitty shows the sidekitty speaking the message from a speech bubble; Classic keeps the plain text-only card."</p></div></header>
+                                <div class="notification-picker">
+                                    {NOTIFICATION_OPTIONS.iter().map(|(key, label)| {
+                                        let selected_key = (*key).to_string();
+                                        let click_key = selected_key.clone();
+                                        view! {
+                                            <button class="notification-option" class:active=move || m.notification_style.get() == selected_key type="button" on:click=move |_| m.notification_style.set(click_key.clone())>
+                                                {if *key == "kitty" {
+                                                    view! { <span class="notification-preview"><img alt="" src={sidekitty_src()} /></span> }.into_any()
+                                                } else {
+                                                    view! { <span class="notification-preview notification-preview-classic"><i></i><i></i></span> }.into_any()
+                                                }}
                                                 <strong>{(*label).to_string()}</strong>
                                             </button>
                                         }

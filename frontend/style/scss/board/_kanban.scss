@@ -1073,6 +1073,43 @@
     overflow-wrap: anywhere;
 }
 
+/* Kitty Notifications (card 125): the sidekitty sticker sits at the left edge
+   of the toast and speaks the message from a speech bubble. Classic keeps the
+   plain text-only card above. Tokens only, so every theme + dark mode adapts. */
+.status.kitty {
+    padding-left: 8px;
+}
+
+.status-kitty-img {
+    width: 46px;
+    height: 46px;
+    flex: none;
+    object-fit: contain;
+}
+
+.status.kitty>span {
+    position: relative;
+    padding: 7px 12px;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+}
+
+/* Bubble tail pointing at the kitty. */
+.status.kitty>span::after {
+    content: "";
+    position: absolute;
+    left: -5px;
+    bottom: 9px;
+    width: 9px;
+    height: 9px;
+    background: var(--surface);
+    border-left: 1px solid var(--line-strong);
+    border-bottom: 1px solid var(--line-strong);
+    transform: rotate(45deg);
+}
+
 .status-close {
     width: 28px;
     height: 28px;
