@@ -298,6 +298,23 @@ async fn browser_post<T: DeserializeOwned>(path: &str, body: Value) -> Result<T,
     serde_wasm_bindgen::from_value(body).map_err(|error| format!("bad browser API response: {error}"))
 }
 
+/// PUT variant of `browser_post` for full-resource updates (e.g. save_task in
+/// browser mode). The server separately enforces the localhost Origin header.
+async fn browser_put<T: DeserializeOwned>(path: &str, body: Value) -> Result<T, String> {
+    let window = web_sys::window().ok_or_else(|| "no browser window available".to_string())?;
+    let init = web_sys::RequestInit::new();
+    init.set_method("PUT");
+    init.set_body(&JsValue::from_str(&serde_json::to_string(&body).map_err(|error| error.to_string())?));
+    let request = web_sys::Request::new_with_str_and_init(path, &init)
+        .map_err(|error| err_to_msg(&error))?;
+    request.headers().set("Content-Type", "application/json").map_err(|error| err_to_msg(&error))?;
+    let response = JsFuture::from(window.fetch_with_request(&request)).await.map_err(|error| err_to_msg(&error))?;
+    let response: web_sys::Response = response.dyn_into().map_err(|_| "invalid browser API response".to_string())?;
+    if !response.ok() { return Err(format!("browser API request failed ({})", response.status())); }
+    let body = JsFuture::from(response.json().map_err(|error| err_to_msg(&error))?).await.map_err(|error| err_to_msg(&error))?;
+    serde_wasm_bindgen::from_value(body).map_err(|error| format!("bad browser API response: {error}"))
+}
+
 /// Bodyless variant of `browser_post` for DELETE mutations (e.g. task delete).
 async fn browser_delete<T: DeserializeOwned>(path: &str) -> Result<T, String> {
     let window = web_sys::window().ok_or_else(|| "no browser window available".to_string())?;
@@ -334,9 +351,11 @@ pub async fn add_task(list_id: i64, name: String) -> Result<i64, String> {
 }
 
 /// `save_task(task)` — persists scalar fields; nested join data is ignored by
-/// the backend, but we send the whole struct (serde field names as-is).
+/// the backend, but we send the whole struct (serde field names as-is). In browser
+/// mode this hits the local dev server's PUT route so card edits work there too.
 pub async fn save_task(task: &Task) -> Result<(), String> {
     let v = serde_json::to_value(task).map_err(|e| e.to_string())?;
+    if !is_tauri() { return browser_put::<()>(&format!("/browser-api/tasks/{}", task.id), v).await; }
     invoke::<()>("save_task", one("task", v)).await
 }
 

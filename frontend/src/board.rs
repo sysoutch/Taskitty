@@ -21,34 +21,102 @@ use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use crate::app::{confirm, event_target_value, now_ms, refresh_board, refresh_boards, set_busy_status, set_error_status, set_status, stop_propagation, AppModel, PointerDrag};
 
 /// Opens the element's existing contextual `<details>` menu on a native
-/// right-click, preserving the same menu for pointer and keyboard users.
-fn open_context_menu(ev: &web_sys::MouseEvent, selector: &str) {
+/// right-click, preserving the same menu for pointer and keyboard users. Board and list
+/// menus only — card menus render in the stable app-root overlay (see
+/// [`open_task_context_menu`]).
+fn open_context_menu(m: AppModel, ev: &web_sys::MouseEvent, selector: &str) {
     ev.prevent_default();
     // Native details menus are transient. Closing peers before opening this
-    // one guarantees a single visible context surface across board/list/card.
+    // one guarantees a single visible context surface across board/list/card. The card
+    // overlay is excluded from the sweep and closed through model state below so its
+    // DOM node unmounts cleanly instead of being left closed-but-mounted.
     if let Some(document) = web_sys::window().and_then(|window| window.document()) {
-        if let Ok(open) = document.query_selector_all("details.dismiss-on-outside[open]") {
+        if let Ok(open) = document.query_selector_all("details.dismiss-on-outside[open]:not(.task-context)") {
             for index in 0..open.length() { if let Some(el) = open.item(index).and_then(|node| node.dyn_into::<web_sys::Element>().ok()) { let _ = el.remove_attribute("open"); } }
         }
     }
+    crate::app::close_task_context(m);
     if let Some(target) = ev.current_target() {
         if let Some(element) = target.dyn_ref::<web_sys::Element>() {
             if let Ok(Some(menu)) = element.query_selector(selector) {
                 let _ = menu.set_attribute("open", "");
-                let _ = menu.set_attribute("style", &format!("--context-x:{}px;--context-y:{}px", ev.client_x(), ev.client_y()));
+                let x = ev.client_x();
+                let y = ev.client_y();
+                let _ = menu.set_attribute("style", &format!("--context-x:{x}px;--context-y:{y}px"));
+                clamp_context_menu_to_viewport(&menu, x as f64, y as f64);
             }
         }
     }
 }
 
+/// The context popover is `position:fixed` and anchored to the cursor through CSS custom
+/// properties. Right-clicking near the viewport's bottom edge would let a tall menu (e.g. one
+/// carrying the task color section) extend past it, leaving its lower items unreachable. After
+/// layout on the next frame — once the popover has its final height — re-anchor it upward so its
+/// bottom edge stays 8px above the viewport's bottom edge.
+fn clamp_context_menu_to_viewport(menu: &web_sys::Element, x: f64, y: f64) {
+    let Some(window) = web_sys::window() else { return };
+    let menu = menu.clone();
+    // A once-closure that consumes itself when invoked.
+    let frame_window = window.clone();
+    let frame = Closure::once(move |_ts: f64| {
+        let Ok(Some(popover)) = menu.query_selector(".context-popover") else { return };
+        // The popover is a plain `<div>`; HtmlElement carries the geometry accessors we need.
+        let Ok(html) = popover.dyn_into::<web_sys::HtmlElement>() else { return };
+        let height = html.get_bounding_client_rect().height();
+        let viewport_height = frame_window.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
+        if height <= 0.0 || viewport_height <= 16.0 { return; }
+        let max_top = (viewport_height - height - 8.0).max(8.0);
+        if y > max_top {
+            let _ = menu.set_attribute("style", &format!("--context-x:{x}px;--context-y:{max_top:.1}px"));
+        }
+    });
+    let _ = window.request_animation_frame(frame.as_ref().unchecked_ref());
+    frame.forget();
+}
+
 /// Summary clicks use the browser's native `<details>` toggle after the click
 /// handler runs. Close all peers first so that default toggle opens only this
-/// menu; right-click uses the same peer-clearing rule above.
-fn close_context_menu_peers() {
+/// menu; right-click uses the same peer-clearing rule above. Also closes the stable
+/// task-context overlay through model state (task 148) so it unmounts with its DOM node.
+fn close_context_menu_peers(m: AppModel) {
     if let Some(document) = web_sys::window().and_then(|window| window.document()) {
         if let Ok(open) = document.query_selector_all("details.context-menu[open]") {
             for index in 0..open.length() { if let Some(element) = open.item(index).and_then(|node| node.dyn_into::<web_sys::Element>().ok()) { let _ = element.remove_attribute("open"); } }
         }
+    }
+    crate::app::close_task_context(m);
+}
+
+/// Opens the stable app-root card context menu for this task (task 148). The menu renders
+/// outside the keyed card subtree, so lazy list refetches/evictions that replace card DOM
+/// nodes can no longer detach an open menu mid-interaction. Position is anchored to the
+/// cursor via `--context-x/--context-y` like every other context menu; only one task menu
+/// is ever open — a new call replaces the previous state and patches it in place.
+pub fn open_task_context_menu(m: AppModel, task: Task, list_id: i64, ev: &web_sys::MouseEvent) {
+    // Close board/list menus (DOM details). A previously open card overlay is deliberately
+    // NOT swept here: its `open` attribute must stay intact so the Some→Some state change
+    // patches it in place instead of desyncing model and DOM.
+    if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+        if let Ok(open) = document.query_selector_all("details.dismiss-on-outside[open]:not(.task-context)") {
+            for index in 0..open.length() { if let Some(el) = open.item(index).and_then(|node| node.dyn_into::<web_sys::Element>().ok()) { let _ = el.remove_attribute("open"); } }
+        }
+    }
+    let x = ev.client_x();
+    let y = ev.client_y();
+    m.task_context_menu.set(Some(crate::app::TaskContextMenu { task, list_id, x: x as f64, y: y as f64 }));
+    // The overlay commits with this signal set (Leptos flushes before the next frame), so a
+    // rAF clamp finds it — same bottom-edge re-anchoring every other context menu gets.
+    if let Some(window) = web_sys::window() {
+        let frame_window = window.clone();
+        let frame = Closure::once(move |_ts: f64| {
+            let Some(document) = frame_window.document() else { return };
+            if let Ok(Some(menu)) = document.query_selector(".task-context-overlay") {
+                clamp_context_menu_to_viewport(&menu, x as f64, y as f64);
+            }
+        });
+        let _ = window.request_animation_frame(frame.as_ref().unchecked_ref());
+        frame.forget();
     }
 }
 
@@ -1491,7 +1559,7 @@ pub fn BoardArea(m: AppModel) -> impl IntoView {
                 view! {
                     <div
                         class="lists"
-                        on:contextmenu=move |ev| open_context_menu(&ev, ".board-context")
+                        on:contextmenu=move |ev| open_context_menu(m, &ev, ".board-context")
                         on:pointerdown=move |ev| begin_board_pan(m, &ev)
                         on:scroll=move |ev| {
                             if let Some(target) = ev.current_target() {
@@ -1583,7 +1651,7 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
     // reactive block below so that closure never captures the non-Copy `b` by value.
     let show_tag_preset = b.tags.is_empty();
     view! {
-        <header class="board-header" on:contextmenu=move |ev| open_context_menu(&ev, ".board-context")>
+        <header class="board-header" on:contextmenu=move |ev| open_context_menu(m, &ev, ".board-context")>
             <div class="board-title-block">
                 <div class="board-title-row"><h2>{b.name.clone()}</h2><button class="star-btn" title="Favourite board" aria-label="Favourite board"><Star size=18 /></button></div>
                 <p>{description}</p>
@@ -1598,7 +1666,7 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
         let export_text_board = export_text_board.clone();
         let export_html_board = export_html_board.clone();
         view! {
-                <details class="context-menu dismiss-on-outside board-context" on:click=move |ev| { close_context_menu_peers(); stop_propagation(&ev) } on:contextmenu=move |ev| { ev.prevent_default(); if let Some(target) = ev.current_target() { if let Some(element) = target.dyn_ref::<web_sys::Element>() { let _ = element.set_attribute("open", ""); } } }>
+                <details class="context-menu dismiss-on-outside board-context" on:click=move |ev| { close_context_menu_peers(m); stop_propagation(&ev) } on:contextmenu=move |ev| { ev.prevent_default(); if let Some(target) = ev.current_target() { if let Some(element) = target.dyn_ref::<web_sys::Element>() { let _ = element.set_attribute("open", ""); } } }>
                     <summary title="Board options"><EllipsisVertical size=18 /></summary>
                     <div class="context-popover">
                         <button type="button" on:click=move |_| m.filter_panel_open.update(|open| *open = !*open)><Star size=14 />"Filter cards"</button>
@@ -1876,7 +1944,7 @@ class:list-parked=move || !column_render(&m, lid)
 // should end after their content instead of forming empty dark columns.
 class:list-needs-scroll=move || m.list_state.get().get(&lid).is_some_and(|state| state.total > 4)
 class:list-scroll-candidate=move || m.list_state.get().get(&lid).is_some_and(|state| state.total == 4)
-on:contextmenu=move |ev| open_context_menu(&ev, ".list-context")
+on:contextmenu=move |ev| open_context_menu(m, &ev, ".list-context")
 class:list-drop-target=move || m.drag_hover_list.get() == Some(lid)
 style=top_color
 on:dragover=move |ev| {
@@ -1994,7 +2062,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                                 leptos::task::spawn_local(async move { remove_list_flow(m2, lid).await });
                             }
                         }>{ "\u{1F5D1}".to_string() }</button>
-                        <details class="context-menu dismiss-on-outside list-context" on:click=move |ev| { close_context_menu_peers(); stop_propagation(&ev) } on:contextmenu=move |ev| open_context_menu(&ev, ".list-context")>
+                        <details class="context-menu dismiss-on-outside list-context" on:click=move |ev| { close_context_menu_peers(m); stop_propagation(&ev) } on:contextmenu=move |ev| open_context_menu(m, &ev, ".list-context")>
                             <summary title="List options"><EllipsisVertical size=17 /></summary>
                             <div class="context-popover">
                                 <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { add_task_flow(m2, lid, "New Task".to_string(), Vec::new()).await; }); }><Play size=14 />{"New task"}</button>
@@ -2463,6 +2531,7 @@ pub fn card_fingerprint(t: &Task, position: i64) -> u32 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     t.name.hash(&mut h);
     (t.done, t.doing, t.on_hold, t.released, t.hidden).hash(&mut h);
+    (t.has_color, &t.color).hash(&mut h);
     (t.has_due_date, &t.due_datetime).hash(&mut h);
     let (done_todos, total_todos) = t.checklists.iter().fold((0usize, 0usize), |(d, tt), c| (d + c.todos.iter().filter(|x| x.done).count(), tt + c.todos.len()));
     (total_todos, done_todos).hash(&mut h);
@@ -2776,6 +2845,79 @@ fn list_jump_loading_overlay(m: AppModel, lid: i64) -> AnyView {
     }.into_any()
 }
 
+/// Preset card colors offered in the task context menu (same hues as the tag fallback palette).
+const TASK_COLOR_PRESETS: &[&str] = &["#3478c7", "#9b4dca", "#be5c31", "#2f8a65", "#b17b24", "#b94c68"];
+
+/// Persists a task's custom card color (`card.hasColor`/`color`) and refreshes the
+/// resident row so the keyed card window re-renders with the new accent strip.
+async fn apply_task_color(m: AppModel, task: Task) {
+    match crate::ipc::save_task(&task).await {
+        Ok(()) => crate::app::refresh_task_details(m, task.id).await,
+        Err(e) => set_status(m, format!("could not update card color: {e}")),
+    }
+}
+
+/// Stable app-root host for the open card context menu (task 148). Keyed card windows replace their DOM nodes whenever a row's fingerprint or residency changes — lazy list refetches, eviction, color saves. Rendering the menu inside a card let those replacements detach an open menu mid-interaction; this overlay lives outside every keyed subtree and is driven by [`AppModel::task_context_menu`], so only explicit close paths (outside click, Escape, peer menus, view/board switches, or a menu action) remove it.
+pub fn TaskContextMenuOverlay(m: AppModel) -> impl IntoView {
+    // Leaving the Boards view closes the menu; an effect keeps model and DOM in sync for every switch path without patching each caller.
+    let m2 = m;
+    create_effect(move |_| {
+        if m2.active_view.get() != crate::app::MainView::Boards && m2.task_context_menu.get().is_some() {
+            m2.task_context_menu.set(None);
+        }
+    });
+    view! {
+        {move || m.task_context_menu.get().map(|ctx| {
+            let task = ctx.task;
+            let list_id = ctx.list_id;
+            // Copy the fields action closures below need (Rust 2021 precise capture would take whole `task` otherwise).
+            let task_id = task.id;
+            let task_hidden = task.hidden;
+            let task_done = task.done;
+            let task_doing = task.doing;
+            let task_on_hold = task.on_hold;
+            // Same derivations the in-card menu used to do, now from the stable snapshot.
+            let has_color = task.has_color;
+            let custom_value: String = task.color.clone().filter(|c| c.starts_with('#') && c.len() == 7).unwrap_or_else(|| TASK_COLOR_PRESETS[0].to_string());
+            let color_swatches: Vec<(String, String, String, Task)> = TASK_COLOR_PRESETS.iter().map(|hex| {
+                let mut t2 = task.clone();
+                t2.has_color = true;
+                t2.color = Some(hex.to_string());
+                let active = has_color && task.color.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(hex));
+                (if active { "color-swatch active".to_string() } else { "color-swatch".to_string() }, format!("background:{hex};"), format!("Set card color to {hex}"), t2)
+            }).collect();
+            let color_custom_seed = task.clone();
+            let color_clear_seed = task.clone();
+            // Cursor coordinates captured at open time; the post-render clamp may adjust them for the bottom edge.
+            let style = format!("--context-x:{:.1}px;--context-y:{:.1}px", ctx.x, ctx.y);
+            view! {
+                <details class="context-menu dismiss-on-outside task-context task-context-overlay" open style=style on:click=move |ev| stop_propagation(&ev)>
+                    <div class="context-popover">
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::set_task_hidden(task_id, !task_hidden).await { Ok(()) => crate::app::refresh_task_details(m2, task_id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Eye size=14 />{if task_hidden { "Show task" } else { "Hide task" }}</button>
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::toggle_done(task_id).await { Ok(done) => { crate::app::reconcile_task(m2, task_id).await; if done { m2.done_note_task.set(Some(crate::app::DoneNoteTarget { task_id, source_list_id: list_id })); } }, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Check size=14 />{if task_done { "Unmark as done" } else { "Mark as done" }}</button>
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::toggle_doing(task_id).await { Ok(_) => crate::app::reconcile_task(m2, task_id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Play size=14 />{if task_doing { "Unmark as doing" } else { "Mark as doing" }}</button>
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::toggle_on_hold(task_id).await { Ok(_) => crate::app::reconcile_task(m2, task_id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Pause size=14 />{if task_on_hold { "Unmark as on hold" } else { "Mark as on hold" }}</button>
+                        <div class="context-section">"Color"</div>
+                        <div class="color-row">{color_swatches.iter().map(|(swatch_class, style, title, task)| {
+                            let m2 = m.clone();
+                            let task2 = task.clone();
+                            view! { <button type="button" class=swatch_class.clone() style=style.clone() title=title.clone() on:click=move |_| { let m3 = m2.clone(); crate::app::close_task_context(m3); let t3 = task2.clone(); leptos::task::spawn_local(async move { apply_task_color(m3, t3).await; }); }/> }
+                        }).collect::<Vec<_>>()}</div>
+                        <div class="color-row"><label class="color-custom"><input type="color" value=custom_value on:change=move |ev| { let hex = crate::app::event_target_value(&ev); if !hex.starts_with('#') || hex.len() != 7 { return; } let mut task2 = color_custom_seed.clone(); task2.has_color = true; task2.color = Some(hex); let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { apply_task_color(m2, task2).await; }); }/><span>"Custom"</span></label>{if has_color { view! { <button type="button" on:click=move |_| { let mut task2 = color_clear_seed.clone(); task2.has_color = false; let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { apply_task_color(m2, task2).await; }); }>{"No color"}</button> }.into_any() } else { view! {}.into_any() }}</div>
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::copy_task(task_id).await { Ok(_) => { set_status(m2, "Task copied"); refresh_board(m2).await }, Err(e) => set_status(m2, format!("could not copy card: {e}")) } }); }><Copy size=14 />{"Copy task"}</button>
+                        <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { if let Some(board_id) = m2.board.get().map(|b| b.id) { match crate::ipc::export_markdown(board_id, "task", "single", None, Some(task_id), &m2.card_filter.get()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&format!("taskitty-task-{task_id}.md"), &f.markdown).is_ok()) { set_status(m2, "Task markdown export started"); } else { set_status(m2, "could not start task export download"); } }, Err(e) => set_status(m2, format!("could not export task: {e}")) } } }); }><FileText size=14 />{"Export as markdown"}</button>
+                        <button class="danger" type="button" on:click=move |_| { if confirm("Remove every checklist from this task?") { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::remove_all_checklists(task_id).await { Ok(_) => crate::app::refresh_task_details(m2, task_id).await, Err(e) => set_status(m2, format!("could not remove checklists: {e}")) } }); } }><ListX size=14 />{"Remove all checklists"}</button>
+                        <button class="danger" type="button" on:click=move |_| { if confirm("Remove every tag from this task?") { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::remove_all_tags_from_card(task_id).await { Ok(_) => crate::app::refresh_task_details(m2, task_id).await, Err(e) => set_status(m2, format!("could not remove tags: {e}")) } }); } }><Tags size=14 />{"Remove all tags"}</button>
+                        <button class="danger" type="button" on:click=move |_| { if confirm("Delete this task?") { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::delete_task(task_id).await { Ok(()) => { // The row is resident (we just clicked it) — drop it locally, then refetch only its column's window.
+let lid = m2.board.get_untracked().and_then(|b| b.lists.iter().find_map(|l| l.tasks.iter().find(|t| t.id == task_id)).map(|l| l.id));
+crate::app::remove_task_local(m2.clone(), task_id); if let Some(l) = lid { crate::app::refresh_one_list(m2, l).await; } }, Err(e) => set_status(m2, format!("could not delete task: {e}")) } }); } }><Trash2 size=14 />{"Remove task"}</button>
+                    </div>
+                </details>
+            }
+        })}
+    }
+}
+
 /// A single card. Clicking opens the editor modal.
 fn TaskCard(m: AppModel, t: &taskitty_model::Task, list_id: i64, position: i64) -> AnyView {
     let (done_todos, total_todos): (usize, usize) = t
@@ -2815,6 +2957,13 @@ fn TaskCard(m: AppModel, t: &taskitty_model::Task, list_id: i64, position: i64) 
     }
     // `classes!` is gone in this Leptos version — compute static classes instead.
     let card_class: &'static str = if done { "card done" } else { "card" };
+    // Custom card color (card.hasColor): left accent strip via --task-color. The context-menu
+    // controls now live in the stable app-root overlay (task 148), driven by AppModel state.
+    let has_color = t.has_color;
+    let color_style: String = if has_color { format!("--task-color:{};", t.color.clone().unwrap_or_default()) } else { String::new() };
+    // Owned seeds for the stable app-root context menu (task 148): right-click and the ⋮ trigger each need their own copy.
+    let context_menu_seed = snapshot.clone();
+    let context_btn_seed = snapshot.clone();
     let due_class: String = if has_due_date && due_iso < overdue_now { "badge due overdue".to_string() } else { "badge due".to_string() };
     // Rich Markdown title (sanitised); #tk: refs show resolved display names and
     // links inside are intercepted by the click handler below.
@@ -2822,9 +2971,11 @@ fn TaskCard(m: AppModel, t: &taskitty_model::Task, list_id: i64, position: i64) 
     view! {
         <div
 class=card_class
+class:colored=has_color
+style=color_style
 data-task-id=snapshot.id.to_string()
 data-task-position=position.to_string()
-on:contextmenu=move |ev| { ev.stop_propagation(); open_context_menu(&ev, ".task-context"); }
+on:contextmenu=move |ev| { ev.stop_propagation(); open_task_context_menu(m, context_menu_seed.clone(), list_id, &ev); }
 class:dragging=move || m.dragging_task.get_untracked() == Some(snapshot.id)
 class:drop-target=move || m.drag_hover_task.get() == Some(snapshot.id) && m.dragging_task.get() != Some(snapshot.id)
 class:selected=move || m.select_mode.get() && m.selected_task_ids.get().contains(&snapshot.id)
@@ -2868,22 +3019,7 @@ leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some
         >
             {move || cover_src.get().map(|src| view! { <img class="card-cover" src=src alt="" /> }.into_any()).unwrap_or_else(|| view! {}.into_any())}
             <div class="card-top"><div class="card-title" on:click=move |ev| { if !crate::app::handle_tk_ref_click(&ev, m.clone()) { let _ = crate::app::handle_rich_link_click(&ev); } } inner_html=title_html></div><span class="drag-grip">{ "⠿" }</span>
-                <details class="context-menu dismiss-on-outside task-context" on:click=move |ev| { close_context_menu_peers(); stop_propagation(&ev) } on:contextmenu=move |ev| open_context_menu(&ev, ".task-context")>
-                    <summary title="Task options"><EllipsisVertical size=17 /></summary>
-                    <div class="context-popover">
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); let id = snapshot.id; let hidden = snapshot.hidden; leptos::task::spawn_local(async move { match crate::ipc::set_task_hidden(id, !hidden).await { Ok(()) => crate::app::refresh_task_details(m2, id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Eye size=14 />{if snapshot.hidden { "Show task" } else { "Hide task" }}</button>
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); let id = snapshot.id; let source_list = list_id; leptos::task::spawn_local(async move { match crate::ipc::toggle_done(id).await { Ok(done) => { crate::app::reconcile_task(m2, id).await; if done { m2.done_note_task.set(Some(crate::app::DoneNoteTarget { task_id: id, source_list_id: source_list })); } }, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Check size=14 />{if snapshot.done { "Unmark as done" } else { "Mark as done" }}</button>
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::toggle_doing(id).await { Ok(_) => crate::app::reconcile_task(m2, id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Play size=14 />{if snapshot.doing { "Unmark as doing" } else { "Mark as doing" }}</button>
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::toggle_on_hold(id).await { Ok(_) => crate::app::reconcile_task(m2, id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Pause size=14 />{if snapshot.on_hold { "Unmark as on hold" } else { "Mark as on hold" }}</button>
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::copy_task(id).await { Ok(_) => { set_status(m2, "Task copied"); refresh_board(m2).await }, Err(e) => set_status(m2, format!("could not copy card: {e}")) } }); }><Copy size=14 />{"Copy task"}</button>
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { if let Some(board_id) = m2.board.get().map(|b| b.id) { match crate::ipc::export_markdown(board_id, "task", "single", None, Some(id), &m2.card_filter.get()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&format!("taskitty-task-{id}.md"), &f.markdown).is_ok()) { set_status(m2, "Task markdown export started"); } else { set_status(m2, "could not start task export download"); } }, Err(e) => set_status(m2, format!("could not export task: {e}")) } } }); }><FileText size=14 />{"Export as markdown"}</button>
-                        <button class="danger" type="button" on:click=move |_| { if confirm("Remove every checklist from this task?") { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::remove_all_checklists(id).await { Ok(_) => crate::app::refresh_task_details(m2, id).await, Err(e) => set_status(m2, format!("could not remove checklists: {e}")) } }); } }><ListX size=14 />{"Remove all checklists"}</button>
-                        <button class="danger" type="button" on:click=move |_| { if confirm("Remove every tag from this task?") { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::remove_all_tags_from_card(id).await { Ok(_) => crate::app::refresh_task_details(m2, id).await, Err(e) => set_status(m2, format!("could not remove tags: {e}")) } }); } }><Tags size=14 />{"Remove all tags"}</button>
-                        <button class="danger" type="button" on:click=move |_| { if confirm("Delete this task?") { let m2 = m.clone(); let id = snapshot.id; leptos::task::spawn_local(async move { match crate::ipc::delete_task(id).await { Ok(()) => { // The row is resident (we just clicked it) — drop it locally, then refetch only its column's window.
-let lid = m2.board.get_untracked().and_then(|b| b.lists.iter().find_map(|l| l.tasks.iter().find(|t| t.id == id)).map(|l| l.id));
-crate::app::remove_task_local(m2.clone(), id); if let Some(l) = lid { crate::app::refresh_one_list(m2, l).await; } }, Err(e) => set_status(m2, format!("could not delete task: {e}")) } }); } }><Trash2 size=14 />{"Remove task"}</button>
-                    </div>
-                </details>
+                <button class="context-menu task-context" title="Task options" on:click=move |ev| { stop_propagation(&ev); open_task_context_menu(m, context_btn_seed.clone(), list_id, &ev); }><EllipsisVertical size=17 /></button>
             </div>
             { if !t.tags.is_empty() {
                 view! {

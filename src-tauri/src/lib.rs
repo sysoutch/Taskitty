@@ -1731,6 +1731,41 @@ mod compatibility_tests {
     }
 
     #[test]
+    fn task_card_color_round_trip() {
+        let dbh = open_test_db();
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Colors", None)).unwrap();
+        let l1: i64 = load(&dbh, bid).lists[0].id;
+        dbh.with_conn(|c| mutate::add_task(c, l1, "colored card")).unwrap();
+
+        // Setting a custom color persists both Unity fields (hasTaskColor + taskColor).
+        let mut task = load(&dbh, bid).lists[0].tasks[0].clone();
+        assert!(!task.has_color && task.color.is_none());
+        task.has_color = true;
+        task.color = Some("#3478c7".into());
+        dbh.with_conn(|c| mutate::save_task(c, &task)).unwrap();
+        let t = &load(&dbh, bid).lists[0].tasks[0];
+        assert!(t.has_color);
+        assert_eq!(t.color.as_deref(), Some("#3478c7"));
+
+        // Clearing keeps the last hex (Unity compatibility) but flips hasColor off.
+        let mut task = t.clone();
+        task.has_color = false;
+        dbh.with_conn(|c| mutate::save_task(c, &task)).unwrap();
+        let t = &load(&dbh, bid).lists[0].tasks[0];
+        assert!(!t.has_color);
+        assert_eq!(t.color.as_deref(), Some("#3478c7"));
+
+        // A second save with a different color replaces the stored hex.
+        let mut task = t.clone();
+        task.has_color = true;
+        task.color = Some("#2f8a65".into());
+        dbh.with_conn(|c| mutate::save_task(c, &task)).unwrap();
+        let t = &load(&dbh, bid).lists[0].tasks[0];
+        assert!(t.has_color);
+        assert_eq!(t.color.as_deref(), Some("#2f8a65"));
+    }
+
+    #[test]
     fn checklists_todos_comments_tags_members() {
         let dbh = open_test_db();
         let member_id: i64 = dbh.with_conn(|c| mutate::create_member(c, "Rainer", None)).unwrap();

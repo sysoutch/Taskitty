@@ -133,14 +133,19 @@
   .board-action-tools { order:4; flex:0 0 100%; width:100%; justify-content:flex-start; flex-wrap:wrap; overflow:visible; padding:0 0 2px; }
 }
 @media (max-width:1050px) { .board-actions .btn.quiet { display:inline-flex; } }
-/* Keep horizontal board motion compositor-friendly while columns outside the
-   viewport remain cheap to paint. */
-.lists { overscroll-behavior-x:contain; will-change:scroll-position; }
+/* Contain horizontal board overscroll. Do NOT add will-change here: any
+   will-change on .lists makes it the containing block for fixed-positioned
+   descendants (e.g. .context-popover), offsetting them from the cursor. */
+.lists { overscroll-behavior-x:contain; }
 /* Cap columns at the board area height so a content-sized column (e.g. an exactly-4-card
    list, or one whose quick-add footer grew with a staged paste-image preview) can never
    overflow below the viewport and clip its add-card input. */
 .list { max-height:100%; }
-.list { content-visibility:auto; contain-intrinsic-inline-size:286px; contain-intrinsic-block-size:640px; }
+/* Do NOT re-add `content-visibility:auto` (or transform/filter/contain/will-change) on .list:
+   it makes each column a containing block for fixed-positioned descendants such as
+   .context-popover, offsetting the task color menu from the cursor and pushing edge menus
+   off-screen. It was removed from the list shells in 2026-09 because its intrinsic-size
+   substitute also made revealed columns change height. */
 @media (max-width:900px) {
   .board-header { padding:12px 16px; gap:8px 10px; }.board-title-block { flex:1 1 200px; }.board-summary { display:none; }
   .board-actions { order:2; grid-template-columns:auto minmax(0,1fr) auto; }.new-list { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:7px; }

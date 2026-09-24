@@ -62,8 +62,18 @@ fn close_open_popovers() {
     }
 }
 
+/// Closes the stable task context menu overlay if open (task 148). Every path that removes
+/// the overlay's `<details>` from the DOM (outside click, Escape, peer menus) must mirror
+/// this so model and DOM never disagree about which card owns the open menu.
+pub fn close_task_context(m: AppModel) {
+    if m.task_context_menu.get_untracked().is_some() {
+        m.task_context_menu.set(None);
+    }
+}
+
 fn close_transient_surfaces(m: AppModel) {
     close_open_popovers();
+    close_task_context(m);
     m.settings_open.set(false);
     m.comments_task_id.set(None);
     m.comments_pinned.set(false);
@@ -136,6 +146,18 @@ pub fn now_ms() -> u64 {
     { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
 }
 
+/// Open card context menu state for the stable app-root overlay (task 148). The menu renders outside the keyed card subtree so lazy list remounts cannot detach it mid-interaction.
+#[derive(Clone)]
+pub struct TaskContextMenu {
+    /// Snapshot of the task that owns the open menu; actions act on this identity, not DOM ancestry.
+    pub task: Task,
+    /// List containing the task (for hide-list style actions).
+    pub list_id: i64,
+    /// Cursor coordinates captured at open time; rendered as `--context-x/--context-y`.
+    pub x: f64,
+    pub y: f64,
+}
+
 #[derive(Clone, Copy)]
 pub struct AppModel {
     /// Sidebar summaries from `list_boards`.
@@ -191,6 +213,8 @@ pub struct AppModel {
     pub rename_text: RwSignal<String>,
     /// Task currently open in the editor modal (None = closed).
     pub editing: RwSignal<Option<Task>>,
+    /// Open card context menu rendered by the stable app-root overlay (task 148); None = closed.
+    pub task_context_menu: RwSignal<Option<TaskContextMenu>>,
     /// Card whose focused comments surface is open, independent of task details.
     pub comments_task_id: RwSignal<Option<i64>>,
     /// A pinned comments surface stays in its compact corner position.
@@ -850,6 +874,8 @@ pub fn select_board(m: AppModel, id: i64) {
         return;
     }
     m.selected.set(id);
+    // A card context menu belongs to the board it was opened on; switching boards closes it.
+    close_task_context(m);
     // Filters persist per board in browser storage; they never leak ids into a
     // different board and do not mutate the Unity-compatible SQLite schema.
     m.card_filter.set(crate::board::load_saved_filter(id));
@@ -2108,6 +2134,7 @@ pub fn App() -> impl IntoView {
         rename_target: RwSignal::new(None),
         rename_text: RwSignal::new(String::new()),
         editing: RwSignal::new(None),
+        task_context_menu: RwSignal::new(None),
         comments_task_id: RwSignal::new(None),
         comments_pinned: RwSignal::new(false),
         board_settings_id: RwSignal::new(None),
@@ -2419,7 +2446,7 @@ pub fn App() -> impl IntoView {
                     .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
         .and_then(|element| element.closest("details.dismiss-on-outside[open]").ok().flatten())
                     .is_some();
-                if !is_inside_open_popover { close_open_popovers(); }
+                if !is_inside_open_popover { close_open_popovers(); close_task_context(m); }
             }
             on:pointermove=move |ev| crate::board::pointer_drag_move(m, ev.client_x(), ev.client_y())
             on:pointerup=move |ev| crate::board::pointer_drag_finish(m, ev.client_x(), ev.client_y())
@@ -2430,6 +2457,8 @@ pub fn App() -> impl IntoView {
             {crate::board::DragGhost(m)}
             {crate::tk_preview::TkPreviewOverlay(m.clone())}
             {crate::board::TaskMoveOverlay(m)}
+            // Task 148: stable host for the open card context menu, outside every keyed subtree.
+            {crate::board::TaskContextMenuOverlay(m)}
             { if let Some((task_id, _)) = detached_comments {
                 m.comments_task_id.set(Some(task_id));
                 view! { <div class="detached-comments">{crate::comments::CommentsSurface(m, true)}</div> }.into_any()

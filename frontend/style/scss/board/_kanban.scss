@@ -170,7 +170,6 @@
     overflow-x: auto;
     overflow-y: hidden;
     overscroll-behavior-x: contain;
-    will-change: scroll-position;
 }
 
 .empty-board-preset {
@@ -372,6 +371,18 @@
     transition: border-color .15s, transform .15s, box-shadow .15s;
 }
 
+/* Custom card color (card.hasColor): Trello-style left accent strip. --task-color is set inline by TaskCard. */
+.card.colored::before {
+    content: "";
+    position: absolute;
+    top: 7px;
+    bottom: 7px;
+    left: 1px;
+    width: 4px;
+    border-radius: 2px;
+    background: var(--task-color, #3478c7);
+}
+
 /* Windowed render: spacers keep a column's full scroll height for unmounted rows (loaded-but-
    virtual and not-yet-loaded tail); skeleton cards mark an in-flight lazy page. */
 .card-spacer {
@@ -551,12 +562,102 @@
     color: var(--danger);
 }
 
+/* Card color picker in the task context menu (card.hasColor): preset swatches, custom input, clear. */
+.context-popover .color-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 4px 9px;
+}
+
+.context-popover .color-swatch {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, .28);
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.context-popover .color-swatch:hover {
+    transform: scale(1.08);
+}
+
+.context-popover .color-swatch.active {
+    outline: 2px solid white;
+    outline-offset: 1px;
+}
+
+.context-popover .color-custom {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 4px;
+    color: var(--text-soft);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.context-popover .color-custom input[type="color"] {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, .28);
+    border-radius: 6px;
+    background: transparent;
+    cursor: pointer;
+}
+
+.context-popover .color-row button {
+    flex: none;
+    width: auto;
+    padding: 4px 8px;
+    font-size: 12px;
+}
+
 .list-context {
     margin-left: auto;
 }
 
 .task-context {
     margin-left: auto;
+}
+
+/* Task 148: the card's ⋮ trigger is a plain button now — the menu itself renders in the
+   stable app-root overlay below. Mirror the old <summary> look on the button. */
+.context-menu.task-context {
+    display: grid;
+    place-items: center;
+    width: 25px;
+    height: 25px;
+    padding: 0;
+    color: var(--muted);
+    background: none;
+    border: none;
+    cursor: pointer;
+}
+
+.context-menu.task-context:hover {
+    color: var(--text);
+    background: #303842;
+}
+
+/* Task 148: stable app-root host for the open card context menu. Keyed card windows replace their DOM nodes on lazy list refetch/eviction; rendering the menu inside a card let those replacements detach it mid-interaction. This out-of-flow 1px host keeps the <details> (and its fixed popover) outside every keyed subtree while remaining visible to automation. The explicit z-index is load-bearing: the host's subtree must paint above board content whose cards form their own stacking contexts (done cards drop opacity below 1, drag animations apply transforms), which would otherwise cover the popover and swallow swatch clicks. */
+.task-context-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 1px;
+    height: 1px;
+    z-index: 300;
+    pointer-events: none;
+}
+
+/* The popover does its own fixed positioning via --context-x/--context-y and must stay interactive. */
+.task-context-overlay .context-popover {
+    pointer-events: auto;
 }
 
 .board-context {
