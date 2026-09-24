@@ -211,9 +211,14 @@ connections wait up to five seconds for a writer.
 
 `POST /v1/project-config` writes a project-local `taskitty.json` and returns
 `{ "path": "..." }`. Its body takes an existing `directory`, optional registered
-`workspace` (the active workspace is used when omitted), optional `board_id` /
-`board_name`, optional `author_id` / `author_name`, and optional `replace`. It refuses to replace an existing file
+`workspace` (the active workspace is used when omitted), optional `author_id` /
+`author_name`, and optional `replace`. It refuses to replace an existing file
 unless `replace` is explicitly `true`.
+
+Tasks can be moved between lists — including across boards — with
+`POST /v1/tasks/<task_id>/move` taking `list_id` and an optional dense
+`position` (end of list when omitted). Both affected lists are renumbered and
+the target board's workflow routing may update the card's state afterwards.
 
 The Unity DDL for all 19 tables, plus the newer `board_member` board-assignment
 link table (20 total), is preserved verbatim in

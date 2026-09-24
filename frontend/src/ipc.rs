@@ -1141,17 +1141,11 @@ pub async fn assign_workspace_to_group(path: String, group_id: Option<i64>) -> R
 }
 
 /// Writes `taskitty.json` in a user-selected project folder for a registered workspace.
-pub async fn write_project_config(dir_path: String, workspace_path: String, replace: bool, board_id: Option<i64>, board_name: Option<String>, author_id: Option<i64>, author_name: Option<String>) -> Result<String, String> {
+pub async fn write_project_config(dir_path: String, workspace_path: String, replace: bool, author_id: Option<i64>, author_name: Option<String>) -> Result<String, String> {
     let mut args = Map::new();
     args.insert("dirPath".into(), Value::String(dir_path));
     args.insert("workspacePath".into(), Value::String(workspace_path));
     args.insert("replace".into(), Value::Bool(replace));
-    if let Some(board_id) = board_id {
-        args.insert("boardId".into(), Value::from(board_id));
-        if let Some(name) = board_name {
-            args.insert("boardName".into(), Value::String(name));
-        }
-    }
     if let Some(author_id) = author_id {
         args.insert("authorId".into(), Value::from(author_id));
         if let Some(name) = author_name {

@@ -54,8 +54,6 @@ struct WriteProjectConfig {
     directory: String,
     workspace: Option<String>,
     replace: Option<bool>,
-    board_id: Option<i64>,
-    board_name: Option<String>,
     author_id: Option<i64>,
     author_name: Option<String>,
 }
@@ -76,6 +74,8 @@ struct EditTask {
     due_datetime: Option<String>, start_datetime: Option<String>, workspace: Option<String>,
     done: Option<bool>, doing: Option<bool>, on_hold: Option<bool>,
 }
+#[derive(Deserialize)]
+struct MoveTask { list_id: i64, position: Option<i64>, workspace: Option<String> }
 #[derive(Deserialize)]
 struct CreateComment { message: String, author_id: Option<i64>, workspace: Option<String> }
 #[derive(Deserialize)]
@@ -265,8 +265,6 @@ async fn write_project_config(headers: HeaderMap, State(state): State<ApiState>,
         &req.directory,
         &workspace_path,
         req.replace.unwrap_or(false),
-        req.board_id,
-        req.board_name.as_deref(),
         req.author_id,
         req.author_name.as_deref(),
     ).map_err(ApiError::bad)?;
@@ -479,6 +477,22 @@ async fn edit_task(headers: HeaderMap, State(state): State<ApiState>, Path(id): 
 async fn delete_task(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
     db.with_conn(|conn| mutate::delete_task(conn, id))?; Ok(Json(json!({ "id": id })))
+}
+
+/// Moves a task to another list — possibly on another board — at dense index
+/// `position` (None => end of list). Reuses the desktop move semantics: both
+/// affected lists are renumbered and the target board's workflow routing may
+/// update the card's state afterwards.
+async fn move_task_api(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<MoveTask>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    db.with_conn(|conn| {
+        conn.query_row("SELECT id FROM card WHERE id = ? AND deleted = 0", [id], |r| r.get::<_, i64>(0))
+            .map_err(|_| ApiError::not_found("task not found"))?;
+        conn.query_row("SELECT id FROM list WHERE id = ?", [req.list_id], |r| r.get::<_, i64>(0))
+            .map_err(|_| ApiError::not_found(format!("list {} not found", req.list_id)))?;
+        mutate::move_task(conn, id, req.list_id, req.position).map_err(ApiError::from)
+    })?;
+    Ok(Json(json!({ "id": id, "listId": req.list_id })))
 }
 
 /// Single-task read: the full task object plus its list name and board id, so
@@ -698,6 +712,7 @@ pub async fn serve(port: u16) -> Result<(), String> {
         .route("/v1/tasks/{id}/comments", post(create_comment))
         .route("/v1/tasks/{id}/reflections", post(save_reflections))
         .route("/v1/tasks/{id}/attachments", post(attach_task))
+        .route("/v1/tasks/{id}/move", post(move_task_api))
         .route("/v1/comments/{id}", patch(edit_comment).delete(delete_comment))
         .route("/v1/comments/{id}/attachments", post(attach_comment))
         .route("/v1/boards/{id}/tags", post(tags))

@@ -589,8 +589,6 @@ pub fn write_project_config(
     dir_path: &str,
     workspace_path: &str,
     replace: bool,
-    board_id: Option<i64>,
-    board_name: Option<&str>,
     author_id: Option<i64>,
     author_name: Option<&str>,
 ) -> Result<String, String> {
@@ -599,8 +597,6 @@ pub fn write_project_config(
         dir_path,
         workspace_path,
         replace,
-        board_id,
-        board_name,
         author_id,
         author_name,
         &registry,
@@ -611,8 +607,6 @@ fn write_project_config_for_registry(
     dir_path: &str,
     workspace_path: &str,
     replace: bool,
-    board_id: Option<i64>,
-    board_name: Option<&str>,
     author_id: Option<i64>,
     author_name: Option<&str>,
     registry: &Registry,
@@ -637,12 +631,6 @@ fn write_project_config_for_registry(
         serde_json::json!("Taskitty database for this project. Generated from the Taskitty Workspaces view."),
     );
     config.insert("databasePath".to_string(), serde_json::json!(workspace_path));
-    if let Some(board_id) = board_id {
-        config.insert("boardId".to_string(), serde_json::json!(board_id));
-        if let Some(name) = board_name.map(str::trim).filter(|name| !name.is_empty()) {
-            config.insert("boardName".to_string(), serde_json::json!(name));
-        }
-    }
     // The member that records work for this project (CLI clients attribute new
     // tasks/comments to them when the config selected the workspace).
     if let Some(author_id) = author_id {
@@ -818,8 +806,6 @@ mod tests {
             dir.to_string_lossy().as_ref(),
             workspace,
             false,
-            Some(7),
-            Some("Documentation"),
             Some(1),
             Some("Rainer"),
             &registry,
@@ -827,24 +813,24 @@ mod tests {
         .unwrap();
         let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(config["databasePath"], workspace);
-        assert_eq!(config["boardId"], 7);
-        assert_eq!(config["boardName"], "Documentation");
+        assert!(config.get("boardId").is_none());
+        assert!(config.get("boardName").is_none());
         assert_eq!(config["authorId"], 1);
         assert_eq!(config["authorName"], "Rainer");
 
         let exists = write_project_config_for_registry(
-            dir.to_string_lossy().as_ref(), workspace, false, None, None, None, None, &registry,
+            dir.to_string_lossy().as_ref(), workspace, false, None, None, &registry,
         ).unwrap_err();
         assert!(exists.contains("set replace to true"));
         write_project_config_for_registry(
-            dir.to_string_lossy().as_ref(), workspace, true, None, None, None, None, &registry,
+            dir.to_string_lossy().as_ref(), workspace, true, None, None, &registry,
         ).unwrap();
         let replaced: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert!(replaced.get("boardId").is_none());
         assert!(replaced.get("authorId").is_none());
 
         let unregistered = write_project_config_for_registry(
-            dir.to_string_lossy().as_ref(), "C:\\other.sqlite", true, None, None, None, None, &registry,
+            dir.to_string_lossy().as_ref(), "C:\\other.sqlite", true, None, None, &registry,
         ).unwrap_err();
         assert!(unregistered.contains("registered"));
     }

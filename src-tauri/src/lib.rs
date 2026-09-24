@@ -1091,17 +1091,13 @@ fn assign_workspace_to_group(path: String, group_id: Option<i64>) -> Result<(), 
 }
 
 /// Writes an opt-in project-local configuration for one registered workspace.
-/// When `board_id` is supplied (with the board's name) it is recorded as this
-/// project's default documentation board, so scripts know where to list and tag;
-/// when `author_id` is supplied (with the member's name) it records who records
+/// When `author_id` is supplied (with the member's name) it records who records
 /// work for the project, so CLI-created tasks/comments are attributed to them.
 #[tauri::command]
 fn write_project_config(
     dir_path: String,
     workspace_path: String,
     replace: bool,
-    board_id: Option<i64>,
-    board_name: Option<String>,
     author_id: Option<i64>,
     author_name: Option<String>,
 ) -> Result<String, String> {
@@ -1109,8 +1105,6 @@ fn write_project_config(
         &dir_path,
         &workspace_path,
         replace,
-        board_id,
-        board_name.as_deref(),
         author_id,
         author_name.as_deref(),
     )

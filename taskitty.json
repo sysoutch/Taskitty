@@ -1,8 +1,6 @@
 {
   "description": "Taskitty database for this project. When recording completed work as Taskitty tasks (see .agents/skills/taskitty/SKILL.md), target the database below instead of whatever workspace happens to be active globally.",
   "databasePath": "C:\\Users\\rainer\\AppData\\Roaming\\taskitty\\Taskitty-Rust.sqlite",
-  "boardId": 3,
-  "boardName": "General",
   "authorId": 1,
   "authorName": "Rainer",
   "apiBaseUrl": "http://127.0.0.1:38473",
@@ -11,7 +9,6 @@
   "howToUse": [
     "The taskitty:* npm scripts, .agents/skills/taskitty/scripts/taskitty-launcher.cjs and .agents/skills/taskitty/scripts/taskitty.ps1 auto-select this database when run from the project root (they read ./taskitty.json's \"databasePath\"); pass --workspace <path> on any launcher/npm action or -Workspace <path> in PowerShell to override. Raw API request bodies accept an optional \"workspace\": \"<registered path>\" field for the same purpose; without either, the API uses its globally persisted active workspace.",
     "The API accepts a `workspace` field only for paths already registered in workspaces.json; this path is registered. Never point the API at unregistered database files.",
-    "\"boardId\"/\"boardName\" name this project's default documentation board. The launcher's board/tags/create-tag actions (and the taskitty:* npm scripts) run from the project root default to it when no id is passed - e.g. `npm run taskitty:tags`, `taskitty:create-tag -- \"name\"`, `taskitty:board` - and an explicit numeric argument still wins (`taskitty:tags -- 1`). A --workspace/-Workspace override never inherits this board, because board ids are per-workspace.",
     "\"authorId\"/\"authorName\" name the default author for work recorded from this project. The launcher's add/comment actions (and the taskitty:* npm scripts) run from the project root attribute created tasks and comments to that member - e.g. `npm run taskitty:add -- <list_id> \"Task\"` records it as Rainer. A --workspace/-Workspace override never inherits this author, because member ids are per-workspace."
   ]
 }
