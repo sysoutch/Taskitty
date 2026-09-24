@@ -49,6 +49,17 @@ pub struct DoneNoteTarget {
     pub source_list_id: i64,
 }
 
+/// Inline rename target (task 187). Board ids and list ids are not globally unique
+/// across a workspace — e.g. board 12 ("Milestones") vs list 12 ("Done") in the
+/// Taskitty-Rust database — so the shared signal tags each id with its kind; a bare
+/// `Option<i64>` would render both the sidebar board-row input and the list-head
+/// input at once whenever the two collide.
+#[derive(Clone, Copy, PartialEq)]
+pub enum RenameTarget {
+    Board(i64),
+    List(i64),
+}
+
 /// Close every native details-based menu/popover. These menus are deliberately
 /// ephemeral: opening them must never trap focus or leave stale controls over
 /// another workspace surface.
@@ -209,8 +220,8 @@ pub struct AppModel {
     pub suppress_card_click: RwSignal<bool>,
     /// Draft text for the "New list" input in the board header.
     pub new_list_text: RwSignal<String>,
-    /// Inline rename target (board or list id) + current text; None = idle.
-    pub rename_target: RwSignal<Option<i64>>,
+    /// Inline rename target (board or list id, tagged by kind — see [`RenameTarget`]) + current text; None = idle.
+    pub rename_target: RwSignal<Option<RenameTarget>>,
     pub rename_text: RwSignal<String>,
     /// Task currently open in the editor modal (None = closed).
     pub editing: RwSignal<Option<Task>>,
@@ -3745,7 +3756,7 @@ fn board_row(m: AppModel, b: Board) -> impl IntoView {
             } else {
                 view! { <span class="dot" style=swatch /> }.into_any()
             }}
-            { move || if m.rename_target.get() == Some(bid) {
+            { move || if m.rename_target.get() == Some(RenameTarget::Board(bid)) {
                 let m2 = m.clone();
                 view! {
                     <input
@@ -3759,7 +3770,7 @@ fn board_row(m: AppModel, b: Board) -> impl IntoView {
             } else {
                 view! { <span class="row-name">{name_display.clone()}</span> }.into_any()
             }}
-            { move || if m.rename_target.get() != Some(bid) {
+            { move || if m.rename_target.get() != Some(RenameTarget::Board(bid)) {
                 let m2 = m.clone();
                 view! {
                     <button class="icon-btn" title="Rename board" on:click=move |ev| {
@@ -3768,7 +3779,7 @@ fn board_row(m: AppModel, b: Board) -> impl IntoView {
                         if let Some(name) = m.boards.get().into_iter().find(|x| x.id == bid).map(|x| x.name) {
                             m.rename_text.set(name);
                         }
-                        m.rename_target.set(Some(bid));
+                        m.rename_target.set(Some(RenameTarget::Board(bid)));
                     }>{ "\u{270E}".to_string() }</button>
                     <button class="icon-btn danger" title="Delete board" on:click=move |ev| {
                         stop_propagation(&ev);

@@ -18,7 +18,7 @@ use std::sync::Arc;
 use taskitty_model::{Board, Tag, Task};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 
-use crate::app::{confirm, event_target_value, now_ms, refresh_board, refresh_boards, set_busy_status, set_error_status, set_status, stop_propagation, AppModel, PointerDrag};
+use crate::app::{confirm, event_target_value, now_ms, refresh_board, refresh_boards, set_busy_status, set_error_status, set_status, stop_propagation, AppModel, PointerDrag, RenameTarget};
 
 /// Opens the element's existing contextual `<details>` menu on a native
 /// right-click, preserving the same menu for pointer and keyboard users. Board and list
@@ -2021,7 +2021,7 @@ leptos::task::spawn_local(async move { move_task_flow(m2, tid, lid, None).await 
 }
 >
             <header class="list-head">
-                { move || if m.rename_target.get() == Some(lid) {
+                { move || if m.rename_target.get() == Some(RenameTarget::List(lid)) {
                     let m2 = m.clone();
                     view! {
                         <input
@@ -2072,7 +2072,7 @@ on:dragend=move |_| m.dragging_list.set(None)
 ><span class="list-title-dot"></span><span class="row-name">{move || column_name_now(&m, lid)}</span><span class="count">{move || column_badge_now(&m, lid)}</span></span>
                     }.into_any()
                 }}
-                { move || if m.rename_target.get() != Some(lid) && m.list_search_target.get() != Some(lid) {
+                { move || if m.rename_target.get() != Some(RenameTarget::List(lid)) && m.list_search_target.get() != Some(lid) {
                     let m2 = m.clone();
                     // List color controls (card 149): read from the live board graph so swatch active-state tracks saves.
                     let list_color_now: Option<(bool, String)> = m.board.get().and_then(|b| b.lists.into_iter().find(|x| x.id == lid)).map(|l| (l.has_color, l.color.clone().unwrap_or_default()));
@@ -2089,7 +2089,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                             if let Some(name) = m.board.get().and_then(|b2| b2.lists.into_iter().find(|x| x.id == lid)).map(|x2| x2.name) {
                                 m.rename_text.set(name);
                             }
-                            m.rename_target.set(Some(lid));
+                            m.rename_target.set(Some(RenameTarget::List(lid)));
                         }>{ "\u{270E}".to_string() }</button>
                         <button class="icon-btn" title="Search cards in this list" on:click=move |ev| {
                             stop_propagation(&ev);
