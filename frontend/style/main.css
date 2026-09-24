@@ -1570,6 +1570,9 @@ input.rename {
 .context-menu {
   position: relative;
   flex: none;
+  /* Safety net for menus opened without cursor coordinates (⋮ clicks set these from the trigger's rect, right-clicks from the event). Without a defined value the clamp() below is invalid at computed-value time and top/left fall back to auto — the static position of a fixed element, off-screen for horizontally scrolled lists. */
+  --context-x: 8px;
+  --context-y: 48px;
 }
 
 .context-menu summary {

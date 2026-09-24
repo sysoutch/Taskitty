@@ -36,16 +36,65 @@ fn open_context_menu(m: AppModel, ev: &web_sys::MouseEvent, selector: &str) {
         }
     }
     crate::app::close_task_context(m);
-    if let Some(target) = ev.current_target() {
-        if let Some(element) = target.dyn_ref::<web_sys::Element>() {
-            if let Ok(Some(menu)) = element.query_selector(selector) {
-                let _ = menu.set_attribute("open", "");
-                let x = ev.client_x();
-                let y = ev.client_y();
-                let _ = menu.set_attribute("style", &format!("--context-x:{x}px;--context-y:{y}px"));
-                clamp_context_menu_to_viewport(&menu, x as f64, y as f64);
+    let menu = match ev.current_target() {
+        Some(target) => {
+            let element = target.dyn_ref::<web_sys::Element>();
+            // The right-clicked element itself may be the menu (right-clicking a ⋮ summary keeps it open); `querySelector` never matches the element it is called on.
+            if element.is_some_and(|el| el.matches(selector).unwrap_or(false)) {
+                element.cloned()
+            } else if let Some(el) = element {
+                match el.query_selector(selector) {
+                    Ok(Some(menu)) => Some(menu),
+                    _ => find_unique_context_menu(selector),
+                }
+            } else {
+                None
             }
         }
+        None => return,
+    };
+    if let Some(menu) = menu {
+        let _ = menu.set_attribute("open", "");
+        let x = ev.client_x();
+        let y = ev.client_y();
+        let _ = menu.set_attribute("style", &format!("--context-x:{x}px;--context-y:{y}px"));
+        clamp_context_menu_to_viewport(&menu, x as f64, y as f64);
+        // A descendant handler already opened the right menu for this gesture (e.g. a list column's own contextmenu). Letting the event keep bubbling would run an ancestor handler whose peer sweep closes the menu in the same millisecond it was opened.
+        ev.stop_propagation();
+    }
+}
+
+/// Document-wide fallback for context-menu lookups: a scoped lookup misses right-clicks on the board's empty area, where `.board-context` lives in a sibling header rather than under `.lists`. Only used when unambiguous (exactly one match), so a list whose menu is not rendered (rename/search mode) never opens another list's menu.
+fn find_unique_context_menu(selector: &str) -> Option<web_sys::Element> {
+    web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.query_selector_all(selector).ok())
+        .filter(|matches| matches.length() == 1)
+        .and_then(|matches| matches.item(0))
+        .and_then(|node| node.dyn_into::<web_sys::Element>().ok())
+}
+
+/// ⋮ summary clicks rely on the browser's native `<details>` toggle and never set `--context-x/--context-y` — only right-clicks do. Without them `.context-popover`'s fixed positioning falls back to its static position, which is off-screen for lists that are horizontally scrolled out of view (the popover landed at x≈2701 on a 1249px viewport). Anchor the popover to the trigger's rect before opening; CSS clamps keep it inside the viewport.
+fn anchor_context_menu_to_trigger(menu: &web_sys::Element) {
+    let Some(summary) = menu.first_element_child().and_then(|node| node.dyn_into::<web_sys::Element>().ok()) else { return };
+    let rect = summary.get_bounding_client_rect();
+    // Right-align the 210px popover with the ⋮ (it sits at the right edge of list headers) and drop it just below.
+    let x = (rect.right() - 210.0).max(8.0);
+    let y = rect.bottom() + 4.0;
+    let _ = menu.set_attribute("style", &format!("--context-x:{x:.1}px;--context-y:{y:.1}px"));
+}
+
+/// Click handling for the ⋮-triggered `<details>` menus (board and list). JS owns the open state: the UA's post-dispatch toggle is suppressed — without it, manually closing an open menu would be undone by the browser re-opening it on the same click. A closed menu opens anchored to its trigger; a click inside an open one dismisses it (menu items included), as before.
+fn toggle_context_menu(m: AppModel, ev: &web_sys::MouseEvent) {
+    ev.prevent_default();
+    let Some(target) = ev.current_target() else { return };
+    let Some(menu) = target.dyn_ref::<web_sys::Element>() else { return };
+    let was_open = menu.has_attribute("open");
+    close_context_menu_peers(m);
+    stop_propagation(ev);
+    if !was_open {
+        anchor_context_menu_to_trigger(menu);
+        let _ = menu.set_attribute("open", "");
     }
 }
 
@@ -1666,7 +1715,7 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
         let export_text_board = export_text_board.clone();
         let export_html_board = export_html_board.clone();
         view! {
-                <details class="context-menu dismiss-on-outside board-context" on:click=move |ev| { close_context_menu_peers(m); stop_propagation(&ev) } on:contextmenu=move |ev| { ev.prevent_default(); if let Some(target) = ev.current_target() { if let Some(element) = target.dyn_ref::<web_sys::Element>() { let _ = element.set_attribute("open", ""); } } }>
+                <details class="context-menu dismiss-on-outside board-context" on:click=move |ev| toggle_context_menu(m, &ev) on:contextmenu=move |ev| open_context_menu(m, &ev, ".board-context")>
                     <summary title="Board options"><EllipsisVertical size=18 /></summary>
                     <div class="context-popover">
                         <button type="button" on:click=move |_| m.filter_panel_open.update(|open| *open = !*open)><Star size=14 />"Filter cards"</button>
@@ -2066,7 +2115,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                                 leptos::task::spawn_local(async move { remove_list_flow(m2, lid).await });
                             }
                         }>{ "\u{1F5D1}".to_string() }</button>
-                        <details class="context-menu dismiss-on-outside list-context" on:click=move |ev| { close_context_menu_peers(m); stop_propagation(&ev) } on:contextmenu=move |ev| open_context_menu(m, &ev, ".list-context")>
+                        <details class="context-menu dismiss-on-outside list-context" on:click=move |ev| toggle_context_menu(m, &ev) on:contextmenu=move |ev| open_context_menu(m, &ev, ".list-context")>
                             <summary title="List options"><EllipsisVertical size=17 /></summary>
                             <div class="context-popover">
                                 <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { add_task_flow(m2, lid, "New Task".to_string(), Vec::new()).await; }); }><Play size=14 />{"New task"}</button>
@@ -3023,7 +3072,7 @@ leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some
         >
             {move || cover_src.get().map(|src| view! { <img class="card-cover" src=src alt="" /> }.into_any()).unwrap_or_else(|| view! {}.into_any())}
             <div class="card-top"><div class="card-title" on:click=move |ev| { if !crate::app::handle_tk_ref_click(&ev, m.clone()) { let _ = crate::app::handle_rich_link_click(&ev); } } inner_html=title_html></div><span class="drag-grip">{ "⠿" }</span>
-                <button class="context-menu task-context" title="Task options" on:click=move |ev| { stop_propagation(&ev); open_task_context_menu(m, context_btn_seed.clone(), list_id, &ev); }><EllipsisVertical size=17 /></button>
+                <button class="context-menu task-context" title="Task options" on:click=move |ev| { stop_propagation(&ev); if m.task_context_menu.get_untracked().is_some_and(|ctx| ctx.task.id == snapshot.id) { crate::app::close_task_context(m); } else { open_task_context_menu(m, context_btn_seed.clone(), list_id, &ev); } }><EllipsisVertical size=17 /></button>
             </div>
             { if !t.tags.is_empty() {
                 view! {
