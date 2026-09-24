@@ -203,6 +203,15 @@ async fn browser_set_list_color(headers: HeaderMap, State(state): State<BrowserS
     state.db.with_conn(|conn| mutate::set_list_color(conn, id, body.has_color, body.color.as_deref())).map(|_| Json(json!(null))).map_err(db_error)
 }
 
+/// Body of POST /browser-api/lists/{id}/rename — renames a list (card 185),
+/// mirroring the desktop `rename_list` command.
+#[derive(serde::Deserialize)] struct RenameListBody { name: String }
+
+async fn browser_rename_list(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>, Json(body): Json<RenameListBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?; if body.name.trim().is_empty() { return Err((StatusCode::BAD_REQUEST, "list name is required".into())); }
+    state.db.with_conn(|conn| mutate::rename_list(conn, id, &body.name)).map(|_| Json(json!(null))).map_err(db_error)
+}
+
 /// GET /browser-api/workspaces — mirrors the desktop `list_workspaces` command so
 /// browser mode can resolve #tk:workspace- refs and show the known-workspaces list.
 /// Read-only against the global registry (workspaces.json); no origin check needed.
@@ -320,6 +329,7 @@ async fn main() {
         .route("/browser-api/tasks/{id}", put(browser_save_task))
         .route("/browser-api/tasks/{id}/hidden", post(browser_set_task_hidden))
         .route("/browser-api/lists/{id}/color", post(browser_set_list_color))
+        .route("/browser-api/lists/{id}/rename", post(browser_rename_list))
         .with_state(BrowserState { db })
         .fallback_service(ServeDir::new(site_root));
 

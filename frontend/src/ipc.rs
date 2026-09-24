@@ -261,7 +261,9 @@ pub async fn add_list(board_id: i64, name: String) -> Result<i64, String> {
     invoke("add_list", args).await
 }
 
+/// `rename_list(listId, name)`; browser mode goes through /browser-api (card 185).
 pub async fn rename_list(list_id: i64, name: String) -> Result<(), String> {
+    if !is_tauri() { return browser_post::<()>(&format!("/browser-api/lists/{list_id}/rename"), serde_json::json!({ "name": name })).await; }
     let mut args = Map::new();
     args.insert("listId".into(), serde_json::json!(list_id));
     args.insert("name".into(), Value::String(name));
