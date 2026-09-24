@@ -1643,7 +1643,7 @@ input.rename {
   color: var(--danger);
 }
 
-/* Card color picker in the task context menu (card.hasColor): preset swatches, custom input, clear. */
+/* Color picker in context menus (card.hasColor / list.hasColor): preset swatches, custom input, clear. */
 .context-popover .color-row {
   display: flex;
   align-items: center;

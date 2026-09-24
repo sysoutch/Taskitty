@@ -194,6 +194,15 @@ async fn browser_set_task_hidden(headers: HeaderMap, State(state): State<Browser
     state.db.with_conn(|conn| mutate::set_task_hidden(conn, id, body.hidden)).map(|_| Json(json!(null))).map_err(db_error)
 }
 
+/// Body of POST /browser-api/lists/{id}/color — sets the list's custom top border
+/// color (card 149), mirroring the desktop `set_list_color` command.
+#[derive(serde::Deserialize)] struct ListColorBody { has_color: bool, color: Option<String> }
+
+async fn browser_set_list_color(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>, Json(body): Json<ListColorBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::set_list_color(conn, id, body.has_color, body.color.as_deref())).map(|_| Json(json!(null))).map_err(db_error)
+}
+
 /// GET /browser-api/workspaces — mirrors the desktop `list_workspaces` command so
 /// browser mode can resolve #tk:workspace- refs and show the known-workspaces list.
 /// Read-only against the global registry (workspaces.json); no origin check needed.
@@ -310,6 +319,7 @@ async fn main() {
         .route("/browser-api/tasks/{id}", delete(browser_delete_task))
         .route("/browser-api/tasks/{id}", put(browser_save_task))
         .route("/browser-api/tasks/{id}/hidden", post(browser_set_task_hidden))
+        .route("/browser-api/lists/{id}/color", post(browser_set_list_color))
         .with_state(BrowserState { db })
         .fallback_service(ServeDir::new(site_root));
 

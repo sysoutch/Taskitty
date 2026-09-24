@@ -1969,10 +1969,6 @@ async fn add_list_flow(m: AppModel, board_id: i64, name: String) {
 /// `visible_lists`) through reactive slots below; nothing here deep-clones the board graph. Rows stay resident in RAM
 /// whether or not they are mounted (see [`card_window_for`] and the spacers).
 fn ListView(m: AppModel, lid: i64) -> AnyView {
-    // Column color is never mutated by any API — one-shot read from the shared row-space derivation at shell build.
-    let top_color = m.column_space.get_untracked().iter().find(|(id, _)| *id == lid)
-        .map(|(_, cs)| cs.top_color.clone())
-        .unwrap_or_default();
     // This state belongs to the transient quick-add microphone chooser, not
     // to the durable per-column task draft.
     let voice_picker_open = RwSignal::new(false);
@@ -1999,7 +1995,8 @@ class:list-needs-scroll=move || m.list_state.get().get(&lid).is_some_and(|state|
 class:list-scroll-candidate=move || m.list_state.get().get(&lid).is_some_and(|state| state.total == 4)
 on:contextmenu=move |ev| open_context_menu(m, &ev, ".list-context")
 class:list-drop-target=move || m.drag_hover_list.get() == Some(lid)
-style=top_color
+// List colors (card 149) can change while the shell is alive, so read the top-border style live like name/hidden.
+style=move || column_top_color_now(&m, lid)
 on:dragover=move |ev| {
 if has_task_or_list_drag(&ev, m) {
 ev.prevent_default();
@@ -2077,6 +2074,14 @@ on:dragend=move |_| m.dragging_list.set(None)
                 }}
                 { move || if m.rename_target.get() != Some(lid) && m.list_search_target.get() != Some(lid) {
                     let m2 = m.clone();
+                    // List color controls (card 149): read from the live board graph so swatch active-state tracks saves.
+                    let list_color_now: Option<(bool, String)> = m.board.get().and_then(|b| b.lists.into_iter().find(|x| x.id == lid)).map(|l| (l.has_color, l.color.clone().unwrap_or_default()));
+                    let has_list_color = list_color_now.as_ref().is_some_and(|(has, _)| *has);
+                    let list_custom_value: String = list_color_now.as_ref().and_then(|(_, c)| Some(c.clone())).filter(|c| c.starts_with('#') && c.len() == 7).unwrap_or_else(|| TASK_COLOR_PRESETS[0].to_string());
+                    let list_swatches: Vec<(String, String, String, String)> = TASK_COLOR_PRESETS.iter().map(|hex| {
+                        let active = has_list_color && list_color_now.as_ref().and_then(|(_, c)| Some(c.clone())).as_deref().is_some_and(|c| c.eq_ignore_ascii_case(hex));
+                        (if active { "color-swatch active".to_string() } else { "color-swatch".to_string() }, format!("background:{hex};"), format!("Set list color to {hex}"), hex.to_string())
+                    }).collect();
                     view! {
                         <button class="icon-btn" title="Rename list" on:click=move |ev| {
                             stop_propagation(&ev);
@@ -2120,6 +2125,9 @@ on:dragend=move |_| m.dragging_list.set(None)
                             <div class="context-popover">
                                 <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { add_task_flow(m2, lid, "New Task".to_string(), Vec::new()).await; }); }><Play size=14 />{"New task"}</button>
                                 <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { if let Some(board_id) = m2.board.get().map(|b| b.id) { match crate::ipc::export_markdown(board_id, "list", "single", Some(lid), None, &m2.card_filter.get()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&format!("taskitty-list-{lid}.md"), &f.markdown).is_ok()) { set_status(m2, "List markdown export started"); } else { set_status(m2, "could not start list export download"); } }, Err(e) => set_status(m2, format!("could not export list: {e}")) } } }); }><FileText size=14 />{"Export as markdown"}</button>
+                                <div class="context-section">"Color"</div>
+                                <div class="color-row">{list_swatches.iter().map(|(swatch_class, style, title, hex)| { let m2 = m.clone(); let hex2 = hex.to_string(); view! { <button type="button" class=swatch_class.clone() style=style.clone() title=title.clone() on:click=move |_| { let m3 = m2.clone(); let value = hex2.clone(); leptos::task::spawn_local(async move { apply_list_color(m3, lid, true, value).await; }); }/> }}).collect::<Vec<_>>()}</div>
+                                <div class="color-row"><label class="color-custom"><input type="color" value=list_custom_value.clone() on:change=move |ev| { let hex = crate::app::event_target_value(&ev); if !hex.starts_with('#') || hex.len() != 7 { return; } let m2 = m.clone(); leptos::task::spawn_local(async move { apply_list_color(m2, lid, true, hex).await }); }/><span>"Custom"</span></label>{if has_list_color { view! { <button type="button" on:click=move |_| { let keep = list_custom_value.clone(); let m2 = m.clone(); leptos::task::spawn_local(async move { apply_list_color(m2, lid, false, keep).await }); }>{"No color"}</button> }.into_any() } else { view! {}.into_any() }}</div>
                                 <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::set_list_hidden(lid, !column_is_hidden(&m2, lid)).await { Ok(()) => { refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not update list: {e}")) } }); }><Eye size=14 />{move || if column_is_hidden(&m, lid) { "Show list" } else { "Hide list" }}</button>
                                 <button class="danger" type="button" on:click=move |_| { if confirm("Delete this list and all its cards?") { let m2 = m.clone(); leptos::task::spawn_local(async move { remove_list_flow(m2, lid).await; }); } }><Trash2 size=14 />{"Remove list"}</button>
                             </div>
@@ -2653,6 +2661,11 @@ fn column_name_now(m: &AppModel, lid: i64) -> String {
     m.column_space.get().iter().find(|(id, _)| *id == lid).map(|(_, cs)| cs.name.clone()).unwrap_or_default()
 }
 
+/// The column's top-border style from the live row space (card 149 list colors can change while the shell is alive).
+fn column_top_color_now(m: &AppModel, lid: i64) -> String {
+    m.column_space.get().iter().find(|(id, _)| *id == lid).map(|(_, cs)| cs.top_color.clone()).unwrap_or_default()
+}
+
 /// The list currently in per-list search mode (list-header Search button), if its
 /// column still exists in the row space — a stale target never reopens the field.
 fn list_search_active(m: &AppModel) -> Option<i64> {
@@ -2907,6 +2920,14 @@ async fn apply_task_color(m: AppModel, task: Task) {
     match crate::ipc::save_task(&task).await {
         Ok(()) => crate::app::refresh_task_details(m, task.id).await,
         Err(e) => set_status(m, format!("could not update card color: {e}")),
+    }
+}
+
+/// Persists a list's custom top border color (`list.hasColor`/`color`, card 149) and reloads the board metadata so column shells re-render with the new `border-top-color`.
+async fn apply_list_color(m: AppModel, list_id: i64, has_color: bool, color: String) {
+    match crate::ipc::set_list_color(list_id, has_color, Some(color)).await {
+        Ok(()) => refresh_board(m).await,
+        Err(e) => set_status(m, format!("could not update list color: {e}")),
     }
 }
 

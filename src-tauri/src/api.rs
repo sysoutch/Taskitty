@@ -67,7 +67,7 @@ struct EditBoard { name: Option<String>, description: Option<String>, auto_assig
 #[derive(Deserialize)]
 struct CreateList { board_id: i64, name: String, workspace: Option<String> }
 #[derive(Deserialize)]
-struct EditList { name: Option<String>, workspace: Option<String> }
+struct EditList { name: Option<String>, has_color: Option<bool>, color: Option<String>, workspace: Option<String> }
 #[derive(Deserialize)]
 struct CreateTask { list_id: i64, name: String, author_id: Option<i64>, workspace: Option<String> }
 #[derive(Deserialize)]
@@ -393,6 +393,8 @@ async fn create_list(headers: HeaderMap, State(state): State<ApiState>, Json(req
 async fn edit_list(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<EditList>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
     if let Some(name) = req.name.as_deref() { db.with_conn(|conn| mutate::rename_list(conn, id, name))?; }
+    // Custom top border color (card 149): `has_color` defaults to "color was provided", so a bare {"color": "#hex"} enables it.
+    if req.has_color.is_some() || req.color.is_some() { let has = req.has_color.unwrap_or(true); db.with_conn(|conn| mutate::set_list_color(conn, id, has, req.color.as_deref()))?; }
     Ok(Json(json!({ "id": id })))
 }
 

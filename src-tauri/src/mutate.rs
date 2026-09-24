@@ -114,6 +114,12 @@ pub fn set_list_hidden(conn: &Connection, list_id: i64, hidden: bool) -> Result<
     conn.execute("UPDATE list SET hidden = ? WHERE id = ?", params![hidden, list_id]).map(|_| ())
 }
 
+/// Sets a list's custom top border color (`list.hasColor`/`color`, Unity-compatible).
+/// The hex is stored as-is; when clearing, callers pass the last hex so it stays in the DB with hasColor off (same convention as card colors).
+pub fn set_list_color(conn: &Connection, list_id: i64, has_color: bool, color: Option<&str>) -> Result<(), Error> {
+    conn.execute("UPDATE list SET hasColor = ?, color = ? WHERE id = ?", params![has_color, color, list_id]).map(|_| ())
+}
+
 pub fn move_all_tasks(conn: &mut Connection, from_list_id: i64, to_list_id: i64) -> Result<usize, Error> {
     if from_list_id == to_list_id { return Ok(0); }
     let tx = conn.transaction()?;

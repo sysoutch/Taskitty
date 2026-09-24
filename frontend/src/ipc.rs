@@ -339,6 +339,12 @@ async fn browser_delete<T: DeserializeOwned>(path: &str) -> Result<T, String> {
 pub async fn set_list_hidden(list_id: i64, hidden: bool) -> Result<(), String> {
     let mut args = Map::new(); args.insert("listId".into(), serde_json::json!(list_id)); args.insert("hidden".into(), serde_json::json!(hidden)); invoke::<()>("set_list_hidden", args).await
 }
+
+/// `set_list_color(listId, hasColor, color)` → the list's custom top border color (card 149); browser mode goes through /browser-api.
+pub async fn set_list_color(list_id: i64, has_color: bool, color: Option<String>) -> Result<(), String> {
+    if !is_tauri() { return browser_post::<()>(&format!("/browser-api/lists/{list_id}/color"), serde_json::json!({ "has_color": has_color, "color": color })).await; }
+    let mut args = Map::new(); args.insert("listId".into(), serde_json::json!(list_id)); args.insert("hasColor".into(), serde_json::json!(has_color)); args.insert("color".into(), serde_json::json!(color)); invoke::<()>("set_list_color", args).await
+}
 pub async fn move_all_tasks(from_list_id: i64, to_list_id: i64) -> Result<usize, String> {
     let mut args = Map::new(); args.insert("fromListId".into(), serde_json::json!(from_list_id)); args.insert("toListId".into(), serde_json::json!(to_list_id)); invoke("move_all_tasks", args).await
 }

@@ -257,6 +257,9 @@ fn remove_list(list_id: i64, state: State<'_, AppState>) -> Result<(), String> {
 fn set_list_hidden(list_id: i64, hidden: bool, state: State<'_, AppState>) -> Result<(), String> { with_db(&state, |conn| mutate::set_list_hidden(conn, list_id, hidden)).map_err(|e| e.to_string()) }
 
 #[tauri::command]
+fn set_list_color(list_id: i64, has_color: bool, color: Option<String>, state: State<'_, AppState>) -> Result<(), String> { with_db(&state, |conn| mutate::set_list_color(conn, list_id, has_color, color.as_deref())).map_err(|e| e.to_string()) }
+
+#[tauri::command]
 fn move_all_tasks(from_list_id: i64, to_list_id: i64, state: State<'_, AppState>) -> Result<usize, String> { with_db(&state, |conn| mutate::move_all_tasks(conn, from_list_id, to_list_id)).map_err(|e| e.to_string()) }
 
 /// TEMP diagnostic: prints a frontend message to this process's stderr so it
@@ -1363,7 +1366,7 @@ pub fn run() {
             llm::voice_llm_settings, llm::save_voice_llm_settings,
             llm::clear_voice_llm_api_key, llm::list_voice_llm_models,
             llm::test_voice_llm_provider, llm::interpret_voice_command,
-            add_list, rename_list, remove_list, set_list_hidden, move_all_tasks, minimize_window, start_window_drag, toggle_window_maximized, window_is_maximized, close_window, open_external_url,
+            add_list, rename_list, remove_list, set_list_hidden, set_list_color, move_all_tasks, minimize_window, start_window_drag, toggle_window_maximized, window_is_maximized, close_window, open_external_url,
             add_task, save_task, set_card_date, delete_task, copy_task, remove_all_checklists, remove_all_tags_from_card, set_task_hidden, toggle_done, toggle_doing, toggle_on_hold, toggle_released, move_task,
             card_attachments, card_cover, add_attachment, remove_attachment, save_attachment_metadata, set_card_cover,
             add_checklist, rename_checklist, remove_checklist,
@@ -1769,6 +1772,35 @@ mod compatibility_tests {
         let t = &load(&dbh, bid).lists[0].tasks[0];
         assert!(t.has_color);
         assert_eq!(t.color.as_deref(), Some("#2f8a65"));
+    }
+
+    #[test]
+    fn list_color_round_trip() {
+        let dbh = open_test_db();
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "List colors", None)).unwrap();
+        let l1: i64 = load(&dbh, bid).lists[0].id;
+
+        // New lists have no custom color; the schema default hex is present but inactive.
+        assert!(!load(&dbh, bid).lists[0].has_color);
+        assert_eq!(load(&dbh, bid).lists[0].color.as_deref(), Some("#B2BEB5"));
+
+        // Setting a custom color persists both Unity fields (hasColor + color).
+        dbh.with_conn(|c| mutate::set_list_color(c, l1, true, Some("#3478c7"))).unwrap();
+        let l = &load(&dbh, bid).lists[0];
+        assert!(l.has_color);
+        assert_eq!(l.color.as_deref(), Some("#3478c7"));
+
+        // Clearing keeps the last hex (Unity compatibility) but flips hasColor off.
+        dbh.with_conn(|c| mutate::set_list_color(c, l1, false, Some("#3478c7"))).unwrap();
+        let l = &load(&dbh, bid).lists[0];
+        assert!(!l.has_color);
+        assert_eq!(l.color.as_deref(), Some("#3478c7"));
+
+        // A second save with a different color replaces the stored hex.
+        dbh.with_conn(|c| mutate::set_list_color(c, l1, true, Some("#2f8a65"))).unwrap();
+        let l = &load(&dbh, bid).lists[0];
+        assert!(l.has_color);
+        assert_eq!(l.color.as_deref(), Some("#2f8a65"));
     }
 
     #[test]

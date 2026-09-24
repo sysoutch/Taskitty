@@ -434,7 +434,7 @@ _The newest parity work (DnD rewrite + calendar/milestones/reporter tabs + card 
 - **Stable lazy columns**: moving horizontally releases off-screen task rows and cover data, but every list keeps the same full-height shell, custom scrollbar geometry, and a bounded card-shaped preview for unloaded cards. This avoids blank columns and disappearing scrollbars without retaining entire long lists in memory.
 - **Settings tabs**: the rail Settings overlay now has Automation API and General tabs. Existing API controls remain under Automation; General is a deliberately ready extension point for future application preferences instead of expanding one long modal.
 - **Filters**: v1 panel done (tag / member / milestone / version any-of chips, due-date quick filter, hidden toggle) with explicit per-board browser-local Save/Forget state. Saved filters do not travel with the SQLite database by design.
-- **List colors** are modelled with no dedicated editor. Hidden cards/lists have show/hide controls and filter support.
+- **List colors**: a list's context menu offers preset swatches, a custom color picker and No color; the chosen hex renders as the column's top border (`list.hasColor`/`color`). Hidden cards/lists have show/hide controls and filter support.
 
 ### Not started (Unity features without a Rust implementation yet), in rough priority order
 1. Attachment extras — thumbnail BLOBs and comment/note attachment surfaces (card attachment/cover and external-link/file-path metadata support are done).
