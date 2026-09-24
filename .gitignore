@@ -38,3 +38,6 @@ temp/
 # Tests
 # =========================
 test-results/
+
+# Playwright MCP session artifacts
+.playwright-mcp/
