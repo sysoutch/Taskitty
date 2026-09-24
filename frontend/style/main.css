@@ -2825,6 +2825,49 @@ textarea {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
+/* Decade view: two rows of five year cells filling the panel's full height. */
+.cal-decade-panel .cal-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+
+/* Decade view year cell — same surface treatment as a month cell (it is one). */
+.cal-yearcell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 7px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.cal-yearcell:hover {
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--line-strong));
+}
+
+.cal-yearname {
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.4px;
+  color: var(--text-soft);
+}
+
+/* Card-count badge for a year (hidden when the year has no cards). */
+.cal-yearcount {
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--text-soft);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
 .cal-cell {
   /* No fixed height and no minimum: the grid track (minmax(0, 1fr)) sizes it, so
      cells stretch with the window while staying uniform across every row. */
@@ -9270,6 +9313,17 @@ textarea {
   border-right: 0;
 }
 
+/* Decade view year cells sit in the same seamless grid as day cells. */
+.cal-decade-panel .cal-yearcell {
+  border-width: 0 1px 1px 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.cal-decade-panel .cal-yearcell:nth-child(5n) {
+  border-right: 0;
+}
+
 .cal-agenda {
   display: flex;
   min-width: 0;
@@ -9399,6 +9453,7 @@ textarea {
 
 .cal-cell,
 .cal-monthcell,
+.cal-yearcell,
 .ms-row,
 .rep-row,
 .roadmap-task,
@@ -9413,6 +9468,7 @@ textarea {
 
 .cal-cell:hover,
 .cal-monthcell:hover,
+.cal-yearcell:hover,
 .ms-row:hover,
 .rep-row:hover,
 .roadmap-task:hover,
@@ -12032,6 +12088,7 @@ textarea {
 :root[data-dark] .list,
 :root[data-dark] .cal-cell,
 :root[data-dark] .cal-monthcell,
+:root[data-dark] .cal-yearcell,
 :root[data-dark] .ms-cat,
 :root[data-dark] .rep-filters,
 :root[data-dark] .rep-document,

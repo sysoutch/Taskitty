@@ -2,7 +2,7 @@
 //! grid or a single-week row showing cards whose enabled date fields fall in the
 //! visible range, as chips. The header toggles which of the five card date fields
 //! place a chip — added / start / due / done / released (start + due on by default)
-//! and switches between day/week/month/year views; persistent board/tag/member scope
+//! and switches between day/week/month/year/decade views; persistent board/tag/member scope
 //! filters narrow the fetched cards (any-of within each dimension, AND across).
 //! Data comes from `ipc::calendar_tasks(from, to, boardIds, tagIds, memberIds)`;
 //! dates are UTC ISO-8601 strings compared lexicographically by the backend.
@@ -231,6 +231,40 @@ impl Year {
     }
 }
 
+/// The visible decade: `year` is its first year (e.g. 2020 for 2020–2029).
+#[derive(Clone, Copy)]
+struct Decade { year: u32 }
+
+impl Decade {
+    fn today() -> Self {
+        let y = js_sys::Date::new_0().get_full_year();
+        Self { year: (y / 10) * 10 }
+    }
+
+    /// Shift by whole decades (negative = past), never before the first decade.
+    fn shift(self, delta: i32) -> Self {
+        Self { year: (self.year as i64 + delta as i64 * 10).max(1) as u32 }
+    }
+
+    fn label(self) -> String {
+        format!("{} – {}", self.year, self.year + 9)
+    }
+
+    /// UTC ISO bounds for `query::calendar_tasks` (`[from, to)`).
+    fn range(self) -> (String, String) {
+        let from = format!("{:04}-01-01T00:00:00.000Z", self.year);
+        let to = format!("{:04}-01-01T00:00:00.000Z", self.year + 10);
+        (from, to)
+    }
+
+    /// The decade's ten years in order — the decade view renders one cell each.
+    fn years(self) -> [u32; 10] {
+        let mut out = [0; 10];
+        for i in 0..10 { out[i] = self.year + i as u32; }
+        out
+    }
+}
+
 /// `YYYY-MM-DD` key for today (local calendar convention) — the week view's
 /// "today" cell highlight compares against it.
 fn today_day_key() -> String {
@@ -240,7 +274,7 @@ fn today_day_key() -> String {
 
 /// Which grid the calendar shows. Persisted per browser like the date filter.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-enum CalView { Day, Week, Month, Year }
+enum CalView { Day, Week, Month, Year, Decade }
 
 const VIEW_KEY: &str = "taskitty.calendar-view";
 
@@ -436,11 +470,12 @@ async fn fetch_range(m: AppModel, from: String, to: String, scope: &CalendarScop
     }
 }
 
-/// Refetches whatever range is currently visible (day/week/month/year) with the
+/// Refetches whatever range is currently visible (day/week/month/year/decade) with the
 /// given scope filters — used after navigation, view switches, and filter toggles.
 fn refetch(
     m: AppModel, view_mode: RwSignal<CalView>,
     month: ReadSignal<Month>, week: ReadSignal<Week>, day: ReadSignal<Day>, year: ReadSignal<Year>,
+    decade: ReadSignal<Decade>,
     scope: &CalendarScopeFilter, set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
     let (from, to) = match view_mode.get() {
@@ -448,20 +483,21 @@ fn refetch(
         CalView::Week => week.get().range(),
         CalView::Month => month.get().range(),
         CalView::Year => year.get().range(),
+        CalView::Decade => decade.get().range(),
     };
     let scope = scope.clone();
     leptos::task::spawn_local(async move { fetch_range(m, from, to, &scope, set_tasks).await });
 }
 
 /// Navigates the visible range by `dir` periods (0 = jump back to today's
-/// day/week/month or the current year).
+/// day/week/month, the current year, or the current decade).
 fn navigate(
     m: AppModel, dir: i32,
     view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>,
+    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
     scope_filter: RwSignal<CalendarScopeFilter>,
     set_month: WriteSignal<Month>, set_week: WriteSignal<Week>,
-    set_day: WriteSignal<Day>, set_year: WriteSignal<Year>,
+    set_day: WriteSignal<Day>, set_year: WriteSignal<Year>, set_decade: WriteSignal<Decade>,
     set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
     match view_mode.get() {
@@ -493,21 +529,28 @@ fn navigate(
             let scope = scope_filter.get().clone();
             leptos::task::spawn_local(async move { fetch_range(m, from, to, &scope, set_tasks).await });
         }
+        CalView::Decade => {
+            let next = if dir == 0 { Decade::today() } else { decade.get().shift(dir) };
+            set_decade.set(next);
+            let (from, to) = next.range();
+            let scope = scope_filter.get().clone();
+            leptos::task::spawn_local(async move { fetch_range(m, from, to, &scope, set_tasks).await });
+        }
     }
 }
 
-/// Switches the day/week/month/year view, persists the choice, and refetches (the
+/// Switches the day/week/month/year/decade view, persists the choice, and refetches (the
 /// visible range changes with it).
 fn switch_view(
     m: AppModel, next: CalView,
     view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>,
+    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
     scope_filter: RwSignal<CalendarScopeFilter>, set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
     if view_mode.get() == next { return; }
     view_mode.set(next);
     save_view(next);
-    refetch(m, view_mode, month, week, day, year, &scope_filter.get(), set_tasks);
+    refetch(m, view_mode, month, week, day, year, decade, &scope_filter.get(), set_tasks);
 }
 
 /// Toggles one scope id in `dim`, persists the selection, and refetches the
@@ -516,7 +559,7 @@ fn toggle_scope_id(
     m: AppModel, dim: ScopeDim, id: i64,
     scope_filter: RwSignal<CalendarScopeFilter>,
     view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>,
+    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
     set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
     scope_filter.update(|f| match dim {
@@ -525,7 +568,7 @@ fn toggle_scope_id(
         ScopeDim::Member => toggle_in(&mut f.members, id),
     });
     save_scope_filter(&scope_filter.get());
-    refetch(m, view_mode, month, week, day, year, &scope_filter.get(), set_tasks);
+    refetch(m, view_mode, month, week, day, year, decade, &scope_filter.get(), set_tasks);
 }
 
 /// Clears every scope dimension (restores the unfiltered result set) and refetches.
@@ -533,12 +576,12 @@ fn clear_scope(
     m: AppModel,
     scope_filter: RwSignal<CalendarScopeFilter>,
     view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>,
+    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
     set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
     scope_filter.set(CalendarScopeFilter::default());
     save_scope_filter(&scope_filter.get());
-    refetch(m, view_mode, month, week, day, year, &scope_filter.get(), set_tasks);
+    refetch(m, view_mode, month, week, day, year, decade, &scope_filter.get(), set_tasks);
 }
 
 /// Jumps from the year view into month view on one specific month: sets the month
@@ -546,14 +589,14 @@ fn clear_scope(
 fn jump_to_month(
     m: AppModel, target: Month,
     view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>,
+    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
     scope_filter: RwSignal<CalendarScopeFilter>, set_month: WriteSignal<Month>,
     set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
     set_month.set(target);
     view_mode.set(CalView::Month);
     save_view(CalView::Month);
-    refetch(m, view_mode, month, week, day, year, &scope_filter.get(), set_tasks);
+    refetch(m, view_mode, month, week, day, year, decade, &scope_filter.get(), set_tasks);
 }
 
 /// Jumps from the month/week view into the Day view of one specific date: sets the day
@@ -561,14 +604,29 @@ fn jump_to_month(
 fn jump_to_day(
     m: AppModel, target: Day,
     view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>,
+    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
     scope_filter: RwSignal<CalendarScopeFilter>, set_day: WriteSignal<Day>,
     set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
     set_day.set(target);
     view_mode.set(CalView::Day);
     save_view(CalView::Day);
-    refetch(m, view_mode, month, week, day, year, &scope_filter.get(), set_tasks);
+    refetch(m, view_mode, month, week, day, year, decade, &scope_filter.get(), set_tasks);
+}
+
+/// Jumps from the decade view into year view on one specific year: sets the year
+/// anchor and the view mode together so the refetch covers exactly that year (task 170).
+fn jump_to_year(
+    m: AppModel, target: Year,
+    view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
+    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
+    scope_filter: RwSignal<CalendarScopeFilter>, set_year: WriteSignal<Year>,
+    set_tasks: WriteSignal<Vec<CalendarTask>>,
+) {
+    set_year.set(target);
+    view_mode.set(CalView::Year);
+    save_view(CalView::Year);
+    refetch(m, view_mode, month, week, day, year, decade, &scope_filter.get(), set_tasks);
 }
 
 fn chip_from(t: &CalendarTask, kind: ChipKind) -> Chip {
@@ -614,6 +672,27 @@ fn chips_for_day(tasks: &[CalendarTask], filter: &CalendarDateFilter, key: &str)
 /// a chip there, independent of the filter toggles.
 fn month_chip_count(tasks: &[CalendarTask], filter: &CalendarDateFilter, year: u32, mon: u32) -> usize {
     let prefix = format!("{year:04}-{mon:02}");
+    let mut ids = HashSet::new();
+    for t in tasks.iter().filter(|t| {
+        (t.is_milestone && t.due_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
+            || (filter.start && t.has_start_date && t.start_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
+            || (filter.due && t.has_due_date && t.due_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
+            || (filter.added && t.added_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
+            || (filter.finished && t.done_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
+            || (filter.released && t.released_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
+    }) {
+        ids.insert(t.id); // base card and its occurrence rows share the id → counted once
+    }
+    ids.len()
+}
+
+/// Distinct cards with at least one *enabled* date field inside calendar year `year` —
+/// drives the per-year count badge in the decade view (task 170). Same rules as
+/// [`month_chip_count`]: a card counts once no matter how many of its dates fall in the
+/// year, disabled fields contribute nothing, and milestone rows count whenever their
+/// due date falls in the year.
+fn year_chip_count(tasks: &[CalendarTask], filter: &CalendarDateFilter, year: u32) -> usize {
+    let prefix = format!("{year:04}");
     let mut ids = HashSet::new();
     for t in tasks.iter().filter(|t| {
         (t.is_milestone && t.due_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
@@ -788,7 +867,7 @@ fn finish_chip_drag(
     chip_drag: ReadSignal<Option<ChipDrag>>, set_chip_drag: WriteSignal<Option<ChipDrag>>,
     hover_day: RwSignal<String>,
     view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>,
+    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
     scope_filter: RwSignal<CalendarScopeFilter>, set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
     let Some(drag) = chip_drag.get() else { return; };
@@ -809,6 +888,7 @@ fn finish_chip_drag(
                     CalView::Week => week.get().range(),
                     CalView::Month => month.get().range(),
                     CalView::Year => year.get().range(),
+                    CalView::Decade => decade.get().range(),
                 };
                 fetch_range(m, from, to, &scope_filter.get(), set_tasks).await;
             }
@@ -825,7 +905,7 @@ fn finish_chip_drag(
 fn open_day_from_grid(
     ev: &web_sys::MouseEvent, suppress_click: RwSignal<bool>,
     m: AppModel, view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>,
+    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
     scope_filter: RwSignal<CalendarScopeFilter>, set_day: WriteSignal<Day>,
     set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
@@ -835,7 +915,7 @@ fn open_day_from_grid(
     let Ok(Some(cell)) = target.closest(".cal-cell[data-day]") else { return };
     let Some(key) = cell.get_attribute("data-day") else { return };
     let Some(d) = Day::from_key(&key) else { return };
-    jump_to_day(m, d, view_mode, month, week, day, year, scope_filter, set_day, set_tasks);
+    jump_to_day(m, d, view_mode, month, week, day, year, decade, scope_filter, set_day, set_tasks);
 }
 
 /// Main area to the right of the sidebar (calendar tab).
@@ -844,6 +924,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
     let (week, set_week) = signal::<Week>(Week::today());
     let (day, set_day) = signal::<Day>(Day::today());
     let (year, set_year) = signal::<Year>(Year::today());
+    let (decade, set_decade) = signal::<Decade>(Decade::today());
     let view_mode = RwSignal::new(load_view());
     let (tasks, set_tasks) = signal::<Vec<CalendarTask>>(Vec::new());
     let dates = RwSignal::new(load_date_filter());
@@ -894,6 +975,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
         CalView::Week => week.get().range(),
         CalView::Month => month.get().range(),
         CalView::Year => year.get().range(),
+        CalView::Decade => decade.get().range(),
     });
     let scope0 = untrack(|| scope_filter.get().clone());
     leptos::task::spawn_local(async move {
@@ -919,13 +1001,13 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                     if hover_day.get() != key { set_drop_highlight(&key); hover_day.set(key); }
                 }
             }
-            on:pointerup=move |ev| { set_pending_drag.set(None); finish_chip_drag(m, &ev, chip_drag, set_chip_drag, hover_day, view_mode, month, week, day, year, scope_filter, set_tasks); }
+            on:pointerup=move |ev| { set_pending_drag.set(None); finish_chip_drag(m, &ev, chip_drag, set_chip_drag, hover_day, view_mode, month, week, day, year, decade, scope_filter, set_tasks); }
             on:pointercancel=move |_| { set_pending_drag.set(None); set_chip_drag.set(None); hover_day.set(String::new()); suppress_click.set(false); set_drop_highlight(""); }
         >
             <header class="cal-head">
                 <div>
-                    <span class="cal-kicker">{move || match view_mode.get() { CalView::Day => "DAILY PLANNING", CalView::Week => "WEEKLY PLANNING", CalView::Month => "MONTHLY PLANNING", CalView::Year => "YEARLY PLANNING" }}</span>
-                    <h2>{move || match view_mode.get() { CalView::Day => day.get().label(), CalView::Week => week.get().label(), CalView::Month => month.get().label(), CalView::Year => year.get().label() }}</h2>
+                    <span class="cal-kicker">{move || match view_mode.get() { CalView::Day => "DAILY PLANNING", CalView::Week => "WEEKLY PLANNING", CalView::Month => "MONTHLY PLANNING", CalView::Year => "YEARLY PLANNING", CalView::Decade => "DECADE PLANNING" }}</span>
+                    <h2>{move || match view_mode.get() { CalView::Day => day.get().label(), CalView::Week => week.get().label(), CalView::Month => month.get().label(), CalView::Year => year.get().label(), CalView::Decade => decade.get().label() }}</h2>
                     <p>"Cards shown by the enabled date fields"</p>
                 </div>
                 <div class="cal-summary" aria-label="Calendar summary">
@@ -935,10 +1017,11 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                 </div>
                 <div class="cal-head-right">
                     <div class="cal-view-toggle" role="group" aria-label="Calendar view">
-                        <button class="chip" class:active=move || view_mode.get() == CalView::Day type="button" on:click=move |_| switch_view(m, CalView::Day, view_mode, month, week, day, year, scope_filter, set_tasks)>Day</button>
-                        <button class="chip" class:active=move || view_mode.get() == CalView::Week type="button" on:click=move |_| switch_view(m, CalView::Week, view_mode, month, week, day, year, scope_filter, set_tasks)>Week</button>
-                        <button class="chip" class:active=move || view_mode.get() == CalView::Month type="button" on:click=move |_| switch_view(m, CalView::Month, view_mode, month, week, day, year, scope_filter, set_tasks)>Month</button>
-                        <button class="chip" class:active=move || view_mode.get() == CalView::Year type="button" on:click=move |_| switch_view(m, CalView::Year, view_mode, month, week, day, year, scope_filter, set_tasks)>Year</button>
+                        <button class="chip" class:active=move || view_mode.get() == CalView::Day type="button" on:click=move |_| switch_view(m, CalView::Day, view_mode, month, week, day, year, decade, scope_filter, set_tasks)>Day</button>
+                        <button class="chip" class:active=move || view_mode.get() == CalView::Week type="button" on:click=move |_| switch_view(m, CalView::Week, view_mode, month, week, day, year, decade, scope_filter, set_tasks)>Week</button>
+                        <button class="chip" class:active=move || view_mode.get() == CalView::Month type="button" on:click=move |_| switch_view(m, CalView::Month, view_mode, month, week, day, year, decade, scope_filter, set_tasks)>Month</button>
+                        <button class="chip" class:active=move || view_mode.get() == CalView::Year type="button" on:click=move |_| switch_view(m, CalView::Year, view_mode, month, week, day, year, decade, scope_filter, set_tasks)>Year</button>
+                        <button class="chip" class:active=move || view_mode.get() == CalView::Decade type="button" on:click=move |_| switch_view(m, CalView::Decade, view_mode, month, week, day, year, decade, scope_filter, set_tasks)>Decade</button>
                     </div>
                     <div class="cal-date-filters" aria-label="Date field filters">
                         <label class="cal-date-toggle">
@@ -973,9 +1056,9 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                         </label>
                     </div>
                     <div class="cal-nav">
-                        <button class="icon-btn" title="Previous period" aria-label="Previous period" on:click=move |_| navigate(m, -1, view_mode, month, week, day, year, scope_filter, set_month, set_week, set_day, set_year, set_tasks)><ChevronLeft size=18 /></button>
-                        <button class="btn quiet" type="button" on:click=move |_| navigate(m, 0, view_mode, month, week, day, year, scope_filter, set_month, set_week, set_day, set_year, set_tasks)>Today</button>
-                        <button class="icon-btn" title="Next period" aria-label="Next period" on:click=move |_| navigate(m, 1, view_mode, month, week, day, year, scope_filter, set_month, set_week, set_day, set_year, set_tasks)><ChevronRight size=18 /></button>
+                        <button class="icon-btn" title="Previous period" aria-label="Previous period" on:click=move |_| navigate(m, -1, view_mode, month, week, day, year, decade, scope_filter, set_month, set_week, set_day, set_year, set_decade, set_tasks)><ChevronLeft size=18 /></button>
+                        <button class="btn quiet" type="button" on:click=move |_| navigate(m, 0, view_mode, month, week, day, year, decade, scope_filter, set_month, set_week, set_day, set_year, set_decade, set_tasks)>Today</button>
+                        <button class="icon-btn" title="Next period" aria-label="Next period" on:click=move |_| navigate(m, 1, view_mode, month, week, day, year, decade, scope_filter, set_month, set_week, set_day, set_year, set_decade, set_tasks)><ChevronRight size=18 /></button>
                     </div>
                 </div>
             </header>
@@ -985,27 +1068,27 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                     m.boards.get().iter().map(|b| {
                         let id = b.id;
                         let name = b.name.clone();
-                        view! { <button class="chip" class:active=move || scope_filter.get().boards.contains(&id) type="button" on:click=move |_| toggle_scope_id(m, ScopeDim::Board, id, scope_filter, view_mode, month, week, day, year, set_tasks)>...{name}</button> }
+                        view! { <button class="chip" class:active=move || scope_filter.get().boards.contains(&id) type="button" on:click=move |_| toggle_scope_id(m, ScopeDim::Board, id, scope_filter, view_mode, month, week, day, year, decade, set_tasks)>...{name}</button> }
                     }).collect::<Vec<_>>()
                 }}</div></div>
                 <div class="cal-scope-group"><span>"Tags"</span><div class="chips">{move || {
                     all_tags.get().iter().map(|t| {
                         let id = t.id;
                         let name = t.name.clone();
-                        view! { <button class="chip" class:active=move || scope_filter.get().tags.contains(&id) type="button" on:click=move |_| toggle_scope_id(m, ScopeDim::Tag, id, scope_filter, view_mode, month, week, day, year, set_tasks)>...{name}</button> }
+                        view! { <button class="chip" class:active=move || scope_filter.get().tags.contains(&id) type="button" on:click=move |_| toggle_scope_id(m, ScopeDim::Tag, id, scope_filter, view_mode, month, week, day, year, decade, set_tasks)>...{name}</button> }
                     }).collect::<Vec<_>>()
                 }}</div></div>
                 <div class="cal-scope-group"><span>"Members"</span><div class="chips">{move || {
                     m.members.get().iter().map(|mem| {
                         let id = mem.id;
                         let name = mem.name.clone();
-                        view! { <button class="chip" class:active=move || scope_filter.get().members.contains(&id) type="button" on:click=move |_| toggle_scope_id(m, ScopeDim::Member, id, scope_filter, view_mode, month, week, day, year, set_tasks)>...{name}</button> }
+                        view! { <button class="chip" class:active=move || scope_filter.get().members.contains(&id) type="button" on:click=move |_| toggle_scope_id(m, ScopeDim::Member, id, scope_filter, view_mode, month, week, day, year, decade, set_tasks)>...{name}</button> }
                     }).collect::<Vec<_>>()
                 }}</div></div>
                 {move || if scope_filter.get().boards.is_empty() && scope_filter.get().tags.is_empty() && scope_filter.get().members.is_empty() {
                     None
                 } else {
-                    Some(view! { <button class="chip cal-scope-clear" type="button" on:click=move |_| clear_scope(m, scope_filter, view_mode, month, week, day, year, set_tasks)>Clear filters</button> }.into_any())
+                    Some(view! { <button class="chip cal-scope-clear" type="button" on:click=move |_| clear_scope(m, scope_filter, view_mode, month, week, day, year, decade, set_tasks)>Clear filters</button> }.into_any())
                 }}
             </div>
 
@@ -1035,7 +1118,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                                 .collect::<Vec<_>>()
                         }</div>
 
-                        <div class="cal-grid" on:click=move |ev| open_day_from_grid(&ev, suppress_click, m.clone(), view_mode, month, week, day, year, scope_filter, set_day, set_tasks)>{move || {
+                        <div class="cal-grid" on:click=move |ev| open_day_from_grid(&ev, suppress_click, m.clone(), view_mode, month, week, day, year, decade, scope_filter, set_day, set_tasks)>{move || {
                             let mth = month.get();
                             let ts = tasks.get();
                             let now = js_sys::Date::new_0();
@@ -1069,7 +1152,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                                 .collect::<Vec<_>>()
                         }</div>
 
-                        <div class="cal-grid" on:click=move |ev| open_day_from_grid(&ev, suppress_click, m.clone(), view_mode, month, week, day, year, scope_filter, set_day, set_tasks)>{move || {
+                        <div class="cal-grid" on:click=move |ev| open_day_from_grid(&ev, suppress_click, m.clone(), view_mode, month, week, day, year, decade, scope_filter, set_day, set_tasks)>{move || {
                             let wk = week.get();
                             let ts = tasks.get();
                             let d = dates.get();
@@ -1088,9 +1171,24 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                             let df = dates.get();
                             (1..=12).map(|mon| {
                                 let count = month_chip_count(&ts, &df, y.year, mon);
-                                view! { <button class="cal-monthcell" type="button" on:click=move |_| jump_to_month(m.clone(), Month::new(y.year, mon), view_mode, month, week, day, year, scope_filter, set_month, set_tasks)>
+                                view! { <button class="cal-monthcell" type="button" on:click=move |_| jump_to_month(m.clone(), Month::new(y.year, mon), view_mode, month, week, day, year, decade, scope_filter, set_month, set_tasks)>
                                     <span class="cal-monthname">{MONTH_NAMES_SHORT[(mon - 1) as usize].to_string()}</span>
                                     {if count == 0 { None } else { Some(view! { <span class="cal-monthcount">{count.to_string()}</span> }) }}
+                                </button> }
+                            }).collect::<Vec<_>>()
+                        }}
+                        </div>
+                    </section> }.into_any(),
+                    CalView::Decade => view! { <section class="cal-month-panel cal-decade-panel">
+                        <div class="cal-grid">{move || {
+                            let d = decade.get();
+                            let ts = tasks.get();
+                            let df = dates.get();
+                            d.years().iter().map(|&y| {
+                                let count = year_chip_count(&ts, &df, y);
+                                view! { <button class="cal-yearcell" type="button" on:click=move |_| jump_to_year(m.clone(), Year { year: y }, view_mode, month, week, day, year, decade, scope_filter, set_year, set_tasks)>
+                                    <span class="cal-yearname">{y.to_string()}</span>
+                                    {if count == 0 { None } else { Some(view! { <span class="cal-yearcount">{count.to_string()}</span> }) }}
                                 </button> }
                             }).collect::<Vec<_>>()
                         }}
@@ -1476,5 +1574,70 @@ mod tests {
         assert!(Day::from_key("2026-09-32").is_none()); // day out of range
         assert!(Day::from_key("garbage").is_none());
         assert!(Day::from_key("").is_none());
+    }
+
+    #[test]
+    fn decade_label_shows_the_first_and_last_year() {
+        assert_eq!(Decade { year: 2020 }.label(), "2020 – 2029");
+        assert_eq!(Decade { year: 1 }.label(), "1 – 10");
+    }
+
+    #[test]
+    fn decade_range_spans_ten_years() {
+        let (from, to) = Decade { year: 2020 }.range();
+        assert_eq!(from, "2020-01-01T00:00:00.000Z");
+        assert_eq!(to, "2030-01-01T00:00:00.000Z"); // half-open: 2029 is included
+    }
+
+    #[test]
+    fn decade_shift_moves_by_decades_and_clamps_at_the_first() {
+        assert_eq!(Decade { year: 2020 }.shift(1).year, 2030);
+        assert_eq!(Decade { year: 2020 }.shift(-1).year, 2010);
+        assert_eq!(Decade { year: 2010 }.shift(-5).year, 1960);
+        assert_eq!(Decade { year: 30 }.shift(-5).year, 1); // clamped at the first decade
+    }
+
+    #[test]
+    fn decade_years_lists_all_ten_in_order() {
+        let years = Decade { year: 2020 }.years();
+        assert_eq!(years, [2020, 2021, 2022, 2023, 2024, 2025, 2026, 2027, 2028, 2029]);
+    }
+
+    #[test]
+    fn year_chip_count_counts_distinct_cards_per_year() {
+        let mut a = task("Card A");
+        a.has_start_date = true;
+        a.start_datetime = Some("2026-03-15T08:00:00.000Z".into());
+        let mut b = task("Card B");
+        b.id = 7;
+        b.has_due_date = true;
+        b.due_datetime = Some("2026-11-02T17:00:00.000Z".into());
+        let c = task("Card C"); // no dates — never counted
+
+        let filter = CalendarDateFilter::default();
+        assert_eq!(year_chip_count(&[a.clone(), b.clone(), c], &filter, 2026), 2);
+        assert_eq!(year_chip_count(std::slice::from_ref(&a), &filter, 2027), 0);
+
+        // A card with two enabled dates in the same year still counts once.
+        let mut d = task("Card D");
+        d.id = 8;
+        d.has_start_date = true;
+        d.start_datetime = Some("2026-01-05T08:00:00.000Z".into());
+        d.has_due_date = true;
+        d.due_datetime = Some("2026-09-30T17:00:00.000Z".into());
+        assert_eq!(year_chip_count(std::slice::from_ref(&d), &filter, 2026), 1);
+
+        // Disabled fields contribute nothing (added is off by default).
+        let mut e = task("Card E");
+        e.id = 9;
+        e.added_datetime = Some("2026-05-01T09:00:00.000Z".into());
+        assert_eq!(year_chip_count(std::slice::from_ref(&e), &filter, 2026), 0);
+
+        // Milestones count by due date regardless of the toggles (same rule as months).
+        let mut f = task("Milestone F");
+        f.id = 10;
+        f.is_milestone = true;
+        f.due_datetime = Some("2026-07-04T09:00:00.000Z".into());
+        assert_eq!(year_chip_count(std::slice::from_ref(&f), &filter, 2026), 1);
     }
 }
