@@ -1901,8 +1901,12 @@ fn board_html(board: &Board) -> String {
 async fn add_list_flow(m: AppModel, board_id: i64, name: String) {
     crate::ipc::dbg_log(&format!("add_list start board={board_id} name={name:?}")).await;
     match crate::ipc::add_list(board_id, name).await {
-        Ok(_) => {
+        Ok(list_id) => {
             set_status(m, "List added");
+            // Offer a "Go there…" jump to the new list (card 150), like card moves.
+            // Set after `set_status` because any fresh status clears a pending action;
+            // centering retries on a timer until the refreshed column shell is mounted.
+            m.move_notice.set(Some(crate::app::MoveNotice { board_id, list_id }));
             refresh_board(m).await;
             crate::ipc::dbg_log(&format!("add_list applied board={board_id}")).await;
         }
