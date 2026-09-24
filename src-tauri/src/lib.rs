@@ -183,6 +183,12 @@ fn task_detail(task_id: i64, state: State<'_, AppState>) -> Result<Task, String>
     with_db(&state, |conn| query::task_detail(conn, task_id)).map_err(|e| e.to_string())
 }
 
+/// Resolves a comment id to its owning card (Ctrl+G "Go to" comment targets).
+#[tauri::command]
+fn task_for_comment(comment_id: i64, state: State<'_, AppState>) -> Result<i64, String> {
+    with_db(&state, |conn| query::find_task_for_comment(conn, comment_id)).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn rename_board(board_id: i64, name: String, state: State<'_, AppState>) -> Result<(), String> {
     with_db(&state, |conn| mutate::rename_board(conn, board_id, &name)).map_err(|e| e.to_string())
@@ -1349,7 +1355,7 @@ pub fn run() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             dbg_log,
-            list_boards, open_board, board_lists, list_page, task_detail, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, save_board_auto_assign_tags, remove_board,
+            list_boards, open_board, board_lists, list_page, task_detail, task_for_comment, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, save_board_auto_assign_tags, remove_board,
             list_notes, create_note, save_note, remove_note,
             transcribe_audio, scan_comfyui_instances,
             voice::native_voice_status, voice::install_native_voice_models,
@@ -1860,6 +1866,23 @@ mod compatibility_tests {
         let board = load(&dbh, bid);
         assert!(board.tags.is_empty());
         assert!(board.lists[0].tasks[0].tags.is_empty());
+    }
+
+    #[test]
+    fn find_task_for_comment_resolves_owner_and_rejects_unknown_ids() {
+        let dbh = open_test_db();
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Work", None)).unwrap();
+        let l1: i64 = load(&dbh, bid).lists[0].id;
+        let t1: i64 = dbh.with_conn(|c| mutate::add_task(c, l1, "task")).unwrap();
+
+        // A comment resolves to the card that owns it.
+        let cid: i64 = dbh.with_conn(|c| mutate::add_comment(c, t1, "hello")).unwrap();
+        assert_eq!(dbh.with_conn(|c| query::find_task_for_comment(c, cid)).unwrap(), t1);
+
+        // Unknown ids (never inserted or hard-deleted) report no rows.
+        assert!(dbh.with_conn(|c| query::find_task_for_comment(c, 99_999)).is_err());
+        dbh.with_conn(|c| mutate::delete_comment(c, cid)).unwrap();
+        assert!(dbh.with_conn(|c| query::find_task_for_comment(c, cid)).is_err());
     }
 
     #[test]

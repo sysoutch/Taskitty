@@ -1,0 +1,91 @@
+// Ctrl+G "Go to" palette: jump by board/list/task/comment id (Task 181).
+// The z-index sits above every other overlay (context-menu host is 300,
+// done-note 210) so the palette can be opened from any surface.
+
+.go-to-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 400;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 12vh 24px 24px;
+    background: rgba(4, 6, 9, .58);
+    backdrop-filter: blur(2px);
+}
+
+.go-to-dialog {
+    width: min(560px, 94vw);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 16px 12px;
+    color: var(--text);
+    background: var(--surface-raised);
+    border: 1px solid var(--line-strong);
+    border-radius: 11px;
+    box-shadow: 0 22px 56px rgba(0, 0, 0, .5);
+}
+
+.go-to-input {
+    width: 100%;
+    min-height: 40px;
+    padding: 9px 12px;
+    color: var(--text);
+    background: var(--shell);
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    font-size: 15px;
+    outline: none;
+
+    &:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
+    }
+
+    &::placeholder {
+        color: var(--muted);
+    }
+}
+
+.go-to-hints {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 12px;
+
+    code {
+        padding: 2px 7px;
+        border-radius: 5px;
+        color: var(--text-soft);
+        background: var(--surface-hover);
+        border: 1px solid var(--line);
+        font-family: inherit;
+    }
+
+    .muted {
+        margin-left: auto;
+        color: var(--muted);
+    }
+}
+
+/* Targeted comment highlight (Go to → comment): a brief accent ring that fades
+   out. Ring/glow only — no background change — so done-note rows keep their
+   success tint and the end state never snaps. JS removes .tk-flash after the
+   animation window so a repeat flash can retrigger. */
+.comment.tk-flash {
+    animation: tk-comment-flash 1.2s ease-out;
+}
+
+@keyframes tk-comment-flash {
+    0% {
+        box-shadow: inset 0 0 0 2px var(--accent), 0 0 16px color-mix(in srgb, var(--accent) 45%, transparent);
+    }
+    70% {
+        box-shadow: inset 0 0 0 2px var(--accent), 0 0 16px color-mix(in srgb, var(--accent) 30%, transparent);
+    }
+    100% {
+        box-shadow: none;
+    }
+}

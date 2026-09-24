@@ -181,6 +181,13 @@ pub async fn task_detail(task_id: i64) -> Result<Task, String> {
     invoke("task_detail", one("taskId", serde_json::json!(task_id))).await
 }
 
+/// `task_for_comment(commentId)` → the card that owns a comment (Ctrl+G "Go to"
+/// comment targets). Errors when the id is unknown.
+pub async fn task_for_comment(comment_id: i64) -> Result<i64, String> {
+    if !is_tauri() { return browser_get(&format!("/browser-api/comments/{comment_id}/task")).await; }
+    invoke("task_for_comment", one("commentId", serde_json::json!(comment_id))).await
+}
+
 /// One file from a Markdown export: its suggested filename plus rendered text.
 #[derive(serde::Deserialize)]
 pub struct ExportFile {

@@ -678,6 +678,12 @@ pub fn task_detail(conn: &Connection, task_id: i64) -> Result<Task, Error> {
     Ok(tasks.into_iter().next().unwrap())
 }
 
+/// The card that owns comment `comment_id` (Ctrl+G "Go to" comment targets).
+/// Comments are never soft-deleted, so a missing row means the id is unknown.
+pub fn find_task_for_comment(conn: &Connection, comment_id: i64) -> Result<i64, Error> {
+    conn.query_row("SELECT card_id FROM comment WHERE id = ?", params![comment_id], |r| r.get(0))
+}
+
 // ---------------------------------------------------------------------------
 // Milestones (global — Unity's milestones panel spans all boards)
 // ---------------------------------------------------------------------------

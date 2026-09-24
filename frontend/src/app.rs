@@ -75,6 +75,7 @@ fn close_transient_surfaces(m: AppModel) {
     close_open_popovers();
     close_task_context(m);
     m.settings_open.set(false);
+    m.go_to_open.set(false);
     m.comments_task_id.set(None);
     m.comments_pinned.set(false);
     m.done_note_task.set(None);
@@ -338,6 +339,10 @@ pub struct AppModel {
     pub filter_panel_open: RwSignal<bool>,
     /// Whether the settings overlay (rail-footer gear button) is open.
     pub settings_open: RwSignal<bool>,
+    /// Whether the Ctrl+G "Go to" dialog (jump by board/list/task/comment id) is open.
+    pub go_to_open: RwSignal<bool>,
+    /// Raw text of the Go-to input (`board 3`, `list 6`, `task 181`, `comment 42`).
+    pub go_to_query: RwSignal<String>,
     /// Workspaces known to the backend (default first; `active` = open now).
     pub workspaces: RwSignal<Vec<crate::ipc::WorkspaceEntry>>,
     /// Named groups for categorizing workspaces (registry order = display order).
@@ -1541,8 +1546,8 @@ pub async fn navigate_tk_ref(m: AppModel, ref_: TkRef) {
         TkRef::WorkspaceGroup(key) => {
             // The key is a stable alias or a legacy numeric id; the group list is
             // authoritative once loaded (only trust an unknown key while it is still
-            // empty, i.e. initial load in flight).
-            let groups = m.workspace_groups.get();
+            // empty, i.e. initial load in flight). Untracked: one-shot navigation read.
+            let groups = m.workspace_groups.get_untracked();
             let known = groups.iter().any(|g| {
                 (!g.alias.is_empty() && g.alias.eq_ignore_ascii_case(&key)) || g.id.to_string() == key
             });
@@ -1558,7 +1563,8 @@ pub async fn navigate_tk_ref(m: AppModel, ref_: TkRef) {
         TkRef::Board(id) => {
             // The sidebar summary is authoritative once loaded; only trust an
             // unknown id while it is still empty (initial load in flight).
-            let boards = m.boards.get();
+            // Untracked: one-shot navigation read.
+            let boards = m.boards.get_untracked();
             if !boards.is_empty() && !boards.iter().any(|b| b.id == id) {
                 set_status(m, format!("Board #{id} not found"));
                 return;
@@ -1652,6 +1658,217 @@ fn center_on_list_in_board(m: AppModel, board_id: i64, list_id: i64) {
         }
     } else if list_id > 0 && !crate::board::center_on_list(list_id) {
         wait_then_center_list(m, list_id, 25);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Ctrl+G "Go to": jump by board/list/task/comment id (Task 181)
+// ---------------------------------------------------------------------------
+
+/// Target of a Go-to query (Ctrl+G / Cmd+G).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoToTarget {
+    Board(i64),
+    List(i64),
+    Task(i64),
+    Comment(i64),
+}
+
+fn digits_only(s: &str) -> bool { !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) }
+
+/// Parses the raw text of a Go-to input into a target. Accepted forms (case-
+/// insensitive): `board 3`, `list 6` (`column 6`), `task 181` (`card 181`),
+/// `comment 42`; in-card reference syntax `#tk:board-3` / `#tk:list-6` /
+/// `#tk:task-153`; and a bare number, which is treated as a task id.
+pub fn parse_go_to(raw: &str) -> Option<GoToTarget> {
+    let text = raw.trim();
+    if text.is_empty() { return None; }
+
+    // In-card reference syntax (#tk:<kind>-<id>, mirroring the markdown tokens).
+    if let Some(rest) = text.strip_prefix('#') {
+        let lower = rest.to_ascii_lowercase();
+        if let Some(body) = lower.strip_prefix("tk:") {
+            for kind in ["board", "list", "task"] {
+                if let Some(num) = body.strip_prefix(kind).and_then(|s| s.strip_prefix('-')) {
+                    if digits_only(num) {
+                        return match (kind, num.parse::<i64>()) {
+                            ("board", Ok(id)) => Some(GoToTarget::Board(id)),
+                            ("list", Ok(id)) => Some(GoToTarget::List(id)),
+                            ("task", Ok(id)) => Some(GoToTarget::Task(id)),
+                            _ => None,
+                        };
+                    }
+                }
+            }
+        }
+        return None; // starts with '#' but is not a #tk: reference → invalid
+    }
+
+    let mut parts = text.split_whitespace();
+    match (parts.next(), parts.next()) {
+        (Some(word), Some(id)) if digits_only(id) => {
+            let id: i64 = id.parse().ok()?;
+            Some(match word.to_ascii_lowercase().as_str() {
+                "board" | "boards" => GoToTarget::Board(id),
+                "list" | "lists" | "column" => GoToTarget::List(id),
+                "task" | "tasks" | "card" | "cards" => GoToTarget::Task(id),
+                "comment" | "comments" => GoToTarget::Comment(id),
+                _ => return None,
+            })
+        }
+        (Some(word), None) if digits_only(word) => Some(GoToTarget::Task(word.parse::<i64>().ok()?)),
+        _ => None,
+    }
+}
+
+/// Navigates to a Go-to target: board/list/task reuse the `#tk:` reference path;
+/// comment resolves its owning card, opens the focused comments surface and
+/// scrolls the target row into view with a brief flash.
+pub async fn go_to_target(m: AppModel, target: GoToTarget) {
+    match target {
+        GoToTarget::Board(id) => navigate_tk_ref(m, TkRef::Board(id)).await,
+        GoToTarget::List(id) => navigate_tk_ref(m, TkRef::List(id)).await,
+        GoToTarget::Task(id) => navigate_tk_ref(m, TkRef::Task(id)).await,
+        GoToTarget::Comment(id) => {
+            let task_id = match crate::ipc::task_for_comment(id).await {
+                Ok(task_id) => task_id,
+                Err(e) => { set_status(m, format!("comment #{id}: {e}")); return; }
+            };
+            ensure_detail(m, task_id).await;
+            let Some(task) = find_resident_or_cached(m, task_id) else {
+                set_status(m, format!("Task #{task_id} not found"));
+                return;
+            };
+            if let Ok(board_id) = find_board_for_list(m.clone(), task.list_id).await {
+                center_on_list_in_board(m, board_id, task.list_id);
+            }
+            m.comments_task_id.set(Some(task_id));
+            wait_then_flash_comment(id, 40);
+        }
+    }
+}
+
+/// Retries [`flash_comment_row`] on a timer — the comments surface (or its
+/// task's details) may still be mounting right after open.
+fn wait_then_flash_comment(comment_id: i64, attempts_left: u32) {
+    let Some(window) = web_sys::window() else { return };
+    let callback = Closure::once_into_js(move || {
+        if !flash_comment_row(comment_id) && attempts_left > 1 {
+            wait_then_flash_comment(comment_id, attempts_left - 1);
+        }
+    });
+    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 120);
+}
+
+/// Centers the target row in the open comments list and gives it a brief accent
+/// flash. Returns false while the row is not mounted yet — callers retry on a
+/// timer. Mirrors [`crate::board::center_on_list`] for the scroll math.
+fn flash_comment_row(comment_id: i64) -> bool {
+    let selector = format!(".comments-list article[data-comment-id=\"{comment_id}\"]");
+    let Some(el) = web_sys::window().and_then(|w| w.document())
+        .and_then(|d| d.query_selector(&selector).ok().flatten())
+    else { return false; };
+    if let Some(scroller) = el.closest(".comments-list").ok().flatten()
+        .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok()) {
+        // The row's position in the scroller's content coordinates, minus a
+        // shift that centers it. Browsers clamp `scrollTop` to the max value.
+        let el_rect = el.get_bounding_client_rect();
+        let vp_rect = scroller.get_bounding_client_rect();
+        let current_top = scroller.scroll_top() as f64;
+        let content_top = current_top + (el_rect.top() - vp_rect.top());
+        let center_shift = (((scroller.client_height() / 2) as f64) - el_rect.height() / 2.0).max(0.0);
+        scroller.set_scroll_top((content_top - center_shift).max(0.0) as i32);
+    }
+    // web-sys generates the variadic IDL `add(...)`/`remove(...)` as taking an Array.
+    let _ = el.class_list().add(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str("tk-flash")));
+    // Drop the class after the animation so a repeat flash can retrigger.
+    if let Some(window) = web_sys::window() {
+        let clear = Closure::once_into_js(move || { let _ = el.class_list().remove(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str("tk-flash"))); });
+        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(clear.unchecked_ref(), 1250);
+    }
+    true
+}
+
+/// Ctrl+G "Go to" dialog: jump by board/list/task/comment id. Rendered at the
+/// app root so it floats above every view; Escape closes it through the shared
+/// transient-surface cleanup, and clicking the backdrop dismisses it too.
+pub fn GoToOverlay(m: AppModel) -> impl IntoView {
+    view! {
+        {move || if m.go_to_open.get() {
+            view! {
+                <div class="go-to-overlay" on:click=move |_| m.go_to_open.set(false)>
+                    <div class="go-to-dialog" role="dialog" aria-label="Go to" on:click=move |ev| ev.stop_propagation()>
+                        <input
+                            class="go-to-input"
+                            type="text"
+                            placeholder="board 3 · list 6 · task 181 · comment 42"
+                            prop:value=move || m.go_to_query.get()
+                            on:input=move |ev| m.go_to_query.set(crate::app::event_target_value(&ev))
+                            on:keydown=move |ev| {
+                                if ev.key() != "Enter" { return; }
+                                let query = m.go_to_query.get();
+                                match parse_go_to(&query) {
+                                    Some(target) => {
+                                        m.go_to_open.set(false);
+                                        m.go_to_query.set(String::new());
+                                        leptos::task::spawn_local(async move { go_to_target(m, target).await });
+                                    }
+                                    None => set_status(m, "Go to: use board/list/task/comment + id (or a bare task id)"),
+                                }
+                            }
+                        />
+                        <div class="go-to-hints">
+                            <code>{"board 3"}</code>
+                            <code>{"list 6"}</code>
+                            <code>{"task 181"}</code>
+                            <code>{"comment 42"}</code>
+                            <span class="muted">{"bare number = task · Enter to go · Esc to close"}</span>
+                        </div>
+                    </div>
+                </div>
+            }.into_any()
+        } else { view! {}.into_any() }}
+    }
+}
+
+#[cfg(test)]
+mod go_to_tests {
+    use super::*;
+
+    #[test]
+    fn parses_keyword_forms() {
+        assert_eq!(parse_go_to("board 3"), Some(GoToTarget::Board(3)));
+        assert_eq!(parse_go_to("BOARD 3"), Some(GoToTarget::Board(3)));
+        assert_eq!(parse_go_to("list 6"), Some(GoToTarget::List(6)));
+        assert_eq!(parse_go_to("column 6"), Some(GoToTarget::List(6)));
+        assert_eq!(parse_go_to("task 181"), Some(GoToTarget::Task(181)));
+        assert_eq!(parse_go_to("card 181"), Some(GoToTarget::Task(181)));
+        assert_eq!(parse_go_to("comment 42"), Some(GoToTarget::Comment(42)));
+    }
+
+    #[test]
+    fn bare_number_is_a_task() {
+        assert_eq!(parse_go_to("181"), Some(GoToTarget::Task(181)));
+        assert_eq!(parse_go_to("  181  "), Some(GoToTarget::Task(181)));
+    }
+
+    #[test]
+    fn parses_in_card_ref_syntax() {
+        assert_eq!(parse_go_to("#tk:board-3"), Some(GoToTarget::Board(3)));
+        assert_eq!(parse_go_to("#TK:List-6"), Some(GoToTarget::List(6)));
+        assert_eq!(parse_go_to("#tk:task-153"), Some(GoToTarget::Task(153)));
+    }
+
+    #[test]
+    fn rejects_invalid_input() {
+        assert_eq!(parse_go_to(""), None);
+        assert_eq!(parse_go_to("   "), None);
+        assert_eq!(parse_go_to("board"), None);
+        assert_eq!(parse_go_to("board x"), None);
+        assert_eq!(parse_go_to("project 2"), None);
+        assert_eq!(parse_go_to("#tk:task-15x"), None);
+        assert_eq!(parse_go_to("#tk:comment-4"), None); // comments are not #tk: refs
+        assert_eq!(parse_go_to("#nope"), None);
     }
 }
 
@@ -2189,6 +2406,8 @@ pub fn App() -> impl IntoView {
         list_search_target: RwSignal::new(None),
         list_search_query: RwSignal::new(HashMap::new()),
         settings_open: RwSignal::new(false),
+        go_to_open: RwSignal::new(false),
+        go_to_query: RwSignal::new(String::new()),
         workspaces: RwSignal::new(Vec::new()),
         workspace_groups: RwSignal::new(Vec::new()),
         tk_preview: RwSignal::new(None),
@@ -2391,6 +2610,44 @@ pub fn App() -> impl IntoView {
         }) as Box<dyn FnMut(_)>);
         let _ = window.add_event_listener_with_callback("keydown", escape_listener.as_ref().unchecked_ref());
         escape_listener.forget();
+
+        // Ctrl+G / Cmd+G opens the "Go to" dialog from anywhere in the app —
+        // including while typing in an input. Pressing it again refocuses the
+        // open dialog's field (focus may have drifted). Escape closes through
+        // close_transient_surfaces above; go_to_open is part of that cleanup.
+        let goto_model = m;
+        let goto_listener = Closure::wrap(Box::new(move |event: web_sys::Event| {
+            let keyboard = event.unchecked_ref::<web_sys::KeyboardEvent>();
+            if !(keyboard.ctrl_key() || keyboard.meta_key()) { return; }
+            if !keyboard.key().eq_ignore_ascii_case("g") { return; }
+            keyboard.prevent_default();
+            if goto_model.go_to_open.get_untracked() {
+                let input = web_sys::window().and_then(|w| w.document())
+                    .and_then(|d| d.query_selector(".go-to-input").ok().flatten())
+                    .and_then(|node| node.dyn_into::<web_sys::HtmlInputElement>().ok());
+                if let Some(el) = input { el.focus(); }
+            } else {
+                goto_model.go_to_query.set(String::new());
+                goto_model.go_to_open.set(true);
+                // Auto-focus the field once it has mounted (next macrotask — the dialog
+                // rebuilds on set, but a fresh frame is safest). Mirrors the per-list
+                // search auto-focus in board.rs; a NodeRef can't be used because the
+                // dialog remounts every time it opens.
+                if let Some(window) = web_sys::window() {
+                    let focus_window = window.clone();
+                    let callback = Closure::once_into_js(move || {
+                        if let Some(doc) = focus_window.document() {
+                            if let Ok(Some(input)) = doc.query_selector(".go-to-input") {
+                                if let Some(el) = input.dyn_ref::<web_sys::HtmlElement>() { let _ = el.focus(); }
+                            }
+                        }
+                    });
+                    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0);
+                }
+            }
+        }) as Box<dyn FnMut(_)>);
+        let _ = window.add_event_listener_with_callback("keydown", goto_listener.as_ref().unchecked_ref());
+        goto_listener.forget();
     }
 
     let detached_comments = detached_comments_context();
@@ -2485,6 +2742,8 @@ pub fn App() -> impl IntoView {
                     { BoardSettingsOverlay(m.clone()) }
                     { move || if m.profile_open.get() { ProfileOverlay(m).into_any() } else { view! {}.into_any() } }
                     { move || if m.settings_open.get() { SettingsOverlay(m).into_any() } else { view! {}.into_any() } }
+                    // Task 181: Ctrl+G "Go to" palette — above every other overlay.
+                    { GoToOverlay(m.clone()) }
                 }.into_any()
             }}
             { move || if m.status.get().is_empty() {

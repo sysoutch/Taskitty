@@ -57,6 +57,15 @@ async fn browser_card_cover(State(state): State<BrowserState>, Path(id): Path<i6
     state.db.with_conn(|conn| query::card_cover(conn, id)).map(Json).map_err(db_error)
 }
 
+/// Comment id → owning card id (Ctrl+G "Go to" comment targets in browser mode).
+async fn browser_comment_task(State(state): State<BrowserState>, Path(id): Path<i64>) -> Result<Json<i64>, (StatusCode, String)> {
+    match state.db.with_conn(|conn| query::find_task_for_comment(conn, id)) {
+        Ok(task_id) => Ok(Json(task_id)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Err((StatusCode::NOT_FOUND, format!("comment {id} not found"))),
+        Err(error) => Err(db_error(error)),
+    }
+}
+
 /// Query params of GET /browser-api/calendar-tasks — mirrors the desktop
 /// `calendar_tasks` Tauri command so calendar views work in browser preview.
 #[derive(serde::Deserialize)]
@@ -279,6 +288,7 @@ async fn main() {
         .route("/browser-api/lists/{id}/page", get(browser_list_page))
         .route("/browser-api/tasks/{id}", get(browser_task))
         .route("/browser-api/tasks/{id}/cover", get(browser_card_cover))
+        .route("/browser-api/comments/{id}/task", get(browser_comment_task))
         .route("/browser-api/calendar-tasks", get(browser_calendar_tasks))
         .route("/browser-api/tags", get(browser_all_tags))
         .route("/browser-api/workspaces", get(browser_workspaces))
