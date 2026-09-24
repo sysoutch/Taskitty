@@ -212,6 +212,42 @@ async fn browser_rename_list(headers: HeaderMap, State(state): State<BrowserStat
     state.db.with_conn(|conn| mutate::rename_list(conn, id, &body.name)).map(|_| Json(json!(null))).map_err(db_error)
 }
 
+/// Body of POST /browser-api/boards/{id}/rename — renames a board (card 186),
+/// mirroring the desktop `rename_board` command.
+#[derive(serde::Deserialize)] struct RenameBoardBody { name: String }
+
+async fn browser_rename_board(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>, Json(body): Json<RenameBoardBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?; if body.name.trim().is_empty() { return Err((StatusCode::BAD_REQUEST, "board name is required".into())); }
+    state.db.with_conn(|conn| mutate::rename_board(conn, id, &body.name)).map(|_| Json(json!(null))).map_err(db_error)
+}
+
+/// DELETE /browser-api/lists/{id} — removes the list and (via FK cascade) its
+/// tasks, mirroring the desktop `remove_list` command. Needed in browser mode
+/// where Tauri IPC is absent.
+async fn browser_remove_list(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::remove_list(conn, id)).map(|_| Json(json!(null))).map_err(db_error)
+}
+
+/// Body of POST /browser-api/lists/{id}/hidden — toggles the list's board
+/// visibility, mirroring the desktop `set_list_hidden` command.
+#[derive(serde::Deserialize)] struct HiddenListBody { hidden: bool }
+
+async fn browser_set_list_hidden(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>, Json(body): Json<HiddenListBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::set_list_hidden(conn, id, body.hidden)).map(|_| Json(json!(null))).map_err(db_error)
+}
+
+/// Body of POST /browser-api/lists/{id}/move-all-tasks — moves every task from the
+/// path list into `to_list_id`, mirroring the desktop `move_all_tasks` command.
+/// Answers the moved count (the UI shows "Moved N tasks").
+#[derive(serde::Deserialize)] struct MoveAllTasksBody { to_list_id: i64 }
+
+async fn browser_move_all_tasks(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>, Json(body): Json<MoveAllTasksBody>) -> Result<Json<usize>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::move_all_tasks(conn, id, body.to_list_id)).map(Json).map_err(db_error)
+}
+
 /// GET /browser-api/workspaces — mirrors the desktop `list_workspaces` command so
 /// browser mode can resolve #tk:workspace- refs and show the known-workspaces list.
 /// Read-only against the global registry (workspaces.json); no origin check needed.
@@ -330,6 +366,10 @@ async fn main() {
         .route("/browser-api/tasks/{id}/hidden", post(browser_set_task_hidden))
         .route("/browser-api/lists/{id}/color", post(browser_set_list_color))
         .route("/browser-api/lists/{id}/rename", post(browser_rename_list))
+        .route("/browser-api/boards/{id}/rename", post(browser_rename_board))
+        .route("/browser-api/lists/{id}", delete(browser_remove_list))
+        .route("/browser-api/lists/{id}/hidden", post(browser_set_list_hidden))
+        .route("/browser-api/lists/{id}/move-all-tasks", post(browser_move_all_tasks))
         .with_state(BrowserState { db })
         .fallback_service(ServeDir::new(site_root));
 

@@ -236,7 +236,9 @@ pub async fn create_board(name: String, description: Option<String>) -> Result<i
     invoke("create_board", args).await
 }
 
+/// `rename_board(boardId, name)`; browser mode goes through /browser-api (card 186).
 pub async fn rename_board(board_id: i64, name: String) -> Result<(), String> {
+    if !is_tauri() { return browser_post::<()>(&format!("/browser-api/boards/{board_id}/rename"), serde_json::json!({ "name": name })).await; }
     let mut args = Map::new();
     args.insert("boardId".into(), serde_json::json!(board_id));
     args.insert("name".into(), Value::String(name));
@@ -270,7 +272,9 @@ pub async fn rename_list(list_id: i64, name: String) -> Result<(), String> {
     invoke::<()>("rename_list", args).await
 }
 
+/// `remove_list(listId)` → list (and its cards, via FK cascade) removed; browser mode goes through /browser-api (card 186).
 pub async fn remove_list(list_id: i64) -> Result<(), String> {
+    if !is_tauri() { return browser_delete::<()>(&format!("/browser-api/lists/{list_id}")).await; }
     invoke::<()>("remove_list", one("listId", serde_json::json!(list_id))).await
 }
 
@@ -338,7 +342,9 @@ async fn browser_delete<T: DeserializeOwned>(path: &str) -> Result<T, String> {
     serde_wasm_bindgen::from_value(body).map_err(|error| format!("bad browser API response: {error}"))
 }
 
+/// `set_list_hidden(listId, hidden)` → toggles the list's board visibility; browser mode goes through /browser-api (card 186).
 pub async fn set_list_hidden(list_id: i64, hidden: bool) -> Result<(), String> {
+    if !is_tauri() { return browser_post::<()>(&format!("/browser-api/lists/{list_id}/hidden"), serde_json::json!({ "hidden": hidden })).await; }
     let mut args = Map::new(); args.insert("listId".into(), serde_json::json!(list_id)); args.insert("hidden".into(), serde_json::json!(hidden)); invoke::<()>("set_list_hidden", args).await
 }
 
@@ -347,7 +353,9 @@ pub async fn set_list_color(list_id: i64, has_color: bool, color: Option<String>
     if !is_tauri() { return browser_post::<()>(&format!("/browser-api/lists/{list_id}/color"), serde_json::json!({ "has_color": has_color, "color": color })).await; }
     let mut args = Map::new(); args.insert("listId".into(), serde_json::json!(list_id)); args.insert("hasColor".into(), serde_json::json!(has_color)); args.insert("color".into(), serde_json::json!(color)); invoke::<()>("set_list_color", args).await
 }
+/// `move_all_tasks(fromListId, toListId)` → moved count; browser mode goes through /browser-api (card 186).
 pub async fn move_all_tasks(from_list_id: i64, to_list_id: i64) -> Result<usize, String> {
+    if !is_tauri() { return browser_post::<usize>(&format!("/browser-api/lists/{from_list_id}/move-all-tasks"), serde_json::json!({ "to_list_id": to_list_id })).await; }
     let mut args = Map::new(); args.insert("fromListId".into(), serde_json::json!(from_list_id)); args.insert("toListId".into(), serde_json::json!(to_list_id)); invoke("move_all_tasks", args).await
 }
 
