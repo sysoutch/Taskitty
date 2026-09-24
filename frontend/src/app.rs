@@ -1068,13 +1068,33 @@ pub fn set_visible_lists(m: AppModel, mut ids: Vec<i64>) {
     }
 }
 
+/// Decides whether an in-flight lazy page may still be applied when it returns.
+/// Every guard must hold; scroll invalidation is the only one relaxed for
+/// initial-restore pages (a column with no resident cards): their fetch target
+/// is fixed at the column head, so a concurrent vertical scroll can never make
+/// them stale — dropping them would leave a visible empty column with no
+/// re-trigger and starve it under continuous scrolling. Scroll position itself
+/// stays correct because `schedule_list_scroll_restore` re-applies the latest
+/// remembered position after apply; `graph_unchanged` still requires the
+/// resident prefix to be exactly as when the fetch started, so concurrent
+/// mutations or a second load filling the column in flight are dropped as before.
+fn page_apply_allowed(
+    lazy_gen_unchanged: bool,
+    scroll_gen_unchanged: bool,
+    initial_restore: bool,
+    graph_unchanged: bool,
+) -> bool {
+    lazy_gen_unchanged && graph_unchanged && (initial_restore || scroll_gen_unchanged)
+}
+
 /// Loads the next page of list `list_id` (scrolling to the end of a column's loaded cards, or a first arrival in a column).
 /// Deduped via [`ListLoadState::loading`], bounded by
 /// [`MAX_RESIDENT_TASKS`] (evicting another coldest list first — never the one
 /// being loaded, to avoid thrash), and stops at list exhaustion. A page is only
 /// applied if nothing else changed that list's resident prefix in flight; a
 /// stale page would corrupt dense ordering, so it is dropped instead (the user
-/// can re-trigger).
+/// can re-trigger). Initial-restore pages are exempt from scroll invalidation —
+/// see [`page_apply_allowed`].
 pub async fn load_more(m: AppModel, list_id: i64) {
     let board_id = m.board.get_untracked().map(|b| b.id).unwrap_or(0);
     if board_id == 0 || board_id != m.selected.get_untracked() { return; }
@@ -1097,15 +1117,21 @@ pub async fn load_more(m: AppModel, list_id: i64) {
 
     let tick = m.card_window_scroll_gen.get_untracked();
     let scroll_gen = m.list_scroll_gen.get_untracked();
+    // A page fetched for an empty column restores its first cards (fixed target at the head).
+    let initial_restore = expected_loaded == 0;
     m.list_state.update(|s| {
         if let Some(st) = s.get_mut(&list_id) { st.loading = true; st.pending_start = None; st.last_used = tick; }
     });
     match crate::ipc::list_page(list_id, expected_offset as i64, limit).await {
         Ok(page) => {
-            let apply = m.lazy_gen.get_untracked() == gen && m.selected.get_untracked() == board_id
-                && m.list_scroll_gen.get_untracked() == scroll_gen
-                && m.board.get_untracked().is_some_and(|b| b.id == board_id
-                    && b.lists.iter().find(|l| l.id == list_id).is_some_and(|l| l.tasks.len() == expected_loaded));
+            let apply = page_apply_allowed(
+                m.lazy_gen.get_untracked() == gen,
+                m.list_scroll_gen.get_untracked() == scroll_gen,
+                initial_restore,
+                m.selected.get_untracked() == board_id
+                    && m.board.get_untracked().is_some_and(|b| b.id == board_id
+                        && b.lists.iter().find(|l| l.id == list_id).is_some_and(|l| l.tasks.len() == expected_loaded)),
+            );
             if !apply {
                 m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loading = false; } });
                 crate::board::schedule_card_window_update(m);
@@ -3824,5 +3850,21 @@ mod tests {
     fn reflection_note_trims_whitespace() {
         let note = compose_reflection_note([("Findings", "\n  Pitfall found.  \n".to_string(), false)]).unwrap();
         assert_eq!(note, "Findings: Pitfall found.");
+    }
+
+    #[test]
+    fn page_apply_allowed_relaxes_scroll_invalidation_only_for_initial_restores() {
+        // Fresh state: apply for both appended pages and initial restores.
+        assert!(page_apply_allowed(true, true, false, true));
+        assert!(page_apply_allowed(true, true, true, true));
+        // A real vertical scroll in flight invalidates a page appended onto an existing prefix...
+        assert!(!page_apply_allowed(true, false, false, true));
+        // ...but never an initial-restore page: its target is fixed at the column head, so
+        // dropping it would starve a visible empty column under continuous scrolling.
+        assert!(page_apply_allowed(true, false, true, true));
+        // A full-board refetch or any concurrent change to the resident prefix always wins,
+        // even for initial restores (a second load or mutation filling the column in flight).
+        assert!(!page_apply_allowed(false, true, true, true));
+        assert!(!page_apply_allowed(true, false, true, false));
     }
 }
