@@ -28,6 +28,17 @@ pub struct WorkspaceGroup {
     /// Old registries without this field deserialize as `None` (top-level).
     #[serde(default)]
     pub parent_id: Option<i64>,
+    /// Optional short display icon (emoji or symbol) for the group head in the
+    /// sidebar; `None` renders the default folder mark. Free-form text so any
+    /// emoji works — validated to a small length cap on write. Old registries
+    /// without this field deserialize as `None`.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// Optional `#rrggbb` color for the group head mark; `None` uses the theme
+    /// accent. Stored lowercase, validated on write. Old registries without
+    /// this field deserialize as `None`.
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 /// One row of the workspace list shown to the user (IPC payload).
@@ -316,7 +327,7 @@ pub fn create_group(reg: &mut Registry, name: &str, parent_id: Option<i64>) -> R
     let id = next_group_id(reg);
     let taken: std::collections::HashSet<String> = reg.groups.iter().map(|g| g.alias.to_lowercase()).collect();
     let base = alias_from_name(clean).unwrap_or_else(|| format!("group-{id}"));
-    let group = WorkspaceGroup { id, name: clean.to_string(), alias: unique_alias(base, &taken), parent_id };
+    let group = WorkspaceGroup { id, name: clean.to_string(), alias: unique_alias(base, &taken), parent_id, icon: None, color: None };
     reg.groups.push(group.clone());
     Ok(group)
 }
@@ -344,6 +355,37 @@ pub fn rename_group(reg: &mut Registry, id: i64, name: &str) -> Result<Workspace
         .find(|g| g.id == id)
         .ok_or_else(|| format!("no workspace group with id {id}"))?;
     group.name = clean.to_string();
+    Ok(group.clone())
+}
+
+/// Updates a group's optional display style — the short `icon` (emoji/symbol)
+/// and hex `color` shown on its sidebar head. Each argument is tri-state:
+/// `None` leaves that field untouched, an empty string clears it, anything
+/// else sets it. Icons are free-form text capped at 16 characters so any emoji
+/// or symbol works; colors must be `#rrggbb` and are stored lowercase.
+pub fn set_group_style(reg: &mut Registry, id: i64, icon: Option<&str>, color: Option<&str>) -> Result<WorkspaceGroup, String> {
+    let group = reg.groups.iter_mut().find(|g| g.id == id).ok_or_else(|| format!("no workspace group with id {id}"))?;
+    if let Some(raw) = icon {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            group.icon = None;
+        } else {
+            if trimmed.chars().count() > 16 { return Err("group icon must be at most 16 characters".into()); }
+            group.icon = Some(trimmed.to_string());
+        }
+    }
+    if let Some(raw) = color {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            group.color = None;
+        } else {
+            let hex = trimmed.strip_prefix('#').ok_or_else(|| "group color must look like #rrggbb".to_string())?;
+            if hex.len() != 6 || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F')) {
+                return Err("group color must look like #rrggbb".into());
+            }
+            group.color = Some(format!("#{hex}").to_lowercase());
+        }
+    }
     Ok(group.clone())
 }
 
@@ -1347,6 +1389,55 @@ mod tests {
         // The flag is stored under the registry's own spelling of the path.
         set_favorite(&mut reg, &db_a, true).unwrap();
         assert!(reg.favorites.contains(&db_a));
+    }
+
+    #[test]
+    fn legacy_group_json_deserializes_without_style_fields() {
+        let json = r#"[{"id":1,"name":"Games","alias":"games","parent_id":null}]"#;
+        let groups: Vec<WorkspaceGroup> = serde_json::from_str(json).unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].icon, None);
+        assert_eq!(groups[0].color, None);
+
+        // A registry saved before icon/color existed roundtrips unchanged.
+        let file = temp_dir().join("workspaces.json");
+        std::fs::write(&file, r#"{"workspaces":[],"active":null,"aliases":{},"favorites":[],"groups":[{"id":1,"name":"Games","alias":"games","parent_id":null}]}"#).unwrap();
+        let reg = Registry::load(&file);
+        assert_eq!(reg.groups.len(), 1);
+        assert_eq!(reg.groups[0].icon, None);
+        assert_eq!(reg.groups[0].color, None);
+    }
+
+    #[test]
+    fn set_group_style_sets_clears_and_validates() {
+        let mut reg = Registry::default();
+        let g = create_group(&mut reg, "Games", None).unwrap();
+
+        // Set both fields; the color is normalized to lowercase.
+        let styled = set_group_style(&mut reg, g.id, Some("🎮"), Some("#FF8800")).unwrap();
+        assert_eq!(styled.icon.as_deref(), Some("🎮"));
+        assert_eq!(styled.color.as_deref(), Some("#ff8800"));
+
+        // None leaves a field untouched.
+        let kept = set_group_style(&mut reg, g.id, None, Some("#123456")).unwrap();
+        assert_eq!(kept.icon.as_deref(), Some("🎮"));
+        assert_eq!(kept.color.as_deref(), Some("#123456"));
+
+        // Empty strings clear the fields.
+        let cleared = set_group_style(&mut reg, g.id, Some(""), Some("")).unwrap();
+        assert_eq!(cleared.icon, None);
+        assert_eq!(cleared.color, None);
+
+        // Invalid values are rejected without touching the group.
+        assert!(set_group_style(&mut reg, g.id, Some(&"x".repeat(17)), None).is_err());
+        assert!(set_group_style(&mut reg, g.id, None, Some("#12345")).is_err());
+        assert!(set_group_style(&mut reg, g.id, None, Some("red")).is_err());
+        let untouched = set_group_style(&mut reg, g.id, None, None).unwrap();
+        assert_eq!(untouched.icon, None);
+        assert_eq!(untouched.color, None);
+
+        // Unknown id errors.
+        assert!(set_group_style(&mut reg, 999, Some("🎮"), None).is_err());
     }
 }
 

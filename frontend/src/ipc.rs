@@ -1026,6 +1026,12 @@ pub struct WorkspaceGroup {
     /// The id of the parent group (folder). `None` = top-level folder.
     #[serde(default)]
     pub parent_id: Option<i64>,
+    /// Optional short display icon (emoji/symbol) for the group head; `None` renders the default mark.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// Optional `#rrggbb` color for the group head mark; `None` uses the theme accent.
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 /// One entry of a folder listing (`list_dir`).
@@ -1145,6 +1151,23 @@ pub async fn rename_workspace_group(id: i64, name: String) -> Result<WorkspaceGr
     args.insert("id".into(), Value::from(id));
     args.insert("name".into(), Value::String(name));
     invoke("rename_workspace_group", args).await
+}
+
+/// `set_workspace_group_style(id, icon?, color?)` → restyled group. Each argument is
+/// tri-state: `None` leaves that field untouched, an empty string clears it, anything
+/// else sets it (icon = short text/emoji, color = `#rrggbb`).
+pub async fn set_workspace_group_style(id: i64, icon: Option<String>, color: Option<String>) -> Result<WorkspaceGroup, String> {
+    if !is_tauri() {
+        return browser_post(
+            &format!("/browser-api/workspace-groups/{id}/style"),
+            serde_json::json!({ "icon": icon, "color": color }),
+        ).await;
+    }
+    let mut args = Map::new();
+    args.insert("id".into(), Value::from(id));
+    if let Some(icon) = icon { args.insert("icon".into(), Value::String(icon)); }
+    if let Some(color) = color { args.insert("color".into(), Value::String(color)); }
+    invoke("set_workspace_group_style", args).await
 }
 
 /// `delete_workspace_group(id)` → group removed; its workspaces become ungrouped.

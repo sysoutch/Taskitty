@@ -109,6 +109,9 @@ fn browser_write_origin(headers: &HeaderMap) -> Result<(), (StatusCode, String)>
 #[derive(serde::Deserialize)] struct NewGroup { name: String, parent_id: Option<i64> }
 #[derive(serde::Deserialize)] struct MoveGroupBody { parent_id: Option<i64> }
 #[derive(serde::Deserialize)] struct RenameGroupBody { name: String }
+/// Body of POST /browser-api/workspace-groups/{id}/style. Each field is tri-state:
+/// absent/null leaves that field untouched, an empty string clears it.
+#[derive(serde::Deserialize)] struct SetGroupStyleBody { icon: Option<String>, color: Option<String> }
 #[derive(serde::Deserialize)] struct AssignGroupBody { path: String, group_id: Option<i64> }
 /// Body of POST /browser-api/boards/{id}/export-markdown — same fields as the desktop `export_markdown` command.
 #[derive(serde::Deserialize)] struct ExportBody { scope: taskitty_model::ExportScope, #[serde(default = "default_export_format")] format: taskitty_model::ExportFormat, list_id: Option<i64>, task_id: Option<i64>, filter: Option<taskitty_model::CardFilter> }
@@ -297,6 +300,19 @@ async fn browser_rename_workspace_group(headers: HeaderMap, Path(id): Path<i64>,
     Ok(Json(group))
 }
 
+/// POST /browser-api/workspace-groups/{id}/style — mirrors the desktop
+/// `set_workspace_group_style` command. Each field is tri-state: absent/null
+/// leaves that field untouched, an empty string clears it (icon = short
+/// text/emoji, color = `#rrggbb`).
+async fn browser_set_workspace_group_style(headers: HeaderMap, Path(id): Path<i64>, Json(body): Json<SetGroupStyleBody>) -> Result<Json<workspace::WorkspaceGroup>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    let file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&file);
+    let group = workspace::set_group_style(&mut reg, id, body.icon.as_deref(), body.color.as_deref()).map_err(reg_error)?;
+    reg.save(&file).map_err(reg_error)?;
+    Ok(Json(group))
+}
+
 /// DELETE /browser-api/workspace-groups/{id} — mirrors the desktop `delete_workspace_group`
 /// command. The group's workspaces become ungrouped but stay registered.
 async fn browser_delete_workspace_group(headers: HeaderMap, Path(id): Path<i64>) -> Result<Json<Value>, (StatusCode, String)> {
@@ -367,6 +383,7 @@ async fn main() {
         .route("/browser-api/workspace-groups", post(browser_create_workspace_group))
         .route("/browser-api/workspace-groups/{id}/move", post(browser_move_workspace_group))
         .route("/browser-api/workspace-groups/{id}/rename", post(browser_rename_workspace_group))
+        .route("/browser-api/workspace-groups/{id}/style", post(browser_set_workspace_group_style))
         .route("/browser-api/workspace-groups/{id}", delete(browser_delete_workspace_group))
         .route("/browser-api/workspace-groups/assign", post(browser_assign_workspace_to_group))
         .route("/browser-api/workspaces/favorite", post(browser_toggle_workspace_favorite))

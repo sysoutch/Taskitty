@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use leptos::prelude::*;
-use lucide_leptos::{ChevronRight, Folder, Pencil, Star, Trash2, X};
+use lucide_leptos::{ChevronRight, Folder, Pencil, Palette, Star, Trash2, X};
 use wasm_bindgen::JsCast;
 
 use crate::app::{self, AppModel};
@@ -335,6 +335,26 @@ fn ws_group_tree(m: AppModel, g: ipc::WorkspaceGroup, list: Vec<ipc::WorkspaceEn
         let token = format!("#tk:workspacegroup-{alias}");
         view! { <code class="ws-ref-token" title="Stable reference token (survives renames)">{token}</code> }.into_any()
     };
+    // Card 180: optional custom mark on the group head. A set icon renders as
+    // text/emoji; otherwise the default folder glyph is used. A custom color
+    // tints the mark through the --ws-mark-color CSS variable (the SCSS falls
+    // back to the theme accent when it is absent).
+    let icon = g.icon.clone();
+    let color = g.color.clone();
+    let mark_style = color.as_deref().map(|c| format!("--ws-mark-color:{c}")).unwrap_or_default();
+    let group_mark: AnyView = if let Some(text) = icon {
+        view! { <span class="ws-group-icon ws-group-icon-custom" style=mark_style>{text}</span> }.into_any()
+    } else {
+        view! { <span class="ws-group-icon" style=mark_style.clone()><Folder size=15 /></span> }.into_any()
+    };
+    // Card 180: per-group "customize" popover for the icon + color above. The
+    // drafts start from the current values; Apply sends both fields (empty =
+    // clear), which matches the backend's tri-state semantics exactly.
+    let style_open = RwSignal::new(false);
+    let draft_icon = RwSignal::new(g.icon.clone().unwrap_or_default());
+    let draft_color = RwSignal::new(g.color.clone().unwrap_or_default());
+    let open_icon = g.icon.clone().unwrap_or_default(); // re-seeds the drafts when the popover opens
+    let open_color = g.color.clone().unwrap_or_default();
     // Card 189: favorited workspaces are pinned at the top of each folder.
     let members: Vec<ipc::WorkspaceEntry> = app::favorites_first(list.iter().filter(|w| w.group_id == Some(id)).cloned().collect());
     let subgroups: Vec<ipc::WorkspaceGroup> = groups.iter().filter(|x| x.parent_id == Some(id)).cloned().collect();
@@ -383,7 +403,7 @@ fn ws_group_tree(m: AppModel, g: ipc::WorkspaceGroup, list: Vec<ipc::WorkspaceEn
         <div class=move || if collapsed_groups().get().contains(&id) { "ws-group collapsed" } else { "ws-group" } data-tk-group-id={id.to_string()} data-tk-group-alias={alias}>
             <div class="row ws-group-head">
                 <button class="icon-btn ws-chev" title="Expand/collapse group" on:click=move |_| toggle_group_collapsed(id)><ChevronRight size=16 /></button>
-                <span class="ws-group-icon"><Folder size=15 /></span>
+                {group_mark}
                 <div class="ws-group-title">
                     <div class="row ws-group-title-row">
                         <span class="ws-group-name">{name}</span>
@@ -410,14 +430,64 @@ fn ws_group_tree(m: AppModel, g: ipc::WorkspaceGroup, list: Vec<ipc::WorkspaceEn
                     let m2 = m;
                     leptos::task::spawn_local(async move { app::rename_group_flow(m2, id, updated).await });
                 }><Pencil size=14 /></button>
+                <button class="icon-btn" title="Customize icon and color" on:click=move |_| {
+                    if !style_open.get() {
+                        draft_icon.set(open_icon.clone());
+                        draft_color.set(open_color.clone());
+                    }
+                    style_open.set(!style_open.get());
+                }><Palette size=14 /></button>
                 <button class="icon-btn danger" title="Delete group (its subfolders are removed; workspaces stay registered)" on:click=move |_| {
                     let m2 = m;
                     app::request_delete_group(m2, id, delete_name.clone());
                 }><Trash2 size=14 /></button>
             </div>
             {children}
+            // Card 180: customize popover for this group's icon + color. Anchored
+            // under the head row; Apply sends both drafts (empty = clear).
+            { move || if style_open.get() {
+                view! {
+                    <div class="ws-style-pop">
+                        <div class="row ws-style-row">
+                            <span class="ws-style-label">{"Icon"}</span>
+                            <input type="text" maxlength=16 placeholder="(default folder)" class="text ws-style-input"
+                                prop:value=move || draft_icon.get()
+                                on:input=move |ev| draft_icon.set(app::event_target_value(&ev)) />
+                        </div>
+                        <div class="row ws-style-row">
+                            <span class="ws-style-label">{"Color"}</span>
+                            <input type="text" maxlength=7 placeholder="#rrggbb (empty = none)" class="text ws-style-input"
+                                prop:value=move || draft_color.get()
+                                on:input=move |ev| draft_color.set(app::event_target_value(&ev)) />
+                        </div>
+                        <p class="muted small">{"Empty fields clear the custom mark; the folder icon and theme accent are used as fallback."}</p>
+                        <div class="row ws-style-actions">
+                            <button class="btn" type="button" on:click=move |_| {
+                                let icon = draft_icon.get().trim().to_string();
+                                let color = draft_color.get().trim().to_lowercase();
+                                if !color.is_empty() && !valid_group_color(&color) {
+                                    app::set_status(m, "group color must look like #rrggbb".to_string());
+                                    return;
+                                }
+                                style_open.set(false);
+                                let m2 = m;
+                                leptos::task::spawn_local(async move { app::set_group_style_flow(m2, id, Some(icon), Some(color)).await });
+                            }>{ "Apply" }</button>
+                            <button class="icon-btn" title="Close" on:click=move |_| style_open.set(false)><X size=14 /></button>
+                        </div>
+                    </div>
+                }.into_any()
+            } else {
+                view! {}.into_any()
+            }}
         </div>
     }
+}
+
+/// Client-side mirror of the backend's group color rule (`#rrggbb`).
+fn valid_group_color(s: &str) -> bool {
+    let hex = s.strip_prefix('#').unwrap_or("");
+    hex.len() == 6 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F'))
 }
 
 /// The "Ungrouped" block: workspaces not assigned to any group.

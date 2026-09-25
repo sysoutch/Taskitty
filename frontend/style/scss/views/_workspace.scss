@@ -384,6 +384,7 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+    position: relative; /* anchor for the card-180 customize popover */
 }
 
 /* Top-level group blocks (and the ungrouped block) are separated by a dashed rule. */
@@ -424,7 +425,9 @@
     transform: rotate(90deg);
 }
 
-/* Colored folder mark on the group head (same visual language as card marks). */
+/* Colored folder mark on the group head (same visual language as card marks).
+   Card 180: a per-group custom color is passed through --ws-mark-color; without
+   it the theme accent applies, so unstyled groups look exactly as before. */
 .ws-group-icon {
     display: grid;
     place-items: center;
@@ -432,8 +435,54 @@
     width: 26px;
     height: 26px;
     border-radius: 8px;
-    color: var(--accent-hover);
-    background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+    color: var(--ws-mark-color, var(--accent-hover));
+    background: color-mix(in srgb, var(--ws-mark-color, var(--accent)) 14%, var(--surface));
+}
+
+/* Card 180: custom icon text/emoji rendered in place of the folder glyph. */
+.ws-group-icon-custom {
+    font-size: 15px;
+    line-height: 1;
+    user-select: none;
+}
+
+/* Card 180: "customize" popover for a group's icon + color, anchored under its head row. */
+.ws-style-pop {
+    position: absolute;
+    top: 34px;
+    right: 6px;
+    z-index: 60;
+    display: grid;
+    gap: 8px;
+    width: 252px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--surface-raised);
+    border: 1px solid var(--line-strong);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, .35);
+}
+
+.ws-style-row {
+    gap: 8px;
+    align-items: center;
+}
+
+.ws-style-label {
+    flex: none;
+    width: 42px;
+    font-size: 11.5px;
+    color: var(--text-soft);
+}
+
+.ws-style-input {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+}
+
+.ws-style-actions {
+    justify-content: flex-end;
+    gap: 8px;
 }
 
 /* Group name + count badges on one line, stable #tk token below. */

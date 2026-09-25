@@ -151,6 +151,18 @@ struct CreateWorkspaceGroup {
     parent_alias: Option<String>,
 }
 
+/// Request to update a workspace group's optional display style (icon + color) —
+/// the API equivalent of restyling a folder head in the desktop sidebar. Each
+/// field is tri-state: absent/null leaves that field untouched, an empty string
+/// clears it, anything else sets it (icon = short text/emoji, color = `#rrggbb`).
+#[derive(Deserialize)]
+struct SetGroupStyle {
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    color: Option<String>,
+}
+
 /// Markdown export request. `scope` is `"board"`, `"list"` or `"task"`; the
 /// matching id (`list_id` / `task_id`) must be present for list/task scope.
 /// `format` is `"single"` (one combined file) or `"lists"` (one file per list,
@@ -299,6 +311,19 @@ async fn create_workspace_group_api(headers: HeaderMap, State(state): State<ApiS
     let mut reg = workspace::Registry::load(&reg_file);
     let parent_id = resolve_group(&reg, req.parent_id, req.parent_alias.as_deref())?;
     let group = workspace::create_group(&mut reg, &req.name, parent_id).map_err(ApiError::bad)?;
+    reg.save(&reg_file).map_err(ApiError::bad)?;
+    Ok(Json(group))
+}
+
+/// Updates a group's optional display style (icon + color) — the API equivalent of
+/// restyling a folder head in the desktop sidebar. Absent/null fields are left
+/// untouched; empty strings clear them.
+async fn set_workspace_group_style_api(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<SetGroupStyle>) -> Result<Json<workspace::WorkspaceGroup>, ApiError> {
+    authorize(&headers, &state)?;
+    let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let reg_file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&reg_file);
+    let group = workspace::set_group_style(&mut reg, id, req.icon.as_deref(), req.color.as_deref()).map_err(ApiError::bad)?;
     reg.save(&reg_file).map_err(ApiError::bad)?;
     Ok(Json(group))
 }
@@ -788,6 +813,7 @@ pub async fn serve(port: u16) -> Result<(), String> {
         .route("/v1/project-config", post(write_project_config))
         .route("/v1/workspace-groups", post(workspace_groups))
         .route("/v1/workspace-groups/create", post(create_workspace_group_api))
+        .route("/v1/workspace-groups/{id}/style", post(set_workspace_group_style_api))
         .route("/v1/workspaces/create", post(create_workspace_api))
         .route("/v1/workspaces/assign-group", post(assign_workspace_group))
         .route("/v1/boards", post(boards))

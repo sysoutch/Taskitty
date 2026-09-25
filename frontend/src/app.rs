@@ -697,6 +697,19 @@ pub async fn rename_group_flow(m: AppModel, id: i64, name: String) {
     }
 }
 
+/// Updates a group's optional display style (icon + color) shown on its head.
+/// Each argument is tri-state: `None` leaves that field untouched, an empty
+/// string clears it (card 180).
+pub async fn set_group_style_flow(m: AppModel, id: i64, icon: Option<String>, color: Option<String>) {
+    match crate::ipc::set_workspace_group_style(id, icon, color).await {
+        Ok(group) => {
+            refresh_workspaces(m).await;
+            set_status(m, format!("updated style for group “{}”", group.name));
+        }
+        Err(e) => set_status(m, format!("cannot update group style: {e}")),
+    }
+}
+
 /// Deletes a group; its workspaces become ungrouped but stay registered.
 pub async fn delete_group_flow(m: AppModel, id: i64) {
     match crate::ipc::delete_workspace_group(id).await {

@@ -1088,6 +1088,19 @@ fn rename_workspace_group(id: i64, name: String) -> Result<workspace::WorkspaceG
     Ok(group)
 }
 
+/// Updates a group's optional display style (icon + color) shown on its sidebar
+/// head. Each argument is tri-state: absent leaves that field untouched, an
+/// empty string clears it, anything else sets it. The icon is free-form short
+/// text (emoji or symbol); the color must be `#rrggbb`.
+#[tauri::command]
+fn set_workspace_group_style(id: i64, icon: Option<String>, color: Option<String>) -> Result<workspace::WorkspaceGroup, String> {
+    let file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&file);
+    let group = workspace::set_group_style(&mut reg, id, icon.as_deref(), color.as_deref())?;
+    reg.save(&file)?;
+    Ok(group)
+}
+
 /// Deletes a group; its workspaces become ungrouped but stay registered.
 #[tauri::command]
 fn delete_workspace_group(id: i64) -> Result<(), String> {
@@ -1422,7 +1435,7 @@ pub fn run() {
             toggle_milestone_done, remove_milestone, import_milestones,
             link_card_to_milestone, unlink_card_from_milestone,
             calendar_tasks, list_all_tags, get_report_tasks, get_outlook_tasks,
-            list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, delete_workspace_group, assign_workspace_to_group, toggle_workspace_favorite, create_workspaces_from_dir,
+            list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, set_workspace_group_style, delete_workspace_group, assign_workspace_to_group, toggle_workspace_favorite, create_workspaces_from_dir,
             api_status, api_start, api_stop, api_token,
         ])
         .run(tauri::generate_context!())
