@@ -2,15 +2,16 @@
 //! `UR_TkDatabaseManager.InitializeDatabase()` so that files created by the
 //! Rust app stay compatible with Taskitty for Unity.
 
-/// The complete schema (20 tables). Three additive extensions beyond Unity's DDL:
+/// The complete schema (20 tables). Four additive extensions beyond Unity's DDL:
 /// `board.position` powers sidebar board reordering, `card_attachment` gains
 /// its own row id so a card can link several attachments (pasting multiple
-/// images must accumulate instead of replacing — card 122), and
+/// images must accumulate instead of replacing — card 122),
 /// `board.autoAssignSuggestedTags` (default on) toggles auto-assigning text-suggested
-/// tags when tasks are saved (card 121). Existing workspaces get all three via
-/// the migrations in [`crate::db::AppDb::open`].
+/// tags when tasks are saved (card 121), and `board.colorCardsByFirstTag`
+/// (default off) colors cards by their first assigned tag (card 191). Existing
+/// workspaces get all four via the migrations in [`crate::db::AppDb::open`].
 pub const SCHEMA: &str = r#"
-CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY, syncWithTrello BOOLEAN DEFAULT 0, trelloBoardId TEXT, lastTrelloBoardChangeCheckDateTime TEXT, name TEXT, description TEXT, hasBackgroundColor BOOLEAN DEFAULT 0, backgroundColor TEXT, backgroundImage BLOB, moveCardOnMarkDone BOOLEAN DEFAULT 0, moveCardOnMarkDoneToListId INTEGER DEFAULT 0, moveCardOnMarkDoing BOOLEAN DEFAULT 0, moveCardOnMarkDoingToListId INTEGER DEFAULT 0, moveCardOnMarkOnHold BOOLEAN DEFAULT 0, moveCardOnMarkOnHoldToListId INTEGER DEFAULT 0, autoAssignSuggestedTags BOOLEAN DEFAULT 1, position INTEGER DEFAULT 0, deleted BOOLEAN DEFAULT 0);
+CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY, syncWithTrello BOOLEAN DEFAULT 0, trelloBoardId TEXT, lastTrelloBoardChangeCheckDateTime TEXT, name TEXT, description TEXT, hasBackgroundColor BOOLEAN DEFAULT 0, backgroundColor TEXT, backgroundImage BLOB, moveCardOnMarkDone BOOLEAN DEFAULT 0, moveCardOnMarkDoneToListId INTEGER DEFAULT 0, moveCardOnMarkDoing BOOLEAN DEFAULT 0, moveCardOnMarkDoingToListId INTEGER DEFAULT 0, moveCardOnMarkOnHold BOOLEAN DEFAULT 0, moveCardOnMarkOnHoldToListId INTEGER DEFAULT 0, autoAssignSuggestedTags BOOLEAN DEFAULT 1, colorCardsByFirstTag BOOLEAN DEFAULT 0, position INTEGER DEFAULT 0, deleted BOOLEAN DEFAULT 0);
 CREATE TABLE IF NOT EXISTS list (id INTEGER PRIMARY KEY, trelloListId TEXT, board_id INTEGER, position INTEGER DEFAULT 0, name TEXT, hasColor BOOLEAN DEFAULT 0, color TEXT DEFAULT '#B2BEB5', hidden BOOLEAN DEFAULT 0, deleted BOOLEAN DEFAULT 0, FOREIGN KEY(board_id) REFERENCES board(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS member (id INTEGER PRIMARY KEY, trelloMemberId TEXT, name TEXT, description TEXT, avatar BLOB);
 CREATE TABLE IF NOT EXISTS milestonecategory (id INTEGER PRIMARY KEY, name TEXT, hasColor BOOLEAN DEFAULT 0, color TEXT DEFAULT '#B2BEB5');

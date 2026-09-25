@@ -659,6 +659,18 @@ pub async fn save_board_auto_assign_tags(board_id: i64, enabled: bool) -> Result
     invoke::<()>("save_board_auto_assign_tags", args).await
 }
 
+/// `save_board_color_cards_by_first_tag(boardId, enabled)` — per-board toggle for coloring
+/// cards by their first assigned tag (card 191).
+pub async fn save_board_color_cards_by_first_tag(board_id: i64, enabled: bool) -> Result<(), String> {
+    if !is_tauri() {
+        return browser_post::<()>(&format!("/browser-api/boards/{board_id}/color-cards-by-first-tag"), serde_json::json!({ "enabled": enabled })).await;
+    }
+    let mut args = Map::new();
+    args.insert("boardId".into(), serde_json::json!(board_id));
+    args.insert("enabled".into(), Value::Bool(enabled));
+    invoke::<()>("save_board_color_cards_by_first_tag", args).await
+}
+
 // --- List ordering (list drag & drop) --------------------------------------------
 
 /// `move_list(listId, beforeListId?)` — insert before that list / end when None.

@@ -29,6 +29,7 @@ impl AppDb {
         migrate_board_position(&conn)?;
         migrate_card_attachments(&conn)?;
         migrate_board_auto_assign_tags(&conn)?;
+        migrate_board_color_cards_by_first_tag(&conn)?;
         Ok(Self { path: path.to_path_buf(), conn: Mutex::new(conn) })
     }
 
@@ -103,6 +104,20 @@ fn migrate_board_auto_assign_tags(conn: &Connection) -> Result<(), rusqlite::Err
         return Ok(());
     }
     conn.execute_batch("ALTER TABLE board ADD COLUMN autoAssignSuggestedTags BOOLEAN DEFAULT 1")?;
+    Ok(())
+}
+
+/// Additive schema evolution for card coloring by tag (card 191): workspaces
+/// created before `board.colorCardsByFirstTag` existed get the column added
+/// with its default of 0 (off), matching fresh databases. No-op when the
+/// column is already present.
+fn migrate_board_color_cards_by_first_tag(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let has_column: i64 = conn
+        .query_row("SELECT COUNT(*) FROM pragma_table_info('board') WHERE name = 'colorCardsByFirstTag'", [], |r| r.get(0))?;
+    if has_column > 0 {
+        return Ok(());
+    }
+    conn.execute_batch("ALTER TABLE board ADD COLUMN colorCardsByFirstTag BOOLEAN DEFAULT 0")?;
     Ok(())
 }
 

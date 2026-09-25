@@ -471,6 +471,7 @@ struct BoardRow {
     bg_color: Option<String>,
     bg_image: Option<Vec<u8>>,
     auto_assign_suggested_tags: i64,
+    color_cards_by_first_tag: i64,
     move_done: i64,
     move_done_list_id: Option<i64>,
     move_doing: i64,
@@ -487,8 +488,8 @@ struct BoardRow {
 pub fn move_board(src: &Connection, board_id: i64, dst: &mut Connection) -> Result<i64, rusqlite::Error> {
     let b = src.query_row(
         "SELECT name, description, hasBackgroundColor, backgroundColor, backgroundImage, autoAssignSuggestedTags, \
-                moveCardOnMarkDone, moveCardOnMarkDoneToListId, moveCardOnMarkDoing, moveCardOnMarkDoingToListId, \
-                moveCardOnMarkOnHold, moveCardOnMarkOnHoldToListId FROM board WHERE id = ? AND deleted = 0",
+                colorCardsByFirstTag, moveCardOnMarkDone, moveCardOnMarkDoneToListId, moveCardOnMarkDoing, \
+                moveCardOnMarkDoingToListId, moveCardOnMarkOnHold, moveCardOnMarkOnHoldToListId FROM board WHERE id = ? AND deleted = 0",
         params![board_id],
         |r| {
             Ok(BoardRow {
@@ -498,12 +499,13 @@ pub fn move_board(src: &Connection, board_id: i64, dst: &mut Connection) -> Resu
                 bg_color: r.get(3)?,
                 bg_image: r.get(4)?,
                 auto_assign_suggested_tags: r.get(5)?,
-                move_done: r.get(6)?,
-                move_done_list_id: r.get(7)?,
-                move_doing: r.get(8)?,
-                move_doing_list_id: r.get(9)?,
-                move_hold: r.get(10)?,
-                move_hold_list_id: r.get(11)?,
+                color_cards_by_first_tag: r.get(6)?,
+                move_done: r.get(7)?,
+                move_done_list_id: r.get(8)?,
+                move_doing: r.get(9)?,
+                move_doing_list_id: r.get(10)?,
+                move_hold: r.get(11)?,
+                move_hold_list_id: r.get(12)?,
             })
         },
     )?;
@@ -519,8 +521,8 @@ pub fn move_board(src: &Connection, board_id: i64, dst: &mut Connection) -> Resu
     )?;
     tx.execute(
         "INSERT INTO board (position, name, description, hasBackgroundColor, backgroundColor, \
-                backgroundImage, autoAssignSuggestedTags) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        params![position, b.name, b.description, b.has_bg_color, b.bg_color, b.bg_image, b.auto_assign_suggested_tags],
+                backgroundImage, autoAssignSuggestedTags, colorCardsByFirstTag) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        params![position, b.name, b.description, b.has_bg_color, b.bg_color, b.bg_image, b.auto_assign_suggested_tags, b.color_cards_by_first_tag],
     )?;
     let new_board_id = tx.last_insert_rowid();
 

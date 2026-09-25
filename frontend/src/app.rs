@@ -3122,6 +3122,8 @@ fn BoardSettingsOverlay(m: AppModel) -> AnyView {
         let active_tab = RwSignal::new("general");
         // Per-board auto tag assignment (card 121). Ships enabled; the full board load below confirms it.
         let auto_assign = RwSignal::new(true);
+        // Per-board "color cards by first tag" (card 191). Ships disabled; the full board load below confirms it.
+        let tag_color = RwSignal::new(false);
 
         // The sidebar summary has no description or member links, so load the full board once.
         leptos::task::spawn_local(async move {
@@ -3129,6 +3131,7 @@ fn BoardSettingsOverlay(m: AppModel) -> AnyView {
                 description.set(full.description.unwrap_or_default());
                 assigned.set(full.members.iter().map(|member| member.id).collect());
                 auto_assign.set(full.auto_assign_suggested_tags);
+                tag_color.set(full.color_cards_by_first_tag);
             }
         });
 
@@ -3166,6 +3169,20 @@ fn BoardSettingsOverlay(m: AppModel) -> AnyView {
                             });
                         } />
                         <span><strong>{"Auto-assign suggested tags"}</strong><small class="muted">{"Assign text-matching tags when tasks are saved. Also requires the workspace option in Settings → Tasks."}</small></span>
+                    </label>
+                    <label class="field board-auto-assign" title="Cards without a custom color show an accent strip in their first assigned tag's color.">
+                        <input type="checkbox" prop:checked=move || tag_color.get() on:change=move |_| {
+                            // Same single-fire pattern as the auto-assign row above.
+                            let next = !tag_color.get();
+                            tag_color.set(next);
+                            leptos::task::spawn_local(async move {
+                                match crate::ipc::save_board_color_cards_by_first_tag(id, next).await {
+                                    Ok(()) => { set_status(m, "Board setting saved"); let _ = refresh_board(m).await; }
+                                    Err(e) => { tag_color.set(!next); set_status(m, format!("could not save board setting: {e}")); }
+                                }
+                            });
+                        } />
+                        <span><strong>{"Color cards by first tag"}</strong><small class="muted">{"Cards without a custom card color get an accent strip in their first assigned tag's color."}</small></span>
                     </label>
                     <div class="row overlay-actions">
                         <button class="btn primary" on:click=move |_| {
@@ -4052,10 +4069,10 @@ mod tests {
     #[test]
     fn group_subtree_includes_root_and_descendants_only() {
         let groups = vec![
-            crate::ipc::WorkspaceGroup { id: 1, name: "Work".into(), alias: "work".into(), parent_id: None },
-            crate::ipc::WorkspaceGroup { id: 2, name: "Web".into(), alias: "web".into(), parent_id: Some(1) },
-            crate::ipc::WorkspaceGroup { id: 3, name: "Deep".into(), alias: "deep".into(), parent_id: Some(2) },
-            crate::ipc::WorkspaceGroup { id: 4, name: "Home".into(), alias: "home".into(), parent_id: None },
+            crate::ipc::WorkspaceGroup { id: 1, name: "Work".into(), alias: "work".into(), parent_id: None, icon: None, color: None },
+            crate::ipc::WorkspaceGroup { id: 2, name: "Web".into(), alias: "web".into(), parent_id: Some(1), icon: None, color: None },
+            crate::ipc::WorkspaceGroup { id: 3, name: "Deep".into(), alias: "deep".into(), parent_id: Some(2), icon: None, color: None },
+            crate::ipc::WorkspaceGroup { id: 4, name: "Home".into(), alias: "home".into(), parent_id: None, icon: None, color: None },
         ];
         let subtree = group_subtree_ids(&groups, 1);
         assert_eq!(subtree, [1, 2, 3].iter().cloned().collect::<std::collections::HashSet<_>>());
@@ -4066,8 +4083,8 @@ mod tests {
     #[test]
     fn group_filter_keeps_workspace_in_picked_folder_and_subfolders() {
         let groups = vec![
-            crate::ipc::WorkspaceGroup { id: 1, name: "Work".into(), alias: "work".into(), parent_id: None },
-            crate::ipc::WorkspaceGroup { id: 2, name: "Web".into(), alias: "web".into(), parent_id: Some(1) },
+            crate::ipc::WorkspaceGroup { id: 1, name: "Work".into(), alias: "work".into(), parent_id: None, icon: None, color: None },
+            crate::ipc::WorkspaceGroup { id: 2, name: "Web".into(), alias: "web".into(), parent_id: Some(1), icon: None, color: None },
         ];
         let list = vec![
             ws_entry("default", None, true),
@@ -4089,7 +4106,7 @@ mod tests {
 
     #[test]
     fn effective_group_filter_falls_back_to_all_when_group_is_gone() {
-        let groups = vec![crate::ipc::WorkspaceGroup { id: 1, name: "Work".into(), alias: "work".into(), parent_id: None }];
+        let groups = vec![crate::ipc::WorkspaceGroup { id: 1, name: "Work".into(), alias: "work".into(), parent_id: None, icon: None, color: None }];
         assert_eq!(effective_group_filter(&groups, Some(1)), Some(1));
         // A deleted group (id 9) must not hide every workspace.
         assert_eq!(effective_group_filter(&groups, Some(9)), None);

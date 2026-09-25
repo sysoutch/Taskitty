@@ -49,6 +49,11 @@ pub struct Board {
     /// silently turning the feature off.
     #[serde(default = "default_auto_assign_suggested_tags")]
     pub auto_assign_suggested_tags: bool,
+    /// Color cards by their first assigned tag (card 191). Disabled by default;
+    /// payloads that predate the column deserialize as disabled so existing
+    /// boards keep their look.
+    #[serde(default = "default_color_cards_by_first_tag")]
+    pub color_cards_by_first_tag: bool,
 
     // --- Transient (not a column) ------------------------------------------
     /// Lists of this board in display order. Empty for the sidebar summary.
@@ -63,4 +68,10 @@ pub struct Board {
 /// enabled, so a missing field must not read as "off".
 fn default_auto_assign_suggested_tags() -> bool {
     true
+}
+
+/// Serde default for [`Board::color_cards_by_first_tag`] — the option ships
+/// disabled, so a missing field keeps existing boards' look unchanged.
+fn default_color_cards_by_first_tag() -> bool {
+    false
 }

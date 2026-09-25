@@ -213,6 +213,11 @@ fn save_board_auto_assign_tags(board_id: i64, enabled: bool, state: State<'_, Ap
 }
 
 #[tauri::command]
+fn save_board_color_cards_by_first_tag(board_id: i64, enabled: bool, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::set_board_color_cards_by_first_tag(conn, board_id, enabled)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn remove_board(board_id: i64, state: State<'_, AppState>) -> Result<(), String> {
     with_db(&state, |conn| mutate::remove_board(conn, board_id)).map_err(|e| e.to_string())
 }
@@ -1411,7 +1416,7 @@ pub fn run() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             dbg_log,
-            list_boards, open_board, board_lists, list_page, task_detail, task_for_comment, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, save_board_auto_assign_tags, remove_board,
+            list_boards, open_board, board_lists, list_page, task_detail, task_for_comment, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, save_board_auto_assign_tags, save_board_color_cards_by_first_tag, remove_board,
             list_notes, create_note, save_note, remove_note,
             transcribe_audio, scan_comfyui_instances,
             voice::native_voice_status, voice::install_native_voice_models,
@@ -1609,6 +1614,57 @@ mod compatibility_tests {
         let id = boards[0].id;
         dbh.with_conn(|c| mutate::set_board_auto_assign_tags(c, id, false)).unwrap();
         assert!(!dbh.with_conn(|c| query::load_board(c, id).unwrap()).auto_assign_suggested_tags);
+    }
+
+    #[test]
+    fn board_color_cards_by_first_tag_defaults_off_and_toggles() {
+        let dbh = open_test_db();
+        let board = dbh.with_conn(|c| mutate::create_board(c, "Tagged", None)).unwrap();
+
+        // Fresh boards ship with the option disabled (card 191).
+        assert!(!load(&dbh, board).color_cards_by_first_tag);
+
+        dbh.with_conn(|c| mutate::set_board_color_cards_by_first_tag(c, board, true)).unwrap();
+        assert!(load(&dbh, board).color_cards_by_first_tag);
+
+        dbh.with_conn(|c| mutate::set_board_color_cards_by_first_tag(c, board, false)).unwrap();
+        assert!(!load(&dbh, board).color_cards_by_first_tag);
+    }
+
+    #[test]
+    fn board_color_cards_column_migrates_existing_workspaces() {
+        // A workspace created before the tag color option: the old DDL has no
+        // board.colorCardsByFirstTag column. Opening it must add the column
+        // with its default of 0 (off) without touching existing rows.
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("taskitty-mig-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy-tagcolor.sqlite");
+        let _ = std::fs::remove_file(&path);
+
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            // Old board DDL (no colorCardsByFirstTag column) plus the tables boards need.
+            conn.execute_batch(
+                "CREATE TABLE board (id INTEGER PRIMARY KEY, syncWithTrello BOOLEAN DEFAULT 0, trelloBoardId TEXT, \
+                 lastTrelloBoardChangeCheckDateTime TEXT, name TEXT, description TEXT, hasBackgroundColor BOOLEAN DEFAULT 0, \
+                 backgroundColor TEXT, backgroundImage BLOB, moveCardOnMarkDone BOOLEAN DEFAULT 0, \
+                 moveCardOnMarkDoneToListId INTEGER DEFAULT 0, moveCardOnMarkDoing BOOLEAN DEFAULT 0, \
+                 moveCardOnMarkDoingToListId INTEGER DEFAULT 0, moveCardOnMarkOnHold BOOLEAN DEFAULT 0, \
+                 moveCardOnMarkOnHoldToListId INTEGER DEFAULT 0, autoAssignSuggestedTags BOOLEAN DEFAULT 1, deleted BOOLEAN DEFAULT 0);",
+            )
+            .unwrap();
+            conn.execute("INSERT INTO board (name) VALUES ('Legacy')", rusqlite::params![]).unwrap();
+        }
+
+        let dbh = db::AppDb::open(&path).expect("migration must apply cleanly");
+        let boards = dbh.with_conn(|c| query::list_boards(c)).unwrap();
+        assert_eq!(boards.len(), 1);
+        // The migrated row reads as disabled (column default 0), and the toggle works afterwards.
+        assert!(!boards[0].color_cards_by_first_tag);
+        let id = boards[0].id;
+        dbh.with_conn(|c| mutate::set_board_color_cards_by_first_tag(c, id, true)).unwrap();
+        assert!(dbh.with_conn(|c| query::load_board(c, id).unwrap()).color_cards_by_first_tag);
     }
 
     #[test]

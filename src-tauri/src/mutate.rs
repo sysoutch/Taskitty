@@ -69,6 +69,16 @@ pub fn set_board_auto_assign_tags(conn: &Connection, board_id: i64, enabled: boo
     ).map(|_| ())
 }
 
+/// Toggles the per-board "color cards by first tag" option (card 191). When
+/// enabled, cards without a custom color show an accent strip in their first
+/// assigned tag's color.
+pub fn set_board_color_cards_by_first_tag(conn: &Connection, board_id: i64, enabled: bool) -> Result<(), Error> {
+    conn.execute(
+        "UPDATE board SET colorCardsByFirstTag = ? WHERE id = ?",
+        params![enabled, board_id],
+    ).map(|_| ())
+}
+
 /// Hard delete; the DDL cascades remove everything below. (Unity soft-deletes
 /// and supports undo; v0.1 keeps it simple.)
 pub fn remove_board(conn: &Connection, board_id: i64) -> Result<(), Error> {

@@ -2942,6 +2942,19 @@ fn list_jump_loading_overlay(m: AppModel, lid: i64) -> AnyView {
 /// Preset card colors offered in the task context menu (same hues as the tag fallback palette).
 const TASK_COLOR_PRESETS: &[&str] = &["#3478c7", "#9b4dca", "#be5c31", "#2f8a65", "#b17b24", "#b94c68"];
 
+/// Resolves a tag's display color: its stored hex when present, else the shared
+/// fallback palette indexed by tag id — the same rule card tag chips render with.
+fn tag_display_color(tag: &Tag) -> String {
+    tag.color.clone().filter(|value| value.starts_with('#') && value.len() >= 4)
+        .unwrap_or_else(|| TASK_COLOR_PRESETS[(tag.id.unsigned_abs() as usize) % TASK_COLOR_PRESETS.len()].to_string())
+}
+
+/// The accent strip color for "color cards by first tag" (card 191): the display
+/// color of the task's first assigned tag, if it has any tags at all.
+fn first_tag_color(t: &Task) -> Option<String> {
+    t.tags.first().map(|tag| tag_display_color(tag))
+}
+
 /// Persists a task's custom card color (`card.hasColor`/`color`) and refreshes the
 /// resident row so the keyed card window re-renders with the new accent strip.
 async fn apply_task_color(m: AppModel, task: Task) {
@@ -3059,10 +3072,15 @@ fn TaskCard(m: AppModel, t: &taskitty_model::Task, list_id: i64, position: i64) 
     }
     // `classes!` is gone in this Leptos version — compute static classes instead.
     let card_class: &'static str = if done { "card done" } else { "card" };
-    // Custom card color (card.hasColor): left accent strip via --task-color. The context-menu
-    // controls now live in the stable app-root overlay (task 148), driven by AppModel state.
-    let has_color = t.has_color;
-    let color_style: String = if has_color { format!("--task-color:{};", t.color.clone().unwrap_or_default()) } else { String::new() };
+    // Card accent strip via --task-color. A custom card color (card.hasColor) always wins;
+    // otherwise the board's "color cards by first tag" option (card 191) derives it from the
+    // first assigned tag. The context-menu controls now live in the stable app-root overlay
+    // (task 148), driven by AppModel state.
+    let custom_color: Option<String> = if t.has_color { t.color.clone() } else { None };
+    let tag_strip_color: Option<String> = first_tag_color(t);
+    // Copy snapshots for the reactive class attribute (the style closure below owns the Options).
+    let has_custom_color = custom_color.is_some();
+    let has_tag_strip = tag_strip_color.is_some();
     // Owned seeds for the stable app-root context menu (task 148): right-click and the ⋮ trigger each need their own copy.
     let context_menu_seed = snapshot.clone();
     let context_btn_seed = snapshot.clone();
@@ -3073,8 +3091,13 @@ fn TaskCard(m: AppModel, t: &taskitty_model::Task, list_id: i64, position: i64) 
     view! {
         <div
 class=card_class
-class:colored=has_color
-style=color_style
+class:colored=move || has_custom_color || (has_tag_strip && m.board.get().is_some_and(|board| board.color_cards_by_first_tag))
+style=move || {
+    // The board option can flip while cards are mounted (settings save → refresh_board),
+    // so read it live instead of baking the strip into the node key.
+    let color = custom_color.clone().or_else(|| m.board.get().and_then(|board| if board.color_cards_by_first_tag { tag_strip_color.clone() } else { None }));
+    color.map_or(String::new(), |c| format!("--task-color:{c};"))
+}
 data-task-id=snapshot.id.to_string()
 data-task-position=position.to_string()
 on:contextmenu=move |ev| { ev.stop_propagation(); open_task_context_menu(m, context_menu_seed.clone(), list_id, &ev); }
@@ -3127,9 +3150,7 @@ leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some
                 view! {
                     <div class="task-tags">
                         {t.tags.iter().take(3).map(|tag| {
-                            let palette = ["#3478c7", "#9b4dca", "#be5c31", "#2f8a65", "#b17b24", "#b94c68"];
-                            let color = tag.color.clone().filter(|value| value.starts_with('#') && value.len() >= 4)
-                                .unwrap_or_else(|| palette[(tag.id.unsigned_abs() as usize) % palette.len()].to_string());
+                            let color = tag_display_color(tag);
                             let style = format!("--tag-color:{color};background-color:{color};border-color:{color}");
                             view! { <span class="task-tag" style=style>{tag.name.clone()}</span> }
                         }).collect::<Vec<_>>()}
@@ -3545,6 +3566,36 @@ mod tests {
         assert!(!should_show_parked_cards_note(false, 1, false));
         assert!(!should_show_parked_cards_note(true, 0, false));
         assert!(!should_show_parked_cards_note(true, 4, true));
+    }
+
+    #[test]
+    fn tag_display_color_prefers_stored_hex_and_falls_back_to_palette() {
+        let mut tag = Tag::default();
+        tag.id = 7;
+        tag.name = "bug".into();
+        // No stored color → palette slot for id 7 (7 % 6 == 1).
+        assert_eq!(tag_display_color(&tag), "#9b4dca");
+        tag.color = Some("not-a-hex".into());
+        assert_eq!(tag_display_color(&tag), "#9b4dca"); // invalid hex falls back too
+        tag.color = Some("#123456".into());
+        assert_eq!(tag_display_color(&tag), "#123456");
+    }
+
+    #[test]
+    fn first_tag_color_uses_the_first_assigned_tag_only() {
+        let mut t = base_task();
+        assert_eq!(first_tag_color(&t), None); // no tags → no strip color
+        let mut a = Tag::default();
+        a.id = 1;
+        a.name = "alpha".into();
+        a.color = Some("#112233".into());
+        t.tags.push(a);
+        assert_eq!(first_tag_color(&t), Some("#112233".to_string()));
+        let mut b = Tag::default();
+        b.id = 2; // no color → palette slot (2 % 6 == 2)
+        b.name = "beta".into();
+        t.tags.push(b);
+        assert_eq!(first_tag_color(&t), Some("#112233".to_string())); // still the first tag
     }
 
     // CardFilter matching tests live with the shared implementation in

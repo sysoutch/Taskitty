@@ -163,6 +163,12 @@ async fn browser_board_auto_assign_tags(headers: HeaderMap, State(state): State<
     state.db.with_conn(|conn| mutate::set_board_auto_assign_tags(conn, id, body.enabled)).map(|_| Json(json!(null))).map_err(db_error)
 }
 
+/// Body of POST /browser-api/boards/{id}/color-cards-by-first-tag - the per-board "color cards by first tag" toggle (card 191), mirroring the desktop save_board_color_cards_by_first_tag command.
+async fn browser_board_color_cards_by_first_tag(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>, Json(body): Json<AutoAssignBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::set_board_color_cards_by_first_tag(conn, id, body.enabled)).map(|_| Json(json!(null))).map_err(db_error)
+}
+
 /// Body of POST /browser-api/tasks/{id}/tags - assigns a tag to a card (card 121 auto-
 /// assignment needs this in browser mode, where quick add works but Tauri IPC does not).
 #[derive(serde::Deserialize)] struct TagTaskBody { tag_id: i64 }
@@ -395,6 +401,7 @@ async fn main() {
         .route("/browser-api/boards/{id}/export-markdown", post(browser_export_markdown))
         .route("/browser-api/boards/{id}/move", post(browser_move_board))
         .route("/browser-api/boards/{id}/auto-assign-tags", post(browser_board_auto_assign_tags))
+.route("/browser-api/boards/{id}/color-cards-by-first-tag", post(browser_board_color_cards_by_first_tag))
         .route("/browser-api/tasks/{id}/tags", post(browser_tag_task))
         .route("/browser-api/tasks/{id}", delete(browser_delete_task))
         .route("/browser-api/tasks/{id}", put(browser_save_task))

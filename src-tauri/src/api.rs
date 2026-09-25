@@ -61,7 +61,7 @@ struct WriteProjectConfig {
 #[derive(Deserialize)]
 struct CreateBoard { name: String, description: Option<String>, workspace: Option<String> }
 #[derive(Deserialize)]
-struct EditBoard { name: Option<String>, description: Option<String>, auto_assign_suggested_tags: Option<bool>, workspace: Option<String> }
+struct EditBoard { name: Option<String>, description: Option<String>, auto_assign_suggested_tags: Option<bool>, color_cards_by_first_tag: Option<bool>, workspace: Option<String> }
 #[derive(Deserialize)]
 struct CreateList { board_id: i64, name: String, workspace: Option<String> }
 #[derive(Deserialize)]
@@ -406,6 +406,7 @@ async fn edit_board(headers: HeaderMap, State(state): State<ApiState>, Path(id):
         if let Some(name) = req.name.as_deref() { mutate::rename_board(conn, id, name)?; }
         if req.description.is_some() { conn.execute("UPDATE board SET description = ? WHERE id = ?", rusqlite::params![req.description, id])?; }
         if let Some(enabled) = req.auto_assign_suggested_tags { mutate::set_board_auto_assign_tags(conn, id, enabled)?; }
+        if let Some(enabled) = req.color_cards_by_first_tag { mutate::set_board_color_cards_by_first_tag(conn, id, enabled)?; }
         Ok::<_, rusqlite::Error>(())
     })?;
     Ok(Json(json!({ "id": id })))
