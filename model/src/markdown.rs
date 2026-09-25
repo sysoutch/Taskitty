@@ -48,15 +48,38 @@ pub fn render_list(board: &Board, list: &List, filter: &CardFilter, now_iso: &st
     out
 }
 
-fn push_task_references(out: &mut String, list: &List, filter: &CardFilter, now_iso: &str) {
+/// Cards of `list` that pass the export filter, plus how many matching cards a
+/// positive `filter.limit` omitted. With a limit only the most recently active
+/// cards are kept (ordered by last activity, newest first) so exports stay small
+/// enough for LLM context; without one the board's original order is preserved.
+fn filtered_cards<'a>(list: &'a List, filter: &CardFilter, now_iso: &str) -> (Vec<&'a Task>, usize) {
     let matching: Vec<&Task> = list.tasks.iter().filter(|task| filter.matches(task, now_iso)).collect();
+    if filter.limit == 0 || matching.len() <= filter.limit {
+        return (matching, 0);
+    }
+    let mut recent = matching;
+    recent.sort_by(|a, b| b.last_activity_key().cmp(a.last_activity_key()).then(b.id.cmp(&a.id)));
+    let omitted = recent.len() - filter.limit;
+    recent.truncate(filter.limit);
+    (recent, omitted)
+}
+
+fn push_task_references(out: &mut String, list: &List, filter: &CardFilter, now_iso: &str) {
+    let (matching, omitted) = filtered_cards(list, filter, now_iso);
     if matching.is_empty() {
         let total = if list.task_total > 0 { list.task_total } else { list.tasks.len() as i64 };
-        out.push_str(&format!("_No cards match the current filter ({} card(s) in this list)._\n", total));
+        out.push_str(&format!("_No cards match the current filter ({} card(s) in this list).\n", total));
         return;
     }
-    for task in matching {
+    for task in &matching {
         out.push_str(&format!("- **{}** (id={})\n", inline(&task.name), task.id));
+    }
+    if omitted > 0 {
+        out.push_str(&format!(
+            "Showing the {} most recently updated card(s); {} more match but were omitted by the limit.\n",
+            matching.len(),
+            omitted
+        ));
     }
 }
 
@@ -375,7 +398,8 @@ pub fn render_board_lists(board: &Board, filter: &CardFilter, now_iso: &str) -> 
     let mut files = vec![(format!("board-{}.md", board.id), render_board(board, filter, now_iso))];
     for list in board.lists.iter().filter(|list| !(filter.hide_hidden && list.hidden)) {
         files.push((format!("list-{}.md", list.id), render_list(board, list, filter, now_iso)));
-        for task in list.tasks.iter().filter(|task| filter.matches(task, now_iso)) {
+        let (cards, _omitted) = filtered_cards(list, filter, now_iso);
+        for task in cards {
             files.push((format!("task-{}.md", task.id), render_task(task, Some(&list.name), now_iso)));
         }
     }
@@ -599,6 +623,85 @@ mod tests {
         assert_eq!("single".parse::<ExportFormat>().unwrap(), ExportFormat::Single);
         assert!(matches!(ExportFormat::Lists.to_string().as_str(), "lists"));
         assert!("bogus".parse::<ExportFormat>().is_err());
+    }
+
+    #[test]
+    fn limit_keeps_only_the_most_recently_updated_cards() {
+        let mut board = Board::default();
+        board.id = 3;
+        board.name = "General".into();
+        let mut list = List::default();
+        list.id = 6;
+        list.board_id = 3;
+        list.name = "Doing".into();
+        list.task_total = 3;
+
+        // Board order is oldest -> newest activity on purpose.
+        let mut old = task(1, "Old card");
+        old.last_activity_datetime = "2026-08-01T09:00:00.000Z".into();
+        list.tasks.push(old);
+        let mut mid = task(2, "Middle card");
+        mid.last_activity_datetime = "2026-09-01T09:00:00.000Z".into();
+        list.tasks.push(mid);
+        let mut new = task(3, "New card");
+        new.last_activity_datetime = "2026-09-06T09:00:00.000Z".into();
+        list.tasks.push(new);
+        board.lists.push(list);
+
+        // No limit: every card is exported in board order.
+        let files = render_board_lists(&board, &CardFilter::default(), NOW);
+        assert_eq!(files.len(), 5, "board + list + three tasks");
+        assert_eq!(files[2].0, "task-1.md");
+
+        // Limit of two: only the two most recently active cards remain.
+        let filter = CardFilter { limit: 2, ..Default::default() };
+        let files = render_board_lists(&board, &filter, NOW);
+        assert_eq!(files.len(), 4, "board + list + two capped tasks");
+        assert_eq!(files[2].0, "task-3.md", "newest card first");
+        assert_eq!(files[3].0, "task-2.md");
+
+        // The list index names the kept cards and notes the omission.
+        let list_md = &files[1].1;
+        assert!(list_md.contains("- **New card** (id=3)"));
+        assert!(list_md.contains("- **Middle card** (id=2)"));
+        assert!(!list_md.contains("Old card"));
+        assert!(list_md.contains(
+            "Showing the 2 most recently updated card(s); 1 more match but were omitted by the limit."
+        ));
+
+        // The export header self-describes the active cap.
+        assert!(list_md.contains("filters: limit 2"));
+    }
+
+    #[test]
+    fn max_age_days_limits_exports_to_recently_active_cards() {
+        let mut board = Board::default();
+        board.id = 3;
+        board.name = "General".into();
+        let mut list = List::default();
+        list.id = 6;
+        list.board_id = 3;
+        list.name = "Doing".into();
+        list.task_total = 2;
+
+        let mut fresh = task(1, "Fresh card");
+        fresh.last_activity_datetime = "2026-09-06T09:00:00.000Z".into(); // one day before NOW
+        list.tasks.push(fresh);
+        let mut stale = task(2, "Stale card");
+        stale.last_activity_datetime = "2026-08-01T09:00:00.000Z".into(); // 37 days before NOW
+        list.tasks.push(stale);
+        board.lists.push(list);
+
+        let filter = CardFilter { max_age_days: 7, ..Default::default() };
+        let files = render_board_lists(&board, &filter, NOW);
+        assert_eq!(files.len(), 3, "board + list + only the fresh task");
+        assert_eq!(files[2].0, "task-1.md");
+
+        // Combined with a limit: freshness first, then the cap.
+        let filter = CardFilter { max_age_days: 7, limit: 1, ..Default::default() };
+        let md = render_list(&board, &board.lists[0], &filter, NOW);
+        assert!(md.contains("- **Fresh card** (id=1)"));
+        assert!(!md.contains("Stale card"));
     }
 }
 

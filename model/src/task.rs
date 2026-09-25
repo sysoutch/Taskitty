@@ -135,6 +135,21 @@ pub struct Task {
 }
 
 impl Task {
+    /// Most recent timestamp on this card, for "latest / last updated" ordering
+    /// and freshness filters in exports: `last_activity_datetime` is stamped on
+    /// every state change, list move and field edit; fall back to the last field
+    /// edit and then creation time when it is empty. ISO-8601 UTC strings sort
+    /// chronologically, so plain string comparison orders cards by recency.
+    pub fn last_activity_key(&self) -> &str {
+        if !self.last_activity_datetime.is_empty() {
+            return self.last_activity_datetime.as_str();
+        }
+        if !self.edited_datetime.is_empty() {
+            return self.edited_datetime.as_str();
+        }
+        self.added_datetime.as_str()
+    }
+
     /// The card's completion note. Mirrors the Progress Report done-message
     /// convention (see `get_report_tasks` in src-tauri/src/query.rs), so every
     /// UI surface highlights exactly the comment reports use.

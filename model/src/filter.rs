@@ -106,6 +106,17 @@ pub struct CardFilter {
     /// Which fields `search_query` is matched against; empty means all of them.
     #[serde(default)]
     pub search_fields: Vec<SearchFields>,
+    /// Export-only freshness window (card 193): only cards whose last activity
+    /// (state change, move or edit — see [`Task::last_activity_key`]) happened
+    /// within this many days of the export time pass; `0` disables it. Keeps LLM
+    /// context exports small and current without touching the GUI board view.
+    #[serde(default)]
+    pub max_age_days: u32,
+    /// Export-only per-list card cap (card 193): when > 0, renderers keep only
+    /// the most recently active cards (ordered by last activity, newest first);
+    /// `0` means unlimited.
+    #[serde(default)]
+    pub limit: usize,
 }
 
 impl CardFilter {
@@ -158,6 +169,12 @@ impl CardFilter {
             n += 1;
         }
         if !self.search_query.trim().is_empty() {
+            n += 1;
+        }
+        if self.max_age_days > 0 {
+            n += 1;
+        }
+        if self.limit > 0 {
             n += 1;
         }
         n
@@ -216,6 +233,16 @@ impl CardFilter {
                 }
             }
         }
+        if self.max_age_days > 0 {
+            let cutoff = subtract_days(&day_prefix(now_iso), u64::from(self.max_age_days));
+            if let Some(cutoff) = cutoff {
+                let task_day = day_prefix(t.last_activity_key());
+                // Fail open: a card without a parseable timestamp is kept.
+                if !task_day.is_empty() && task_day < cutoff {
+                    return false;
+                }
+            }
+        }
         if !self.search_query.trim().is_empty() && !search_matches(self, t) {
             return false;
         }
@@ -255,6 +282,12 @@ impl CardFilter {
             };
             parts.push(format!("search=\"{}\" in {}", self.search_query.trim(), fields));
         }
+        if self.max_age_days > 0 {
+            parts.push(format!("updated within {}d", self.max_age_days));
+        }
+        if self.limit > 0 {
+            parts.push(format!("limit {}", self.limit));
+        }
         (!parts.is_empty()).then(|| parts.join(", "))
     }
 }
@@ -262,6 +295,55 @@ impl CardFilter {
 /// First 10 chars of an ISO-8601 timestamp (`YYYY-MM-DD`).
 pub fn day_prefix(iso: &str) -> String {
     iso.chars().take(10).collect()
+}
+
+/// Subtracts whole days from a `YYYY-MM-DD` date string using proleptic-Gregorian
+/// calendar arithmetic (the model crate stays dependency-free and wasm-safe).
+/// Returns `None` when the input is not a parseable ISO-8601 date prefix.
+pub fn subtract_days(date: &str, days: u64) -> Option<String> {
+    let (y, m, d) = civil_from_parts(date)?;
+    let total = days_from_civil(y, m, d).saturating_sub(i64::try_from(days).ok()?);
+    let (y, m, d) = civil_from_days(total);
+    Some(format!("{y:04}-{m:02}-{d:02}"))
+}
+
+/// Parses a `YYYY-MM-DD` prefix into civil date parts; `None` when malformed.
+fn civil_from_parts(date: &str) -> Option<(i64, i64, i64)> {
+    let bytes = date.as_bytes();
+    if bytes.len() < 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    let y: i64 = std::str::from_utf8(&bytes[0..4]).ok()?.parse().ok()?;
+    let m: i64 = std::str::from_utf8(&bytes[5..7]).ok()?.parse().ok()?;
+    let d: i64 = std::str::from_utf8(&bytes[8..10]).ok()?.parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    Some((y, m, d))
+}
+
+/// Days since 1970-01-01 for a civil date (Howard Hinnant's `days_from_civil`).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400; // [0, 399]
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1; // [0, 365]
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy; // [0, 146096]
+    era * 146_097 + doe - 719_468
+}
+
+/// Inverse of [`days_from_civil`].
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097; // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
+    (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
 /// Case-insensitive substring search over the enabled [`SearchFields`] (card
@@ -545,6 +627,64 @@ mod tests {
         let partial: CardFilter = serde_json::from_str(r#"{"due":"overdue"}"#).unwrap();
         assert!(partial.search_query.is_empty());
         assert!(partial.search_fields.is_empty());
+    }
+
+    #[test]
+    fn subtract_days_handles_calendar_boundaries() {
+        assert_eq!(subtract_days("2026-09-07", 1).as_deref(), Some("2026-09-06"));
+        assert_eq!(subtract_days("2026-03-01", 1).as_deref(), Some("2026-02-28"), "non-leap year");
+        assert_eq!(subtract_days("2024-03-01", 1).as_deref(), Some("2024-02-29"), "leap year");
+        assert_eq!(subtract_days("2026-01-01", 1).as_deref(), Some("2025-12-31"));
+        assert_eq!(subtract_days("2026-01-01", 365).as_deref(), Some("2025-01-01"));
+        assert_eq!(subtract_days("not-a-date", 1), None);
+        assert_eq!(subtract_days("", 1), None);
+    }
+
+    #[test]
+    fn max_age_days_filters_by_last_activity() {
+        let now = "2026-09-07T18:35:00.000Z";
+        let mut fresh = base_task();
+        fresh.last_activity_datetime = "2026-09-06T08:00:00.000Z".into(); // 1 day ago
+        let mut stale = base_task();
+        stale.id = 2;
+        stale.last_activity_datetime = "2026-08-20T08:00:00.000Z".into(); // 18 days ago
+
+        let f = CardFilter { max_age_days: 7, ..Default::default() };
+        assert!(f.matches(&fresh, now));
+        assert!(!f.matches(&stale, now));
+
+        // Disabled by default.
+        assert!(CardFilter::default().matches(&stale, now));
+    }
+
+    #[test]
+    fn max_age_days_falls_back_to_edited_and_added() {
+        let now = "2026-09-07T18:35:00.000Z";
+        let f = CardFilter { max_age_days: 7, ..Default::default() };
+
+        let mut edited_only = base_task();
+        edited_only.edited_datetime = "2026-09-05T08:00:00.000Z".into(); // 2 days ago
+        assert!(f.matches(&edited_only, now));
+
+        let mut added_only = base_task();
+        added_only.added_datetime = "2026-08-01T08:00:00.000Z".into(); // 37 days ago
+        assert!(!f.matches(&added_only, now));
+
+        // No parseable timestamp at all -> fail open (card is kept).
+        let bare = base_task();
+        assert!(f.matches(&bare, now));
+    }
+
+    #[test]
+    fn max_age_and_limit_describe_count_and_round_trip() {
+        let f = CardFilter { max_age_days: 14, limit: 25, ..Default::default() };
+        assert_eq!(f.active_count(), 2);
+        assert_eq!(f.describe().as_deref(), Some("updated within 14d, limit 25"));
+
+        // Partial JSON from API/CLI clients deserializes with defaults.
+        let partial: CardFilter = serde_json::from_str(r#"{"max_age_days":7,"limit":3}"#).unwrap();
+        assert_eq!(partial.max_age_days, 7);
+        assert_eq!(partial.limit, 3);
     }
 }
 
