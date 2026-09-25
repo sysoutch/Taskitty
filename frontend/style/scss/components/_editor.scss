@@ -368,12 +368,96 @@
    gap: 8px;
    padding-top: 10px;
    border-top: 1px solid var(--line);
+   flex-wrap: wrap;
 }
 
 .comments-compose textarea {
    min-height: 58px;
    max-height: 150px;
    flex: 1;
+}
+
+/* Comment attachments (task 178): staged composer files + per-comment chips. */
+.comments-staged {
+   width: 100%;
+   display: flex;
+   flex-wrap: wrap;
+   gap: 6px;
+}
+
+.staged-chip {
+   display: inline-flex;
+   align-items: center;
+   gap: 5px;
+   max-width: 100%;
+   padding: 3px 4px 3px 9px;
+   border-radius: 99px;
+   border: 1px solid var(--line);
+   background: color-mix(in srgb, var(--text) 6%, transparent);
+   font-size: 12px;
+}
+
+.staged-chip .icon-btn {
+   padding: 2px;
+}
+
+/* Icon-only paperclip label (composer + per-comment attach). */
+.att-clip {
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
+   padding: 9px;
+   flex: none;
+}
+
+.comments-compose .att-clip {
+   align-self: flex-end;
+}
+
+.comment-attachments {
+   display: flex;
+   flex-wrap: wrap;
+   gap: 8px;
+   margin-top: 6px;
+}
+
+.att-chip {
+   display: inline-flex;
+   align-items: center;
+   gap: 8px;
+   max-width: 100%;
+   padding: 6px 8px;
+   border-radius: 8px;
+   border: 1px solid var(--line);
+   background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+.att-chip img {
+   width: 34px;
+   height: 34px;
+   object-fit: cover;
+   border-radius: 5px;
+   flex: none;
+}
+
+.att-chip .att-ico {
+   width: 30px;
+   height: 30px;
+   font-size: 16px;
+}
+
+.att-chip .att-meta strong {
+   font-size: 12.5px;
+}
+
+.comment .att-clip {
+   margin-top: 8px;
+   opacity: .55;
+}
+
+.comment:hover .att-clip,
+.comment .att-clip:focus-within {
+   opacity: 1;
 }
 
 /* The card editor is a short decision surface first, with detail available in

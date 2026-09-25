@@ -1393,6 +1393,39 @@ pub fn card_attachments(conn: &Connection, task_id: i64) -> Result<Vec<Attachmen
     rows.collect()
 }
 
+/// All attachments linked to any comment on card `task_id` (`comment_attachment` join),
+/// with the full `file` BLOB so the UI can render image previews as data URLs. Returns
+/// `(comment_id, attachment)` pairs in attachment insertion order; one call covers every
+/// row of the focused comments surface (BLOBs stay out of the board graph — same rule as
+/// [`card_attachments`]).
+pub fn task_comment_attachments(conn: &Connection, task_id: i64) -> Result<Vec<(i64, Attachment)>, Error> {
+    let sql = "SELECT co.id, a.id, a.name, a.description, a.file, a.isGif, a.width, a.height, \
+               a.filePath, a.isAbsolutePath, a.assetGUID, a.link, a.addedDateTime \
+               FROM attachment AS a \
+               JOIN comment_attachment AS ca ON ca.attachment_id = a.id \
+               JOIN comment AS co ON co.id = ca.comment_id \
+               WHERE co.card_id = ? ORDER BY a.rowid";
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![task_id], |r| {
+        Ok((int_(r, 0)?, Attachment {
+            id: int_(r, 1)?,
+            name: str_(r, 2)?,
+            description: opt_str(r, 3)?,
+            file: r.get::<_, Option<Vec<u8>>>(4)?,
+            is_gif: bool_(r, 5)?,
+            width: int_(r, 6)?,
+            height: int_(r, 7)?,
+            file_path: str_(r, 8)?,
+            is_absolute_path: bool_(r, 9)?,
+            asset_guid: str_(r, 10)?,
+            link: opt_str(r, 11)?,
+            added_datetime: str_(r, 12)?,
+            ..Default::default()
+        }))
+    })?;
+    rows.collect()
+}
+
 pub fn card_cover(conn: &Connection, task_id: i64) -> Result<Option<Attachment>, Error> {
     let sql = "SELECT a.id, a.name, a.file FROM card c JOIN attachment a ON a.id = c.coverAttachmentId WHERE c.id = ? AND c.deleted = 0";
     conn.query_row(sql, params![task_id], |r| Ok(Attachment { id: int_(r, 0)?, name: str_(r, 1)?, file: r.get(2)?, ..Default::default() })).optional()

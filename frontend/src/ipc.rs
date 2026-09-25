@@ -798,6 +798,22 @@ pub async fn card_attachments(task_id: i64) -> Result<Vec<Attachment>, String> {
     invoke("card_attachments", one("taskId", serde_json::json!(task_id))).await
 }
 
+/// `task_comment_attachments(taskId)` → `(comment_id, attachment)` pairs with full file
+/// bytes for every comment on the card. Same browser rule as [`card_attachments`].
+pub async fn task_comment_attachments(task_id: i64) -> Result<Vec<(i64, Attachment)>, String> {
+    if !is_tauri() { return Ok(Vec::new()); }
+    invoke("task_comment_attachments", one("taskId", serde_json::json!(task_id))).await
+}
+
+/// `add_comment_attachment(commentId, name, dataB64)` → new attachment id (accumulates).
+pub async fn add_comment_attachment(comment_id: i64, name: String, data_b64: String) -> Result<i64, String> {
+    let mut args = Map::new();
+    args.insert("commentId".into(), serde_json::json!(comment_id));
+    args.insert("name".into(), Value::String(name));
+    args.insert("dataB64".into(), Value::String(data_b64));
+    invoke("add_comment_attachment", args).await
+}
+
 /// Moves a list, including all of its cards, to the end of another board.
 pub async fn move_list_to_board(list_id: i64, board_id: i64) -> Result<(), String> {
     let mut args = Map::new();

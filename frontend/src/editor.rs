@@ -1214,7 +1214,7 @@ pub(crate) fn image_data_url(bytes: &[u8]) -> Option<String> {
     Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
-fn format_size(n: usize) -> String {
+pub(crate) fn format_size(n: usize) -> String {
     if n >= 1024 * 1024 {
         format!("{:.1} MB", n as f64 / (1024.0 * 1024.0))
     } else if n >= 1024 {

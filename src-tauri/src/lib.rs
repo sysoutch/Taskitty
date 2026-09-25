@@ -461,6 +461,21 @@ fn add_attachment(card_id: i64, name: String, data_b64: String, state: State<'_,
     with_db(&state, |conn| mutate::add_attachment(conn, card_id, &name, &data)).map_err(|e| e.to_string())
 }
 
+/// All attachments linked to any comment on the card, keyed by comment id.
+#[tauri::command]
+fn task_comment_attachments(task_id: i64, state: State<'_, AppState>) -> Result<Vec<(i64, Attachment)>, String> {
+    with_db(&state, |conn| query::task_comment_attachments(conn, task_id)).map_err(|e| e.to_string())
+}
+
+/// Stores `data_b64` (base64 payload of a picked file) as an attachment linked to the
+/// comment. Comment uploads accumulate and never touch card attachments. Returns the new id.
+#[tauri::command]
+fn add_comment_attachment(comment_id: i64, name: String, data_b64: String, state: State<'_, AppState>) -> Result<i64, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let data = STANDARD.decode(data_b64.trim()).map_err(|e| format!("invalid attachment payload: {e}"))?;
+    with_db(&state, |conn| mutate::add_comment_attachment(conn, comment_id, &name, &data)).map_err(|e| e.to_string())
+}
+
 const MAX_TRANSCRIPTION_AUDIO_BYTES: usize = 20 * 1024 * 1024;
 
 fn comfy_base_url(value: &str) -> Result<String, String> {
@@ -1393,7 +1408,7 @@ pub fn run() {
             llm::test_voice_llm_provider, llm::interpret_voice_command,
             add_list, rename_list, remove_list, set_list_hidden, set_list_color, move_all_tasks, minimize_window, start_window_drag, toggle_window_maximized, window_is_maximized, close_window, open_external_url,
             add_task, save_task, set_card_date, delete_task, copy_task, remove_all_checklists, remove_all_tags_from_card, set_task_hidden, toggle_done, toggle_doing, toggle_on_hold, toggle_released, move_task,
-            card_attachments, card_cover, add_attachment, remove_attachment, save_attachment_metadata, set_card_cover,
+            card_attachments, card_cover, add_attachment, remove_attachment, save_attachment_metadata, set_card_cover, task_comment_attachments, add_comment_attachment,
             add_checklist, rename_checklist, remove_checklist,
             add_todo, rename_todo, toggle_todo, remove_todo,
             add_comment, delete_comment, edit_comment, open_comments_window,
@@ -2494,6 +2509,54 @@ mod compatibility_tests {
 
         // Attaching to a missing card is rejected.
         assert!(dbh.with_conn(|c| mutate::add_attachment(c, 9999, "x", &[1])).is_err());
+    }
+
+    #[test]
+    fn comment_attachments_store_list_and_remove() {
+        let dbh = open_test_db();
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "CommentAttach", None)).unwrap();
+        let lid = load(&dbh, bid).lists[0].id;
+        let tid: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "with comment file")).unwrap();
+        let cid: i64 = dbh.with_conn(|c| mutate::add_comment(c, tid, "review note")).unwrap();
+
+        // Upload stores the bytes and links them to the comment.
+        let png = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+        let a1: i64 = dbh.with_conn(|c| mutate::add_comment_attachment(c, cid, "capture.png", &png)).unwrap();
+        let list = dbh.with_conn(|c| query::task_comment_attachments(c, tid)).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].0, cid);
+        assert_eq!(list[0].1.id, a1);
+        assert_eq!(list[0].1.name, "capture.png");
+        assert_eq!(list[0].1.file.as_deref(), Some(png.as_slice()));
+
+        // A second comment's attachment accumulates; both rows come back keyed by comment.
+        let cid2: i64 = dbh.with_conn(|c| mutate::add_comment(c, tid, "second note")).unwrap();
+        let pdf = vec![0x25, 0x50, 0x44, 0x46, 0x2D];
+        let a2: i64 = dbh.with_conn(|c| mutate::add_comment_attachment(c, cid2, "spec.pdf", &pdf)).unwrap();
+        assert_ne!(a1, a2);
+        let list = dbh.with_conn(|c| query::task_comment_attachments(c, tid)).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list.iter().filter(|(comment_id, _)| *comment_id == cid).count(), 1);
+        assert_eq!(list.iter().filter(|(comment_id, _)| *comment_id == cid2).count(), 1);
+
+        // Card and comment attachments live in separate link tables.
+        let card_file: i64 = dbh.with_conn(|c| mutate::add_attachment(c, tid, "card.png", &png)).unwrap();
+        assert_ne!(a1, card_file);
+        assert_eq!(dbh.with_conn(|c| query::task_comment_attachments(c, tid)).unwrap().len(), 2);
+        assert_eq!(dbh.with_conn(|c| query::card_attachments(c, tid)).unwrap().len(), 1);
+
+        // Removing one attachment clears its comment link; the other stays.
+        dbh.with_conn(|c| mutate::remove_attachment(c, a2)).unwrap();
+        let list = dbh.with_conn(|c| query::task_comment_attachments(c, tid)).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].0, cid);
+        assert_eq!(count(&dbh, "attachment"), 2); // a1 + card_file
+
+        dbh.with_conn(|c| mutate::remove_attachment(c, a1)).unwrap();
+        assert!(dbh.with_conn(|c| query::task_comment_attachments(c, tid)).unwrap().is_empty());
+
+        // Attaching to a missing comment is rejected.
+        assert!(dbh.with_conn(|c| mutate::add_comment_attachment(c, 9999, "x", &[1])).is_err());
     }
 
     #[test]
