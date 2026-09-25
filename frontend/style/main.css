@@ -4244,6 +4244,30 @@ textarea {
   opacity: 0;
 }
 
+.board-member-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px;
+}
+.board-member-row strong {
+  font-size: 13px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.board-member-row .btn {
+  margin-left: auto;
+}
+.board-member-row .board-member-remove {
+  margin-left: 4px;
+  opacity: 0.55;
+}
+.board-member-row .board-member-remove:hover, .board-member-row .board-member-remove:focus-visible {
+  opacity: 1;
+}
+
 .board-row:hover .board-settings-btn,
 .board-row:focus-within .board-settings-btn {
   opacity: 1;

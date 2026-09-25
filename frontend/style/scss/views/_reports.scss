@@ -1687,6 +1687,37 @@
   opacity: 0;
 }
 
+// Board settings "Members" tab row (card 158): avatar initial + name on the
+// left, assign/unassign toggle and the workspace-level remove button on the right.
+.board-member-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px;
+
+  strong {
+    font-size: 13px;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .btn {
+    margin-left: auto;
+  }
+
+  .board-member-remove {
+    margin-left: 4px;
+    opacity: 0.55;
+
+    &:hover,
+    &:focus-visible {
+      opacity: 1;
+    }
+  }
+}
+
 .board-row:hover .board-settings-btn,
 .board-row:focus-within .board-settings-btn {
   opacity: 1;

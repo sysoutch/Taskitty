@@ -3083,7 +3083,9 @@ fn reflection_panel(m: AppModel, task_id: i64, source_list_id: i64) -> AnyView {
 
 /// Reusable overlay behavior: click-away dismissal, pinning, close control,
 /// and a compact pinned position. New entity settings surfaces use this shell.
-/// One row of the board settings "Members" tab: member + assign/unassign toggle.
+/// One row of the board settings "Members" tab: member + assign/unassign toggle,
+/// plus the workspace-level remove action (moved here from the card editor's
+/// Manage members section — #tk:task-158).
 fn board_member_row(m: AppModel, board_id: i64, member: Member, assigned: RwSignal<Vec<i64>>) -> AnyView {
     let mid = member.id;
     let initial = member.name.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
@@ -3093,6 +3095,7 @@ fn board_member_row(m: AppModel, board_id: i64, member: Member, assigned: RwSign
         } else {
             view! { <button class="btn" type="button" on:click=move |_| { leptos::task::spawn_local(async move { match crate::ipc::add_member_to_board(board_id, mid).await { Ok(_) => { assigned.update(|v| v.push(mid)); let _ = refresh_boards(m).await; } Err(e) => set_status(m, format!("could not assign member: {e}")) }; }); }>{"Assign"}</button> }.into_any()
         }}
+        <button class="icon-btn danger board-member-remove" type="button" title="Remove this member from the workspace (every card and board)" on:click=move |_| { if confirm("Delete this member? They will be removed from every assigned card and board.") { let m2 = m; leptos::task::spawn_local(async move { match crate::ipc::remove_member(mid).await { Ok(1) => { assigned.update(|v| v.retain(|x| *x != mid)); if let Ok(members) = crate::ipc::list_members().await { m2.members.set(members); } let _ = refresh_boards(m2).await; set_status(m2, "member removed"); } Ok(_) => set_status(m2, "member no longer exists"), Err(e) => set_status(m2, format!("could not remove member: {e}")) }; }); } }>{"×"}</button>
     </div>
     }.into_any()
 }
