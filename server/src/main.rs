@@ -319,6 +319,23 @@ async fn browser_assign_workspace_to_group(headers: HeaderMap, Json(body): Json<
     Ok(Json(json!(null)))
 }
 
+/// Body of POST /browser-api/workspaces/favorite.
+#[derive(serde::Deserialize)] struct FavoriteWorkspaceBody { path: String }
+
+/// POST /browser-api/workspaces/favorite — mirrors the desktop `toggle_workspace_favorite`
+/// command: toggles the star/pin flag of a registered workspace and returns its updated entry.
+async fn browser_toggle_workspace_favorite(headers: HeaderMap, Json(body): Json<FavoriteWorkspaceBody>) -> Result<Json<workspace::WorkspaceEntry>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    let file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&file);
+    workspace::toggle_favorite(&mut reg, &body.path).map_err(reg_error)?;
+    reg.save(&file).map_err(reg_error)?;
+    let active_path: std::path::PathBuf = reg.active.clone().map(Into::into).unwrap_or_else(workspace::default_db_path);
+    let key = workspace::canonical_path(&reg, &body.path)
+        .ok_or((StatusCode::NOT_FOUND, "workspace is not registered".to_string()))?;
+    Ok(Json(workspace::entry_for(&reg, &key, &active_path)))
+}
+
 /// Resolve Trunk's output from this crate's manifest path rather than the
 /// process working directory. `cargo run -p server` runs from the workspace
 /// root, where a literal `../frontend/dist` pointed outside this repository
@@ -352,6 +369,7 @@ async fn main() {
         .route("/browser-api/workspace-groups/{id}/rename", post(browser_rename_workspace_group))
         .route("/browser-api/workspace-groups/{id}", delete(browser_delete_workspace_group))
         .route("/browser-api/workspace-groups/assign", post(browser_assign_workspace_to_group))
+        .route("/browser-api/workspaces/favorite", post(browser_toggle_workspace_favorite))
 
 
         .route("/browser-api/boards", post(browser_create_board))

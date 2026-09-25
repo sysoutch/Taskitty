@@ -527,6 +527,14 @@ pub fn effective_group_filter(groups: &[crate::ipc::WorkspaceGroup], filter: Opt
     filter.filter(|id| groups.iter().any(|g| g.id == *id))
 }
 
+/// Pins favorited workspaces at the top of a list (card 189). Stable sort, so the
+/// relative order of favorites and of non-favorites is preserved.
+pub fn favorites_first(list: Vec<crate::ipc::WorkspaceEntry>) -> Vec<crate::ipc::WorkspaceEntry> {
+    let mut out = list;
+    out.sort_by_key(|w| !w.favorite); // false (favorites) sorts before true
+    out
+}
+
 /// Reloads the list of known workspaces, their named groups and the active workspace's name.
 pub async fn refresh_workspaces(m: AppModel) {
     match crate::ipc::list_workspaces().await {
@@ -716,6 +724,24 @@ pub async fn assign_workspace_to_group_flow(m: AppModel, path: String, group_id:
     match crate::ipc::assign_workspace_to_group(path, group_id).await {
         Ok(()) => refresh_workspaces(m).await,
         Err(e) => set_status(m, format!("cannot move workspace to group: {e}")),
+    }
+}
+
+/// Toggles a workspace's favorite (star/pin) flag; favorites are pinned at the top.
+pub async fn toggle_favorite_flow(m: AppModel, path: String) {
+    match crate::ipc::toggle_workspace_favorite(path).await {
+        Ok(entry) => {
+            refresh_workspaces(m).await;
+            set_status(
+                m,
+                if entry.favorite {
+                    format!("pinned “{}” as favorite", entry.name)
+                } else {
+                    format!("unpinned “{}” from favorites", entry.name)
+                },
+            );
+        }
+        Err(e) => set_status(m, format!("cannot toggle workspace favorite: {e}")),
     }
 }
 
@@ -3784,10 +3810,24 @@ fn Sidebar(m: AppModel) -> impl IntoView {
                                 if let Some(active) = list.iter().find(|w| w.active).cloned() {
                                     if !entries.iter().any(|e| e.path == active.path) { entries.push(active); }
                                 }
-                                entries
+                                // Card 189: favorited workspaces are pinned at the top.
+                                favorites_first(entries)
                             }
                             key=move |w: &crate::ipc::WorkspaceEntry| w.path.clone()
-                            children=move |w: crate::ipc::WorkspaceEntry| view! { <option value=w.path.clone()>{w.name}</option> }
+                            children=move |w: crate::ipc::WorkspaceEntry| {
+                                // Card 189: a keyed For memoizes each option node per path, so the label
+                                // must not trust the captured `w` — re-read the current entry reactively,
+                                // otherwise a favorite flip moves the (stale) node without updating its text.
+                                let value_path = w.path.clone();
+                                let lookup_path = w.path.clone();
+                                let fallback_name = w.name;
+                                view! { <option value=value_path>
+                                    { move || m.workspaces.get().iter()
+                                        .find(|e| e.path == lookup_path)
+                                        .map(|e| if e.favorite { format!("★ {}", e.name) } else { e.name.clone() })
+                                        .unwrap_or_else(|| fallback_name.clone()) }
+                                </option> }
+                            }
                         />
                     </select>
                 </div>
@@ -3984,7 +4024,13 @@ mod tests {
     }
 
     fn ws_entry(name: &str, group_id: Option<i64>, active: bool) -> crate::ipc::WorkspaceEntry {
-        crate::ipc::WorkspaceEntry { name: name.into(), path: format!("/data/{name}.db"), alias: name.to_lowercase(), active, default: false, group_id }
+        crate::ipc::WorkspaceEntry { name: name.into(), path: format!("/data/{name}.db"), alias: name.to_lowercase(), active, default: false, group_id, favorite: false }
+    }
+
+    fn ws_entry_fav(name: &str, group_id: Option<i64>, active: bool) -> crate::ipc::WorkspaceEntry {
+        let mut w = ws_entry(name, group_id, active);
+        w.favorite = true;
+        w
     }
 
     #[test]
@@ -4032,5 +4078,25 @@ mod tests {
         // A deleted group (id 9) must not hide every workspace.
         assert_eq!(effective_group_filter(&groups, Some(9)), None);
         assert_eq!(effective_group_filter(&[], None), None);
+    }
+
+    #[test]
+    fn favorites_first_pins_favorited_workspaces_to_the_top() {
+        let list = vec![
+            ws_entry("default", None, true),
+            ws_entry_fav("api", Some(1), false),
+            ws_entry("web-frontend", Some(2), false),
+            ws_entry_fav("home-blog", None, false),
+        ];
+        let names: Vec<_> = favorites_first(list).into_iter().map(|w| w.name).collect();
+        // Favorites come first (in their original relative order)...
+        assert_eq!(names[0..2], ["api", "home-blog"]);
+        // ...and the rest keeps its original relative order.
+        assert_eq!(names[2..], ["default", "web-frontend"]);
+
+        // No favorites: order is untouched (stable sort).
+        let plain = vec![ws_entry("a", None, false), ws_entry("b", None, true)];
+        let names: Vec<_> = favorites_first(plain).into_iter().map(|w| w.name).collect();
+        assert_eq!(names, ["a", "b"]);
     }
 }

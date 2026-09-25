@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use leptos::prelude::*;
-use lucide_leptos::{ChevronRight, Folder, Pencil, Trash2, X};
+use lucide_leptos::{ChevronRight, Folder, Pencil, Star, Trash2, X};
 use wasm_bindgen::JsCast;
 
 use crate::app::{self, AppModel};
@@ -265,6 +265,22 @@ fn ws_row(m: AppModel, w: ipc::WorkspaceEntry, groups: Vec<ipc::WorkspaceGroup>)
             { groups.iter().map(|g| view! { <option value=g.id.to_string()>{group_path(&groups, g.id)}</option> }).collect::<Vec<_>>() }
         </select>
     };
+    // Card 189: star button — pin/unpin the workspace as a favorite (pinned at top).
+    let fav_path = w.path.clone();
+    let is_favorite = w.favorite;
+    let m_fav = m.clone();
+    let name_fav = name.clone();
+    let star_button = view! {
+        <button class=if is_favorite { "icon-btn ws-fav on" } else { "icon-btn ws-fav" }
+            title=if is_favorite { "Unpin from favorites".to_string() } else { "Pin as favorite (shown at the top)".to_string() }
+            aria-label=if is_favorite { format!("Unpin {name_fav} from favorites") } else { format!("Pin {name_fav} as favorite") }
+            on:click=move |_| {
+                let p = fav_path.clone();
+                leptos::task::spawn_local(async move { app::toggle_favorite_flow(m_fav, p).await });
+            }>
+            <Star size=16 />
+        </button>
+    };
     // Trailing cell: the default workspace is locked, others get a remove button.
     let trailing = if is_default {
         view! { <span class="muted small">default</span> }.into_any()
@@ -283,6 +299,7 @@ fn ws_row(m: AppModel, w: ipc::WorkspaceEntry, groups: Vec<ipc::WorkspaceGroup>)
                 {ref_token}
             </div>
             {group_select}
+            {star_button}
             {trailing}
         </div>
     }
@@ -318,7 +335,8 @@ fn ws_group_tree(m: AppModel, g: ipc::WorkspaceGroup, list: Vec<ipc::WorkspaceEn
         let token = format!("#tk:workspacegroup-{alias}");
         view! { <code class="ws-ref-token" title="Stable reference token (survives renames)">{token}</code> }.into_any()
     };
-    let members: Vec<ipc::WorkspaceEntry> = list.iter().filter(|w| w.group_id == Some(id)).cloned().collect();
+    // Card 189: favorited workspaces are pinned at the top of each folder.
+    let members: Vec<ipc::WorkspaceEntry> = app::favorites_first(list.iter().filter(|w| w.group_id == Some(id)).cloned().collect());
     let subgroups: Vec<ipc::WorkspaceGroup> = groups.iter().filter(|x| x.parent_id == Some(id)).cloned().collect();
     // Count badges shown on the head row ("N workspaces" / "M subgroups").
     let ws_badge = format!("{} {}", members.len(), if members.len() == 1 { "workspace" } else { "workspaces" });
@@ -404,6 +422,8 @@ fn ws_group_tree(m: AppModel, g: ipc::WorkspaceGroup, list: Vec<ipc::WorkspaceEn
 
 /// The "Ungrouped" block: workspaces not assigned to any group.
 fn ws_ungrouped_block(m: AppModel, members: Vec<ipc::WorkspaceEntry>, groups: Vec<ipc::WorkspaceGroup>) -> impl IntoView {
+    // Card 189: favorited workspaces are pinned at the top of this block.
+    let members = app::favorites_first(members);
     view! {
         <div class="ws-group">
             <div class="row ws-group-head">

@@ -5893,6 +5893,24 @@ textarea {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
+/* Card 189: favorite (star/pin) button on a workspace row. */
+.ws-fav {
+  flex: none;
+}
+
+.ws-fav svg {
+  color: var(--muted);
+}
+
+.ws-fav:hover svg {
+  color: var(--text);
+}
+
+.ws-fav.on svg {
+  color: var(--accent);
+  fill: var(--accent);
+}
+
 .ws-name {
   flex: none;
   max-width: 220px;

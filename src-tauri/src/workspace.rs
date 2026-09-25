@@ -47,6 +47,8 @@ pub struct WorkspaceEntry {
     pub default: bool,
     /// Group id when the workspace is assigned to a named group (None = ungrouped).
     pub group_id: Option<i64>,
+    /// True when the workspace is pinned as a favorite (star; shown first in lists).
+    pub favorite: bool,
 }
 
 /// One entry of a folder listing (workspace browser).
@@ -92,6 +94,10 @@ pub struct Registry {
     /// persisted afterwards so renaming a workspace never changes its alias.
     #[serde(default)]
     pub aliases: std::collections::HashMap<String, String>,
+    /// Paths of workspaces pinned as favorites (registry spelling). Favorites are
+    /// shown first in the workspace lists and carry a star mark.
+    #[serde(default)]
+    pub favorites: std::collections::HashSet<String>,
 }
 
 impl Registry {
@@ -279,6 +285,7 @@ pub fn entry_for(reg: &Registry, path: &str, active_path: &Path) -> WorkspaceEnt
         active: same_path_str(path, &active_path.to_string_lossy()),
         default,
         group_id: group_id_for(reg, path),
+        favorite: is_favorite(reg, path),
     }
 }
 
@@ -424,6 +431,40 @@ pub fn assign_workspace(reg: &mut Registry, path: &str, group_id: Option<i64>) -
         }
     }
     Ok(())
+}
+
+/// True when the registered workspace at `path` is pinned as a favorite. The match
+/// is case-insensitive on Windows/macOS like every other path comparison here.
+pub fn is_favorite(reg: &Registry, path: &str) -> bool {
+    reg.favorites.iter().any(|f| same_path_str(f, path.trim()))
+}
+
+/// Pins (`favorite = true`) or unpins (`false`) a registered workspace. The flag is
+/// stored under the registry's own spelling of the path; unknown paths error.
+pub fn set_favorite(reg: &mut Registry, path: &str, favorite: bool) -> Result<(), String> {
+    let key = reg
+        .workspaces
+        .iter()
+        .find(|x| same_path_str(x, path.trim()))
+        .ok_or_else(|| "workspace is not registered".to_string())?;
+    if favorite {
+        reg.favorites.insert(key.clone());
+    } else {
+        reg.favorites.retain(|f| !same_path_str(f, key));
+    }
+    Ok(())
+}
+
+/// Toggles the favorite flag of a registered workspace and returns the new state.
+pub fn toggle_favorite(reg: &mut Registry, path: &str) -> Result<bool, String> {
+    let next = !is_favorite(reg, path);
+    set_favorite(reg, path, next)?;
+    Ok(next)
+}
+
+/// The registry spelling of a registered workspace (case-insensitive match).
+pub fn canonical_path(reg: &Registry, path: &str) -> Option<String> {
+    reg.workspaces.iter().find(|x| same_path_str(x, path.trim())).cloned()
 }
 
 /// Group id for a workspace path (None = ungrouped or not registered).
@@ -1258,6 +1299,54 @@ mod tests {
 
         let reg = Registry::load(&reg_file);
         assert!(reg.workspaces.iter().all(|p| !same_path_str(p, &data.join("Broken.sqlite").to_string_lossy())));
+    }
+
+    #[test]
+    fn favorite_roundtrip_and_legacy_files_backfill_empty() {
+        let root = temp_dir();
+        let file = root.join("workspaces.json");
+        let db_a = root.join("a.sqlite").to_string_lossy().into_owned();
+        let db_b = root.join("b.sqlite").to_string_lossy().into_owned();
+
+        // A registry saved before favorites existed must load with an empty set.
+        std::fs::write(&file, format!(r#"{{"workspaces":[{db_a:?},{db_b:?}]}}"#)).unwrap();
+        let mut reg = Registry::load(&file);
+        assert!(reg.favorites.is_empty());
+
+        // Pin one workspace; the flag survives a save/load roundtrip.
+        set_favorite(&mut reg, &db_a, true).unwrap();
+        reg.save(&file).unwrap();
+        let reloaded = Registry::load(&file);
+        assert!(is_favorite(&reloaded, &db_a));
+        assert!(!is_favorite(&reloaded, &db_b));
+
+        // entry_for carries the flag; unpinning clears it.
+        let active = PathBuf::from(&db_b);
+        assert!(entry_for(&reloaded, &db_a, &active).favorite);
+        assert!(!entry_for(&reloaded, &db_b, &active).favorite);
+        set_favorite(&mut reg, &db_a, false).unwrap();
+        assert!(!is_favorite(&reg, &db_a));
+    }
+
+    #[test]
+    fn toggle_favorite_requires_registered_workspace_and_flips_state() {
+        let root = temp_dir();
+        let file = root.join("workspaces.json");
+        let db_a = root.join("a.sqlite").to_string_lossy().into_owned();
+        let mut reg = Registry::load(&file);
+
+        assert!(toggle_favorite(&mut reg, &root.join("missing.sqlite").to_string_lossy())
+            .is_err());
+
+        reg.workspaces.push(db_a.clone());
+        assert_eq!(toggle_favorite(&mut reg, &db_a).unwrap(), true);
+        assert!(reg.favorites.iter().any(|f| same_path_str(f, &db_a)));
+        assert_eq!(toggle_favorite(&mut reg, &db_a).unwrap(), false);
+        assert!(reg.favorites.is_empty());
+
+        // The flag is stored under the registry's own spelling of the path.
+        set_favorite(&mut reg, &db_a, true).unwrap();
+        assert!(reg.favorites.contains(&db_a));
     }
 }
 

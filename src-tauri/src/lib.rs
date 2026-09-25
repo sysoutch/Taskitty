@@ -1021,6 +1021,8 @@ fn forget_workspace(path: String, state: State<'_, AppState>) -> Result<(), Stri
     let reg_file = workspace::registry_file();
     let mut reg = workspace::Registry::load(&reg_file);
     reg.workspaces.retain(|x| !workspace::same_path_str(x, &path_str));
+    // Drop the favorite pin too so a removed workspace never lingers in the set.
+    reg.favorites.retain(|f| !workspace::same_path_str(f, &path_str));
     // Free the alias too so a re-registered file can derive a fresh one.
     workspace::forget_alias(&mut reg, &path_str);
     if reg.active.as_deref().map(|a| workspace::same_path_str(a, &path_str)) == Some(true) {
@@ -1089,6 +1091,20 @@ fn assign_workspace_to_group(path: String, group_id: Option<i64>) -> Result<(), 
     workspace::assign_workspace(&mut reg, &path, group_id)?;
     reg.save(&file)?;
     Ok(())
+}
+
+/// Toggles the favorite (star/pin) flag of a registered workspace and returns its
+/// updated entry. Favorited workspaces are pinned at the top of the lists.
+#[tauri::command]
+fn toggle_workspace_favorite(path: String, state: State<'_, AppState>) -> Result<workspace::WorkspaceEntry, String> {
+    // Hold the database handle like `add_workspace` so concurrent registry edits serialize.
+    let db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let reg_file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&reg_file);
+    workspace::toggle_favorite(&mut reg, &path)?;
+    reg.save(&reg_file)?;
+    let key = workspace::canonical_path(&reg, &path).ok_or_else(|| "workspace is not registered".to_string())?;
+    Ok(workspace::entry_for(&reg, &key, &db_guard.path))
 }
 
 /// Creates one workspace per immediate subfolder of `dir_path` (each becomes a
@@ -1391,7 +1407,7 @@ pub fn run() {
             toggle_milestone_done, remove_milestone, import_milestones,
             link_card_to_milestone, unlink_card_from_milestone,
             calendar_tasks, list_all_tags, get_report_tasks, get_outlook_tasks,
-            list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, delete_workspace_group, assign_workspace_to_group, create_workspaces_from_dir,
+            list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, delete_workspace_group, assign_workspace_to_group, toggle_workspace_favorite, create_workspaces_from_dir,
             api_status, api_start, api_stop, api_token,
         ])
         .run(tauri::generate_context!())

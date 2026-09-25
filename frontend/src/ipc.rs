@@ -992,6 +992,9 @@ pub struct WorkspaceEntry {
     /// Group id when the workspace is assigned to a named group (None = ungrouped).
     #[serde(default)]
     pub group_id: Option<i64>,
+    /// True when the workspace is pinned as a favorite (star; shown first in lists).
+    #[serde(default)]
+    pub favorite: bool,
 }
 
 /// One named group that categorizes workspaces (`list_workspace_groups`).
@@ -1150,6 +1153,18 @@ pub async fn assign_workspace_to_group(path: String, group_id: Option<i64>) -> R
         args.insert("groupId".into(), Value::from(gid));
     }
     invoke::<()>("assign_workspace_to_group", args).await
+}
+
+/// `toggle_workspace_favorite(path)` → toggles the star/pin flag of a registered
+/// workspace and returns its updated entry (favorites are pinned at the top).
+pub async fn toggle_workspace_favorite(path: String) -> Result<WorkspaceEntry, String> {
+    if !is_tauri() {
+        return browser_post(
+            "/browser-api/workspaces/favorite",
+            serde_json::json!({ "path": path }),
+        ).await;
+    }
+    invoke("toggle_workspace_favorite", one("path", Value::String(path))).await
 }
 
 /// `create_workspaces_from_dir(dirPath, groupId?)` → one new workspace per immediate
