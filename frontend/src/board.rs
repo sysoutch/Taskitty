@@ -2839,7 +2839,7 @@ fn EmptyBoardPreset(m: AppModel, board_id: i64) -> impl IntoView {
         <section class="empty-board-preset" aria-label="Default list presets">
             <span class="eyebrow">"Start with a workflow"</span>
             <h3>"Import default lists"</h3>
-            <p>"Create Taskitty’s default planning flow: Done, Doing, priority lanes, Ideas + Nice to have, and On Hold."</p>
+            <p>"Create Taskitty’s default planning flow: Done, Under Review, Doing, priority lanes, Ideas + Nice to have, On Hold, and Cancelled."</p>
             <button class="btn primary" type="button" disabled=move || importing.get() on:click=move |_| {
                 importing.set(true);
                 let m2 = m.clone();
@@ -2852,20 +2852,39 @@ fn EmptyBoardPreset(m: AppModel, board_id: i64) -> impl IntoView {
     }
 }
 
+/// Default list template shared by the desktop and browser imports (card 157):
+/// a JSON array of column names, embedded at compile time so neither mode
+/// needs a network round trip.
+const DEFAULT_LIST_TEMPLATE: &str = include_str!("../res/templates/lists.json");
+
+fn default_list_template() -> Result<Vec<String>, String> {
+    serde_json::from_str(DEFAULT_LIST_TEMPLATE).map_err(|e| format!("default list template is invalid: {e}"))
+}
+
+/// Resolves the three workflow routing targets by list name so reordering or
+/// extending the template can never silently rebind a state to the wrong lane
+/// (card 157: positional indices once pointed "doing" at Under Review).
+fn preset_workflow_targets(created: &[(String, i64)]) -> Option<(i64, i64, i64)> {
+    let id_of = |name: &str| created.iter().find(|(list_name, _)| list_name == name).map(|(_, id)| *id);
+    Some((id_of("Done")?, id_of("Doing")?, id_of("On Hold")?))
+}
+
 async fn import_default_list_preset(m: AppModel, board_id: i64) {
-    // Matches the Unity empty-board preset order.  The desktop additionally
-    // wires its three state targets; browser mode still creates the same
-    // portable columns through its deliberately limited create-list bridge.
-    // FIXME extract this into a .json preset file so the desktop and web can share it. put it into /frontend/res/templates/lists.json and load it with include_str!() so the web can still import it without a network round trip.
-    const PRESET: [&str; 9] = ["Done", "Under Review", "Doing", "High Priority", "Normal Priority", "Low Priority", "Ideas + Nice to have", "On Hold", "Cancelled"];
+    // The desktop additionally wires its three state targets; browser mode
+    // still creates the same portable columns through its deliberately limited
+    // create-list bridge.
+    let template = match default_list_template() {
+        Ok(names) => names,
+        Err(e) => { set_status(m, e); return; }
+    };
     if !m.board.get_untracked().is_some_and(|board| board.id == board_id && board.lists.is_empty()) {
         set_status(m, "Lists were added before the preset could be imported");
         return;
     }
-    let mut ids = Vec::with_capacity(PRESET.len());
-    for name in PRESET {
-        match crate::ipc::add_list(board_id, name.to_string()).await {
-            Ok(id) => ids.push(id),
+    let mut created = Vec::with_capacity(template.len());
+    for name in &template {
+        match crate::ipc::add_list(board_id, name.clone()).await {
+            Ok(id) => created.push((name.clone(), id)),
             Err(e) => {
                 set_status(m.clone(), format!("could not import default lists: {e}"));
                 refresh_board(m).await;
@@ -2874,10 +2893,19 @@ async fn import_default_list_preset(m: AppModel, board_id: i64) {
         }
     }
     if crate::ipc::is_tauri() {
-        if let Err(e) = crate::ipc::save_board_workflow_rules(board_id, true, ids[0], true, ids[1], true, ids[6]).await {
-            set_status(m.clone(), format!("Lists imported, but workflow routing was not saved: {e}"));
-            refresh_board(m).await;
-            return;
+        match preset_workflow_targets(&created) {
+            Some((done_id, doing_id, hold_id)) => {
+                if let Err(e) = crate::ipc::save_board_workflow_rules(board_id, true, done_id, true, doing_id, true, hold_id).await {
+                    set_status(m.clone(), format!("Lists imported, but workflow routing was not saved: {e}"));
+                    refresh_board(m).await;
+                    return;
+                }
+            }
+            None => {
+                set_status(m.clone(), "Lists imported, but the template is missing a Done/Doing/On Hold lane for workflow routing");
+                refresh_board(m).await;
+                return;
+            }
         }
     }
     set_status(m.clone(), "Default list preset imported");
@@ -3577,5 +3605,34 @@ mod tests {
         let heights = vec![64.0f32; 5]; // content ends at offset 320.
         // Scrolled to the very bottom (viewport top past most of the content): never runs past the end.
         assert_eq!(compute_card_window(&heights, 120.0, 200.0).end, heights.len());
+    }
+
+    #[test]
+    fn default_list_template_contains_under_review_and_state_lanes() {
+        // Card 157: the shared template is the single source of truth for the
+        // empty-board preset and must keep Under Review plus every state lane.
+        let names = default_list_template().expect("template JSON must parse");
+        assert_eq!(
+            names,
+            vec![
+                "Done", "Under Review", "Doing", "High Priority", "Normal Priority",
+                "Low Priority", "Ideas + Nice to have", "On Hold", "Cancelled"
+            ]
+        );
+    }
+
+    #[test]
+    fn preset_workflow_targets_bind_by_name_not_position() {
+        // Template order with sequential ids. The old positional code bound
+        // doing→ids[1] (Under Review) and on_hold→ids[6] (Ideas + Nice to have).
+        let names = default_list_template().expect("template JSON must parse");
+        let created: Vec<(String, i64)> = names.iter().enumerate().map(|(i, n)| (n.clone(), i as i64 + 1)).collect();
+        assert_eq!(preset_workflow_targets(&created), Some((1, 3, 8))); // Done, Doing, On Hold
+    }
+
+    #[test]
+    fn preset_workflow_targets_is_none_when_a_state_lane_is_missing() {
+        let created = vec![("Done".to_string(), 1), ("Under Review".to_string(), 2)];
+        assert_eq!(preset_workflow_targets(&created), None);
     }
 }
