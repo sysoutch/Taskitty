@@ -453,6 +453,9 @@ pub struct CompanionDeviceView {
 #[derive(Clone, serde::Deserialize)]
 pub struct CompanionStatus {
     pub enabled: bool,
+    /// Active transport: `"lan"` (plain HTTP) or `"tls"` (self-signed certificate).
+    #[serde(default)]
+    pub mode: String,
     pub bind_address: String,
     pub port: u16,
     /// LAN URL phones connect to once the endpoint is enabled and the server runs.
@@ -468,7 +471,12 @@ pub struct CompanionStatus {
 }
 
 pub async fn companion_status() -> Result<CompanionStatus, String> { invoke("companion_status", Map::new()).await }
-pub async fn companion_set_enabled(enabled: bool) -> Result<CompanionStatus, String> { invoke("companion_set_enabled", one("enabled", serde_json::json!(enabled))).await }
+/// `mode` selects the transport: `"lan"` (plain HTTP) or `"tls"` (self-signed certificate).
+pub async fn companion_set_enabled(enabled: bool, mode: &str) -> Result<CompanionStatus, String> {
+    let mut args = one("enabled", serde_json::json!(enabled));
+    args.insert("mode".to_string(), Value::String(mode.to_string()));
+    invoke("companion_set_enabled", args).await
+}
 pub async fn companion_pairing_start() -> Result<CompanionStatus, String> { invoke("companion_pairing_start", Map::new()).await }
 pub async fn companion_pairing_cancel() -> Result<CompanionStatus, String> { invoke("companion_pairing_cancel", Map::new()).await }
 pub async fn companion_device_revoke(device_id: &str) -> Result<CompanionStatus, String> { invoke("companion_device_revoke", one("deviceId", Value::String(device_id.to_string()))).await }

@@ -29,6 +29,10 @@ kokoro-en = { workspace = true }
 hound = { workspace = true }
 keyring = { workspace = true }
 qrcode = { workspace = true }
+rustls = { workspace = true } # opt-in TLS companion endpoint (task 194)
+tokio-rustls = { workspace = true }
+rustls-pemfile = { workspace = true }
+rcgen = { workspace = true } # self-signed cert for the TLS companion endpoint
 taskitty-model = { workspace = true }
 
 [dev-dependencies]

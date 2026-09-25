@@ -857,7 +857,9 @@ async fn remove_board_member(headers: HeaderMap, State(state): State<ApiState>, 
 
 /// Opt-in LAN endpoint for the Android companion app. Disabled by default so
 /// the API stays loopback-only; enabling it persists here and starts a second
-/// listener that only paired devices can reach.
+/// listener that only paired devices can reach. The transport is plain HTTP on
+/// the LAN (`mode() == "lan"`) or TLS with a self-signed certificate
+/// (`mode() == "tls"`), which keeps pairing tokens off the wire in cleartext.
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 pub struct CompanionConfig {
     pub enabled: bool,
@@ -865,6 +867,13 @@ pub struct CompanionConfig {
     pub bind_address: String,
     #[serde(default = "default_companion_port")]
     pub port: u16,
+    /// PEM certificate for the TLS transport. Both paths must be set together;
+    /// a missing file means the endpoint falls back to plain HTTP with a log note.
+    #[serde(default)]
+    pub tls_cert_path: Option<String>,
+    /// PEM private key matching `tls_cert_path`.
+    #[serde(default)]
+    pub tls_key_path: Option<String>,
 }
 
 fn default_companion_bind() -> String { "0.0.0.0".to_string() }
@@ -872,9 +881,28 @@ fn default_companion_port() -> u16 { 38_474 }
 
 impl Default for CompanionConfig {
     fn default() -> Self {
-        Self { enabled: false, bind_address: default_companion_bind(), port: default_companion_port() }
+        Self { enabled: false, bind_address: default_companion_bind(), port: default_companion_port(), tls_cert_path: None, tls_key_path: None }
     }
 }
+
+impl CompanionConfig {
+    /// `"lan"` (plain HTTP) or `"tls"`. TLS is selected when both PEM paths are set.
+    pub fn mode(&self) -> &'static str {
+        if self.tls_cert_path.is_some() && self.tls_key_path.is_some() { "tls" } else { "lan" }
+    }
+
+    /// The persisted TLS material, when configured (paths may still be missing on disk).
+    pub fn tls(&self) -> Option<CompanionTls> {
+        match (&self.tls_cert_path, &self.tls_key_path) {
+            (Some(cert), Some(key)) => Some(CompanionTls { cert_path: cert.clone(), key_path: key.clone() }),
+            _ => None,
+        }
+    }
+}
+
+/// PEM certificate + key pair the companion listener serves over TLS with.
+#[derive(Debug, Clone)]
+pub struct CompanionTls { pub cert_path: String, pub key_path: String }
 
 /// Where the opt-in companion settings live (beside the API token).
 pub fn companion_config_path() -> PathBuf { workspace::data_dir().join("api-companion.json") }
@@ -887,11 +915,96 @@ pub fn load_companion_config() -> CompanionConfig {
         .unwrap_or_default()
 }
 
-/// Persists the companion config. The file holds no secrets (just bind/port),
-/// but is still written with owner-only permissions where the OS supports it.
+/// Persists the companion config. The file holds no secrets (just bind/port and
+/// cert paths), but is still written with owner-only permissions where the OS supports it.
 pub fn save_companion_config(config: &CompanionConfig) -> Result<(), String> {
     let json = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
     write_private_file(&companion_config_path(), &json)
+}
+
+/// Default location of the companion TLS material (beside the API token).
+pub fn companion_tls_paths() -> (PathBuf, PathBuf) {
+    let dir = workspace::data_dir();
+    (dir.join("api-companion-cert.pem"), dir.join("api-companion-key.pem"))
+}
+
+/// Best-effort discovery of the machine's primary non-loopback IPv4 address: a UDP
+/// socket "connects" (no packets are sent) to a public endpoint and the OS picks
+/// the local address it would route through. Used for the advertised URL and the
+/// self-signed certificate's SAN list.
+pub fn primary_lan_ipv4() -> Option<String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    let _ = socket.connect("8.8.8.8:80");
+    Some(socket.local_addr().ok()?.ip().to_string())
+}
+
+/// Returns the companion TLS paths, generating a self-signed certificate when the
+/// pair does not exist yet (task 194). The cert covers `localhost`, loopback and
+/// the machine's primary LAN address; phones must trust it once (Android: install
+/// the cert or accept the risk in the companion app). Existing files are left
+/// untouched so a user-supplied certificate keeps working. rcgen's default
+/// validity window (1975–4096) means the pair never expires in practice.
+pub fn ensure_companion_tls_cert() -> Result<(PathBuf, PathBuf), String> {
+    let (cert_path, key_path) = companion_tls_paths();
+    if cert_path.is_file() && key_path.is_file() {
+        return Ok((cert_path, key_path));
+    }
+
+    use rcgen::{CertificateParams, DnType, KeyPair};
+
+    // `new` parses each entry: IP literals become IP SANs, everything else a DNS name.
+    let mut sans = vec!["localhost".to_string(), "127.0.0.1".to_string()];
+    if let Some(ip) = primary_lan_ipv4() {
+        sans.push(ip);
+    }
+    let mut params = CertificateParams::new(sans).map_err(|e| format!("could not build the companion certificate parameters: {e}"))?;
+    params.distinguished_name.push(DnType::CommonName, "Taskitty companion");
+
+    let key_pair = KeyPair::generate().map_err(|e| format!("could not generate the companion TLS key: {e}"))?;
+    let cert = params.self_signed(&key_pair).map_err(|e| format!("could not sign the companion certificate: {e}"))?;
+
+    if let Some(parent) = cert_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    }
+    write_private_file(&cert_path, &cert.pem()).map_err(|e| format!("could not write the companion certificate: {e}"))?;
+    write_private_file(&key_path, &key_pair.serialize_pem()).map_err(|e| format!("could not write the companion key: {e}"))?;
+    Ok((cert_path, key_path))
+}
+
+/// Pins rustls' process-level crypto provider to ring (task 194). The workspace
+/// is built so exactly one provider is enabled, but if dependency feature
+/// unification ever enables several, auto-detection panics on first use — an
+/// explicit install makes the failure mode a no-op instead. Safe to call often:
+/// once a provider is installed, later calls are ignored.
+fn install_crypto_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+/// Builds a rustls server config from PEM files (task 194). No client
+/// certificates are requested — device authorization happens with bearer tokens.
+pub fn load_companion_server_config(cert_path: &str, key_path: &str) -> Result<rustls::ServerConfig, String> {
+    install_crypto_provider();
+    use std::io::BufReader;
+
+    let mut cert_reader = BufReader::new(
+        std::fs::File::open(cert_path).map_err(|e| format!("cannot open TLS certificate {}: {e}", cert_path))?,
+    );
+    let certs: Vec<rustls::pki_types::CertificateDer<'static>> = rustls_pemfile::certs(&mut cert_reader)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("invalid PEM certificate in {cert_path}: {e}"))?;
+    if certs.is_empty() { return Err(format!("no certificates found in {cert_path}")); }
+
+    let mut key_reader = BufReader::new(
+        std::fs::File::open(key_path).map_err(|e| format!("cannot open TLS key {}: {e}", key_path))?,
+    );
+    let Some(key) = rustls_pemfile::private_key(&mut key_reader)
+        .map_err(|e| format!("invalid PEM private key in {key_path}: {e}"))?
+    else { return Err(format!("no private key found in {key_path}")); };
+
+    rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .map_err(|e| format!("could not build the companion TLS config: {e}"))
 }
 
 /// Writes `bytes` to `path` atomically (temp file + rename) with owner-only
@@ -1415,15 +1528,18 @@ pub async fn serve(port: u16) -> Result<(), String> {
     if !config.enabled {
         return serve_with_companion(port, None).await;
     }
+    let tls = config.tls();
     serve_with_companion(
         port,
-        Some(CompanionEndpoint { bind_address: config.bind_address, port: config.port }),
+        Some(CompanionEndpoint { bind_address: config.bind_address, port: config.port, tls }),
     ).await
 }
 
-/// Bind address + port of the opt-in LAN companion listener.
+/// Bind address + port of the opt-in companion listener. `tls` selects the
+/// self-signed-TLS transport (task 194); when set but unreadable, serving falls
+/// back to plain HTTP with a log note so pairing still works on trusted LANs.
 #[derive(Debug, Clone)]
-pub struct CompanionEndpoint { pub bind_address: String, pub port: u16 }
+pub struct CompanionEndpoint { pub bind_address: String, pub port: u16, pub tls: Option<CompanionTls> }
 
 fn shared_api_stores() -> (Arc<CompanionStore>, Arc<MutationStore>, Arc<RevisionLog>) {
     (
@@ -1438,25 +1554,33 @@ fn shared_api_stores() -> (Arc<CompanionStore>, Arc<MutationStore>, Arc<Revision
 /// always binds to 127.0.0.1; the companion listener only exists after explicit
 /// opt-in, so the default deployment never exposes anything beyond this machine.
 pub async fn serve_with_companion(port: u16, companion: Option<CompanionEndpoint>) -> Result<(), String> {
+    install_crypto_provider();
     let token = Arc::new(token().map_err(|e| e.1)?);
     let (devices, mutations, revisions) = shared_api_stores();
 
-    // The opt-in LAN listener runs as its own task so a bind failure here can
+    // The opt-in companion listener runs as its own task so a bind failure here can
     // never take down the loopback API. Only paired-device tokens are accepted
-    // on it — the desktop master token is rejected by `authorize`.
+    // on it — the desktop master token is rejected by `authorize`. When TLS is
+    // configured, every connection is upgraded through rustls before axum sees it.
     if let Some(endpoint) = companion {
         let state = ApiState { token: token.clone(), devices: devices.clone(), mutations: mutations.clone(), revisions: revisions.clone(), companion_only: true };
         let app = build_companion_router(state);
         let addr = format!("{}:{}", endpoint.bind_address, endpoint.port);
         tokio::spawn(async move {
-            match tokio::net::TcpListener::bind(&addr).await {
-                Ok(listener) => {
+            match spawn_companion_listener(&addr, endpoint.tls.as_ref()).await {
+                Ok(CompanionListener::Plain(listener)) => {
                     eprintln!("Taskitty companion endpoint listening at http://{addr} (paired devices only; the desktop token is not accepted here)");
                     if let Err(e) = axum::serve(listener, app).await {
                         eprintln!("companion endpoint error: {e}");
                     }
                 }
-                Err(e) => eprintln!("could not bind the Taskitty companion endpoint at {addr}: {e} (loopback API keeps running)"),
+                Ok(CompanionListener::Tls(listener)) => {
+                    eprintln!("Taskitty companion endpoint listening at https://{addr} (self-signed TLS; paired devices only)");
+                    if let Err(e) = axum::serve(listener, app).await {
+                        eprintln!("companion endpoint error: {e}");
+                    }
+                }
+                Err(e) => eprintln!("could not start the Taskitty companion endpoint at {addr}: {e} (loopback API keeps running)"),
             }
         });
     }
@@ -1468,6 +1592,59 @@ pub async fn serve_with_companion(port: u16, companion: Option<CompanionEndpoint
     axum::serve(listener, build_loopback_router(ApiState { token, devices, mutations, revisions, companion_only: false }))
         .await
         .map_err(|e| format!("API server error: {e}"))
+}
+
+/// The bound companion endpoint socket (task 194): plain TCP for LAN mode or a
+/// rustls-upgraded listener for TLS mode.
+enum CompanionListener { Plain(tokio::net::TcpListener), Tls(TlsListener) }
+
+/// Binds the companion endpoint at `addr`. When `tls` material is configured it
+/// loads the PEM cert/key and wraps the socket in a rustls acceptor; unreadable
+/// material degrades to plain TCP with a log note so pairing still works.
+async fn spawn_companion_listener(addr: &str, tls: Option<&CompanionTls>) -> std::io::Result<CompanionListener> {
+    let inner = tokio::net::TcpListener::bind(addr).await?;
+    match tls {
+        Some(material) => match load_companion_server_config(&material.cert_path, &material.key_path) {
+            Ok(config) => Ok(CompanionListener::Tls(TlsListener { inner, acceptor: tokio_rustls::server::TlsAcceptor::from(Arc::new(config)) })),
+            Err(e) => {
+                eprintln!("companion TLS material unusable ({e}); serving plain HTTP on {addr} instead");
+                Ok(CompanionListener::Plain(inner))
+            }
+        },
+        None => Ok(CompanionListener::Plain(inner)),
+    }
+}
+
+/// A TCP listener that upgrades every accepted connection through a rustls
+/// handshake before handing it to axum (task 194). Handshake failures are logged
+/// and the loop continues, matching axum's own accept-error contract.
+struct TlsListener {
+    inner: tokio::net::TcpListener,
+    acceptor: tokio_rustls::server::TlsAcceptor,
+}
+
+impl axum::serve::Listener for TlsListener {
+    type Io = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
+    type Addr = std::net::SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            let (stream, addr) = match self.inner.accept().await {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("companion listener accept error: {e}");
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    continue;
+                }
+            };
+            match self.acceptor.accept(stream).await {
+                Ok(tls) => return (tls, addr),
+                Err(e) => eprintln!("companion TLS handshake failed from {addr}: {e}"),
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> { self.inner.local_addr() }
 }
 
 pub fn default_port() -> u16 { std::env::var("TASKITTY_API_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_PORT) }
@@ -1497,10 +1674,27 @@ mod tests {
 
     fn store_in(dir: &std::path::Path) -> CompanionStore { CompanionStore::new(dir.join("api-companion-devices.json")) }
 
-    /// Restores `TASKITTY_DATA_DIR` even when an assertion panics mid-test.
-    struct DataDirGuard;
-    impl Drop for DataDirGuard {
+    /// Serializes the tests that mutate the process-global `TASKITTY_DATA_DIR` so
+    /// parallel test threads never observe each other's data dir.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    struct EnvGuard { _lock: std::sync::MutexGuard<'static, ()> }
+    impl Drop for EnvGuard {
         fn drop(&mut self) { std::env::remove_var("TASKITTY_DATA_DIR"); }
+    }
+
+    /// Points `workspace::data_dir()` at `dir` until the guard is dropped.
+    fn with_data_dir(dir: &PathBuf) -> EnvGuard {
+        let lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("TASKITTY_DATA_DIR", dir);
+        EnvGuard { _lock: lock }
+    }
+
+    /// An ephemeral free port (bind to :0, read it back, release).
+    async fn free_port() -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        port
     }
 
     #[test]
@@ -1666,11 +1860,9 @@ mod tests {
 
     #[test]
     fn data_dir_env_override_and_workspace_key_canonicalization() {
-        // The only test that touches process-global environment: it points the whole
-        // data dir at its own temp folder for the duration of the call.
+        // Points the whole data dir at its own temp folder for the duration of the call.
         let dir = temp_dir();
-        std::env::set_var("TASKITTY_DATA_DIR", &dir);
-        let _guard = DataDirGuard;
+        let _env = with_data_dir(&dir);
 
         assert_eq!(workspace::data_dir(), dir);
 
@@ -1688,6 +1880,110 @@ mod tests {
         } else {
             assert_eq!(resolve_workspace_key(Some("C:\\Temp\\TaskittyWS")).unwrap(), "C:\\Temp\\TaskittyWS");
         }
+    }
+
+    #[test]
+    fn companion_config_round_trips_tls_fields_and_stays_backward_compatible() {
+        // Old-format files (no tls fields) still load and report LAN mode.
+        let legacy: CompanionConfig = serde_json::from_str(r#"{"enabled": true, "bind_address": "0.0.0.0", "port": 38474}"#).unwrap();
+        assert_eq!(legacy.mode(), "lan");
+        assert!(legacy.tls().is_none());
+
+        let mut config = CompanionConfig::default();
+        config.enabled = true;
+        config.tls_cert_path = Some("cert.pem".into());
+        config.tls_key_path = Some("key.pem".into());
+        let parsed: CompanionConfig = serde_json::from_str(&serde_json::to_string(&config).unwrap()).unwrap();
+        assert_eq!(parsed.mode(), "tls");
+        assert_eq!(parsed.tls().unwrap().cert_path, "cert.pem");
+
+        // Only one of the two paths set → incomplete material, treated as LAN.
+        let partial: CompanionConfig = serde_json::from_str(r#"{"enabled": true, "tls_cert_path": "cert.pem"}"#).unwrap();
+        assert_eq!(partial.mode(), "lan");
+    }
+
+    #[test]
+    fn ensure_companion_tls_cert_generates_a_loadable_pair() {
+        let dir = temp_dir();
+        let _env = with_data_dir(&dir);
+
+        let (cert, key) = ensure_companion_tls_cert().unwrap();
+        assert!(cert.is_file());
+        assert!(key.is_file());
+        assert!(std::fs::read_to_string(&cert).unwrap().contains("BEGIN CERTIFICATE"));
+        assert!(std::fs::read_to_string(&key).unwrap().contains("PRIVATE KEY"));
+
+        // The pair must load into the rustls server config the listener serves with.
+        let cert_str = cert.to_string_lossy().into_owned();
+        let key_str = key.to_string_lossy().into_owned();
+        assert!(load_companion_server_config(&cert_str, &key_str).is_ok());
+
+        // Idempotent: a second call keeps the existing pair instead of re-minting.
+        let before = std::fs::read_to_string(&cert).unwrap();
+        let (cert2, key2) = ensure_companion_tls_cert().unwrap();
+        assert_eq!(cert2, cert);
+        assert_eq!(key2, key);
+        assert_eq!(std::fs::read_to_string(&cert).unwrap(), before);
+
+        // Garbage in the PEM files surfaces as a load error, not a panic.
+        std::fs::write(&key, "not a pem").unwrap();
+        let err = load_companion_server_config(&cert_str, &key_str).unwrap_err();
+        assert!(err.contains("private key"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn companion_tls_listener_serves_pairing_over_https() {
+        // Full round trip: self-signed cert → rustls listener → pairing over TLS.
+        let dir = temp_dir();
+        let _env = with_data_dir(&dir);
+
+        let (cert, key) = ensure_companion_tls_cert().unwrap();
+        let companion_port = free_port().await;
+        let loopback_port = free_port().await;
+        let endpoint = CompanionEndpoint {
+            bind_address: "127.0.0.1".into(),
+            port: companion_port,
+            tls: Some(CompanionTls { cert_path: cert.to_string_lossy().into_owned(), key_path: key.to_string_lossy().into_owned() }),
+        };
+        let server = tokio::spawn(async move { serve_with_companion(loopback_port, Some(endpoint)).await });
+
+        // A client that accepts the self-signed cert — what a phone does after trusting it.
+        install_crypto_provider();
+        let client = reqwest::Client::builder().danger_accept_invalid_certs(true).build().unwrap();
+        let base = format!("https://127.0.0.1:{companion_port}");
+
+        // Wait for the listener to come up; any response (even 401) proves TLS works,
+        // because /v1/health requires a token on every listener.
+        let mut up = false;
+        for _ in 0..100 {
+            if client.get(format!("{base}/v1/health")).send().await.is_ok() { up = true; break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(up, "companion TLS listener did not come up on port {companion_port}");
+
+        // Pair a device through the TLS endpoint exactly like the Android app would.
+        let store = CompanionStore::new(CompanionStore::default_path());
+        let code = store.rotate_pairing_code().unwrap();
+        let resp = client
+            .post(format!("{base}/v1/pair"))
+            .json(&json!({ "code": code, "deviceName": "TLS test phone" }))
+            .send()
+            .await
+            .expect("pair request over TLS");
+        assert_eq!(resp.status(), 200);
+        let body: Value = resp.json().await.unwrap();
+        let token = body["token"].as_str().unwrap().to_string();
+
+        // The freshly issued device token is accepted on the same listener.
+        let health = client
+            .get(format!("{base}/v1/health"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .expect("health request over TLS");
+        assert_eq!(health.status(), 200);
+
+        server.abort(); // the loopback listener keeps running until aborted
     }
 }
 

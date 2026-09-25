@@ -3346,8 +3346,22 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
     // Android companion (opt-in LAN pairing + offline sync). Every command returns a full
     // status snapshot, so one signal drives the whole card. Paired-device tokens are
     // deliberately never surfaced here — they appear once on the phone's pairing page.
-    let companion = RwSignal::new(crate::ipc::CompanionStatus { enabled: false, bind_address: String::new(), port: 0, url: String::new(), pairing_code: None, qr_svg: None, devices: Vec::new() });
+    let companion = RwSignal::new(crate::ipc::CompanionStatus { enabled: false, mode: "lan".into(), bind_address: String::new(), port: 0, url: String::new(), pairing_code: None, qr_svg: None, devices: Vec::new() });
     let companion_busy = RwSignal::new(false);
+    // Transport selected for the companion endpoint ("lan" or "tls"). While disabled this is
+    // just a pending choice applied by the Enable button; while enabled, switching applies now.
+    let companion_mode = RwSignal::new("lan".to_string());
+    let apply_companion_mode = move |mode: &'static str| {
+        let m2 = m;
+        companion_busy.set(true);
+        leptos::task::spawn_local(async move {
+            match crate::ipc::companion_set_enabled(true, mode).await {
+                Ok(s) => { companion_mode.set(s.mode.clone()); companion.set(s); }
+                Err(e) => set_status(m2, format!("could not update the companion endpoint: {e}")),
+            }
+            companion_busy.set(false);
+        });
+    };
 
     // Load the current server state and token when the overlay opens.
     leptos::task::spawn_local(async move {
@@ -3358,7 +3372,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
     });
     leptos::task::spawn_local(async move {
         match crate::ipc::companion_status().await {
-            Ok(s) => companion.set(s),
+            Ok(s) => { companion_mode.set(s.mode.clone()); companion.set(s); }
             Err(e) => set_status(m, format!("could not load the companion status: {e}")),
         }
     });
@@ -3695,8 +3709,8 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                             </section>
 
                             <section class="settings-section settings-server-card settings-companion-card">
-                                <header><div><h3>"Android companion"</h3><p class="muted">{move || if companion.get().enabled { if companion.get().url.is_empty() { "Enabled — start the local server to open the LAN listener".to_string() } else { format!("LAN endpoint open at {}", companion.get().url) } } else { "Opt-in pairing for the Android app. The desktop master token never works on this listener.".to_string() }}</p></div><div class=move || if companion.get().enabled { "api-status on" } else { "api-status off" } role="status"><span class=move || if companion.get().enabled { "api-dot on" } else { "api-dot off" } aria-hidden="true"></span><strong>{move || if companion.get().enabled { "Enabled".to_string() } else { "Disabled".to_string() }}</strong></div></header>
-                                <div class="settings-server-detail"><div><span>"LAN URL"</span><strong>{move || if companion.get().url.is_empty() { "—".to_string() } else { companion.get().url.clone() }}</strong></div><button class="btn api-toggle" type="button" disabled=move || companion_busy.get() on:click=move |_| { let next = !companion.get_untracked().enabled; companion_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::companion_set_enabled(next).await { Ok(s) => companion.set(s), Err(e) => set_status(m, format!("could not update the companion endpoint: {e}")), } companion_busy.set(false); }); }>{move || if companion_busy.get() { "Working…" } else if companion.get().enabled { "Disable LAN endpoint" } else { "Enable LAN endpoint" }}</button></div>
+                                <header><div><h3>"Android companion"</h3><p class="muted">{move || if companion.get().enabled { if companion.get().url.is_empty() { "Enabled — start the local server to open the listener".to_string() } else if companion.get().mode == "tls" { format!("Encrypted endpoint open at {} (phones must trust the self-signed certificate once)", companion.get().url) } else { format!("LAN endpoint open at {}", companion.get().url) } } else { "Opt-in pairing for the Android app. The desktop master token never works on this listener.".to_string() }}</p></div><div class=move || if companion.get().enabled { "api-status on" } else { "api-status off" } role="status"><span class=move || if companion.get().enabled { "api-dot on" } else { "api-dot off" } aria-hidden="true"></span><strong>{move || if companion.get().enabled { "Enabled".to_string() } else { "Disabled".to_string() }}</strong></div></header>
+                                <div class="settings-server-detail"><div><span>"Endpoint URL"</span><strong>{move || if companion.get().url.is_empty() { "—".to_string() } else { companion.get().url.clone() }}</strong></div><div class="companion-mode" role="radiogroup" aria-label="Companion transport"><button type="button" role="radio" aria-checked=move || companion_mode.get() == "lan" disabled=move || companion_busy.get() on:click=move |_| { if companion.get_untracked().enabled && companion.get_untracked().mode != "lan" { apply_companion_mode("lan"); } else { companion_mode.set("lan".to_string()); } }>"Plain LAN"</button><button type="button" role="radio" aria-checked=move || companion_mode.get() == "tls" disabled=move || companion_busy.get() on:click=move |_| { if companion.get_untracked().enabled && companion.get_untracked().mode != "tls" { apply_companion_mode("tls"); } else { companion_mode.set("tls".to_string()); } }>"Encrypted TLS"</button></div><button class="btn api-toggle" type="button" disabled=move || companion_busy.get() on:click=move |_| { let next = !companion.get_untracked().enabled; let mode = companion_mode.get(); companion_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::companion_set_enabled(next, &mode).await { Ok(s) => { companion_mode.set(s.mode.clone()); companion.set(s); } Err(e) => set_status(m, format!("could not update the companion endpoint: {e}")), } companion_busy.set(false); }); }>{move || if companion_busy.get() { "Working…" } else if companion.get().enabled { "Disable endpoint" } else { "Enable endpoint" }}</button></div>
                                 <div class="companion-pairing">
                                     {move || match companion.get().pairing_code.clone() {
                                         None => view! { <button class="btn" type="button" disabled=move || companion_busy.get() || !companion.get().enabled on:click=move |_| { companion_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::companion_pairing_start().await { Ok(s) => companion.set(s), Err(e) => set_status(m, format!("could not start pairing: {e}")), } companion_busy.set(false); }); }>{move || if companion_busy.get() { "Working…" } else { "Start pairing" }}</button> }.into_any(),

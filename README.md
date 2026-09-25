@@ -146,17 +146,38 @@ the same PID/log paths as the launcher — either surface can start or stop a
 server started by the other. Stopping only works for servers that recorded a PID
 file; otherwise the overlay tells you to stop it via the tool that started it.
 
-An opt-in **LAN companion** extends this server to phone/tablet clients on the
-same network: enable it from the same settings overlay (or by writing
-`{"enabled": true}` to `%APPDATA%\taskitty\api-companion.json`, which also
-accepts `bind_address`/`port`) and a second listener binds to `0.0.0.0:38474`
-by default while the loopback listener stays untouched. Devices pair once
-through the QR code / pairing code shown in Settings; each paired device gets
-its own bearer token that is displayed only on the phone during pairing and is
-never returned to the desktop UI or IPC. The desktop master token is rejected
-by the LAN listener, devices can be revoked at any time from Settings, and
-offline sync stays opt-in per request via `clientMutationId` /
-`expectedRevision`.
+An opt-in **companion endpoint** extends this server to phone/tablet clients on the
+same network. It is off by default and never changes the loopback listener; enable it
+from the same settings overlay (or by writing `{"enabled": true}` to
+`%APPDATA%\taskitty\api-companion.json`, which also accepts `bind_address`/`port`)
+and a second listener binds to `0.0.0.0:38474` while the loopback listener stays
+untouched. The overlay's transport selector picks between **Plain LAN** (plain HTTP,
+fine for a trusted home network) and **Encrypted TLS**: on first TLS enable Taskitty
+generates a self-signed certificate at `%APPDATA%\taskitty\api-companion-cert.pem` /
+`api-companion-key.pem` (SANs cover `localhost`, `127.0.0.1`, and the machine's primary
+LAN IPv4) and serves the endpoint over HTTPS; existing files are preserved, so you can
+drop in your own certificate/key at any time by pointing `tls_cert_path`/`tls_key_path`
+at them. Incomplete or unreadable TLS material falls back to plain LAN mode with a log
+note rather than failing to start. Devices pair once through the QR code / pairing code
+shown in Settings (the QR encodes the scheme-aware URL); each paired device gets its own
+bearer token that is displayed only on the phone during pairing and is never returned to
+the desktop UI or IPC, logged, or written anywhere else. The desktop master token is
+rejected by the companion listener, devices can be revoked at any time from Settings, and
+offline sync stays opt-in per request via `clientMutationId` / `expectedRevision`.
+
+**ADB reverse development flow.** While developing the Android app against a desktop
+instance on your machine, keep both connected over USB and forward the phone's loopback
+to the companion port:
+
+```powershell
+adb reverse tcp:38474 tcp:38474   # phone reaches the endpoint at 127.0.0.1:38474
+```
+
+The app can then pair against `http://127.0.0.1:38474` (or `https://…` in TLS mode)
+without any LAN exposure; remove the rule with `adb reverse --remove-all` when done.
+For TLS over ADB, install the self-signed certificate on the device once — Android 7+
+requires a user-installed CA for app traffic, so copy `api-companion-cert.pem` to the
+phone and add it under *Settings → Security → Install certificates → CA*.
 
 ### Create a project `taskitty.json` from the UI
 

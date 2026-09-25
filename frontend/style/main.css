@@ -8302,6 +8302,36 @@ textarea {
   min-width: 120px;
 }
 
+.companion-mode {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(128, 128, 128, 0.06);
+}
+.companion-mode button {
+  border: 0;
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+.companion-mode button:hover:not(:disabled) {
+  color: var(--text-soft);
+}
+.companion-mode button[aria-checked=true] {
+  color: #fff;
+  background: var(--accent);
+}
+.companion-mode button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
 .companion-pairing {
   display: grid;
   gap: 10px;

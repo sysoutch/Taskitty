@@ -973,6 +973,41 @@
   min-width: 120px;
 }
 
+// Companion transport selector (Plain LAN / Encrypted TLS) in the companion card.
+.companion-mode {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(128, 128, 128, .06);
+
+  button {
+    border: 0;
+    border-radius: 7px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    background: transparent;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      color: var(--text-soft);
+    }
+
+    &[aria-checked="true"] {
+      color: #fff;
+      background: var(--accent);
+    }
+
+    &:disabled {
+      cursor: default;
+      opacity: .6;
+    }
+  }
+}
+
 // Android companion card (automation tab): pairing session + paired device list.
 .companion-pairing {
   display: grid;

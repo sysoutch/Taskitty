@@ -1428,9 +1428,11 @@ pub struct CompanionDeviceView {
 #[derive(Clone, serde::Serialize)]
 pub struct CompanionStatus {
     pub enabled: bool,
+    /// Active transport: `"lan"` (plain HTTP) or `"tls"` (self-signed certificate).
+    pub mode: String,
     pub bind_address: String,
     pub port: u16,
-    /// LAN URL phones connect to once the endpoint is enabled and the server runs.
+    /// URL phones connect to once the endpoint is enabled and the server runs.
     pub url: String,
     /// One-time pairing code currently on offer (display form), if any.
     pub pairing_code: Option<String>,
@@ -1443,24 +1445,16 @@ fn companion_store() -> crate::api::CompanionStore {
     crate::api::CompanionStore::new(crate::api::CompanionStore::default_path())
 }
 
-/// Best-effort discovery of the machine's primary non-loopback IPv4 address: a UDP
-/// socket "connects" (no packets are sent) to a public endpoint and the OS picks
-/// the local address it would route through.
-fn primary_lan_ipv4() -> Option<String> {
-    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-    let _ = socket.connect("8.8.8.8:80");
-    Some(socket.local_addr().ok()?.ip().to_string())
-}
-
 /// The URL phones will use to reach the companion listener. A wildcard bind is
-/// advertised through the machine's primary LAN address instead of `0.0.0.0`.
-fn companion_lan_url(bind_address: &str, port: u16) -> String {
+/// advertised through the machine's primary LAN address instead of `0.0.0.0`;
+/// `scheme` selects http (LAN mode) or https (TLS mode).
+fn companion_endpoint_url(scheme: &str, bind_address: &str, port: u16) -> String {
     let host = if bind_address.is_empty() || bind_address == "0.0.0.0" || bind_address == "::" {
-        primary_lan_ipv4().unwrap_or_else(|| "127.0.0.1".to_string())
+        crate::api::primary_lan_ipv4().unwrap_or_else(|| "127.0.0.1".to_string())
     } else {
         bind_address.to_string()
     };
-    format!("http://{host}:{port}")
+    format!("{scheme}://{host}:{port}")
 }
 
 /// `a1b2c3d4` → `A1B2-C3D4` for display; short/odd codes pass through.
@@ -1477,7 +1471,9 @@ fn companion_status_inner() -> Result<CompanionStatus, String> {
     let config = crate::api::load_companion_config();
     let store = companion_store();
     let code = store.active_pairing_code()?;
-    let url = companion_lan_url(&config.bind_address, config.port);
+    let mode = config.mode().to_string();
+    let scheme = if mode == "tls" { "https" } else { "http" };
+    let url = companion_endpoint_url(scheme, &config.bind_address, config.port);
     let (pairing_code, qr_svg) = match &code {
         Some(raw) => (Some(display_pairing_code(raw)), crate::api::pairing_qr_svg(&url, raw).ok()),
         None => (None, None),
@@ -1485,7 +1481,7 @@ fn companion_status_inner() -> Result<CompanionStatus, String> {
     let devices = store.list_devices()?.into_iter().map(|d| CompanionDeviceView {
         id: d.id, name: d.name, created_at: d.created_at, last_seen_at: d.last_seen_at,
     }).collect();
-    Ok(CompanionStatus { enabled: config.enabled, bind_address: config.bind_address, port: config.port, url, pairing_code, qr_svg, devices })
+    Ok(CompanionStatus { enabled: config.enabled, mode, bind_address: config.bind_address, port: config.port, url, pairing_code, qr_svg, devices })
 }
 
 /// Current state of the opt-in Android companion endpoint (task 194).
@@ -1494,14 +1490,33 @@ fn companion_status() -> Result<CompanionStatus, String> {
     companion_status_inner()
 }
 
-/// Enables or disables the LAN companion listener and persists the choice. The
-/// listener is created when the API server starts, so a server Taskitty started
-/// itself is restarted to apply the change immediately; externally started
-/// servers keep running until the user restarts them from settings.
+/// Enables or disables the companion listener with the given transport (`"lan"`
+/// for plain HTTP, `"tls"` for self-signed TLS) and persists the choice. In TLS
+/// mode a self-signed certificate is generated on first enable when none exists.
+/// The listener is created when the API server starts, so a server Taskitty
+/// started itself is restarted to apply the change immediately; externally
+/// started servers keep running until the user restarts them from settings.
 #[tauri::command]
-fn companion_set_enabled(app: AppHandle, enabled: bool) -> Result<CompanionStatus, String> {
+fn companion_set_enabled(app: AppHandle, enabled: bool, mode: String) -> Result<CompanionStatus, String> {
+    let mode = mode.trim().to_ascii_lowercase();
+    if !["lan", "tls"].contains(&mode.as_str()) {
+        return Err(format!("unknown companion transport '{mode}' (expected \"lan\" or \"tls\")"));
+    }
     let mut config = crate::api::load_companion_config();
     config.enabled = enabled;
+    match mode.as_str() {
+        "tls" if enabled => {
+            // Mint the self-signed pair on first enable; existing files are kept.
+            let (cert, key) = crate::api::ensure_companion_tls_cert()?;
+            config.tls_cert_path = Some(cert.to_string_lossy().into_owned());
+            config.tls_key_path = Some(key.to_string_lossy().into_owned());
+        }
+        _ => {
+            // LAN mode (or disabling): drop the TLS material from the config.
+            config.tls_cert_path = None;
+            config.tls_key_path = None;
+        }
+    }
     crate::api::save_companion_config(&config)?;
     let port = crate::api::default_port();
     if api_port_open(port) && api_read_pid_file(&workspace::data_dir().join("api.pid")).is_some() {
