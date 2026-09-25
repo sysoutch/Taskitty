@@ -179,6 +179,15 @@ For TLS over ADB, install the self-signed certificate on the device once — And
 requires a user-installed CA for app traffic, so copy `api-companion-cert.pem` to the
 phone and add it under *Settings → Security → Install certificates → CA*.
 
+The stock Android companion app supports both transports without any development build:
+its network security config also trusts **user-installed CAs**, so installing
+`api-companion-cert.pem` under *Settings → Security → Install certificates → CA* is the
+only phone-side step for Encrypted TLS pairing, and Plain LAN mode needs no certificate
+because the app allows cleartext to user-configured endpoints. Certificate pinning was not
+chosen: every desktop mints its own unique self-signed certificate (and `tls_cert_path`
+accepts user-supplied ones), so no static pin can ship in an APK; pairing already
+authenticates with a one-time code plus per-device bearer tokens.
+
 ### Create a project `taskitty.json` from the UI
 
 This is desktop-only: a browser page must not be able to write arbitrary local
