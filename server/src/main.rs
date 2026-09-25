@@ -95,6 +95,12 @@ async fn browser_all_tags(State(state): State<BrowserState>) -> Result<Json<Vec<
     state.db.with_conn(|conn| query::list_all_tags(conn)).map(Json).map_err(db_error)
 }
 
+/// Report rows for the Progress Reporter view — mirrors the desktop
+/// `get_report_tasks` Tauri command so browser preview can render reports (card 146).
+async fn browser_report_tasks(State(state): State<BrowserState>) -> Result<Json<Vec<taskitty_model::ReportTask>>, (StatusCode, String)> {
+    state.db.with_conn(|conn| query::get_report_tasks(conn)).map(Json).map_err(db_error)
+}
+
 
 fn browser_write_origin(headers: &HeaderMap) -> Result<(), (StatusCode, String)> {
     match headers.get(ORIGIN).and_then(|value| value.to_str().ok()) {
@@ -383,6 +389,7 @@ async fn main() {
         .route("/browser-api/tasks/{id}/cover", get(browser_card_cover))
         .route("/browser-api/comments/{id}/task", get(browser_comment_task))
         .route("/browser-api/calendar-tasks", get(browser_calendar_tasks))
+        .route("/browser-api/report-tasks", get(browser_report_tasks))
         .route("/browser-api/tags", get(browser_all_tags))
         .route("/browser-api/workspaces", get(browser_workspaces))
         .route("/browser-api/workspace-groups", get(browser_workspace_groups))

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::milestone::Milestone;
 use crate::tag::Tag;
 
 /// One row feeding the progress report / changelog / roadmap generator
@@ -56,4 +57,7 @@ pub struct ReportTask {
 
     // --- Transient (join table) ---------------------------------------------
     pub tags: Vec<Tag>,
+    /// Milestones linked via `card_milestone` (id + name only; transient).
+    #[serde(default)]
+    pub milestones: Vec<Milestone>,
 }

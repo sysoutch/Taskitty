@@ -835,8 +835,10 @@ pub async fn list_all_tags() -> Result<Vec<Tag>, String> {
     invoke("list_all_tags", Map::new()).await
 }
 
-/// `get_report_tasks()` → every card (with board/list names + tags) for report generation.
+/// `get_report_tasks()` → every card (with board/list names, tags and linked
+/// milestones) for report generation; browser preview goes through /browser-api.
 pub async fn get_report_tasks() -> Result<Vec<ReportTask>, String> {
+    if !is_tauri() { return browser_get("/browser-api/report-tasks").await; }
     invoke("get_report_tasks", Map::new()).await
 }
 

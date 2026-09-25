@@ -2439,6 +2439,11 @@ mod compatibility_tests {
         let tag_id: i64 = dbh.with_conn(|c| mutate::create_tag(c, bid, "bug", None)).unwrap();
         dbh.with_conn(|c| mutate::add_tag_to_card(c, t1, tag_id)).unwrap();
 
+        // Milestone links surface on report rows (card 146).
+        let cat_id: i64 = dbh.with_conn(|c| mutate::add_milestone_category(c, "Release")).unwrap();
+        let ms_id: i64 = dbh.with_conn(|c| mutate::add_milestone(c, cat_id, "v0.2 ship")).unwrap();
+        dbh.with_conn(|c| mutate::link_card_to_milestone(c, t1, ms_id)).unwrap();
+
         let report = dbh.with_conn(|c| query::get_report_tasks(c)).unwrap();
         assert_eq!(report.len(), 3);
         let row = report.iter().find(|r| r.id == t1).unwrap();
@@ -2446,6 +2451,11 @@ mod compatibility_tests {
         assert_eq!(row.tags.len(), 1);
         assert_eq!(row.tags[0].name, "bug");
         assert!(!row.released);
+        assert_eq!(row.milestones.len(), 1);
+        assert_eq!(row.milestones[0].id, ms_id);
+        assert_eq!(row.milestones[0].name, "v0.2 ship");
+        // Unlinked cards carry no milestones.
+        assert!(report.iter().find(|r| r.id == t3).unwrap().milestones.is_empty());
     }
 
     #[test]

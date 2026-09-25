@@ -55,11 +55,12 @@ impl RoadmapPeriod {
 }
 
 #[derive(Clone, Default)]
-struct ReportFilter { all_boards: bool, boards: Vec<i64>, tags: Vec<String>, versions: Vec<String>, date: String, include_upcoming: bool, include_hidden_cards: bool, include_hidden_lists: bool, prefer_done_message: bool }
+struct ReportFilter { all_boards: bool, boards: Vec<i64>, tags: Vec<String>, milestones: Vec<i64>, versions: Vec<String>, date: String, include_upcoming: bool, include_hidden_cards: bool, include_hidden_lists: bool, prefer_done_message: bool }
 impl ReportFilter {
     fn visible<'a>(&self, rows: &'a [ReportTask]) -> Vec<&'a ReportTask> {
         rows.iter().filter(|t| (self.all_boards || self.boards.contains(&t.board_id))
             && (self.tags.is_empty() || t.tags.iter().any(|tag| self.tags.contains(&tag.name)))
+            && (self.milestones.is_empty() || t.milestones.iter().any(|ms| self.milestones.contains(&ms.id)))
             && (self.versions.is_empty() || t.done_in_version.as_ref().is_some_and(|v| self.versions.contains(v)) || t.released_in_version.as_ref().is_some_and(|v| self.versions.contains(v)))
             && (self.include_hidden_cards || !t.hidden) && (self.include_hidden_lists || !t.list_hidden)
             && (self.date.is_empty() || t.done_datetime.as_ref().is_some_and(|d| d.starts_with(&self.date)) || t.added_datetime.as_ref().is_some_and(|d| d.starts_with(&self.date)) || t.released_datetime.as_ref().is_some_and(|d| d.starts_with(&self.date)))).collect()
@@ -215,10 +216,11 @@ fn RoadmapControls(date: RwSignal<RoadmapDate>, lane_period: RwSignal<RoadmapPer
 fn kind_button(kind: RwSignal<ReportKind>, value: ReportKind) -> impl IntoView { view! { <button class=move || if kind.get() == value { "btn rep-tab active" } else { "btn quiet rep-tab" } type="button" on:click=move |_| kind.set(value)>{value.label()}</button> } }
 fn ReportFilters(filter: RwSignal<ReportFilter>, rows: Vec<ReportTask>) -> AnyView {
     let mut boards: Vec<_> = rows.iter().map(|t| (t.board_id, t.board_name.clone())).collect(); boards.sort(); boards.dedup(); let ids: Vec<_> = boards.iter().map(|(id, _)| *id).collect();
-    let mut tags: Vec<_> = rows.iter().flat_map(|t| t.tags.iter().map(|tag| tag.name.clone())).collect(); tags.sort(); tags.dedup(); let mut versions: Vec<_> = rows.iter().flat_map(|t| [t.done_in_version.clone(), t.released_in_version.clone()]).flatten().filter(|v| !v.is_empty()).collect(); versions.sort(); versions.dedup();
+    let mut tags: Vec<_> = rows.iter().flat_map(|t| t.tags.iter().map(|tag| tag.name.clone())).collect(); tags.sort(); tags.dedup(); let mut milestones: Vec<(i64, String)> = rows.iter().flat_map(|t| t.milestones.iter()).map(|ms| (ms.id, ms.name.clone())).collect(); milestones.sort_by(|a, b| a.1.cmp(&b.1)); milestones.dedup_by(|a, b| a.0 == b.0); let mut versions: Vec<_> = rows.iter().flat_map(|t| [t.done_in_version.clone(), t.released_in_version.clone()]).flatten().filter(|v| !v.is_empty()).collect(); versions.sort(); versions.dedup();
     view! { <details class="rep-filters"><summary>"Report filters"</summary><div class="rep-filter-grid">
         <section><h4>"Boards"</h4><div class="chips"><button class="chip" class:active=move || filter.get().all_boards type="button" on:click=move |_| filter.update(|f| { f.all_boards = true; f.boards.clear(); })>"All"</button>{boards.into_iter().map(|(id, name)| { let all = ids.clone(); view! { <button class="chip" class:active=move || !filter.get().all_boards && filter.get().boards.contains(&id) type="button" on:click=move |_| filter.update(|f| { if f.all_boards { f.all_boards = false; f.boards = all.iter().copied().filter(|x| *x != id).collect(); } else if let Some(i) = f.boards.iter().position(|x| *x == id) { f.boards.remove(i); } else { f.boards.push(id); } })>{name}</button> }}).collect::<Vec<_>>()}</div></section>
         <section><h4>"Tags"</h4><div class="chips">{tags.into_iter().map(|name| { let value = name.clone(); let active_value = value.clone(); view! { <button class="chip" class:active=move || filter.get().tags.contains(&active_value) type="button" on:click=move |_| filter.update(|f| ReportFilter::toggle(&mut f.tags, value.clone()))>{name}</button> }}).collect::<Vec<_>>()}</div></section>
+        <section><h4>"Milestones"</h4><div class="chips">{milestones.into_iter().map(|(id, name)| { let active_id = id; view! { <button class="chip" class:active=move || filter.get().milestones.contains(&active_id) type="button" on:click=move |_| filter.update(|f| { if let Some(i) = f.milestones.iter().position(|x| *x == id) { f.milestones.remove(i); } else { f.milestones.push(id); } })>{name}</button> }}).collect::<Vec<_>>()}</div></section>
         <section><h4>"Versions"</h4><div class="chips">{versions.into_iter().map(|name| { let value = name.clone(); let active_value = value.clone(); view! { <button class="chip" class:active=move || filter.get().versions.contains(&active_value) type="button" on:click=move |_| filter.update(|f| ReportFilter::toggle(&mut f.versions, value.clone()))>{name}</button> }}).collect::<Vec<_>>()}</div></section>
         <section><h4>"Date"</h4><input type="date" prop:value=move || filter.get().date on:input=move |ev| filter.update(|f| f.date = event_target_value(&ev)) /></section><section class="rep-toggles"><label><input type="checkbox" prop:checked=move || filter.get().prefer_done_message on:click=move |_| filter.update(|f| f.prefer_done_message = !f.prefer_done_message) />" Prefer completion note over task name"</label><label><input type="checkbox" prop:checked=move || filter.get().include_upcoming on:click=move |_| filter.update(|f| f.include_upcoming = !f.include_upcoming) />" Include upcoming"</label><label><input type="checkbox" prop:checked=move || filter.get().include_hidden_cards on:click=move |_| filter.update(|f| f.include_hidden_cards = !f.include_hidden_cards) />" Include hidden cards"</label><label><input type="checkbox" prop:checked=move || filter.get().include_hidden_lists on:click=move |_| filter.update(|f| f.include_hidden_lists = !f.include_hidden_lists) />" Include hidden lists"</label></section>
     </div></details> }.into_any()
@@ -229,6 +231,27 @@ mod tests {
     use super::*;
 
     fn task(id: i64) -> ReportTask { ReportTask { id, board_id: 1, name: format!("Task {id}"), ..Default::default() } }
+
+    #[test]
+    fn report_filters_by_milestone_id_with_any_of_semantics() {
+        let mut linked = task(1);
+        linked.milestones.push(taskitty_model::Milestone { id: 7, name: "v1.0".into(), ..Default::default() });
+        linked.milestones.push(taskitty_model::Milestone { id: 8, name: "Beta".into(), ..Default::default() });
+        let mut other = task(2);
+        // Same display name as a milestone on another card, but a different id.
+        other.milestones.push(taskitty_model::Milestone { id: 9, name: "v1.0".into(), ..Default::default() });
+        let bare = task(3);
+        let rows = vec![linked, other, bare];
+
+        // Empty selection disables the section (all rows visible).
+        assert_eq!(ReportFilter { all_boards: true, ..Default::default() }.visible(&rows).len(), 3);
+        // Any-of semantics match by id.
+        let f = ReportFilter { all_boards: true, milestones: vec![8], ..Default::default() };
+        assert_eq!(f.visible(&rows).iter().map(|t| t.id).collect::<Vec<_>>(), vec![1]);
+        // A same-named milestone with a different id does not match.
+        let f = ReportFilter { all_boards: true, milestones: vec![9], ..Default::default() };
+        assert_eq!(f.visible(&rows).iter().map(|t| t.id).collect::<Vec<_>>(), vec![2]);
+    }
 
     #[test]
     fn report_filters_honor_hidden_cards_lists_and_versions() {

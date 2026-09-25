@@ -1303,6 +1303,7 @@ pub fn get_report_tasks(conn: &Connection) -> Result<Vec<ReportTask>, Error> {
             done_message: opt_str(r, 15)?,
             cover_attachment_id: opt_int(r, 16)?,
             tags: Vec::new(), // filled below
+            milestones: Vec::new(), // filled below
         })
     })?;
     let mut tasks = rows.collect::<Result<Vec<_>, _>>()?;
@@ -1318,6 +1319,22 @@ pub fn get_report_tasks(conn: &Connection) -> Result<Vec<ReportTask>, Error> {
     for (card_id, name) in tag_rows {
         if let Some(task) = tasks.iter_mut().find(|t| t.id == card_id) {
             task.tags.push(Tag { name, ..Default::default() });
+        }
+    }
+
+    // Milestone links (`card_milestone`); milestones are hard-deleted, so no
+    // soft-delete filter is needed. Id + name only — the report filters by id.
+    let ms_sql = "SELECT cm.card_id, m.id, m.name \
+                  FROM card_milestone cm JOIN milestone m ON m.id = cm.milestone_id \
+                  ORDER BY m.rowid";
+    let mut ms_stmt = conn.prepare(ms_sql)?;
+    let ms_rows: Vec<(i64, i64, String)> = {
+        let rows = ms_stmt.query_map([], |r| Ok((int_(r, 0)?, int_(r, 1)?, str_(r, 2)?)))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for (card_id, id, name) in ms_rows {
+        if let Some(task) = tasks.iter_mut().find(|t| t.id == card_id) {
+            task.milestones.push(Milestone { id, name, ..Default::default() });
         }
     }
 
