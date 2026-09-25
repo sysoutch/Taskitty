@@ -509,6 +509,124 @@ pub fn list_dir(path: &str) -> Result<DirListing, String> {
     Ok(DirListing { current: base.to_string_lossy().into_owned(), parent, entries })
 }
 
+/// Per-item outcome of [`create_workspaces_from_dir`] (`"created"`, `"skipped"` or `"failed"`).
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct BatchOutcome {
+    /// Subfolder name the workspace was derived from.
+    pub name: String,
+    /// `"created"`, `"skipped"` (name/path already registered) or `"failed"`.
+    pub status: &'static str,
+    /// Failure reason for `"failed"` items; empty otherwise.
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
+/// Creates one workspace per immediate subdirectory of `dir` and registers each into the
+/// optional group (`group_id` wins over `group_alias`, which accepts `web-tools` or
+/// `#tk:workspacegroup-web-tools`). Hidden folders are skipped. A subfolder whose sanitized
+/// name or target path already matches a registered workspace case-insensitively is skipped,
+/// so rerunning on the same folder never duplicates; an unregistered `.sqlite` file with the
+/// right name in the data directory is adopted only when it passes [`validate_taskitty_db`].
+pub fn create_workspaces_from_dir(dir: &Path, group_id: Option<i64>, group_alias: Option<&str>) -> Result<Vec<BatchOutcome>, String> {
+    create_workspaces_from_dir_in(dir, &data_dir(), &registry_file(), group_id, group_alias)
+}
+
+/// Core of [`create_workspaces_from_dir`] with the data directory and registry file made
+/// explicit so tests can run against temporary folders.
+pub fn create_workspaces_from_dir_in(
+    dir: &Path,
+    target_dir: &Path,
+    reg_file: &Path,
+    group_id: Option<i64>,
+    group_alias: Option<&str>,
+) -> Result<Vec<BatchOutcome>, String> {
+    if !dir.is_dir() {
+        return Err(format!("no such folder: {}", dir.display()));
+    }
+
+    let mut subdirs = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(|e| format!("cannot list {}: {e}", dir.display()))? {
+        let Ok(entry) = entry else { continue };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        subdirs.push(name);
+    }
+    subdirs.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+
+    let mut reg = Registry::load(reg_file);
+
+    // Resolve the target group up front so a bad id/alias aborts before anything is created.
+    let gid = match (group_id, group_alias) {
+        (Some(_), Some(_)) => return Err("pass either a group id or an alias, not both".into()),
+        (Some(id), None) => {
+            if !reg.groups.iter().any(|g| g.id == id) {
+                return Err(format!("no workspace group with id {id}"));
+            }
+            Some(id)
+        }
+        (None, Some(raw)) => {
+            let alias = raw.trim().strip_prefix("#tk:workspacegroup-").unwrap_or(raw.trim());
+            if alias.is_empty() {
+                return Err("group alias is empty".into());
+            }
+            match reg.groups.iter().find(|g| g.alias.eq_ignore_ascii_case(alias)) {
+                Some(g) => Some(g.id),
+                None => return Err(format!("no workspace group with alias '{alias}'")),
+            }
+        }
+        (None, None) => None,
+    };
+
+    // Case-insensitive duplicate check against registered paths and their file stems.
+    // Owned copy: the loop below pushes into `reg.workspaces`, so we cannot keep a borrow on it.
+    let known_paths: Vec<String> = reg.workspaces.clone();
+    let mut known_stems: std::collections::HashSet<String> = reg
+        .workspaces
+        .iter()
+        .filter_map(|p| Path::new(p).file_stem())
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .collect();
+
+    let mut outcomes = Vec::with_capacity(subdirs.len());
+    for name in subdirs {
+        let safe_name = sanitize_workspace_name(&name);
+        if safe_name.is_empty() {
+            outcomes.push(BatchOutcome { name, status: "failed", detail: Some("no usable characters in the folder name".into()) });
+            continue;
+        }
+        let target = target_dir.join(format!("{safe_name}.sqlite"));
+        let path_str = target.to_string_lossy().into_owned();
+        if known_paths.iter().any(|x| same_path_str(x, &path_str)) || known_stems.contains(&safe_name.to_lowercase()) {
+            outcomes.push(BatchOutcome { name, status: "skipped", detail: None });
+            continue;
+        }
+        // `AppDb::open` applies the Unity DDL, so a fresh file becomes a valid workspace.
+        let result = if target.exists() {
+            // File already there but unregistered: only adopt it when it really is a Taskitty database.
+            validate_taskitty_db(&target)
+        } else {
+            crate::db::AppDb::open(&target).map(|_| ()).map_err(|e| format!("cannot create {}: {e}", target.display()))
+        };
+        match result {
+            Ok(()) => {
+                reg.workspaces.push(path_str.clone());
+                if let Some(gid) = gid {
+                    reg.group_of.insert(path_str, gid);
+                }
+                // Two different folders may sanitize to the same name; keep the batch deterministic.
+                known_stems.insert(safe_name.to_lowercase());
+                outcomes.push(BatchOutcome { name, status: "created", detail: None });
+            }
+            Err(e) => outcomes.push(BatchOutcome { name, status: "failed", detail: Some(e) }),
+        }
+    }
+
+    reg.save(reg_file)?; // backfills the new workspaces' stable aliases before writing
+    Ok(outcomes)
+}
+
 /// Depth / result caps so scanning a huge tree (e.g. `C:/`) stays responsive.
 const SCAN_MAX_DEPTH: usize = 16;
 const SCAN_MAX_FILES: usize = 4096;
@@ -1053,6 +1171,93 @@ mod tests {
         // Forgetting a workspace frees its alias entry.
         forget_alias(&mut reg, "C:\\one\\a.sqlite");
         assert_eq!(alias_for(&reg, "c:\\ONE\\A.SQLITE"), None);
+    }
+    #[test]
+    fn batch_create_from_dir_creates_registers_and_skips_duplicates() {
+        let root = temp_dir();
+        let assets = root.join("assets");
+        std::fs::create_dir_all(assets.join("Alpha")).unwrap();
+        std::fs::create_dir_all(assets.join("beta")).unwrap();
+        std::fs::create_dir_all(assets.join(".hidden")).unwrap(); // hidden folders are ignored
+        std::fs::write(assets.join("notes.txt"), b"not a folder").unwrap();
+
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let reg_file = root.join("workspaces.json");
+
+        // Pre-register one workspace whose name collides with "beta" case-insensitively.
+        let mut reg = Registry::default();
+        reg.workspaces.push(data.join("BETA.sqlite").to_string_lossy().into_owned());
+        std::fs::write(data.join("BETA.sqlite"), b"x").unwrap(); // content irrelevant: skipped before validation
+        reg.save(&reg_file).unwrap();
+
+        let outcomes = create_workspaces_from_dir_in(&assets, &data, &reg_file, None, None).unwrap();
+        assert_eq!(outcomes.len(), 2); // hidden folder and plain file are ignored
+        assert_eq!((outcomes[0].name.as_str(), outcomes[0].status), ("Alpha", "created"));
+        assert_eq!((outcomes[1].name.as_str(), outcomes[1].status), ("beta", "skipped"));
+        assert!(data.join("Alpha.sqlite").is_file());
+
+        let reg = Registry::load(&reg_file);
+        assert_eq!(reg.workspaces.len(), 2);
+        // The fresh workspace got a backfilled stable alias.
+        assert!(alias_for(&reg, &data.join("Alpha.sqlite").to_string_lossy()).is_some());
+
+        // Rerun on the same folder: everything is skipped (idempotent).
+        let again = create_workspaces_from_dir_in(&assets, &data, &reg_file, None, None).unwrap();
+        assert!(again.iter().all(|o| o.status == "skipped"));
+    }
+
+    #[test]
+    fn batch_create_from_dir_assigns_group_and_validates_up_front() {
+        let root = temp_dir();
+        let assets = root.join("assets");
+        std::fs::create_dir_all(assets.join("One")).unwrap();
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let reg_file = root.join("workspaces.json");
+
+        let mut reg = Registry::default();
+        let group = create_group(&mut reg, "Unity Assets", None).unwrap();
+        assert_eq!(group.alias, "unity-assets");
+        reg.save(&reg_file).unwrap();
+
+        // The alias accepts the bare form and the #tk: ref prefix (case-insensitive).
+        let outcomes = create_workspaces_from_dir_in(&assets, &data, &reg_file, None, Some("unity-assets")).unwrap();
+        assert_eq!(outcomes[0].status, "created"); // first run creates; later runs skip
+        let again = create_workspaces_from_dir_in(&assets, &data, &reg_file, None, Some("#tk:workspacegroup-UNITY-ASSETS")).unwrap();
+        assert_eq!(again[0].status, "skipped");
+        let reg = Registry::load(&reg_file);
+        assert_eq!(group_id_for(&reg, &data.join("One.sqlite").to_string_lossy()), Some(group.id));
+
+        // An unknown alias aborts before anything is created.
+        std::fs::create_dir_all(assets.join("Two")).unwrap();
+        let err = create_workspaces_from_dir_in(&assets, &data, &reg_file, None, Some("nope")).unwrap_err();
+        assert!(err.contains("alias"));
+        assert!(!data.join("Two.sqlite").exists());
+
+        // Passing both an id and an alias is rejected.
+        let err = create_workspaces_from_dir_in(&assets, &data, &reg_file, Some(group.id), Some("unity-assets")).unwrap_err();
+        assert!(err.contains("not both"));
+    }
+
+    #[test]
+    fn batch_create_from_dir_fails_on_invalid_existing_file() {
+        let root = temp_dir();
+        let assets = root.join("assets");
+        std::fs::create_dir_all(assets.join("Broken")).unwrap();
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        // An unregistered file with the target name that is NOT a Taskitty database.
+        std::fs::write(data.join("Broken.sqlite"), b"definitely not sqlite").unwrap();
+        let reg_file = root.join("workspaces.json");
+
+        let outcomes = create_workspaces_from_dir_in(&assets, &data, &reg_file, None, None).unwrap();
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].status, "failed");
+        assert!(outcomes[0].detail.is_some());
+
+        let reg = Registry::load(&reg_file);
+        assert!(reg.workspaces.iter().all(|p| !same_path_str(p, &data.join("Broken.sqlite").to_string_lossy())));
     }
 }
 

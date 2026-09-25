@@ -6702,6 +6702,64 @@ textarea {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
+/* --- Batch create from subfolders ------------------------------------------- */
+/* Action bar under the folder browser pathbar plus its structured outcomes. */
+.ws-batch-bar {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+}
+
+.ws-batch-bar .ws-group-select {
+  max-width: 240px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.ws-batch-results {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--shell);
+}
+
+.ws-batch-row {
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.ws-batch-tag {
+  display: inline-block;
+  min-width: 64px;
+  text-align: center;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.ws-batch-tag.created {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+
+.ws-batch-tag.skipped {
+  color: var(--muted);
+  background: color-mix(in srgb, var(--muted) 14%, transparent);
+}
+
+.ws-batch-tag.failed {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.ws-batch-detail {
+  overflow-wrap: anywhere;
+}
+
 .blog-view {
   flex: 1;
   min-width: 0;

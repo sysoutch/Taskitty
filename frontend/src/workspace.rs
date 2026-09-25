@@ -128,6 +128,30 @@ async fn write_project_config_flow(m: AppModel, dir: String, author: Option<(i64
     }
 }
 
+/// Creates one workspace per immediate subfolder of `dir` and stores the
+/// structured outcomes in `results`; refreshes the lists afterwards so the new
+/// rows (and their group assignment) appear right away.
+async fn run_batch_create(m: AppModel, dir: String, group_id: Option<i64>, results: RwSignal<Option<Vec<ipc::BatchOutcome>>>) {
+    match ipc::create_workspaces_from_dir(dir.clone(), group_id).await {
+        Ok(outcomes) => {
+            let created = outcomes.iter().filter(|o| o.status == "created").count();
+            let failed = outcomes.iter().filter(|o| o.status == "failed").count();
+            app::refresh_workspaces(m).await;
+            results.set(Some(outcomes));
+            if created > 0 && failed == 0 {
+                app::set_status(m, format!("created {created} workspace(s) from subfolders of {dir}"));
+            } else if created > 0 {
+                app::set_status(m, format!("created {created}, {failed} failed — see the results below the folder browser"));
+            } else if failed == 0 {
+                app::set_status(m, "no new workspaces to create — every subfolder is already registered");
+            } else {
+                app::set_status(m, format!("batch create failed for {failed} subfolder(s) of {dir}"));
+            }
+        }
+        Err(e) => app::set_status(m, format!("cannot batch-create workspaces: {e}")),
+    }
+}
+
 /// File-name part of a (possibly Windows-style) path.
 fn base_name(p: &str) -> String {
     p.rsplit(['/', '\\']).next().unwrap_or_default().to_string()
@@ -500,6 +524,10 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
     let picked = RwSignal::new(String::new());
     /// Optional default author recorded in `taskitty.json` (member id; None = no author).
     let link_author_id: RwSignal<Option<i64>> = RwSignal::new(None);
+    // Target group for "create from subfolders" (None = ungrouped).
+    let batch_group_id: RwSignal<Option<i64>> = RwSignal::new(None);
+    // Structured outcomes of the last batch create (None = nothing to show yet).
+    let batch_results: RwSignal<Option<Vec<ipc::BatchOutcome>>> = RwSignal::new(None);
 
     // Entering the manager refreshes both lists; the browser starts at cwd.
     leptos::task::spawn_local(async move {
@@ -611,6 +639,79 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
                     <button class="btn" type="button" title="Reload this folder" on:click=move |_| leptos::task::spawn_local(async move { reload_current(m, browse_path, listing, scan_mode, picked).await })>{ "Refresh" }</button>
                     <button class="btn" type="button" title="Recursively search this folder for databases" on:click=move |_| leptos::task::spawn_local(async move { run_scan(m, browse_path.get(), scan_mode, scan_results).await })>{ "Scan…" }</button>
                 </div>
+
+                // Batch create: one workspace per immediate subfolder of this folder.
+                { move || if scan_mode.get() { view! {}.into_any() } else {
+                    let count = listing.get().map(|l| l.entries.iter().filter(|e| e.is_dir).count()).unwrap_or(0);
+                    view! {
+                        <div class="row ws-batch-bar">
+                            <span class="muted small">{"Batch:"}</span>
+                            <select class="ws-group-select" title="Target group for the new workspaces (or leave ungrouped)"
+                                prop:value=move || batch_group_id.get().map(|id| id.to_string()).unwrap_or_default()
+                                on:change=move |ev| {
+                                    let raw = app::event_target_value(&ev);
+                                    batch_group_id.set(if raw.is_empty() { None } else { raw.parse::<i64>().ok() });
+                                }>
+                                <option value="">{"(no group)"}</option>
+                                { move || m.workspace_groups.get().iter().map(|g| view! { <option value=g.id.to_string()>{group_path(&m.workspace_groups.get(), g.id)}</option> }).collect::<Vec<_>>() }
+                            </select>
+                            <button class="btn" type="button" disabled=count == 0
+                                title="Create one workspace per immediate subfolder of this folder (existing workspaces are skipped)"
+                                on:click=move |_| {
+                                    let dir = listing.get_untracked().map(|folder| folder.current).unwrap_or_else(|| browse_path.get_untracked());
+                                    if dir.is_empty() { app::set_status(m, "wait for the folder browser to load"); return; }
+                                    let subdirs = listing.get_untracked().map(|l| l.entries.iter().filter(|e| e.is_dir).count()).unwrap_or(0);
+                                    if subdirs == 0 { return; }
+                                    let groups = m.workspace_groups.get_untracked();
+                                    let group_label = batch_group_id.get_untracked()
+                                        .and_then(|gid| groups.iter().find(|g| g.id == gid))
+                                        .map(|g| format!(" into the “{}” group", group_path(&groups, g.id)))
+                                        .unwrap_or_default();
+                                    let Some(window) = web_sys::window() else { return; };
+                                    let confirmed = window.confirm_with_message(&format!(
+                                        "Create {subdirs} workspace(s), one per immediate subfolder of\n{dir}{group_label}?\nWorkspaces that already exist are skipped."
+                                    )).unwrap_or(false);
+                                    if !confirmed { return; }
+                                    let gid = batch_group_id.get_untracked();
+                                    leptos::task::spawn_local(async move { run_batch_create(m, dir, gid, batch_results).await });
+                                }>
+                                {"Create from subfolders…"}
+                            </button>
+                        </div>
+                    }.into_any()
+                }}
+
+                // Structured outcomes of the last batch create (created / skipped / failed).
+                { move || {
+                    let Some(outcomes) = batch_results.get() else { return view! {}.into_any() };
+                    let created = outcomes.iter().filter(|o| o.status == "created").count();
+                    let skipped = outcomes.iter().filter(|o| o.status == "skipped").count();
+                    let failed = outcomes.iter().filter(|o| o.status == "failed").count();
+                    let rows: Vec<AnyView> = outcomes.iter().map(|o| {
+                        let tag_class = match o.status.as_str() {
+                            "created" => "ws-batch-tag created",
+                            "skipped" => "ws-batch-tag skipped",
+                            _ => "ws-batch-tag failed",
+                        };
+                        view! {
+                            <div class="row ws-batch-row">
+                                <span class=tag_class>{o.status.to_uppercase()}</span>
+                                <span class="ws-entry-label">{o.name.clone()}</span>
+                                { o.detail.as_ref().map(|d| view! { <span class="muted small ws-batch-detail">{d.clone()}</span> }.into_any()).unwrap_or_else(|| view! {}.into_any()) }
+                            </div>
+                        }.into_any()
+                    }).collect();
+                    view! {
+                        <div class="ws-batch-results">
+                            <div class="row">
+                                <span class="muted small">{format!("{created} created · {skipped} skipped · {failed} failed")}</span>
+                                <span class="spacer"></span>
+                                <button class="icon-btn" title="Dismiss results" on:click=move |_| batch_results.set(None)><X size=14 /></button>
+                            </div>
+                            {rows}
+                        </div>
+                    }.into_any()
+                }}
 
                 <div class="ws-browse-list">
                     { move || {

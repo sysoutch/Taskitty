@@ -1026,6 +1026,18 @@ pub struct DirListing {
     pub entries: Vec<DirEntry>,
 }
 
+/// Per-folder outcome of `create_workspaces_from_dir`.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct BatchOutcome {
+    /// Subfolder name the workspace was derived from.
+    pub name: String,
+    /// `"created"`, `"skipped"` (already registered) or `"failed"`.
+    pub status: String,
+    /// Failure reason for `"failed"` items; empty otherwise.
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
 /// `list_workspaces()` → known databases; the default is first, `active` = open now.
 pub async fn list_workspaces() -> Result<Vec<WorkspaceEntry>, String> {
     if !is_tauri() { return browser_get("/browser-api/workspaces").await; }
@@ -1138,6 +1150,18 @@ pub async fn assign_workspace_to_group(path: String, group_id: Option<i64>) -> R
         args.insert("groupId".into(), Value::from(gid));
     }
     invoke::<()>("assign_workspace_to_group", args).await
+}
+
+/// `create_workspaces_from_dir(dirPath, groupId?)` → one new workspace per immediate
+/// subfolder of the directory (existing workspaces are skipped). Desktop only —
+/// there is no browser-mode equivalent because it writes into the app data dir.
+pub async fn create_workspaces_from_dir(dir_path: String, group_id: Option<i64>) -> Result<Vec<BatchOutcome>, String> {
+    let mut args = Map::new();
+    args.insert("dirPath".into(), Value::String(dir_path));
+    if let Some(gid) = group_id {
+        args.insert("groupId".into(), Value::from(gid));
+    }
+    invoke("create_workspaces_from_dir", args).await
 }
 
 /// Writes `taskitty.json` in a user-selected project folder for a registered workspace.

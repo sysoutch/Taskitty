@@ -1090,6 +1090,20 @@ fn assign_workspace_to_group(path: String, group_id: Option<i64>) -> Result<(), 
     Ok(())
 }
 
+/// Creates one workspace per immediate subfolder of `dir_path` (each becomes a
+/// `<name>.sqlite` database in the Taskitty data folder) and registers them,
+/// optionally into an existing group (`groupId` wins over `groupAlias`).
+/// Existing workspaces are skipped so rerunning on the same folder never
+/// duplicates; returns one outcome per subfolder for the UI to display.
+#[tauri::command]
+fn create_workspaces_from_dir(
+    dir_path: String,
+    group_id: Option<i64>,
+    group_alias: Option<String>,
+) -> Result<Vec<workspace::BatchOutcome>, String> {
+    workspace::create_workspaces_from_dir(&std::path::PathBuf::from(dir_path), group_id, group_alias.as_deref())
+}
+
 /// Writes an opt-in project-local configuration for one registered workspace.
 /// When `author_id` is supplied (with the member's name) it records who records
 /// work for the project, so CLI-created tasks/comments are attributed to them.
@@ -1376,7 +1390,7 @@ pub fn run() {
             toggle_milestone_done, remove_milestone, import_milestones,
             link_card_to_milestone, unlink_card_from_milestone,
             calendar_tasks, list_all_tags, get_report_tasks, get_outlook_tasks,
-            list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, delete_workspace_group, assign_workspace_to_group,
+            list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, delete_workspace_group, assign_workspace_to_group, create_workspaces_from_dir,
             api_status, api_start, api_stop, api_token,
         ])
         .run(tauri::generate_context!())
