@@ -541,7 +541,7 @@ async fn move_task_api(headers: HeaderMap, State(state): State<ApiState>, Path(i
         let (src_db, dst_db, dst_path) = xws_pair(req.workspace.as_deref(), dst_raw)?;
         src_db.with_conn(|c| c.query_row("SELECT id FROM card WHERE id = ? AND deleted = 0", [id], |r| r.get::<_, i64>(0)))
             .map_err(|_| ApiError::not_found("task not found"))?;
-        dst_db.with_conn(|c| c.query_row("SELECT id FROM list WHERE id = ?", [req.list_id], |r| r.get::<_, i64>(0)))
+        dst_db.with_conn(|c| c.query_row("SELECT id FROM list WHERE id = ? AND deleted = 0", [req.list_id], |r| r.get::<_, i64>(0)))
             .map_err(|_| ApiError::not_found(format!("list {} not found in target workspace", req.list_id)))?;
         let new_id = {
             let s = src_db.conn();
@@ -571,7 +571,7 @@ async fn move_list_api(headers: HeaderMap, State(state): State<ApiState>, Path(i
     authorize(&headers, &state)?;
     if let Some(dst_raw) = req.target_workspace.as_deref() {
         let (src_db, dst_db, dst_path) = xws_pair(req.workspace.as_deref(), dst_raw)?;
-        src_db.with_conn(|c| c.query_row("SELECT id FROM list WHERE id = ?", [id], |r| r.get::<_, i64>(0)))
+        src_db.with_conn(|c| c.query_row("SELECT id FROM list WHERE id = ? AND deleted = 0", [id], |r| r.get::<_, i64>(0)))
             .map_err(|_| ApiError::not_found(format!("list {id} not found")))?;
         dst_db.with_conn(|c| c.query_row("SELECT id FROM board WHERE id = ? AND deleted = 0", [req.board_id], |r| r.get::<_, i64>(0)))
             .map_err(|_| ApiError::not_found(format!("board {} not found in target workspace", req.board_id)))?;

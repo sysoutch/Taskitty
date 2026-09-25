@@ -27,6 +27,10 @@ struct CardRow {
     doing: i64,
     onhold: i64,
     released: i64,
+    added_datetime: Option<String>,
+    added_in_version: Option<String>,
+    edited_datetime: Option<String>,
+    edited_in_version: Option<String>,
     repeat: i64,
     repeat_interval: Option<i64>,
     repeat_unit: Option<String>,
@@ -46,6 +50,7 @@ struct CardRow {
     done_in_version: Option<String>,
     released_in_version: Option<String>,
     done_datetime: Option<String>,
+    released_datetime: Option<String>,
     last_activity_datetime: Option<String>,
     author_id: Option<i64>,
     cover_attachment_id: Option<i64>,
@@ -54,11 +59,12 @@ struct CardRow {
 fn read_card(conn: &Connection, task_id: i64) -> Result<CardRow, rusqlite::Error> {
     conn.query_row(
         "SELECT name, description, hasColor, color, hidden, done, doing, onhold, released, \
+                added_datetime, addedInVersion, edited_datetime, editedInVersion, \
                 repeat, repeat_interval, repeat_unit, repeat_day_of_week, repeat_ordinal_in_month, \
                 repeat_month_of_year, repeat_endDateTime, hasStartDate, start_datetime, hasDueDate, due_datetime, \
                 useEstimatedCompletionDuration, minEstimatedCompletionTimeUnit, minEstimatedCompletionTime, \
                 maxEstimatedCompletionTimeUnit, maxEstimatedCompletionTime, doneInVersion, releasedInVersion, \
-                done_datetime, last_activity_datetime, author_id, coverAttachmentId \
+                done_datetime, released_datetime, last_activity_datetime, author_id, coverAttachmentId \
          FROM card WHERE id = ? AND deleted = 0",
         params![task_id],
         |r| {
@@ -72,29 +78,34 @@ fn read_card(conn: &Connection, task_id: i64) -> Result<CardRow, rusqlite::Error
                 doing: r.get(6)?,
                 onhold: r.get(7)?,
                 released: r.get(8)?,
-                repeat: r.get(9)?,
-                repeat_interval: r.get(10)?,
-                repeat_unit: r.get(11)?,
-                repeat_day_of_week: r.get(12)?,
-                repeat_ordinal_in_month: r.get(13)?,
-                repeat_month_of_year: r.get(14)?,
-                repeat_end_datetime: r.get(15)?,
-                has_start_date: r.get(16)?,
-                start_datetime: r.get(17)?,
-                has_due_date: r.get(18)?,
-                due_datetime: r.get(19)?,
-                use_estimated_completion_duration: r.get(20)?,
-                min_estimated_completion_time_unit: r.get(21)?,
+                added_datetime: r.get(9)?,
+                added_in_version: r.get(10)?,
+                edited_datetime: r.get(11)?,
+                edited_in_version: r.get(12)?,
+                repeat: r.get(13)?,
+                repeat_interval: r.get(14)?,
+                repeat_unit: r.get(15)?,
+                repeat_day_of_week: r.get(16)?,
+                repeat_ordinal_in_month: r.get(17)?,
+                repeat_month_of_year: r.get(18)?,
+                repeat_end_datetime: r.get(19)?,
+                has_start_date: r.get(20)?,
+                start_datetime: r.get(21)?,
+                has_due_date: r.get(22)?,
+                due_datetime: r.get(23)?,
+                use_estimated_completion_duration: r.get(24)?,
+                min_estimated_completion_time_unit: r.get(25)?,
                 // REAL columns (query.rs `f64_` semantics): NULL falls back to 0.0.
-                min_estimated_completion_time: { let v: Option<f64> = r.get(22)?; v.unwrap_or(0.0) },
-                max_estimated_completion_time_unit: r.get(23)?,
-                max_estimated_completion_time: { let v: Option<f64> = r.get(24)?; v.unwrap_or(0.0) },
-                done_in_version: r.get(25)?,
-                released_in_version: r.get(26)?,
-                done_datetime: r.get(27)?,
-                last_activity_datetime: r.get(28)?,
-                author_id: r.get(29)?,
-                cover_attachment_id: r.get(30)?,
+                min_estimated_completion_time: { let v: Option<f64> = r.get(26)?; v.unwrap_or(0.0) },
+                max_estimated_completion_time_unit: r.get(27)?,
+                max_estimated_completion_time: { let v: Option<f64> = r.get(28)?; v.unwrap_or(0.0) },
+                done_in_version: r.get(29)?,
+                released_in_version: r.get(30)?,
+                done_datetime: r.get(31)?,
+                released_datetime: r.get(32)?,
+                last_activity_datetime: r.get(33)?,
+                author_id: r.get(34)?,
+                cover_attachment_id: r.get(35)?,
             })
         },
     )
@@ -228,24 +239,28 @@ fn copy_card_into(
         v
     };
 
-    // Insert the card row itself.
+    // Insert the card row itself (every surviving column, including the
+    // added/edited/released timestamps and version stamps).
     dst.execute(
         "INSERT INTO card (list_id, position, name, description, hasColor, color, hidden, done, doing, onhold, \
-                released, repeat, repeat_interval, repeat_unit, repeat_day_of_week, repeat_ordinal_in_month, \
+                released, added_datetime, addedInVersion, edited_datetime, editedInVersion, \
+                repeat, repeat_interval, repeat_unit, repeat_day_of_week, repeat_ordinal_in_month, \
                 repeat_month_of_year, repeat_endDateTime, hasStartDate, start_datetime, hasDueDate, due_datetime, \
                 useEstimatedCompletionDuration, minEstimatedCompletionTimeUnit, minEstimatedCompletionTime, \
                 maxEstimatedCompletionTimeUnit, maxEstimatedCompletionTime, doneInVersion, releasedInVersion, \
-                done_datetime, last_activity_datetime, author_id) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                done_datetime, released_datetime, last_activity_datetime, author_id) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params![
             target_list_id, position, card.name, card.description, card.has_color, card.color, card.hidden,
-            card.done, card.doing, card.onhold, card.released, card.repeat, card.repeat_interval, card.repeat_unit,
+            card.done, card.doing, card.onhold, card.released,
+            card.added_datetime, card.added_in_version, card.edited_datetime, card.edited_in_version,
+            card.repeat, card.repeat_interval, card.repeat_unit,
             card.repeat_day_of_week, card.repeat_ordinal_in_month, card.repeat_month_of_year, card.repeat_end_datetime,
             card.has_start_date, card.start_datetime, card.has_due_date, card.due_datetime,
             card.use_estimated_completion_duration, card.min_estimated_completion_time_unit,
             card.min_estimated_completion_time, card.max_estimated_completion_time_unit,
             card.max_estimated_completion_time, card.done_in_version, card.released_in_version,
-            card.done_datetime, card.last_activity_datetime, author,
+            card.done_datetime, card.released_datetime, card.last_activity_datetime, author,
         ],
     )?;
     let new_id = dst.last_insert_rowid();
@@ -715,6 +730,18 @@ mod tests {
         let (_b, _la, _lb, task_id) = seed(&src_db);
         let (_dst_board, dst_list) = new_board_with_list(&dst_db, "Dst");
 
+        // Timestamps and version stamps that must survive the move.
+        src_db.with_conn(|c| {
+            c.execute(
+                "UPDATE card SET added_datetime = '2026-01-05T10:00:00Z', addedInVersion = 'v1', \
+                 edited_datetime = '2026-01-06T11:30:00Z', editedInVersion = 'v2', \
+                 released_datetime = '2026-01-07T09:00:00Z' WHERE id = ?",
+                params![task_id],
+            )
+            .map(|_| ())
+        })
+        .unwrap();
+
         // Scope the raw connection guards so they are dropped before the with_conn assertions below.
         let new_id = {
             let s = src_db.conn();
@@ -737,6 +764,23 @@ mod tests {
             .unwrap();
         assert_eq!(name, "Card one");
         assert!(author_id.is_some() && cover.is_some());
+
+        // Added/edited/released timestamps and version stamps survived the move.
+        let (added_dt, added_v, edited_dt, edited_v, released_dt): (String, String, String, String, String) = dst_db
+            .with_conn(|c| {
+                c.query_row(
+                    "SELECT added_datetime, addedInVersion, edited_datetime, editedInVersion, released_datetime \
+                     FROM card WHERE id = ?",
+                    params![new_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+            })
+            .unwrap();
+        assert_eq!(added_dt, "2026-01-05T10:00:00Z");
+        assert_eq!(added_v, "v1");
+        assert_eq!(edited_dt, "2026-01-06T11:30:00Z");
+        assert_eq!(edited_v, "v2");
+        assert_eq!(released_dt, "2026-01-07T09:00:00Z");
 
         // Comment survived with its attachment and remapped author.
         let (msg, att_count): (String, i64) = dst_db
