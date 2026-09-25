@@ -38,6 +38,13 @@ impl AppDb {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut conn)
     }
+
+    /// Locks the underlying connection for callers that need raw access to two
+    /// databases at once (cross-workspace moves). Prefer [`with_conn`] when a
+    /// single database is enough.
+    pub fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 /// Additive schema evolution for sidebar board reordering: workspaces created

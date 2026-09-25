@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use taskitty_model::{Board, CardFilter, ExportFormat, ExportScope, List, Member, Tag, Task};
 
-use crate::{db::AppDb, mutate, query, workspace};
+use crate::{db::AppDb, mutate, query, workspace, xworkspace};
 
 const DEFAULT_PORT: u16 = 38_473;
 
@@ -75,7 +75,16 @@ struct EditTask {
     done: Option<bool>, doing: Option<bool>, on_hold: Option<bool>,
 }
 #[derive(Deserialize)]
-struct MoveTask { list_id: i64, position: Option<i64>, workspace: Option<String> }
+struct MoveTask { list_id: i64, position: Option<i64>, workspace: Option<String>, target_workspace: Option<String> }
+/// Moves a list to another board — inside the resolved workspace (no `target_workspace`)
+/// or across workspaces. The destination `board_id` refers to a board in the *destination*
+/// workspace when crossing.
+#[derive(Deserialize)]
+struct MoveList { board_id: i64, workspace: Option<String>, target_workspace: Option<String> }
+/// Moves an entire board (lists, tags, members and cards included) to another registered
+/// workspace; `target_workspace` is required.
+#[derive(Deserialize)]
+struct MoveBoard { workspace: Option<String>, target_workspace: Option<String> }
 #[derive(Deserialize)]
 struct CreateComment { message: String, author_id: Option<i64>, workspace: Option<String> }
 #[derive(Deserialize)]
@@ -479,12 +488,44 @@ async fn delete_task(headers: HeaderMap, State(state): State<ApiState>, Path(id)
     db.with_conn(|conn| mutate::delete_task(conn, id))?; Ok(Json(json!({ "id": id })))
 }
 
-/// Moves a task to another list — possibly on another board — at dense index
-/// `position` (None => end of list). Reuses the desktop move semantics: both
-/// affected lists are renumbered and the target board's workflow routing may
-/// update the card's state afterwards.
+/// Opens both databases for a cross-workspace move and returns them together with the
+/// destination's registry path. The source is `src` (or the active/default workspace when
+/// omitted); the destination must be an explicitly registered workspace, and it may not be
+/// the same database as the source — use the regular endpoints for that.
+fn xws_pair(src: Option<&str>, dst_raw: &str) -> Result<(AppDb, AppDb, String), ApiError> {
+    let registry = workspace::Registry::load(&workspace::registry_file());
+    let dst_path = resolve_workspace_path(&registry, dst_raw)?;
+    let src_db = db_for(src)?;
+    if workspace::same_path_str(&src_db.path.to_string_lossy(), &dst_path) {
+        return Err(ApiError::bad("source and target are the same workspace"));
+    }
+    let dst_db = AppDb::open(std::path::Path::new(&dst_path)).map_err(ApiError::from)?;
+    Ok((src_db, dst_db, dst_path))
+}
+
+/// Moves a task to another list at dense index `position` (None => end of list). Without
+/// `target_workspace` both lists live in the same workspace and the desktop move semantics
+/// apply: affected lists are renumbered and the target board's workflow routing may update
+/// the card's state afterwards. With `target_workspace`, the task is copied into that
+/// registered workspace — comments, checklists, attachments, tags and members included —
+/// and removed from the source; `list_id` then refers to a list in the *destination*
+/// workspace. Returns the new task id when it changed.
 async fn move_task_api(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<MoveTask>) -> Result<Json<Value>, ApiError> {
-    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    authorize(&headers, &state)?;
+    if let Some(dst_raw) = req.target_workspace.as_deref() {
+        let (src_db, dst_db, dst_path) = xws_pair(req.workspace.as_deref(), dst_raw)?;
+        src_db.with_conn(|c| c.query_row("SELECT id FROM card WHERE id = ? AND deleted = 0", [id], |r| r.get::<_, i64>(0)))
+            .map_err(|_| ApiError::not_found("task not found"))?;
+        dst_db.with_conn(|c| c.query_row("SELECT id FROM list WHERE id = ?", [req.list_id], |r| r.get::<_, i64>(0)))
+            .map_err(|_| ApiError::not_found(format!("list {} not found in target workspace", req.list_id)))?;
+        let new_id = {
+            let s = src_db.conn();
+            let mut d = dst_db.conn();
+            xworkspace::move_task(&s, id, &mut d, req.list_id).map_err(ApiError::from)
+        }?;
+        return Ok(Json(json!({ "id": new_id, "listId": req.list_id, "workspace": dst_path })));
+    }
+    let db = db_for(req.workspace.as_deref())?;
     db.with_conn(|conn| {
         conn.query_row("SELECT id FROM card WHERE id = ? AND deleted = 0", [id], |r| r.get::<_, i64>(0))
             .map_err(|_| ApiError::not_found("task not found"))?;
@@ -493,6 +534,54 @@ async fn move_task_api(headers: HeaderMap, State(state): State<ApiState>, Path(i
         mutate::move_task(conn, id, req.list_id, req.position).map_err(ApiError::from)
     })?;
     Ok(Json(json!({ "id": id, "listId": req.list_id })))
+}
+
+/// Moves a list to another board. Without `target_workspace` the move stays inside the
+/// resolved workspace and all cards travel with it (desktop semantics). With
+/// `target_workspace`, the list is recreated in that registered workspace — every card
+/// copied as a full task, comments, checklists, attachments, tags and members included —
+/// and removed from the source; `board_id` then refers to a board in the *destination*
+/// workspace. Returns the new list id when it changed.
+async fn move_list_api(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<MoveList>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    if let Some(dst_raw) = req.target_workspace.as_deref() {
+        let (src_db, dst_db, dst_path) = xws_pair(req.workspace.as_deref(), dst_raw)?;
+        src_db.with_conn(|c| c.query_row("SELECT id FROM list WHERE id = ?", [id], |r| r.get::<_, i64>(0)))
+            .map_err(|_| ApiError::not_found(format!("list {id} not found")))?;
+        dst_db.with_conn(|c| c.query_row("SELECT id FROM board WHERE id = ? AND deleted = 0", [req.board_id], |r| r.get::<_, i64>(0)))
+            .map_err(|_| ApiError::not_found(format!("board {} not found in target workspace", req.board_id)))?;
+        let new_list = {
+            let s = src_db.conn();
+            let mut d = dst_db.conn();
+            xworkspace::move_list(&s, id, &mut d, req.board_id).map_err(ApiError::from)
+        }?;
+        return Ok(Json(json!({ "id": new_list, "boardId": req.board_id, "workspace": dst_path })));
+    }
+    let db = db_for(req.workspace.as_deref())?;
+    db.with_conn(|conn| {
+        conn.query_row("SELECT id FROM list WHERE id = ?", [id], |r| r.get::<_, i64>(0))
+            .map_err(|_| ApiError::not_found(format!("list {id} not found")))?;
+        mutate::move_list_to_board(conn, id, req.board_id).map_err(ApiError::from)
+    })?;
+    Ok(Json(json!({ "id": id, "boardId": req.board_id })))
+}
+
+/// Moves an entire board — lists, tags, members and every card with its comments,
+/// checklists and attachments — to another registered workspace. Workflow rules are
+/// remapped onto the copied lists; a rule whose target list did not travel is disabled so
+/// it cannot point at a foreign id. Returns the new board id in the destination.
+async fn move_board_api(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<MoveBoard>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    let dst_raw = req.target_workspace.as_deref().ok_or_else(|| ApiError::bad("targetWorkspace is required to move a board"))?;
+    let (src_db, dst_db, dst_path) = xws_pair(req.workspace.as_deref(), dst_raw)?;
+    src_db.with_conn(|c| c.query_row("SELECT id FROM board WHERE id = ? AND deleted = 0", [id], |r| r.get::<_, i64>(0)))
+        .map_err(|_| ApiError::not_found(format!("board {id} not found")))?;
+    let new_board = {
+        let s = src_db.conn();
+        let mut d = dst_db.conn();
+        xworkspace::move_board(&s, id, &mut d).map_err(ApiError::from)
+    }?;
+    Ok(Json(json!({ "id": new_board, "workspace": dst_path })))
 }
 
 /// Single-task read: the full task object plus its list name and board id, so
@@ -713,6 +802,8 @@ pub async fn serve(port: u16) -> Result<(), String> {
         .route("/v1/tasks/{id}/reflections", post(save_reflections))
         .route("/v1/tasks/{id}/attachments", post(attach_task))
         .route("/v1/tasks/{id}/move", post(move_task_api))
+        .route("/v1/lists/{id}/move", post(move_list_api))
+        .route("/v1/boards/{id}/move", post(move_board_api))
         .route("/v1/comments/{id}", patch(edit_comment).delete(delete_comment))
         .route("/v1/comments/{id}/attachments", post(attach_comment))
         .route("/v1/boards/{id}/tags", post(tags))

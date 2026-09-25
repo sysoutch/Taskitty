@@ -220,6 +220,20 @@ Tasks can be moved between lists — including across boards — with
 `position` (end of list when omitted). Both affected lists are renumbered and
 the target board's workflow routing may update the card's state afterwards.
 
+Moves can cross workspaces: all three move endpoints accept a registered
+`target_workspace` — `POST /v1/tasks/<task_id>/move`,
+`POST /v1/lists/<list_id>/move` (body `{board_id}`), and
+`POST /v1/boards/<board_id>/move` (`target_workspace` required). The item is
+copied into the destination database first, then removed from the source: a
+task or list travels with its comments, checklists, attachments, tags and
+members (a new id in the destination), and a board also carries its lists,
+workflow rules — remapped onto the copied lists, disabled when their target
+did not travel — and every card. When crossing, `list_id`/`board_id` refer to
+items in the *destination* workspace; members are remapped by name and tags
+match case-insensitively against the destination board. A `target_workspace`
+identical to the source is rejected — use the regular endpoints for
+same-workspace moves.
+
 The Unity DDL for all 19 tables, plus the newer `board_member` board-assignment
 link table (20 total), is preserved verbatim in
 [`src-tauri/src/schema.rs`](src-tauri/src/schema.rs); it runs on every open via
@@ -236,6 +250,8 @@ the original app.
   delete tasks, toggle done, checklist/todo/comment/tag management. Positions
   are renumbered densely after moves, mirroring Unity's
   `UR_TkWorkspace.UpdateTaskPositions`.
+- `xworkspace.rs` — cross-workspace moves: copy-first relocation of a task,
+  list or board (with related rows) between two registered databases.
 - `lib.rs` — Tauri state (one database per app instance) and all IPC commands.
 
 ## Getting started

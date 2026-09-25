@@ -12,6 +12,7 @@ pub mod query;
 pub mod schema;
 pub mod voice;
 pub mod workspace;
+pub mod xworkspace;
 
 use rusqlite::Connection;
 use serde_json::{json, Value};
