@@ -973,6 +973,88 @@
   min-width: 120px;
 }
 
+// Android companion card (automation tab): pairing session + paired device list.
+.companion-pairing {
+  display: grid;
+  gap: 10px;
+}
+
+.companion-pairing-active {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+// The QR tile stays white in every theme — scannability beats theming.
+.companion-qr {
+  flex: 0 0 auto;
+  width: 128px;
+  height: 128px;
+  padding: 8px;
+  background: #fff;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+}
+
+.companion-qr svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.companion-pairing-active>div:not(.companion-qr) {
+  display: grid;
+  gap: 4px;
+}
+
+.companion-code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  letter-spacing: .2em;
+  text-transform: uppercase;
+  word-break: break-all;
+}
+
+.companion-devices-wrap {
+  display: grid;
+  gap: 8px;
+}
+
+.companion-label {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: .1em;
+}
+
+.companion-devices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.companion-devices li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.companion-devices strong {
+  display: block;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.companion-devices small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .settings-token-card {
   align-self: stretch;
 }

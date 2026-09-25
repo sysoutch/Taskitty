@@ -28,4 +28,8 @@ whisper-rs = { workspace = true }
 kokoro-en = { workspace = true }
 hound = { workspace = true }
 keyring = { workspace = true }
+qrcode = { workspace = true }
 taskitty-model = { workspace = true }
+
+[dev-dependencies]
+tower = { workspace = true } # oneshot() for API route tests (task 194)

@@ -231,7 +231,16 @@ pub fn is_workspace_file(file_name: &str) -> bool {
 
 /// Per-user data directory (`%APPDATA%\taskitty` on Windows), matching the
 /// default database location used since before workspaces existed.
+///
+/// `TASKITTY_DATA_DIR` overrides the base for portable installs and test
+/// isolation: when set to a non-empty path, every derived file (registry,
+/// token, companion stores) lives under that directory instead.
 pub fn data_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("TASKITTY_DATA_DIR") {
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
     dirs::data_dir()
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_default()

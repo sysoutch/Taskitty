@@ -146,6 +146,18 @@ the same PID/log paths as the launcher — either surface can start or stop a
 server started by the other. Stopping only works for servers that recorded a PID
 file; otherwise the overlay tells you to stop it via the tool that started it.
 
+An opt-in **LAN companion** extends this server to phone/tablet clients on the
+same network: enable it from the same settings overlay (or by writing
+`{"enabled": true}` to `%APPDATA%\taskitty\api-companion.json`, which also
+accepts `bind_address`/`port`) and a second listener binds to `0.0.0.0:38474`
+by default while the loopback listener stays untouched. Devices pair once
+through the QR code / pairing code shown in Settings; each paired device gets
+its own bearer token that is displayed only on the phone during pairing and is
+never returned to the desktop UI or IPC. The desktop master token is rejected
+by the LAN listener, devices can be revoked at any time from Settings, and
+offline sync stays opt-in per request via `clientMutationId` /
+`expectedRevision`.
+
 ### Create a project `taskitty.json` from the UI
 
 This is desktop-only: a browser page must not be able to write arbitrary local

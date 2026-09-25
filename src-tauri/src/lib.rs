@@ -1407,6 +1407,135 @@ fn api_token() -> Result<String, String> {
 }
 
 // ---------------------------------------------------------------------------
+// Android companion pairing + offline sync settings (task 194)
+//
+// The opt-in LAN endpoint is off by default; these commands manage the persisted
+// config, the one-time pairing code and the paired-device registry. Device tokens
+// are deliberately never returned to the desktop UI — they appear once, on the
+// phone's pairing page.
+// ---------------------------------------------------------------------------
+
+/// Sanitized view of a paired device for the settings overlay (no token).
+#[derive(Clone, serde::Serialize)]
+pub struct CompanionDeviceView {
+    pub id: String,
+    pub name: String,
+    pub created_at: String,
+    pub last_seen_at: Option<String>,
+}
+
+/// Snapshot of the opt-in companion endpoint for the settings overlay (task 194).
+#[derive(Clone, serde::Serialize)]
+pub struct CompanionStatus {
+    pub enabled: bool,
+    pub bind_address: String,
+    pub port: u16,
+    /// LAN URL phones connect to once the endpoint is enabled and the server runs.
+    pub url: String,
+    /// One-time pairing code currently on offer (display form), if any.
+    pub pairing_code: Option<String>,
+    /// QR SVG encoding the pairing URL; present while a code is on offer.
+    pub qr_svg: Option<String>,
+    pub devices: Vec<CompanionDeviceView>,
+}
+
+fn companion_store() -> crate::api::CompanionStore {
+    crate::api::CompanionStore::new(crate::api::CompanionStore::default_path())
+}
+
+/// Best-effort discovery of the machine's primary non-loopback IPv4 address: a UDP
+/// socket "connects" (no packets are sent) to a public endpoint and the OS picks
+/// the local address it would route through.
+fn primary_lan_ipv4() -> Option<String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    let _ = socket.connect("8.8.8.8:80");
+    Some(socket.local_addr().ok()?.ip().to_string())
+}
+
+/// The URL phones will use to reach the companion listener. A wildcard bind is
+/// advertised through the machine's primary LAN address instead of `0.0.0.0`.
+fn companion_lan_url(bind_address: &str, port: u16) -> String {
+    let host = if bind_address.is_empty() || bind_address == "0.0.0.0" || bind_address == "::" {
+        primary_lan_ipv4().unwrap_or_else(|| "127.0.0.1".to_string())
+    } else {
+        bind_address.to_string()
+    };
+    format!("http://{host}:{port}")
+}
+
+/// `a1b2c3d4` → `A1B2-C3D4` for display; short/odd codes pass through.
+fn display_pairing_code(raw: &str) -> String {
+    let raw = raw.replace('-', "");
+    if raw.len() >= 8 && raw.len() % 2 == 0 {
+        format!("{}-{}", &raw[..4], &raw[4..]).to_uppercase()
+    } else {
+        raw.to_uppercase()
+    }
+}
+
+fn companion_status_inner() -> Result<CompanionStatus, String> {
+    let config = crate::api::load_companion_config();
+    let store = companion_store();
+    let code = store.active_pairing_code()?;
+    let url = companion_lan_url(&config.bind_address, config.port);
+    let (pairing_code, qr_svg) = match &code {
+        Some(raw) => (Some(display_pairing_code(raw)), crate::api::pairing_qr_svg(&url, raw).ok()),
+        None => (None, None),
+    };
+    let devices = store.list_devices()?.into_iter().map(|d| CompanionDeviceView {
+        id: d.id, name: d.name, created_at: d.created_at, last_seen_at: d.last_seen_at,
+    }).collect();
+    Ok(CompanionStatus { enabled: config.enabled, bind_address: config.bind_address, port: config.port, url, pairing_code, qr_svg, devices })
+}
+
+/// Current state of the opt-in Android companion endpoint (task 194).
+#[tauri::command]
+fn companion_status() -> Result<CompanionStatus, String> {
+    companion_status_inner()
+}
+
+/// Enables or disables the LAN companion listener and persists the choice. The
+/// listener is created when the API server starts, so a server Taskitty started
+/// itself is restarted to apply the change immediately; externally started
+/// servers keep running until the user restarts them from settings.
+#[tauri::command]
+fn companion_set_enabled(app: AppHandle, enabled: bool) -> Result<CompanionStatus, String> {
+    let mut config = crate::api::load_companion_config();
+    config.enabled = enabled;
+    crate::api::save_companion_config(&config)?;
+    let port = crate::api::default_port();
+    if api_port_open(port) && api_read_pid_file(&workspace::data_dir().join("api.pid")).is_some() {
+        // We own the server: restart it so the listener change applies now.
+        let _ = api_process_stop(port, &workspace::data_dir().join("api.pid"));
+        let _ = api_start(app);
+    }
+    companion_status_inner()
+}
+
+/// Starts a pairing session: rotates the one-time code and returns it (with QR)
+/// so the user can show it to a phone. The code is single-use — pairing or
+/// cancelling consumes it.
+#[tauri::command]
+fn companion_pairing_start() -> Result<CompanionStatus, String> {
+    let _code = companion_store().rotate_pairing_code()?;
+    companion_status_inner()
+}
+
+/// Cancels the pending pairing session; the code stops working immediately.
+#[tauri::command]
+fn companion_pairing_cancel() -> Result<CompanionStatus, String> {
+    companion_store().clear_pairing_code()?;
+    companion_status_inner()
+}
+
+/// Revokes a paired device by id — its token stops being accepted from the next request on.
+#[tauri::command]
+fn companion_device_revoke(device_id: String) -> Result<CompanionStatus, String> {
+    let _ = companion_store().revoke_device(&device_id)?;
+    companion_status_inner()
+}
+
+// ---------------------------------------------------------------------------
 // Application entry
 // ---------------------------------------------------------------------------
 
@@ -1442,6 +1571,7 @@ pub fn run() {
             calendar_tasks, list_all_tags, get_report_tasks, get_outlook_tasks,
             list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, set_workspace_group_style, delete_workspace_group, assign_workspace_to_group, toggle_workspace_favorite, create_workspaces_from_dir,
             api_status, api_start, api_stop, api_token,
+            companion_status, companion_set_enabled, companion_pairing_start, companion_pairing_cancel, companion_device_revoke,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

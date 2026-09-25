@@ -68,6 +68,7 @@ whisper-rs = "0.16"
 kokoro-en = { version = "0.1.5", default-features = false, features = ["misaki-lean"] }
 hound = "3.5"
 keyring = "4.2"
+qrcode = "0.14" # pairing QR codes for the opt-in Android companion endpoint (task 194)
 lucide-leptos = { version = "3.34.0", features = ["accessibility", "account", "arrows", "charts", "development", "files", "home", "layout", "mail", "math", "multimedia", "navigation", "notifications", "photography", "security", "social", "text", "time", "tools"] }
 
 

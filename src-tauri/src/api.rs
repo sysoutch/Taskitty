@@ -1,14 +1,20 @@
 //! Local automation API shared by the desktop app and `taskitty-api` binary.
 //!
-//! This deliberately binds only to loopback. It accepts the app's persisted
-//! active workspace by default; an explicit workspace must already be known in
-//! `workspaces.json`, so the API cannot be used as a generic SQLite opener.
+//! This deliberately binds only to loopback by default. It accepts the app's
+//! persisted active workspace by default; an explicit workspace must already be
+//! known in `workspaces.json`, so the API cannot be used as a generic SQLite
+//! opener. Task 194 adds an opt-in LAN companion endpoint (pairing + offline
+//! sync) that only starts when the user enables it in settings; the loopback
+//! default is unchanged.
 
-use std::{net::SocketAddr, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use axum::{
-    extract::{Path, State},
+    body::Body,
+    extract::{Query, Path, Request, State},
     http::{header::AUTHORIZATION, HeaderMap, StatusCode},
+    middleware::Next,
+    response::{IntoResponse, Response},
     routing::{get, patch, post},
     Json, Router,
 };
@@ -22,8 +28,22 @@ use crate::{db::AppDb, mutate, query, workspace, xworkspace};
 
 const DEFAULT_PORT: u16 = 38_473;
 
+/// Shared state for the API routes: the desktop master token plus the opt-in
+/// companion pairing stores (task 194). Both listeners — loopback and LAN —
+/// share the same device registry, idempotency journal and revision log.
 #[derive(Clone)]
-struct ApiState { token: Arc<String> }
+struct ApiState {
+    token: Arc<String>,
+    /// Paired-device registry + one-time pairing code (file-backed).
+    devices: Arc<CompanionStore>,
+    /// `clientMutationId` → original response, so offline retries replay instead of duplicating work.
+    mutations: Arc<MutationStore>,
+    /// Per-workspace revision counter + change feed for conflict detection and pull sync.
+    revisions: Arc<RevisionLog>,
+    /// True on the LAN companion listener: only paired-device tokens are accepted there, so
+    /// exposing the API to a network never exposes the desktop master token.
+    companion_only: bool,
+}
 
 #[derive(Debug)]
 struct ApiError(StatusCode, String);
@@ -32,6 +52,8 @@ impl ApiError {
     fn bad(message: impl Into<String>) -> Self { Self(StatusCode::BAD_REQUEST, message.into()) }
     fn not_found(message: impl Into<String>) -> Self { Self(StatusCode::NOT_FOUND, message.into()) }
     fn unauthorized() -> Self { Self(StatusCode::UNAUTHORIZED, "missing or invalid bearer token".into()) }
+    /// Offline-sync conflict: the request's `expectedRevision` is stale (task 194).
+    fn conflict(message: impl Into<String>) -> Self { Self(StatusCode::CONFLICT, message.into()) }
 }
 
 impl From<rusqlite::Error> for ApiError {
@@ -185,9 +207,25 @@ fn default_export_format() -> ExportFormat {
     ExportFormat::Lists
 }
 
+/// Accepts either the desktop master token or a paired companion device token.
+/// The master token is only honored on the loopback listener (`companion_only`
+/// is false); device tokens work on both — the LAN listener never sees the
+/// master credential, and a hit refreshes the device's `last_seen_at`.
 fn authorize(headers: &HeaderMap, state: &ApiState) -> Result<(), ApiError> {
-    let value = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or_default();
-    if value.strip_prefix("Bearer ") == Some(state.token.as_str()) { Ok(()) } else { Err(ApiError::unauthorized()) }
+    let raw = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("").trim();
+    // Accept "Bearer <token>" (the documented form) or a bare token.
+    let candidate = match raw.strip_prefix("Bearer ").map(str::to_string).filter(|s| !s.is_empty()) {
+        Some(v) => v,
+        None if !raw.is_empty() && raw != "Bearer" => raw.to_string(),
+        _ => return Err(ApiError::unauthorized()),
+    };
+    if !state.companion_only && ct_eq(&candidate, &state.token) {
+        return Ok(());
+    }
+    if state.devices.authorize_token(&candidate) {
+        return Ok(());
+    }
+    Err(ApiError::unauthorized())
 }
 
 fn token() -> Result<String, ApiError> {
@@ -622,6 +660,14 @@ async fn task_detail(headers: HeaderMap, State(state): State<ApiState>, Path(id)
     Ok(Json(json!({ "id": id, "board_id": board_id, "list_name": list_name, "task": task })))
 }
 
+/// The side effects of applying a finishing reflection through the API.
+struct ReflectionOutcome {
+    comment_id: i64,
+    follow_up_task_id: Option<i64>,
+    blog_note_id: Option<i64>,
+    todo_task_ids: Vec<i64>,
+}
+
 /// Saves a structured finishing comment (the desktop Reflections panel) through the API:
 /// composes the filled sections in fixed order into `Title: text` lines and stores them as
 /// one card comment. Mirrors the panel's side effects - an optional follow-up card in the
@@ -652,7 +698,7 @@ async fn save_reflections(headers: HeaderMap, State(state): State<ApiState>, Pat
         ))?;
         if known == 0 { return Err(ApiError::bad(format!("unknown author_id {member_id}"))); }
     }
-    let (comment_id, follow_up_task_id, blog_note_id, todo_task_ids) = db.with_conn(|conn| -> Result<(i64, Option<i64>, Option<i64>, Vec<i64>), ApiError> {
+    let ReflectionOutcome { comment_id, follow_up_task_id, blog_note_id, todo_task_ids } = db.with_conn(|conn| -> Result<ReflectionOutcome, ApiError> {
         let task = loaded_task(conn, id)?;
         // The completion note is stored as a card comment - the Progress Report convention.
         let comment_id = mutate::add_comment_with_author(conn, id, &note_text, req.author_id)?;
@@ -685,7 +731,7 @@ async fn save_reflections(headers: HeaderMap, State(state): State<ApiState>, Pat
             let title = format!("{} — blog draft", task.name);
             blog_note_id = Some(mutate::create_note(conn, &title, Some(&note_text))?);
         }
-        Ok((comment_id, follow_up_task_id, blog_note_id, todo_task_ids))
+        Ok(ReflectionOutcome { comment_id, follow_up_task_id, blog_note_id, todo_task_ids })
     })?;
     Ok(Json(json!({ "task_id": id, "comment_id": comment_id, "follow_up_task_id": follow_up_task_id, "blog_note_id": blog_note_id, "todo_task_ids": todo_task_ids })))
 }
@@ -805,11 +851,508 @@ async fn remove_board_member(headers: HeaderMap, State(state): State<ApiState>, 
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?; db.with_conn(|conn| mutate::remove_member_from_board(conn, board_id, member_id))?; Ok(Json(json!({"board_id":board_id,"member_id":member_id})))
 }
 
-/// Starts the loopback server. The desktop application is intentionally not
-/// required: use the companion binary as a background process when automating.
-pub async fn serve(port: u16) -> Result<(), String> {
-    let state = ApiState { token: Arc::new(token().map_err(|e| e.1)?) };
-    let app = Router::new()
+// ---------------------------------------------------------------------------
+// Companion pairing + offline sync (task 194)
+// ---------------------------------------------------------------------------
+
+/// Opt-in LAN endpoint for the Android companion app. Disabled by default so
+/// the API stays loopback-only; enabling it persists here and starts a second
+/// listener that only paired devices can reach.
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+pub struct CompanionConfig {
+    pub enabled: bool,
+    #[serde(default = "default_companion_bind")]
+    pub bind_address: String,
+    #[serde(default = "default_companion_port")]
+    pub port: u16,
+}
+
+fn default_companion_bind() -> String { "0.0.0.0".to_string() }
+fn default_companion_port() -> u16 { 38_474 }
+
+impl Default for CompanionConfig {
+    fn default() -> Self {
+        Self { enabled: false, bind_address: default_companion_bind(), port: default_companion_port() }
+    }
+}
+
+/// Where the opt-in companion settings live (beside the API token).
+pub fn companion_config_path() -> PathBuf { workspace::data_dir().join("api-companion.json") }
+
+/// Loads the persisted companion config; a missing or corrupt file means "off".
+pub fn load_companion_config() -> CompanionConfig {
+    std::fs::read_to_string(companion_config_path())
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// Persists the companion config. The file holds no secrets (just bind/port),
+/// but is still written with owner-only permissions where the OS supports it.
+pub fn save_companion_config(config: &CompanionConfig) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
+    write_private_file(&companion_config_path(), &json)
+}
+
+/// Writes `bytes` to `path` atomically (temp file + rename) with owner-only
+/// permissions where the OS supports it.
+fn write_private_file(path: &PathBuf, bytes: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, path).map_err(|e| format!("cannot replace {}: {e}", path.display()))?;
+    Ok(())
+}
+
+/// A paired companion device. `token` is the only credential accepted by the LAN
+/// listener; it is never logged and never returned to the desktop UI (it is shown
+/// once, on the phone's pairing page).
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+pub struct CompanionDevice {
+    pub id: String,
+    pub name: String,
+    pub token: String,
+    pub created_at: String,
+    #[serde(default)]
+    pub last_seen_at: Option<String>,
+}
+
+#[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
+struct CompanionFile {
+    /// One-time pairing code currently accepted by `/v1/pair` (None = not pairing).
+    #[serde(default)]
+    pairing_code: Option<String>,
+    #[serde(default)]
+    devices: Vec<CompanionDevice>,
+}
+
+/// File-backed registry of paired companion devices plus the active one-time
+/// pairing code. Shared by both listeners through an `Arc`; every operation
+/// re-reads and re-writes the file under a process-wide lock so the desktop UI
+/// and the API stay consistent without in-memory state.
+pub struct CompanionStore { path: PathBuf }
+
+static COMPANION_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+impl CompanionStore {
+    pub fn new(path: PathBuf) -> Self { Self { path } }
+
+    /// Default location for the device registry (beside the API token).
+    pub fn default_path() -> PathBuf { workspace::data_dir().join("api-companion-devices.json") }
+
+    fn load(&self) -> Result<CompanionFile, String> {
+        match std::fs::read_to_string(&self.path) {
+            Ok(raw) => serde_json::from_str(&raw).map_err(|e| format!("corrupt companion device store: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(CompanionFile::default()),
+            Err(e) => Err(format!("cannot read {}: {e}", self.path.display())),
+        }
+    }
+
+    fn save(&self, file: &CompanionFile) -> Result<(), String> {
+        write_private_file(&self.path, &serde_json::to_string_pretty(file).map_err(|e| e.to_string())?)
+    }
+
+    /// The pairing code currently on offer (None when not pairing). Read-only.
+    pub fn active_pairing_code(&self) -> Result<Option<String>, String> {
+        let _guard = COMPANION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(self.load()?.pairing_code)
+    }
+
+    /// Cancels the pairing flow: the pending code stops working immediately.
+    pub fn clear_pairing_code(&self) -> Result<(), String> {
+        let _guard = COMPANION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut file = self.load()?;
+        if file.pairing_code.is_some() {
+            file.pairing_code = None;
+            self.save(&file)?;
+        }
+        Ok(())
+    }
+
+    /// Rotates the one-time pairing code and returns it in `XXXX-XXXX` display form.
+    pub fn rotate_pairing_code(&self) -> Result<String, String> {
+        let _guard = COMPANION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut file = self.load()?;
+        let raw = random_hex(4); // 32 bits of entropy is plenty for a short-lived code
+        file.pairing_code = Some(raw.clone());
+        self.save(&file)?;
+        Ok(format!("{}-{}", &raw[..4], &raw[4..]))
+    }
+
+    /// Consumes the pairing code and registers `name` as a new device. The code is
+    /// single-use: once paired (or cleared) it stops working, so a leaked QR or
+    /// screenshot cannot be replayed later.
+    pub fn pair_device(&self, presented_code: &str, name: &str) -> Result<CompanionDevice, String> {
+        let _guard = COMPANION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut file = self.load()?;
+        let expected = file.pairing_code.as_deref().unwrap_or("");
+        // Stored codes are lowercase hex; normalize the presented code (which may be
+        // typed or scanned in any case, with or without the display dash) before compare.
+        let presented = presented_code.replace('-', "").to_ascii_lowercase();
+        if expected.is_empty() || !ct_eq(expected, &presented) {
+            return Err("invalid or expired pairing code".to_string());
+        }
+        file.pairing_code = None;
+        let device = CompanionDevice {
+            id: random_hex(8),
+            name: sanitize_device_name(name),
+            token: random_hex(32), // 256-bit bearer, valid on the LAN listener only
+            created_at: crate::db::now_utc(),
+            last_seen_at: None,
+        };
+        file.devices.push(device.clone());
+        self.save(&file)?;
+        Ok(device)
+    }
+
+    /// Checks a candidate token against the paired devices (constant-time compare).
+    /// A hit refreshes `last_seen_at` best-effort.
+    pub fn authorize_token(&self, candidate: &str) -> bool {
+        let _guard = COMPANION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut file = match self.load() { Ok(f) => f, Err(_) => return false };
+        let hit = file.devices.iter().any(|d| ct_eq(&d.token, candidate));
+        if hit {
+            for device in &mut file.devices {
+                if ct_eq(&device.token, candidate) {
+                    device.last_seen_at = Some(crate::db::now_utc());
+                }
+            }
+            let _ = self.save(&file); // best-effort; the auth result does not depend on it
+        }
+        hit
+    }
+
+    /// Removes a paired device by id (revocation). Returns true when something was removed.
+    pub fn revoke_device(&self, id: &str) -> Result<bool, String> {
+        let _guard = COMPANION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut file = self.load()?;
+        let before = file.devices.len();
+        file.devices.retain(|d| d.id != id);
+        if file.devices.len() == before { return Ok(false); }
+        self.save(&file)?;
+        Ok(true)
+    }
+
+    /// All paired devices (tokens included — callers must not leak them to logs or UI).
+    pub fn list_devices(&self) -> Result<Vec<CompanionDevice>, String> {
+        let _guard = COMPANION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(self.load()?.devices)
+    }
+}
+
+fn sanitize_device_name(name: &str) -> String {
+    let cleaned: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
+    if cleaned.trim().is_empty() { "Android companion".to_string() } else { cleaned.trim().to_string() }
+}
+
+/// `n` random bytes as lowercase hex (pairing codes, device ids, tokens).
+fn random_hex(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    if fill(&mut buf).is_err() {
+        // Fall back to a time-seeded mix rather than failing pairing outright.
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0) as u64;
+        for (i, b) in buf.iter_mut().enumerate() { *b = ((seed >> ((i % 8) * 8)) ^ i as u64) as u8; }
+    }
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Constant-time string compare so token/code checks do not leak timing.
+fn ct_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() { return false; }
+    let mut diff = 0u8;
+    for x in a.iter().zip(b) { diff |= x.0 ^ x.1; }
+    diff == 0
+}
+
+/// Idempotency journal for offline sync (task 194): maps client-supplied
+/// mutation ids to the response they originally produced, so a retried request
+/// replays the original result instead of duplicating work. Bounded to the most
+/// recent `MAX_MUTATION_ENTRIES` entries.
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+struct MutationEntry { id: String, workspace: String, response: Value, at: String }
+
+const MAX_MUTATION_ENTRIES: usize = 500;
+
+pub struct MutationStore { path: PathBuf }
+
+impl MutationStore {
+    pub fn new(path: PathBuf) -> Self { Self { path } }
+
+    /// Default location for the idempotency journal (beside the API token).
+    pub fn default_path() -> PathBuf { workspace::data_dir().join("api-mutations.json") }
+
+    fn load(&self) -> Vec<MutationEntry> {
+        std::fs::read_to_string(&self.path).ok()
+            .and_then(|raw| serde_json::from_str::<Vec<MutationEntry>>(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    /// The response originally produced for `id` in this workspace (None = unseen).
+    pub fn lookup(&self, workspace: &str, id: &str) -> Option<Value> {
+        self.load().into_iter()
+            .find(|e| e.id == id && workspace::same_path_str(&e.workspace, workspace))
+            .map(|e| e.response)
+    }
+
+    /// Records a successful mutation (newest last; oldest entries are trimmed).
+    fn record(&self, entry: MutationEntry) {
+        let _guard = SYNC_STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(parent) = self.path.parent() { let _ = std::fs::create_dir_all(parent); }
+        let mut entries = self.load();
+        entries.push(entry);
+        if entries.len() > MAX_MUTATION_ENTRIES {
+            let excess = entries.len() - MAX_MUTATION_ENTRIES;
+            entries.drain(..excess);
+        }
+        // Best-effort journal: a lost entry only means one retry re-applies.
+        let _ = std::fs::write(&self.path, serde_json::to_string(&entries).unwrap_or_default());
+    }
+}
+
+/// One recorded change in a workspace's revision feed.
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+pub struct RevisionChange { pub rev: u64, pub method: String, pub path: String }
+
+const MAX_REVISION_CHANGES: usize = 500;
+
+/// Per-workspace revision counter + bounded change feed (task 194). Offline
+/// clients send `expectedRevision` with mutations (stale → 409) and pull what
+/// they missed through `/v1/changes`.
+#[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
+struct WorkspaceRevision { revision: u64, changes: Vec<RevisionChange> }
+
+pub struct RevisionLog { path: PathBuf }
+
+static SYNC_STORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+impl RevisionLog {
+    pub fn new(path: PathBuf) -> Self { Self { path } }
+
+    /// Default location for the revision log (beside the API token).
+    pub fn default_path() -> PathBuf { workspace::data_dir().join("api-revisions.json") }
+
+    fn load(&self) -> std::collections::BTreeMap<String, WorkspaceRevision> {
+        std::fs::read_to_string(&self.path).ok()
+            .and_then(|raw| serde_json::from_str::<std::collections::BTreeMap<String, WorkspaceRevision>>(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, map: &std::collections::BTreeMap<String, WorkspaceRevision>) {
+        // Best-effort journal: a lost update only weakens conflict detection.
+        let _ = std::fs::write(&self.path, serde_json::to_string(map).unwrap_or_default());
+    }
+
+    /// Current revision for a workspace (0 when it has never been mutated through the API).
+    pub fn current(&self, workspace: &str) -> u64 {
+        self.load().get(workspace).map(|w| w.revision).unwrap_or(0)
+    }
+
+    /// Records one successful synced mutation and returns the new revision.
+    pub fn bump(&self, workspace: &str, method: &str, path: &str) -> u64 {
+        let _guard = SYNC_STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(parent) = self.path.parent() { let _ = std::fs::create_dir_all(parent); }
+        let mut map = self.load();
+        let entry = map.entry(workspace.to_string()).or_default();
+        entry.revision += 1;
+        entry.changes.push(RevisionChange { rev: entry.revision, method: method.to_string(), path: path.to_string() });
+        if entry.changes.len() > MAX_REVISION_CHANGES {
+            let excess = entry.changes.len() - MAX_REVISION_CHANGES;
+            entry.changes.drain(..excess);
+        }
+        let new_revision = entry.revision;
+        self.save(&map);
+        new_revision
+    }
+
+    /// Changes recorded after `since` (exclusive), oldest first.
+    pub fn since(&self, workspace: &str, since: u64) -> Vec<RevisionChange> {
+        self.load().get(workspace)
+            .map(|w| w.changes.iter().filter(|c| c.rev > since).cloned().collect())
+            .unwrap_or_default()
+    }
+}
+
+/// Offline-sync middleware (task 194). The protocol is opt-in per request via
+/// body fields, so plain reads and legacy clients pass through untouched:
+/// - `clientMutationId` → duplicate requests replay the stored response instead of re-applying;
+/// - `expectedRevision` → stale revisions are rejected with 409 before any write;
+/// - on success a synced mutation bumps the workspace revision (returned in the
+///   response as `revision`) and is journaled for later replays.
+///
+/// `/v1/pair` is excluded entirely: pairing is code-gated before any token exists.
+async fn offline_sync_middleware(
+    State(state): State<ApiState>,
+    request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let (parts, body) = request.into_parts();
+    let path = parts.uri.path().to_string();
+    if !path.starts_with("/v1/") || path == "/v1/pair" {
+        return Ok(next.run(Request::from_parts(parts, body)).await);
+    }
+
+    // Buffer the body so we can inspect sync fields and hand a fresh copy to the handler.
+    let bytes = axum::body::to_bytes(body, usize::MAX)
+        .await
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("failed to read request body: {e}")))?;
+    let parsed: Option<Value> = if !bytes.is_empty() { serde_json::from_slice(&bytes).ok() } else { None };
+    let client_id = parsed.as_ref().and_then(|v| v.get("clientMutationId")).and_then(Value::as_str).map(str::to_string);
+    let expected_revision = parsed.as_ref().and_then(|v| v.get("expectedRevision")).and_then(Value::as_u64);
+
+    // Rebuild the downstream request with a fresh body (the original was consumed above).
+    let mut downstream = Request::from_parts(parts, Body::empty());
+    *downstream.body_mut() = Body::from(bytes.clone());
+
+    if client_id.is_none() && expected_revision.is_none() {
+        return Ok(next.run(downstream).await); // plain request: handlers self-auth
+    }
+
+    authorize(downstream.headers(), &state)?;
+
+    let method = downstream.method().clone();
+    let workspace_hint = parsed.as_ref().and_then(|v| v.get("workspace")).and_then(Value::as_str);
+    let workspace_key = resolve_workspace_key(workspace_hint)?;
+
+    if let Some(id) = &client_id {
+        if let Some(stored) = state.mutations.lookup(&workspace_key, id) {
+            let mut replayed = stored;
+            if let Some(obj) = replayed.as_object_mut() { obj.insert("replayed".to_string(), json!(true)); }
+            return Ok(Json(replayed).into_response());
+        }
+    }
+
+    if let Some(expected) = expected_revision {
+        let current = state.revisions.current(&workspace_key);
+        if expected != current {
+            return Err(ApiError::conflict(format!("revision conflict: workspace is at revision {current}, request expected {expected}")));
+        }
+    }
+
+    let response = next.run(downstream).await;
+    if !(200..300).contains(&response.status().as_u16()) {
+        return Ok(response); // failures never advance the revision or journal
+    }
+
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("failed to buffer response: {e}")))?;
+    let mut value: Value = if bytes.is_empty() { json!({}) } else { serde_json::from_slice(&bytes).unwrap_or(json!(String::from_utf8_lossy(&bytes))) };
+    let revision = state.revisions.bump(&workspace_key, method.as_ref(), &path);
+    if let Some(obj) = value.as_object_mut() { obj.insert("revision".to_string(), json!(revision)); }
+    if let Some(id) = &client_id {
+        state.mutations.record(MutationEntry { id: id.clone(), workspace: workspace_key, response: value.clone(), at: crate::db::now_utc() });
+    }
+    Ok(Json(value).into_response())
+}
+
+/// Resolves the workspace a synced mutation applies to (explicit field or the
+/// active/default one) and enforces the same registration boundary as [`db_for`].
+/// The returned key always uses the registry's own spelling so that different
+/// casings of the same path share one revision line.
+fn resolve_workspace_key(explicit: Option<&str>) -> Result<String, ApiError> {
+    let registry = workspace::Registry::load(&workspace::registry_file());
+    let key = match explicit.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(path) => registry.workspaces.iter().find(|known| workspace::same_path_str(known, path))
+            .cloned()
+            .ok_or_else(|| ApiError::bad("workspace is not registered in Taskitty"))?,
+        None => registry.active.clone().unwrap_or_else(|| workspace::default_db_path().to_string_lossy().into_owned()),
+    };
+    Ok(key)
+}
+
+/// Change feed for offline sync (task 194): lists mutations recorded after
+/// `since` so an offline client can pull what it missed. Auth like every other
+/// route; reading never advances the revision.
+#[derive(Deserialize)]
+struct ChangesRequest {
+    #[serde(default)]
+    workspace: Option<String>,
+    #[serde(default)]
+    since: u64,
+}
+
+async fn changes(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<ChangesRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    let key = resolve_workspace_key(req.workspace.as_deref())?;
+    Ok(Json(json!({ "revision": state.revisions.current(&key), "changes": state.revisions.since(&key, req.since) })))
+}
+
+/// Browser-facing pairing flow (task 194): a phone scans the desktop's QR code,
+/// its camera app opens this URL, the one-time code is consumed and an HTML page
+/// shows the new device token with a copy button. The token appears only on that
+/// page — never in logs or any other API response.
+async fn pair_get(Query(params): Query<std::collections::HashMap<String, String>>, State(state): State<ApiState>) -> Result<Response, ApiError> {
+    let code = params.get("code").cloned().unwrap_or_default();
+    let name = params.get("deviceName").cloned().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Android companion".to_string());
+    match state.devices.pair_device(&code, &name) {
+        Ok(device) => Ok(pair_success_page(&device)),
+        Err(message) => Err(ApiError(StatusCode::UNAUTHORIZED, message)),
+    }
+}
+
+/// Programmatic pairing for scripts and the future in-app flow: same single-use
+/// code as the browser flow, JSON response carrying the one-time device token.
+#[derive(Deserialize)]
+struct PairRequest {
+    code: String,
+    #[serde(default, alias = "deviceName")]
+    device_name: Option<String>,
+}
+
+async fn pair_post(State(state): State<ApiState>, Json(req): Json<PairRequest>) -> Result<Json<Value>, ApiError> {
+    let name = req.device_name.as_deref().unwrap_or("Android companion");
+    match state.devices.pair_device(&req.code, name) {
+        Ok(device) => Ok(Json(json!({ "token": device.token, "deviceId": device.id, "name": device.name }))),
+        Err(message) => Err(ApiError(StatusCode::UNAUTHORIZED, message)),
+    }
+}
+
+fn pair_success_page(device: &CompanionDevice) -> Response {
+    let name = html_escape(&device.name);
+    let token = html_escape(&device.token);
+    let body = format!(
+        r#"<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taskitty pairing</title>
+<style>body{{font-family:system-ui,sans-serif;background:#0f1115;color:#e6e9ef;display:flex;min-height:100vh;margin:0;align-items:center;justify-content:center}}.card{{max-width:420px;padding:32px;border-radius:16px;background:#171a21;border:1px solid #262b36;text-align:center}}h1{{font-size:20px;margin:0 0 8px}}p{{color:#9aa3b2;font-size:14px;line-height:1.5}}code#token{{display:block;background:#0c0e12;border:1px solid #262b36;border-radius:10px;padding:14px;font-size:13px;word-break:break-all;margin:18px 0;color:#7fd1a8}}button{{background:#4f8cff;border:0;color:#fff;padding:10px 18px;border-radius:10px;font-size:14px;cursor:pointer}}.ok{{color:#7fd1a8}}</style></head>
+<body><div class="card">
+<h1>Paired with Taskitty</h1>
+<p><strong>{name}</strong> is now paired. Copy this token and paste it into the Android app's API token field (Settings → Automation).</p>
+<code id="token">{token}</code>
+<button onclick="navigator.clipboard.writeText(document.getElementById('token').textContent).then(()=>this.textContent='Copied')">Copy token</button>
+<p class="ok">The pairing code is single-use and has been consumed.</p>
+</div></body></html>"#
+    );
+    Response::builder()
+        .header("content-type", "text/html; charset=utf-8")
+        .body(Body::from(body))
+        .unwrap_or_else(|_| Response::new(Body::empty()))
+}
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// QR SVG for the pairing URL (task 194). Encodes `{base_url}/v1/pair?code={code}`
+/// so a phone camera opens the pairing page directly. Rendered on a transparent
+/// background; the UI displays it on a white card.
+pub fn pairing_qr_svg(base_url: &str, code: &str) -> Result<String, String> {
+    let content = format!("{base_url}/v1/pair?code={code}");
+    let qr = qrcode::QrCode::new(content.as_bytes()).map_err(|e| format!("qr encode failed: {e}"))?;
+    Ok(qr.render::<qrcode::render::svg::Color>().build())
+}
+
+/// The shared task endpoints used by both listeners (loopback and companion).
+fn task_router() -> Router<ApiState> {
+    Router::new()
         .route("/v1/health", get(health))
         .route("/v1/project-config", post(write_project_config))
         .route("/v1/workspace-groups", post(workspace_groups))
@@ -844,10 +1387,87 @@ pub async fn serve(port: u16) -> Result<(), String> {
         .route("/v1/boards/{id}/members", post(add_board_member))
         .route("/v1/boards/{id}/members/{member_id}", axum::routing::delete(remove_board_member))
         .route("/v1/export/markdown", post(export_markdown))
-        .with_state(state);
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    eprintln!("Taskitty local API listening at http://{addr}");
-    axum::serve(tokio::net::TcpListener::bind(addr).await.map_err(|e| e.to_string())?, app).await.map_err(|e| e.to_string())
+        .route("/v1/changes", post(changes))
+}
+
+/// The loopback automation API (always bound to 127.0.0.1). Accepts the desktop
+/// master token and paired-device tokens alike — it never leaves this machine.
+fn build_loopback_router(state: ApiState) -> Router {
+    task_router()
+        .layer(axum::middleware::from_fn_with_state(state.clone(), offline_sync_middleware))
+        .with_state(state)
+}
+
+/// The opt-in LAN companion listener (task 194): the same task endpoints plus
+/// the pairing flow, but only paired-device tokens are accepted — the desktop
+/// master token is rejected here so network exposure never exposes it.
+fn build_companion_router(state: ApiState) -> Router {
+    task_router()
+        .route("/v1/pair", get(pair_get).post(pair_post))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), offline_sync_middleware))
+        .with_state(state)
+}
+
+/// Starts the loopback server. The desktop application is intentionally not
+/// required: use the companion binary as a background process when automating.
+pub async fn serve(port: u16) -> Result<(), String> {
+    let config = load_companion_config();
+    if !config.enabled {
+        return serve_with_companion(port, None).await;
+    }
+    serve_with_companion(
+        port,
+        Some(CompanionEndpoint { bind_address: config.bind_address, port: config.port }),
+    ).await
+}
+
+/// Bind address + port of the opt-in LAN companion listener.
+#[derive(Debug, Clone)]
+pub struct CompanionEndpoint { pub bind_address: String, pub port: u16 }
+
+fn shared_api_stores() -> (Arc<CompanionStore>, Arc<MutationStore>, Arc<RevisionLog>) {
+    (
+        Arc::new(CompanionStore::new(CompanionStore::default_path())),
+        Arc::new(MutationStore::new(MutationStore::default_path())),
+        Arc::new(RevisionLog::new(RevisionLog::default_path())),
+    )
+}
+
+/// Starts the loopback API on `port` and, when `companion` is `Some`, a second
+/// LAN listener for paired Android devices (task 194). The loopback listener
+/// always binds to 127.0.0.1; the companion listener only exists after explicit
+/// opt-in, so the default deployment never exposes anything beyond this machine.
+pub async fn serve_with_companion(port: u16, companion: Option<CompanionEndpoint>) -> Result<(), String> {
+    let token = Arc::new(token().map_err(|e| e.1)?);
+    let (devices, mutations, revisions) = shared_api_stores();
+
+    // The opt-in LAN listener runs as its own task so a bind failure here can
+    // never take down the loopback API. Only paired-device tokens are accepted
+    // on it — the desktop master token is rejected by `authorize`.
+    if let Some(endpoint) = companion {
+        let state = ApiState { token: token.clone(), devices: devices.clone(), mutations: mutations.clone(), revisions: revisions.clone(), companion_only: true };
+        let app = build_companion_router(state);
+        let addr = format!("{}:{}", endpoint.bind_address, endpoint.port);
+        tokio::spawn(async move {
+            match tokio::net::TcpListener::bind(&addr).await {
+                Ok(listener) => {
+                    eprintln!("Taskitty companion endpoint listening at http://{addr} (paired devices only; the desktop token is not accepted here)");
+                    if let Err(e) = axum::serve(listener, app).await {
+                        eprintln!("companion endpoint error: {e}");
+                    }
+                }
+                Err(e) => eprintln!("could not bind the Taskitty companion endpoint at {addr}: {e} (loopback API keeps running)"),
+            }
+        });
+    }
+
+    let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{port}"))
+        .await
+        .map_err(|e| format!("failed to bind 127.0.0.1:{port}: {e}"))?;
+    eprintln!("Taskitty local API listening at http://127.0.0.1:{port}");
+    axum::serve(listener, build_loopback_router(ApiState { token, devices, mutations, revisions, companion_only: false }))
+        .await
+        .map_err(|e| format!("API server error: {e}"))
 }
 
 pub fn default_port() -> u16 { std::env::var("TASKITTY_API_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_PORT) }
@@ -857,3 +1477,217 @@ pub fn print_token() -> Result<(), String> { println!("{}", token().map_err(|e| 
 /// app surfaces it in its settings overlay so released users can copy it without
 /// touching files or terminals. Never log or commit it.
 pub fn managed_token() -> Result<String, String> { token().map_err(|e| e.1) }
+
+// ---------------------------------------------------------------------------
+// Tests (task 194: companion pairing + offline sync)
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    fn temp_dir() -> PathBuf {
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("taskitty-api-test-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn store_in(dir: &std::path::Path) -> CompanionStore { CompanionStore::new(dir.join("api-companion-devices.json")) }
+
+    /// Restores `TASKITTY_DATA_DIR` even when an assertion panics mid-test.
+    struct DataDirGuard;
+    impl Drop for DataDirGuard {
+        fn drop(&mut self) { std::env::remove_var("TASKITTY_DATA_DIR"); }
+    }
+
+    #[test]
+    fn random_hex_is_lowercase_hex_of_requested_length() {
+        let a = random_hex(4);
+        assert_eq!(a.len(), 8);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert_ne!(a, random_hex(4)); // 32 bits of entropy: collisions are negligible
+    }
+
+    #[test]
+    fn ct_eq_matches_and_differs() {
+        assert!(ct_eq("abcd", "abcd"));
+        assert!(!ct_eq("abcd", "abce"));
+        assert!(!ct_eq("abcd", "abcde")); // different lengths never match
+    }
+
+    #[test]
+    fn companion_config_defaults_to_disabled_with_serde_fills() {
+        let default = CompanionConfig::default();
+        assert!(!default.enabled); // loopback-only until the user opts in
+        assert_eq!(default.bind_address, "0.0.0.0");
+
+        // A partial file (e.g. only `enabled`) still gets the documented defaults.
+        let parsed: CompanionConfig = serde_json::from_str(r#"{"enabled": true}"#).unwrap();
+        assert!(parsed.enabled);
+        assert_eq!(parsed.bind_address, "0.0.0.0");
+        assert_eq!(parsed.port, 38_474);
+    }
+
+    #[test]
+    fn pairing_code_is_single_use_and_case_insensitive() {
+        let store = store_in(&temp_dir());
+        let display = store.rotate_pairing_code().unwrap();
+        // Display form is XXXX-XXXX; the stored raw code is lowercase hex.
+        assert_eq!(display.len(), 9);
+        assert_eq!(&display[4..5], "-");
+        let raw = store.active_pairing_code().unwrap().unwrap();
+        assert_eq!(raw, display.replace('-', ""));
+
+        // The phone may present the code in any case (the desktop UI shows it uppercased).
+        let device = store.pair_device(&display.to_uppercase(), "Pixel 9").unwrap();
+        assert_eq!(device.name, "Pixel 9");
+        assert_eq!(device.token.len(), 64);
+
+        // Consumed: the same code no longer works and nothing is on offer.
+        assert!(store.pair_device(&display, "second phone").is_err());
+        assert_eq!(store.active_pairing_code().unwrap(), None);
+    }
+
+    #[test]
+    fn pairing_rejects_wrong_codes_without_consuming() {
+        let store = store_in(&temp_dir());
+        // No code on offer at all.
+        assert!(store.pair_device("abcd1234", "ghost").is_err());
+
+        let display = store.rotate_pairing_code().unwrap();
+        // A wrong attempt must not burn the real code.
+        assert!(store.pair_device(&format!("{}-ffff", &display[..4]), "wrong").is_err());
+        let device = store.pair_device(&display, "real phone").unwrap();
+        assert_eq!(device.name, "real phone");
+    }
+
+    #[test]
+    fn pairing_cancel_stops_the_code_immediately() {
+        let store = store_in(&temp_dir());
+        let display = store.rotate_pairing_code().unwrap();
+        store.clear_pairing_code().unwrap();
+        assert_eq!(store.active_pairing_code().unwrap(), None);
+        assert!(store.pair_device(&display, "late phone").is_err());
+    }
+
+    #[test]
+    fn device_tokens_authorize_refresh_and_revoke() {
+        let store = store_in(&temp_dir());
+        let first = store.rotate_pairing_code().unwrap();
+        let a = store.pair_device(&first, "phone A").unwrap();
+        let second = store.rotate_pairing_code().unwrap();
+        let b = store.pair_device(&second, "phone B").unwrap();
+
+        assert!(store.authorize_token(&a.token)); // a hit also refreshes last_seen_at
+        assert!(!store.authorize_token("not-a-token"));
+        let devices = store.list_devices().unwrap();
+        assert_eq!(devices.len(), 2);
+        assert!(devices[0].last_seen_at.is_some());
+
+        assert!(store.revoke_device(&a.id).unwrap()); // revocation kills the token
+        assert!(!store.authorize_token(&a.token));
+        assert!(store.authorize_token(&b.token)); // sibling device is unaffected
+        assert!(!store.revoke_device("unknown-id").unwrap());
+    }
+
+    #[test]
+    fn mutation_journal_is_scoped_per_workspace_and_bounded() {
+        let dir = temp_dir();
+        let store = MutationStore::new(dir.join("api-mutations.json"));
+
+        // Seed near the cap so trimming is exercised without 500 round-trips.
+        let seed: Vec<MutationEntry> = (0..MAX_MUTATION_ENTRIES - 2)
+            .map(|i| MutationEntry { id: format!("seed-{i}"), workspace: "ws-a".into(), response: json!({ "id": i }), at: "t".into() })
+            .collect();
+        std::fs::write(&store.path, serde_json::to_string(&seed).unwrap()).unwrap();
+
+        store.record(MutationEntry { id: "m1".into(), workspace: "ws-a".into(), response: json!({ "id": 1 }), at: "t".into() });
+        // The same mutation id in a different workspace is a distinct journal line.
+        store.record(MutationEntry { id: "m1".into(), workspace: "ws-b".into(), response: json!({ "other": true }), at: "t".into() });
+        store.record(MutationEntry { id: "m2".into(), workspace: "ws-a".into(), response: json!({ "id": 2 }), at: "t".into() });
+
+        assert_eq!(store.lookup("ws-a", "m1"), Some(json!({ "id": 1 })));
+        assert_eq!(store.lookup("ws-b", "m1"), Some(json!({ "other": true })));
+        assert_eq!(store.lookup("ws-a", "unseen"), None);
+
+        // Oldest entries are trimmed once the cap is exceeded.
+        let entries = store.load();
+        assert_eq!(entries.len(), MAX_MUTATION_ENTRIES);
+        assert_eq!(entries.first().unwrap().id, "seed-1");
+    }
+
+    #[test]
+    fn revision_log_bumps_and_feeds_changes_since() {
+        let log = RevisionLog::new(temp_dir().join("api-revisions.json"));
+        assert_eq!(log.current("ws"), 0); // never mutated through the API yet
+
+        assert_eq!(log.bump("ws", "POST", "/v1/boards"), 1);
+        assert_eq!(log.bump("ws", "PATCH", "/v1/tasks/7"), 2);
+        log.bump("other-ws", "POST", "/v1/boards"); // other workspaces keep their own line
+
+        let since_1 = log.since("ws", 1);
+        assert_eq!(since_1.iter().map(|c| c.rev).collect::<Vec<_>>(), vec![2]); // exclusive `since`
+        assert_eq!(log.since("ws", 0).len(), 2); // oldest first
+        assert!(log.since("unknown-ws", 0).is_empty());
+    }
+
+    #[test]
+    fn authorize_enforces_the_companion_only_boundary() {
+        let dir = temp_dir();
+        let devices = Arc::new(store_in(&dir));
+        let code = devices.rotate_pairing_code().unwrap();
+        let device = devices.pair_device(&code, "phone").unwrap();
+
+        let loopback_state = ApiState {
+            token: Arc::new("master-token".into()),
+            devices: devices.clone(),
+            mutations: Arc::new(MutationStore::new(dir.join("api-mutations.json"))),
+            revisions: Arc::new(RevisionLog::new(dir.join("api-revisions.json"))),
+            companion_only: false,
+        };
+        let lan_state = ApiState { token: loopback_state.token.clone(), devices, mutations: loopback_state.mutations.clone(), revisions: loopback_state.revisions.clone(), companion_only: true };
+
+        let mut master_headers = HeaderMap::new();
+        master_headers.insert(AUTHORIZATION, "Bearer master-token".parse().unwrap());
+        assert!(authorize(&master_headers, &loopback_state).is_ok()); // master works on loopback...
+        assert!(authorize(&master_headers, &lan_state).is_err()); // ...but never on the LAN listener
+
+        let mut device_headers = HeaderMap::new();
+        device_headers.insert(AUTHORIZATION, format!("Bearer {}", device.token).parse().unwrap());
+        assert!(authorize(&device_headers, &loopback_state).is_ok()); // device tokens work on both...
+        assert!(authorize(&device_headers, &lan_state).is_ok());
+
+        let empty = HeaderMap::new();
+        assert!(authorize(&empty, &loopback_state).is_err()); // nothing works without a token
+    }
+
+    #[test]
+    fn data_dir_env_override_and_workspace_key_canonicalization() {
+        // The only test that touches process-global environment: it points the whole
+        // data dir at its own temp folder for the duration of the call.
+        let dir = temp_dir();
+        std::env::set_var("TASKITTY_DATA_DIR", &dir);
+        let _guard = DataDirGuard;
+
+        assert_eq!(workspace::data_dir(), dir);
+
+        let mut reg = workspace::Registry { workspaces: vec!["C:\\Temp\\TaskittyWS".into()], active: Some("C:\\Temp\\TaskittyWS".into()), ..Default::default() };
+        reg.save(&workspace::registry_file()).unwrap();
+
+        // No explicit workspace → the registry's active entry.
+        assert_eq!(resolve_workspace_key(None).unwrap(), "C:\\Temp\\TaskittyWS");
+        // Unregistered workspaces are rejected like in `db_for`.
+        assert!(resolve_workspace_key(Some("C:\\Nowhere\\else")).is_err());
+
+        if cfg!(target_os = "windows") || cfg!(target_os = "macos") {
+            // Case-insensitive file systems: different casings share one revision line.
+            assert_eq!(resolve_workspace_key(Some("c:\\temp\\taskittyws")).unwrap(), "C:\\Temp\\TaskittyWS");
+        } else {
+            assert_eq!(resolve_workspace_key(Some("C:\\Temp\\TaskittyWS")).unwrap(), "C:\\Temp\\TaskittyWS");
+        }
+    }
+}
+

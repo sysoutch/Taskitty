@@ -3343,12 +3343,23 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
     let busy = RwSignal::new(false);
     let token = RwSignal::new(String::new());
     let token_visible = RwSignal::new(false);
+    // Android companion (opt-in LAN pairing + offline sync). Every command returns a full
+    // status snapshot, so one signal drives the whole card. Paired-device tokens are
+    // deliberately never surfaced here — they appear once on the phone's pairing page.
+    let companion = RwSignal::new(crate::ipc::CompanionStatus { enabled: false, bind_address: String::new(), port: 0, url: String::new(), pairing_code: None, qr_svg: None, devices: Vec::new() });
+    let companion_busy = RwSignal::new(false);
 
     // Load the current server state and token when the overlay opens.
     leptos::task::spawn_local(async move {
         match crate::ipc::api_status().await {
             Ok(s) => status.set(s),
             Err(e) => server_error.set(format!("could not check the API server: {e}")),
+        }
+    });
+    leptos::task::spawn_local(async move {
+        match crate::ipc::companion_status().await {
+            Ok(s) => companion.set(s),
+            Err(e) => set_status(m, format!("could not load the companion status: {e}")),
         }
     });
     leptos::task::spawn_local(async move {
@@ -3680,6 +3691,29 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                     <input class="text api-token" type=move || if token_visible.get() { "text" } else { "password" } readonly prop:value=move || token.get() aria-label="API token" />
                                     <button class="btn" type="button" on:click=move |_| token_visible.update(|shown| *shown = !*shown)>{move || if token_visible.get() { "Hide" } else { "Show" }}</button>
                                     <button class="btn primary" type="button" title="Copy token to clipboard" on:click=copy_action>{"Copy"}</button>
+                                </div>
+                            </section>
+
+                            <section class="settings-section settings-server-card settings-companion-card">
+                                <header><div><h3>"Android companion"</h3><p class="muted">{move || if companion.get().enabled { if companion.get().url.is_empty() { "Enabled — start the local server to open the LAN listener".to_string() } else { format!("LAN endpoint open at {}", companion.get().url) } } else { "Opt-in pairing for the Android app. The desktop master token never works on this listener.".to_string() }}</p></div><div class=move || if companion.get().enabled { "api-status on" } else { "api-status off" } role="status"><span class=move || if companion.get().enabled { "api-dot on" } else { "api-dot off" } aria-hidden="true"></span><strong>{move || if companion.get().enabled { "Enabled".to_string() } else { "Disabled".to_string() }}</strong></div></header>
+                                <div class="settings-server-detail"><div><span>"LAN URL"</span><strong>{move || if companion.get().url.is_empty() { "—".to_string() } else { companion.get().url.clone() }}</strong></div><button class="btn api-toggle" type="button" disabled=move || companion_busy.get() on:click=move |_| { let next = !companion.get_untracked().enabled; companion_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::companion_set_enabled(next).await { Ok(s) => companion.set(s), Err(e) => set_status(m, format!("could not update the companion endpoint: {e}")), } companion_busy.set(false); }); }>{move || if companion_busy.get() { "Working…" } else if companion.get().enabled { "Disable LAN endpoint" } else { "Enable LAN endpoint" }}</button></div>
+                                <div class="companion-pairing">
+                                    {move || match companion.get().pairing_code.clone() {
+                                        None => view! { <button class="btn" type="button" disabled=move || companion_busy.get() || !companion.get().enabled on:click=move |_| { companion_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::companion_pairing_start().await { Ok(s) => companion.set(s), Err(e) => set_status(m, format!("could not start pairing: {e}")), } companion_busy.set(false); }); }>{move || if companion_busy.get() { "Working…" } else { "Start pairing" }}</button> }.into_any(),
+                                        Some(code) => view! { <div class="companion-pairing-active">
+                                            <div class="companion-qr" inner_html=move || companion.get().qr_svg.clone().unwrap_or_default() />
+                                            <div><span>"PAIRING CODE"</span><strong class="companion-code">{code}</strong><p class="muted">"Scan the QR or type the code in Taskitty on your phone. The code is single-use and never shown again."</p></div>
+                                            <button class="btn" type="button" disabled=move || companion_busy.get() on:click=move |_| { companion_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::companion_pairing_cancel().await { Ok(s) => companion.set(s), Err(e) => set_status(m, format!("could not cancel pairing: {e}")), } companion_busy.set(false); }); }>"Cancel pairing"</button>
+                                        </div> }.into_any(),
+                                    }}
+                                </div>
+                                <div class="companion-devices-wrap">
+                                    <span class="companion-label">"PAIRED DEVICES"</span>
+                                    {move || if companion.get().devices.is_empty() {
+                                        view! { <p class="muted">"No paired devices yet."</p> }.into_any()
+                                    } else {
+                                        view! { <ul class="companion-devices">{companion.get().devices.iter().map(|d| { let id = d.id.clone(); let name = d.name.clone(); let created_at = d.created_at.clone(); view! { <li><div><strong>{name}</strong><small>{format!("Paired {}", created_at)}</small></div><button class="btn" type="button" disabled=move || companion_busy.get() on:click=move |_| { companion_busy.set(true); let value = id.clone(); leptos::task::spawn_local(async move { match crate::ipc::companion_device_revoke(&value).await { Ok(s) => companion.set(s), Err(e) => set_status(m, format!("could not revoke the device: {e}")), } companion_busy.set(false); }); }>"Revoke"</button></li> } }).collect_view()}</ul> }.into_any()
+                                    }}
                                 </div>
                             </section>
 

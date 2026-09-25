@@ -431,6 +431,48 @@ pub async fn api_stop() -> Result<ApiStatus, String> { invoke("api_stop", Map::n
 /// The persisted bearer token (generated on first use) shown in settings.
 pub async fn api_token() -> Result<String, String> { invoke("api_token", Map::new()).await }
 
+// ---------------------------------------------------------------------------
+// Android companion endpoint: pairing + offline sync (task 194)
+//
+// Device tokens are deliberately never returned here — they appear only once,
+// on the phone's pairing page. The desktop UI manages the opt-in LAN listener,
+// the one-time pairing code and the paired-device registry.
+// ---------------------------------------------------------------------------
+
+/// A paired companion device as reported by the companion commands (no token).
+#[derive(Clone, serde::Deserialize)]
+pub struct CompanionDeviceView {
+    pub id: String,
+    pub name: String,
+    pub created_at: String,
+    #[serde(default)]
+    pub last_seen_at: Option<String>,
+}
+
+/// Snapshot of the opt-in Android companion endpoint (task 194).
+#[derive(Clone, serde::Deserialize)]
+pub struct CompanionStatus {
+    pub enabled: bool,
+    pub bind_address: String,
+    pub port: u16,
+    /// LAN URL phones connect to once the endpoint is enabled and the server runs.
+    pub url: String,
+    /// One-time pairing code currently on offer (display form), if any.
+    #[serde(default)]
+    pub pairing_code: Option<String>,
+    /// QR SVG encoding the pairing URL; present while a code is on offer.
+    #[serde(default)]
+    pub qr_svg: Option<String>,
+    #[serde(default)]
+    pub devices: Vec<CompanionDeviceView>,
+}
+
+pub async fn companion_status() -> Result<CompanionStatus, String> { invoke("companion_status", Map::new()).await }
+pub async fn companion_set_enabled(enabled: bool) -> Result<CompanionStatus, String> { invoke("companion_set_enabled", one("enabled", serde_json::json!(enabled))).await }
+pub async fn companion_pairing_start() -> Result<CompanionStatus, String> { invoke("companion_pairing_start", Map::new()).await }
+pub async fn companion_pairing_cancel() -> Result<CompanionStatus, String> { invoke("companion_pairing_cancel", Map::new()).await }
+pub async fn companion_device_revoke(device_id: &str) -> Result<CompanionStatus, String> { invoke("companion_device_revoke", one("deviceId", Value::String(device_id.to_string()))).await }
+
 /// Copies text to the system clipboard via `navigator.clipboard` (the WebView2/
 /// Chromium shell provides it without an extra permission prompt).
 pub async fn copy_to_clipboard(text: &str) -> Result<(), String> {
