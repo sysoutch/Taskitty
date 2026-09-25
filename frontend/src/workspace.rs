@@ -185,7 +185,7 @@ fn is_ancestor_of(groups: &[ipc::WorkspaceGroup], ancestor_id: i64, descendant_i
 }
 
 /// Display path of a folder, walking up to the root (e.g. "Work / Web").
-fn group_path(groups: &[ipc::WorkspaceGroup], id: i64) -> String {
+pub fn group_path(groups: &[ipc::WorkspaceGroup], id: i64) -> String {
     let mut path = Vec::new();
     let mut current = id;
     loop {

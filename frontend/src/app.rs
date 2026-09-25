@@ -485,6 +485,48 @@ pub async fn refresh_boards(m: AppModel) -> Result<(), String> {
     Ok(())
 }
 
+/// Group ids under `root` including `root` itself (card 171). The sidebar's
+/// workspace-group filter matches workspaces filed in the picked folder or any
+/// of its subfolders, mirroring the nested group trees of the Workspaces view.
+pub fn group_subtree_ids(groups: &[crate::ipc::WorkspaceGroup], root: i64) -> std::collections::HashSet<i64> {
+    let mut ids = std::collections::HashSet::new();
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        if !ids.insert(id) { continue; } // cycle guard: a group can never be its own ancestor, but stay safe
+        for g in groups.iter().filter(|g| g.parent_id == Some(id)) {
+            stack.push(g.id);
+        }
+    }
+    ids
+}
+
+/// Workspaces visible under the sidebar's workspace-group filter (card 171).
+/// `None` means "all groups"; otherwise a workspace matches when its group is
+/// `root` or a descendant of it.
+pub fn workspaces_for_group_filter(
+    list: &[crate::ipc::WorkspaceEntry],
+    groups: &[crate::ipc::WorkspaceGroup],
+    filter: Option<i64>,
+) -> Vec<crate::ipc::WorkspaceEntry> {
+    match filter {
+        None => list.to_vec(),
+        Some(root) => {
+            let subtree = group_subtree_ids(groups, root);
+            list.iter()
+                .filter(|w| w.group_id.map_or(false, |g| subtree.contains(&g)))
+                .cloned()
+                .collect()
+        }
+    }
+}
+
+/// Effective sidebar group filter (card 171): the stored selection unless its
+/// group no longer exists (deleted via the Workspaces view), which falls back
+/// to "all groups" instead of hiding every workspace.
+pub fn effective_group_filter(groups: &[crate::ipc::WorkspaceGroup], filter: Option<i64>) -> Option<i64> {
+    filter.filter(|id| groups.iter().any(|g| g.id == *id))
+}
+
 /// Reloads the list of known workspaces, their named groups and the active workspace's name.
 pub async fn refresh_workspaces(m: AppModel) {
     match crate::ipc::list_workspaces().await {
@@ -3665,6 +3707,8 @@ fn AppRail(m: AppModel) -> impl IntoView {
 /// Left column: board list + "new board" input.
 fn Sidebar(m: AppModel) -> impl IntoView {
     let new_name = RwSignal::new(String::new());
+    // Card 171: sidebar workspace-group filter (None = all groups). Session-local UI state.
+    let ws_group_filter: RwSignal<Option<i64>> = RwSignal::new(None);
     view! {
         <aside class="sidebar">
             <div class="sidebar-brand"><img class="brand-wordmark" src=move || taskitty_wordmark_src(&m.theme.get(), &m.wordmark.get()) alt="Taskitty" /></div>
@@ -3675,7 +3719,78 @@ fn Sidebar(m: AppModel) -> impl IntoView {
                     on:input=move |ev| m.board_search.set(event_target_value(&ev)) />
             </label>
             <div class="workspace-head">
-                <div><span class="eyebrow">Workspace</span><strong>{move || m.active_workspace_name.get()}</strong></div>
+                <div class="workspace-selects">
+                    <span class="eyebrow">Workspace</span>
+                    // Card 171: workspace-group filter above the workspace selection.
+                    // Hidden while no groups exist; "All groups" (empty value) shows everything.
+                    { move || {
+                        let groups = m.workspace_groups.get();
+                        if groups.is_empty() { return view! {}.into_any(); }
+                        view! {
+                            <select class="ws-group-filter" title="Filter workspaces by group" aria-label="Workspace group filter"
+                                prop:value=move || effective_group_filter(&m.workspace_groups.get(), ws_group_filter.get()).map(|id| id.to_string()).unwrap_or_default()
+                                on:change=move |ev| {
+                                    let raw = event_target_value(&ev);
+                                    ws_group_filter.set(if raw.is_empty() { None } else { raw.parse::<i64>().ok() });
+                                }>
+                                <option value="">{"All groups"}</option>
+                                // Card 171: keyed by group id so each <option> node survives list
+                                // changes — the browser's native selection lives on the element, and
+                                // positional node reuse would leave a stale selection on an option
+                                // that now carries different data.
+                                <For
+                                    each=move || m.workspace_groups.get()
+                                    key=move |g: &crate::ipc::WorkspaceGroup| g.id
+                                    children=move |g: crate::ipc::WorkspaceGroup| {
+                                        let groups = m.workspace_groups.get();
+                                        view! { <option value=g.id.to_string()>{crate::workspace::group_path(&groups, g.id)}</option> }
+                                    }
+                                />
+                            </select>
+                        }.into_any()
+                    }}
+                    // Workspace selection: switching the database reloads all app data.
+                    <select class="ws-select" title="Switch workspace" aria-label="Workspace"
+                        prop:value=move || {
+                            // Card 171: re-apply on group-filter changes too, so a manual pick whose
+                            // option node was removed by the new filter (e.g., after a failed switch)
+                            // can't leave the dropdown unselected. With keyed options the active
+                            // workspace's node always survives, so this converges regardless of order.
+                            // The value intentionally mirrors the true active workspace at all times:
+                            // picking another option immediately triggers switch_to_workspace, so a
+                            // non-active selection is transient and there is nothing to preserve when
+                            // the group filter changes (a failed switch snapping back is correct).
+                            let _ = ws_group_filter.get();
+                            m.workspaces.get().iter().find(|w| w.active).map(|w| w.path.clone()).unwrap_or_default()
+                        }
+                        on:change=move |ev| {
+                            let path = event_target_value(&ev);
+                            // Re-picking the current workspace is a no-op (avoids a needless full reload).
+                            if path.is_empty() || m.workspaces.get().iter().any(|w| w.active && w.path == path) { return; }
+                            let m2 = m.clone();
+                            leptos::task::spawn_local(async move { switch_to_workspace(m2, path).await });
+                        }>
+                        // Card 171: keyed by workspace path so each <option> node survives group-filter
+                        // changes. The browser's native selection state lives on the option element, so a
+                        // surviving (possibly moved) node keeps the active workspace visibly selected;
+                        // positional node reuse would instead leave a stale selection on an option that
+                        // now carries different data.
+                        <For
+                            each=move || {
+                                let list = m.workspaces.get();
+                                let groups = m.workspace_groups.get();
+                                let mut entries = workspaces_for_group_filter(&list, &groups, effective_group_filter(&groups, ws_group_filter.get()));
+                                // Keep the active workspace selectable even when the group filter excludes it.
+                                if let Some(active) = list.iter().find(|w| w.active).cloned() {
+                                    if !entries.iter().any(|e| e.path == active.path) { entries.push(active); }
+                                }
+                                entries
+                            }
+                            key=move |w: &crate::ipc::WorkspaceEntry| w.path.clone()
+                            children=move |w: crate::ipc::WorkspaceEntry| view! { <option value=w.path.clone()>{w.name}</option> }
+                        />
+                    </select>
+                </div>
                 <button class="icon-btn" title="Manage workspaces" on:click=move |_| m.active_view.set(MainView::Workspaces)>{ "•••" }</button>
             </div>
             <div class="boards-only" hidden=move || m.active_view.get() != MainView::Boards>
@@ -3866,5 +3981,56 @@ mod tests {
         // even for initial restores (a second load or mutation filling the column in flight).
         assert!(!page_apply_allowed(false, true, true, true));
         assert!(!page_apply_allowed(true, false, true, false));
+    }
+
+    fn ws_entry(name: &str, group_id: Option<i64>, active: bool) -> crate::ipc::WorkspaceEntry {
+        crate::ipc::WorkspaceEntry { name: name.into(), path: format!("/data/{name}.db"), alias: name.to_lowercase(), active, default: false, group_id }
+    }
+
+    #[test]
+    fn group_subtree_includes_root_and_descendants_only() {
+        let groups = vec![
+            crate::ipc::WorkspaceGroup { id: 1, name: "Work".into(), alias: "work".into(), parent_id: None },
+            crate::ipc::WorkspaceGroup { id: 2, name: "Web".into(), alias: "web".into(), parent_id: Some(1) },
+            crate::ipc::WorkspaceGroup { id: 3, name: "Deep".into(), alias: "deep".into(), parent_id: Some(2) },
+            crate::ipc::WorkspaceGroup { id: 4, name: "Home".into(), alias: "home".into(), parent_id: None },
+        ];
+        let subtree = group_subtree_ids(&groups, 1);
+        assert_eq!(subtree, [1, 2, 3].iter().cloned().collect::<std::collections::HashSet<_>>());
+        // A leaf has no descendants of its own.
+        assert_eq!(group_subtree_ids(&groups, 3), std::collections::HashSet::from([3]));
+    }
+
+    #[test]
+    fn group_filter_keeps_workspace_in_picked_folder_and_subfolders() {
+        let groups = vec![
+            crate::ipc::WorkspaceGroup { id: 1, name: "Work".into(), alias: "work".into(), parent_id: None },
+            crate::ipc::WorkspaceGroup { id: 2, name: "Web".into(), alias: "web".into(), parent_id: Some(1) },
+        ];
+        let list = vec![
+            ws_entry("default", None, true),
+            ws_entry("api", Some(1), false),
+            ws_entry("web-frontend", Some(2), false),
+            ws_entry("home-blog", None, false),
+        ];
+        // No filter: everything.
+        assert_eq!(workspaces_for_group_filter(&list, &groups, None).len(), 4);
+        // Picking "Work" matches workspaces in Work and its subfolder Web...
+        let names: Vec<_> = workspaces_for_group_filter(&list, &groups, Some(1))
+            .into_iter().map(|w| w.name).collect();
+        assert_eq!(names, ["api", "web-frontend"]);
+        // ...and picking the subfolder alone matches only its own workspace.
+        let names: Vec<_> = workspaces_for_group_filter(&list, &groups, Some(2))
+            .into_iter().map(|w| w.name).collect();
+        assert_eq!(names, ["web-frontend"]);
+    }
+
+    #[test]
+    fn effective_group_filter_falls_back_to_all_when_group_is_gone() {
+        let groups = vec![crate::ipc::WorkspaceGroup { id: 1, name: "Work".into(), alias: "work".into(), parent_id: None }];
+        assert_eq!(effective_group_filter(&groups, Some(1)), Some(1));
+        // A deleted group (id 9) must not hide every workspace.
+        assert_eq!(effective_group_filter(&groups, Some(9)), None);
+        assert_eq!(effective_group_filter(&[], None), None);
     }
 }
