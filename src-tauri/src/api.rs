@@ -22,7 +22,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use getrandom::fill;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use taskitty_model::{Board, CardFilter, ExportFormat, ExportScope, List, MediaItem, Member, Tag, Task};
+use taskitty_model::{Board, CardFilter, ExportFormat, ExportScope, List, MediaItem, Member, Milestone, MilestoneCategory, Tag, Task};
 
 use crate::{db::AppDb, mutate, query, workspace, xworkspace};
 
@@ -127,6 +127,33 @@ struct SaveReflections {
 struct CreateTag { board_id: i64, name: String, color: Option<String>, workspace: Option<String> }
 #[derive(Deserialize)]
 struct TaskTag { tag_id: i64, workspace: Option<String> }
+/// Renames a board tag and/or changes its color (at least one is required).
+#[derive(Deserialize)]
+struct EditTag { name: Option<String>, color: Option<String>, workspace: Option<String> }
+/// Adds a checklist to an existing card.
+#[derive(Deserialize)]
+struct CreateChecklist { name: String, workspace: Option<String> }
+#[derive(Deserialize)]
+struct RenameChecklist { name: String, workspace: Option<String> }
+/// Adds a todo to an existing checklist.
+#[derive(Deserialize)]
+struct CreateTodo { name: String, workspace: Option<String> }
+/// Renames a todo and/or sets its done state (at least one is required).
+#[derive(Deserialize)]
+struct EditTodo { name: Option<String>, done: Option<bool>, workspace: Option<String> }
+#[derive(Deserialize)]
+struct CreateMilestoneCategory { name: String, workspace: Option<String> }
+/// Renames a milestone category and/or sets its color (at least one is required).
+#[derive(Deserialize)]
+struct EditMilestoneCategory { name: Option<String>, color: Option<String>, workspace: Option<String> }
+#[derive(Deserialize)]
+struct CreateMilestone { category_id: i64, name: String, workspace: Option<String> }
+/// Edits a milestone's editable fields (at least one is required); an empty
+/// `due_datetime` clears the due date.
+#[derive(Deserialize)]
+struct EditMilestone { name: Option<String>, description: Option<String>, due_datetime: Option<String>, done: Option<bool>, workspace: Option<String> }
+#[derive(Deserialize)]
+struct TaskMilestone { milestone_id: i64, workspace: Option<String> }
 #[derive(Deserialize)]
 struct CreateMember { name: String, description: Option<String>, workspace: Option<String> }
 #[derive(Deserialize)]
@@ -856,6 +883,217 @@ async fn remove_task_tag(headers: HeaderMap, State(state): State<ApiState>, Path
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?; db.with_conn(|conn| mutate::remove_tag_from_card(conn, id, tag_id))?; Ok(Json(json!({"task_id":id,"tag_id":tag_id})))
 }
 
+/// Renames a board tag and/or changes its color. The current row is loaded first so the
+/// Unity estimated-completion fields survive `save_tag`'s full-row write. 404s when unknown.
+async fn edit_tag(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<EditTag>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    if req.name.as_deref().map(str::trim).unwrap_or("").is_empty() && req.color.is_none() { return Err(ApiError::bad("provide name and/or color")); }
+    let db = db_for(req.workspace.as_deref())?;
+    // Load the current row so `save_tag`'s full-row write preserves the Unity
+    // estimated-completion fields this request does not touch.
+    let mut tag: Tag = db.with_conn(|conn| conn.query_row(
+        "SELECT id, name, color, useEstimatedCompletionDuration, minEstimatedCompletionTimeUnit, \
+         minEstimatedCompletionTime, maxEstimatedCompletionTimeUnit, maxEstimatedCompletionTime \
+         FROM tag WHERE id = ? AND deleted = 0",
+        [id], |r| Ok(Tag {
+            id: r.get(0)?, name: r.get(1)?, color: r.get(2)?,
+            use_estimated_completion_duration: r.get::<_, i64>(3)?.ne(&0),
+            min_estimated_completion_time_unit: r.get(4)?,
+            min_estimated_completion_time: r.get(5)?,
+            max_estimated_completion_time_unit: r.get(6)?,
+            max_estimated_completion_time: r.get(7)?,
+            ..Default::default()
+        }),
+    )).map_err(|_| ApiError::not_found("tag not found"))?;
+    if let Some(name) = req.name.as_deref().filter(|n| !n.trim().is_empty()) { tag.name = name.to_string(); }
+    if let Some(color) = req.color.clone() { tag.color = Some(color); }
+    db.with_conn(|conn| mutate::save_tag(conn, &tag))?;
+    Ok(Json(json!({ "id": id })))
+}
+
+/// Removes a board tag and (via FK cascade on `card_tag`) its links to cards. 404s when unknown.
+async fn delete_tag(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    let known: i64 = db.with_conn(|conn| conn.query_row("SELECT COUNT(*) FROM tag WHERE id = ?", [id], |r| r.get(0)))?;
+    if known == 0 { return Err(ApiError::not_found("tag not found")); }
+    db.with_conn(|conn| mutate::remove_tag(conn, id))?;
+    Ok(Json(json!({ "id": id })))
+}
+
+/// Adds a checklist to an existing card.
+async fn create_checklist(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<CreateChecklist>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
+    let db = db_for(req.workspace.as_deref())?;
+    let present = db.with_conn(|conn| conn.query_row(
+        "SELECT 1 FROM card WHERE id = ? AND deleted = 0", [id], |r| r.get::<_, i64>(0),
+    )).is_ok();
+    if !present { return Err(ApiError::not_found("task not found")); }
+    let checklist_id = db.with_conn(|conn| mutate::add_checklist(conn, id, req.name.trim()))?;
+    Ok(Json(json!({ "id": checklist_id })))
+}
+
+/// Renames a checklist. 404s when the id is unknown.
+async fn rename_checklist_api(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<RenameChecklist>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
+    let db = db_for(req.workspace.as_deref())?;
+    let known: i64 = db.with_conn(|conn| conn.query_row("SELECT COUNT(*) FROM checklist WHERE id = ?", [id], |r| r.get(0)))?;
+    if known == 0 { return Err(ApiError::not_found("checklist not found")); }
+    db.with_conn(|conn| mutate::rename_checklist(conn, id, req.name.trim()))?;
+    Ok(Json(json!({ "id": id })))
+}
+
+/// Removes a checklist and (via FK cascade) its todos. 404s when the id is unknown.
+async fn delete_checklist(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    let known: i64 = db.with_conn(|conn| conn.query_row("SELECT COUNT(*) FROM checklist WHERE id = ?", [id], |r| r.get(0)))?;
+    if known == 0 { return Err(ApiError::not_found("checklist not found")); }
+    db.with_conn(|conn| mutate::remove_checklist(conn, id))?;
+    Ok(Json(json!({ "id": id })))
+}
+
+/// Adds a todo to an existing checklist.
+async fn create_todo(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<CreateTodo>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
+    let db = db_for(req.workspace.as_deref())?;
+    let present = db.with_conn(|conn| conn.query_row(
+        "SELECT 1 FROM checklist WHERE id = ?", [id], |r| r.get::<_, i64>(0),
+    )).is_ok();
+    if !present { return Err(ApiError::not_found("checklist not found")); }
+    let todo_id = db.with_conn(|conn| mutate::add_todo(conn, id, req.name.trim()))?;
+    Ok(Json(json!({ "id": todo_id })))
+}
+
+/// Renames a todo and/or sets its done state. 404s when the id is unknown.
+async fn edit_todo(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<EditTodo>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    if req.name.as_deref().map(str::trim).unwrap_or("").is_empty() && req.done.is_none() { return Err(ApiError::bad("provide name and/or done")); }
+    let db = db_for(req.workspace.as_deref())?;
+    let current_done: bool = db.with_conn(|conn| conn.query_row(
+        "SELECT done FROM todo WHERE id = ?", [id], |r| r.get::<_, i64>(0),
+    )).map(|v| v != 0).map_err(|_| ApiError::not_found("todo not found"))?;
+    if let Some(name) = req.name.as_deref().filter(|n| !n.trim().is_empty()) {
+        db.with_conn(|conn| mutate::rename_todo(conn, id, name))?;
+    }
+    if req.done == Some(!current_done) {
+        db.with_conn(|conn| mutate::toggle_todo(conn, id))?;
+    }
+    Ok(Json(json!({ "id": id, "done": req.done.unwrap_or(current_done) })))
+}
+
+/// Removes a todo. 404s when the id is unknown.
+async fn delete_todo(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    let known: i64 = db.with_conn(|conn| conn.query_row("SELECT COUNT(*) FROM todo WHERE id = ?", [id], |r| r.get(0)))?;
+    if known == 0 { return Err(ApiError::not_found("todo not found")); }
+    db.with_conn(|conn| mutate::remove_todo(conn, id))?;
+    Ok(Json(json!({ "id": id })))
+}
+
+/// Lists every milestone category with its milestones (the read side of the desktop panel).
+async fn milestones_list(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Vec<MilestoneCategory>>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    Ok(Json(db.with_conn(|conn| query::load_milestones(conn))?))
+}
+
+/// Creates a milestone category.
+async fn create_milestone_category(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<CreateMilestoneCategory>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
+    let db = db_for(req.workspace.as_deref())?;
+    let id = db.with_conn(|conn| mutate::add_milestone_category(conn, req.name.trim()))?;
+    Ok(Json(json!({ "id": id })))
+}
+
+/// Renames a milestone category and/or sets its color. 404s when the id is unknown.
+async fn edit_milestone_category(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<EditMilestoneCategory>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    if req.name.as_deref().map(str::trim).unwrap_or("").is_empty() && req.color.is_none() { return Err(ApiError::bad("provide name and/or color")); }
+    let db = db_for(req.workspace.as_deref())?;
+    let current_name: String = db.with_conn(|conn| conn.query_row(
+        "SELECT name FROM milestonecategory WHERE id = ?", [id], |r| r.get(0),
+    )).map_err(|_| ApiError::not_found("milestone category not found"))?;
+    let name = req.name.as_deref().filter(|n| !n.trim().is_empty()).unwrap_or(&current_name).to_string();
+    db.with_conn(|conn| mutate::update_milestone_category(conn, id, &name, req.color.as_deref()))?;
+    Ok(Json(json!({ "id": id })))
+}
+
+/// Removes a milestone category and (via FK cascade) its milestones and card links. 404s when unknown.
+async fn delete_milestone_category(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    let known: i64 = db.with_conn(|conn| conn.query_row("SELECT COUNT(*) FROM milestonecategory WHERE id = ?", [id], |r| r.get(0)))?;
+    if known == 0 { return Err(ApiError::not_found("milestone category not found")); }
+    db.with_conn(|conn| mutate::remove_milestone_category(conn, id))?;
+    Ok(Json(json!({ "id": id })))
+}
+
+/// Creates a milestone inside an existing category.
+async fn create_milestone(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<CreateMilestone>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
+    let db = db_for(req.workspace.as_deref())?;
+    let present = db.with_conn(|conn| conn.query_row(
+        "SELECT 1 FROM milestonecategory WHERE id = ?", [req.category_id], |r| r.get::<_, i64>(0),
+    )).is_ok();
+    if !present { return Err(ApiError::not_found("milestone category not found")); }
+    let id = db.with_conn(|conn| mutate::add_milestone(conn, req.category_id, req.name.trim()))?;
+    Ok(Json(json!({ "id": id })))
+}
+
+/// Edits a milestone's name, description, due date and/or done state. 404s when the id is unknown.
+async fn edit_milestone(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<EditMilestone>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    if req.name.as_deref().map(str::trim).unwrap_or("").is_empty() && req.description.is_none() && req.due_datetime.is_none() && req.done.is_none() {
+        return Err(ApiError::bad("provide name, description, due_datetime and/or done"));
+    }
+    let db = db_for(req.workspace.as_deref())?;
+    let mut milestone: Milestone = db.with_conn(|conn| conn.query_row(
+        "SELECT id, category_id, name, description, hasDueDate, due_datetime, done FROM milestone WHERE id = ?",
+        [id], |r| Ok(Milestone {
+            id: r.get(0)?, category_id: r.get(1)?, name: r.get(2)?, description: r.get(3)?,
+            has_due_date: r.get::<_, i64>(4)?.ne(&0), due_datetime: r.get(5)?, done: r.get::<_, i64>(6)?.ne(&0),
+            tasks: Vec::new(), ..Default::default()
+        }),
+    )).map_err(|_| ApiError::not_found("milestone not found"))?;
+    if let Some(name) = req.name.as_deref().filter(|n| !n.trim().is_empty()) { milestone.name = name.to_string(); }
+    if let Some(description) = req.description.clone() { milestone.description = Some(description); }
+    if let Some(due) = req.due_datetime.clone() {
+        milestone.has_due_date = !due.is_empty();
+        milestone.due_datetime = if due.is_empty() { None } else { Some(due) };
+    }
+    if let Some(done) = req.done { milestone.done = done; }
+    db.with_conn(|conn| mutate::save_milestone(conn, &milestone))?;
+    Ok(Json(json!({ "id": id, "done": milestone.done })))
+}
+
+/// Removes a milestone and (via FK cascade on `card_milestone`) its card links. 404s when unknown.
+async fn delete_milestone(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    let known: i64 = db.with_conn(|conn| conn.query_row("SELECT COUNT(*) FROM milestone WHERE id = ?", [id], |r| r.get(0)))?;
+    if known == 0 { return Err(ApiError::not_found("milestone not found")); }
+    db.with_conn(|conn| mutate::remove_milestone(conn, id))?;
+    Ok(Json(json!({ "id": id })))
+}
+
+/// Links a card to a milestone (the desktop panel's "add card" action). 404s on unknown ids.
+async fn add_task_milestone(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<TaskMilestone>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    let present = db.with_conn(|conn| conn.query_row(
+        "SELECT 1 FROM card WHERE id = ? AND deleted = 0", [id], |r| r.get::<_, i64>(0),
+    )).is_ok();
+    if !present { return Err(ApiError::not_found("task not found")); }
+    let known: i64 = db.with_conn(|conn| conn.query_row(
+        "SELECT COUNT(*) FROM milestone WHERE id = ?", [req.milestone_id], |r| r.get(0),
+    ))?;
+    if known == 0 { return Err(ApiError::not_found("milestone not found")); }
+    db.with_conn(|conn| mutate::link_card_to_milestone(conn, id, req.milestone_id))?;
+    Ok(Json(json!({ "task_id": id, "milestone_id": req.milestone_id })))
+}
+
+/// Unlinks a card from a milestone (no-op when not linked).
+async fn remove_task_milestone(headers: HeaderMap, State(state): State<ApiState>, Path((id, milestone_id)): Path<(i64, i64)>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    db.with_conn(|conn| mutate::unlink_card_from_milestone(conn, id, milestone_id))?;
+    Ok(Json(json!({ "task_id": id, "milestone_id": milestone_id })))
+}
+
 /// All members of the selected workspace. Avatar BLOBs are stripped: they exist
 /// for the desktop member manager's preview and would bloat API responses.
 async fn members(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Vec<Member>>, ApiError> {
@@ -1527,8 +1765,20 @@ fn task_router() -> Router<ApiState> {
         .route("/v1/media/{id}", post(media_get).delete(media_delete))
         .route("/v1/boards/{id}/tags", post(tags))
         .route("/v1/tags", post(create_tag))
+        .route("/v1/tags/{id}", patch(edit_tag).delete(delete_tag))
         .route("/v1/tasks/{id}/tags", post(add_task_tag))
         .route("/v1/tasks/{id}/tags/{tag_id}", axum::routing::delete(remove_task_tag))
+        .route("/v1/tasks/{id}/checklists", post(create_checklist))
+        .route("/v1/checklists/{id}", patch(rename_checklist_api).delete(delete_checklist))
+        .route("/v1/checklists/{id}/todos", post(create_todo))
+        .route("/v1/todos/{id}", patch(edit_todo).delete(delete_todo))
+        .route("/v1/milestones", post(milestones_list))
+        .route("/v1/milestones/create", post(create_milestone))
+        .route("/v1/milestones/{id}", patch(edit_milestone).delete(delete_milestone))
+        .route("/v1/milestone-categories", post(create_milestone_category))
+        .route("/v1/milestone-categories/{id}", patch(edit_milestone_category).delete(delete_milestone_category))
+        .route("/v1/tasks/{id}/milestones", post(add_task_milestone))
+        .route("/v1/tasks/{id}/milestones/{milestone_id}", axum::routing::delete(remove_task_milestone))
         .route("/v1/members", post(members))
         .route("/v1/members/create", post(create_member))
         .route("/v1/tasks/{id}/members", post(add_task_member))
@@ -2020,6 +2270,201 @@ mod tests {
         assert_eq!(health.status(), 200);
 
         server.abort(); // the loopback listener keeps running until aborted
+    }
+
+    /// Full CRUD round trip for tags, checklists/todos and milestones over the loopback API.
+    #[tokio::test]
+    async fn tag_checklist_todo_milestone_crud_round_trip() {
+        let dir = temp_dir();
+        let _env = with_data_dir(&dir);
+
+        // A fresh registered workspace; AppDb::open creates its schema on first use.
+        let ws = dir.join("ws.sqlite");
+        let mut reg = workspace::Registry { workspaces: vec![ws.to_string_lossy().into_owned()], active: Some(ws.to_string_lossy().into_owned()), ..Default::default() };
+        reg.save(&workspace::registry_file()).unwrap();
+
+        let port = free_port().await;
+        let server = tokio::spawn(async move { serve_with_companion(port, None).await });
+
+        install_crypto_provider();
+        let client = reqwest::Client::new();
+        let base = format!("http://127.0.0.1:{port}");
+
+        // Wait for the listener; any response (even 401) proves it is up.
+        let mut up = false;
+        for _ in 0..100 {
+            if client.get(format!("{base}/v1/health")).send().await.is_ok() { up = true; break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(up, "loopback API did not come up on port {port}");
+
+        let token = std::fs::read_to_string(workspace::api_token_file()).unwrap().trim().to_string();
+
+        // One authenticated call per (method, path, body); returns status + parsed JSON.
+        async fn call(client: &reqwest::Client, token: &str, base: &str, method: reqwest::Method, path: &str, body: Value) -> (u16, Value) {
+            let resp = client.request(method, format!("{base}{path}"))
+                .bearer_auth(token).json(&body).send().await.unwrap();
+            let status = resp.status().as_u16();
+            let value: Value = resp.json().await.unwrap_or(Value::Null);
+            (status, value)
+        }
+
+        // Seed: board → list → card.
+        let (_, b) = call(&client, &token, &base, reqwest::Method::POST, "/v1/boards/create", json!({ "name": "API CRUD" })).await;
+        let board_id = b["id"].as_i64().unwrap();
+        let (_, l) = call(&client, &token, &base, reqwest::Method::POST, "/v1/lists", json!({ "board_id": board_id, "name": "Doing" })).await;
+        let list_id = l["id"].as_i64().unwrap();
+        let (_, t) = call(&client, &token, &base, reqwest::Method::POST, "/v1/tasks", json!({ "list_id": list_id, "name": "Card" })).await;
+        let task_id = t["id"].as_i64().unwrap();
+
+        // --- Tags: create → edit (rename + recolor) → link to card → delete.
+        let (_, tag) = call(&client, &token, &base, reqwest::Method::POST, "/v1/tags", json!({ "board_id": board_id, "name": "alpha", "color": "#ff0000" })).await;
+        let tag_id = tag["id"].as_i64().unwrap();
+
+        let (s, _) = call(&client, &token, &base, reqwest::Method::PATCH, &format!("/v1/tags/{tag_id}"), json!({ "name": "beta", "color": "#00ff00" })).await;
+        assert_eq!(s, 200);
+
+        let (_, tags) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/boards/{board_id}/tags"), json!({})).await;
+        assert_eq!(tags[0]["name"], "beta");
+        assert_eq!(tags[0]["color"], "#00ff00");
+
+        let (s, _) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/tasks/{task_id}/tags"), json!({ "tag_id": tag_id })).await;
+        assert_eq!(s, 200); // the card now carries the tag
+
+        let (s, _) = call(&client, &token, &base, reqwest::Method::DELETE, &format!("/v1/tags/{tag_id}"), json!({})).await;
+        assert_eq!(s, 200);
+        let (_, tags) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/boards/{board_id}/tags"), json!({})).await;
+        assert!(tags.as_array().unwrap().is_empty()); // tag gone and its card link cascaded
+
+        let (s, _) = call(&client, &token, &base, reqwest::Method::PATCH, "/v1/tags/999999", json!({ "name": "ghost" })).await;
+        assert_eq!(s, 404);
+        let (s, _) = call(&client, &token, &base, reqwest::Method::DELETE, "/v1/tags/999999", json!({})).await;
+        assert_eq!(s, 404);
+
+        // --- Checklists + todos: create → rename → add todos → toggle/edit → delete.
+        let (_, cl) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/tasks/{task_id}/checklists"), json!({ "name": "Steps" })).await;
+        let checklist_id = cl["id"].as_i64().unwrap();
+
+        let (s, _) = call(&client, &token, &base, reqwest::Method::PATCH, &format!("/v1/checklists/{checklist_id}"), json!({ "name": "Renamed steps" })).await;
+        assert_eq!(s, 200);
+
+        let (_, todo_a) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/checklists/{checklist_id}/todos"), json!({ "name": "first" })).await;
+        let todo_a = todo_a["id"].as_i64().unwrap();
+        let (_, todo_b) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/checklists/{checklist_id}/todos"), json!({ "name": "second" })).await;
+        let todo_b = todo_b["id"].as_i64().unwrap();
+
+        // Toggle done on one, rename the other.
+        let (s, body) = call(&client, &token, &base, reqwest::Method::PATCH, &format!("/v1/todos/{todo_a}"), json!({ "done": true })).await;
+        assert_eq!(s, 200);
+        assert_eq!(body["done"], true);
+
+        let (s, _) = call(&client, &token, &base, reqwest::Method::PATCH, &format!("/v1/todos/{todo_b}"), json!({ "name": "second (edited)" })).await;
+        assert_eq!(s, 200);
+
+        // The card detail reflects the rename and the done state (nested under "task").
+        let (_, task) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/tasks/{task_id}"), json!({})).await;
+        assert_eq!(task["task"]["checklists"][0]["name"], "Renamed steps");
+        let todos = &task["task"]["checklists"][0]["todos"];
+        assert_eq!(todos[0]["done"], true);
+        assert_eq!(todos[1]["name"], "second (edited)");
+
+        // Delete one todo, then the whole checklist.
+        let (s, _) = call(&client, &token, &base, reqwest::Method::DELETE, &format!("/v1/todos/{todo_b}"), json!({})).await;
+        assert_eq!(s, 200);
+        let (_, task) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/tasks/{task_id}"), json!({})).await;
+        assert_eq!(task["task"]["checklists"][0]["todos"].as_array().unwrap().len(), 1);
+
+        let (s, _) = call(&client, &token, &base, reqwest::Method::DELETE, &format!("/v1/checklists/{checklist_id}"), json!({})).await;
+        assert_eq!(s, 200);
+        let (_, task) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/tasks/{task_id}"), json!({})).await;
+        assert!(task["task"]["checklists"].as_array().unwrap().is_empty());
+
+        // Unknown ids and blank names are rejected.
+        let (s, _) = call(&client, &token, &base, reqwest::Method::POST, "/v1/tasks/999999/checklists", json!({ "name": "x" })).await;
+        assert_eq!(s, 404);
+        let (s, _) = call(&client, &token, &base, reqwest::Method::PATCH, "/v1/checklists/999999", json!({ "name": "x" })).await;
+        assert_eq!(s, 404);
+        let (s, _) = call(&client, &token, &base, reqwest::Method::POST, "/v1/checklists/999999/todos", json!({ "name": "x" })).await;
+        assert_eq!(s, 404);
+        let (s, _) = call(&client, &token, &base, reqwest::Method::PATCH, "/v1/todos/999999", json!({ "done": true })).await;
+        assert_eq!(s, 404);
+        let (s, _) = call(&client, &token, &base, reqwest::Method::DELETE, "/v1/todos/999999", json!({})).await;
+        assert_eq!(s, 404);
+        let (s, _) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/tasks/{task_id}/checklists"), json!({ "name": "   " })).await;
+        assert_eq!(s, 400);
+
+        // --- Milestones: list → category CRUD → milestone CRUD → card links.
+        let (s, ms) = call(&client, &token, &base, reqwest::Method::POST, "/v1/milestones", json!({})).await;
+        assert_eq!(s, 200);
+        assert!(ms.as_array().unwrap().is_empty()); // fresh workspace
+
+        let (_, cat) = call(&client, &token, &base, reqwest::Method::POST, "/v1/milestone-categories", json!({ "name": "Release" })).await;
+        let category_id = cat["id"].as_i64().unwrap();
+
+        let (s, _) = call(&client, &token, &base, reqwest::Method::PATCH, &format!("/v1/milestone-categories/{category_id}"), json!({ "name": "Ship it", "color": "#123456" })).await;
+        assert_eq!(s, 200);
+
+        let (_, ms) = call(&client, &token, &base, reqwest::Method::POST, "/v1/milestones", json!({})).await;
+        assert_eq!(ms[0]["name"], "Ship it");
+        assert_eq!(ms[0]["color"], "#123456");
+
+        let (_, m) = call(&client, &token, &base, reqwest::Method::POST, "/v1/milestones/create", json!({ "category_id": category_id, "name": "Beta" })).await;
+        let milestone_id = m["id"].as_i64().unwrap();
+
+        // Edit: description + due date + done in one call.
+        let (s, body) = call(&client, &token, &base, reqwest::Method::PATCH, &format!("/v1/milestones/{milestone_id}"), json!({ "description": "beta notes", "due_datetime": "2026-12-01T00:00:00Z", "done": true })).await;
+        assert_eq!(s, 200);
+        assert_eq!(body["done"], true);
+
+        let (_, ms) = call(&client, &token, &base, reqwest::Method::POST, "/v1/milestones", json!({})).await;
+        let m0 = &ms[0]["milestones"][0];
+        assert_eq!(m0["name"], "Beta");
+        assert_eq!(m0["description"], "beta notes");
+        assert_eq!(m0["due_datetime"], "2026-12-01T00:00:00Z");
+        assert_eq!(m0["done"], true);
+
+        // Link the card to the milestone; the task detail must show it.
+        let (s, _) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/tasks/{task_id}/milestones"), json!({ "milestone_id": milestone_id })).await;
+        assert_eq!(s, 200);
+        let (_, task) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/tasks/{task_id}"), json!({})).await;
+        assert_eq!(task["task"]["milestones"][0]["id"], milestone_id);
+
+        // Unlink again.
+        let (s, _) = call(&client, &token, &base, reqwest::Method::DELETE, &format!("/v1/tasks/{task_id}/milestones/{milestone_id}"), json!({})).await;
+        assert_eq!(s, 200);
+        let (_, task) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/tasks/{task_id}"), json!({})).await;
+        assert!(task["task"]["milestones"].as_array().unwrap().is_empty());
+
+        // Clearing the due date removes it from the row.
+        let (s, _) = call(&client, &token, &base, reqwest::Method::PATCH, &format!("/v1/milestones/{milestone_id}"), json!({ "due_datetime": "" })).await;
+        assert_eq!(s, 200);
+        let (_, ms) = call(&client, &token, &base, reqwest::Method::POST, "/v1/milestones", json!({})).await;
+        assert!(ms[0]["milestones"][0].get("due_datetime").is_none());
+
+        // Delete the milestone and its category.
+        let (s, _) = call(&client, &token, &base, reqwest::Method::DELETE, &format!("/v1/milestones/{milestone_id}"), json!({})).await;
+        assert_eq!(s, 200);
+        let (_, ms) = call(&client, &token, &base, reqwest::Method::POST, "/v1/milestones", json!({})).await;
+        assert!(ms[0]["milestones"].as_array().unwrap().is_empty());
+
+        let (s, _) = call(&client, &token, &base, reqwest::Method::DELETE, &format!("/v1/milestone-categories/{category_id}"), json!({})).await;
+        assert_eq!(s, 200);
+        let (_, ms) = call(&client, &token, &base, reqwest::Method::POST, "/v1/milestones", json!({})).await;
+        assert!(ms.as_array().unwrap().is_empty());
+
+        // Unknown ids are rejected.
+        let (s, _) = call(&client, &token, &base, reqwest::Method::PATCH, "/v1/milestones/999999", json!({ "name": "ghost" })).await;
+        assert_eq!(s, 404);
+        let (s, _) = call(&client, &token, &base, reqwest::Method::DELETE, "/v1/milestones/999999", json!({})).await;
+        assert_eq!(s, 404);
+        let (s, _) = call(&client, &token, &base, reqwest::Method::PATCH, "/v1/milestone-categories/999999", json!({ "name": "ghost" })).await;
+        assert_eq!(s, 404);
+        let (s, _) = call(&client, &token, &base, reqwest::Method::DELETE, "/v1/milestone-categories/999999", json!({})).await;
+        assert_eq!(s, 404);
+        let (s, _) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/tasks/{task_id}/milestones"), json!({ "milestone_id": 999999 })).await;
+        assert_eq!(s, 404);
+
+        server.abort();
     }
 }
 
