@@ -138,6 +138,19 @@ async fn recorded_blob_base64(blob: JsValue) -> Result<String, String> {
     Ok(STANDARD.encode(js_sys::Uint8Array::new(&buffer).to_vec()))
 }
 
+async fn await_audio_decode(promise: Promise) -> Result<JsValue, String> {
+    let window = web_sys::window().ok_or("window unavailable")?;
+    let timeout = Promise::new(&mut |_: Function, reject: Function| {
+        let callback = Closure::<dyn FnMut()>::once_into_js(move || {
+            let _ = reject.call1(&JsValue::NULL, &JsValue::from_str("audio decode timed out"));
+        });
+        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 15_000);
+    });
+    wasm_bindgen_futures::JsFuture::from(Promise::race(&Array::of2(&promise, &timeout)))
+        .await
+        .map_err(|_| "audio preparation timed out after 15 seconds; try recording again".into())
+}
+
 /// Decodes the browser's MediaRecorder output in WebView2, mixes it to mono,
 /// and linearly resamples it to Whisper's required 16 kHz PCM format. This
 /// keeps codec/container handling in Chromium while native inference receives
@@ -154,8 +167,13 @@ async fn recorded_blob_pcm_base64(blob: JsValue) -> Result<String, String> {
     let context = Reflect::construct(&constructor, &Array::new()).map_err(|_| "could not create an audio decoder")?;
     let decoded = browser_method(&context, "decodeAudioData", &Array::of1(&buffer))?
         .dyn_into::<Promise>().map_err(|_| "could not decode the recording")?;
-    let decoded = wasm_bindgen_futures::JsFuture::from(decoded).await
-        .map_err(|_| "the recorded audio format could not be decoded")?;
+    let decoded = match await_audio_decode(decoded).await {
+        Ok(decoded) => decoded,
+        Err(error) => {
+            let _ = browser_method(&context, "close", &Array::new());
+            return Err(error);
+        }
+    };
     let sample_rate = Reflect::get(&decoded, &JsValue::from_str("sampleRate")).ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
     let channels = Reflect::get(&decoded, &JsValue::from_str("numberOfChannels")).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
     let frames = Reflect::get(&decoded, &JsValue::from_str("length")).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
@@ -2159,6 +2177,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                                             Err(error) => Err(error),
                                         }
                                     } else {
+                                        transcription_message.set("Decoding and resampling the recording…".into());
                                         match recorded_blob_pcm_base64(blob).await {
                                             Ok(audio) => {
                                                 transcription_message.set("Starting local Whisper…".into());
