@@ -225,6 +225,14 @@ fn decode_pcm_wav(data_b64: &str) -> Result<Vec<f32>, String> {
         .collect()
 }
 
+// whisper-rs 0.16.0's set_abort_callback_safe stores Box<Box<dyn FnMut>>
+// but its trampoline casts the address to the concrete closure type. Avoid
+// that invalid cast; the Arc in transcribe keeps this AtomicBool alive until
+// the synchronous state.full call (and all its callbacks) has returned.
+unsafe extern "C" fn whisper_should_abort(user_data: *mut std::ffi::c_void) -> bool {
+    unsafe { (&*user_data.cast::<AtomicBool>()).load(Ordering::Relaxed) }
+}
+
 fn transcribe(samples: Vec<f32>, operation_id: String, cancelled: Arc<AtomicBool>) -> Result<String, String> {
     let started = std::time::Instant::now();
     eprintln!("[voice] whisper start samples={}", samples.len());
@@ -271,8 +279,12 @@ fn transcribe(samples: Vec<f32>, operation_id: String, cancelled: Arc<AtomicBool
     params.set_progress_callback_safe(move |progress| {
         update_transcription(&progress_operation, "transcribing", Some(progress));
     });
-    let abort_flag = cancelled.clone();
-    params.set_abort_callback_safe(move || abort_flag.load(Ordering::Relaxed));
+    // SAFETY: Arc::as_ptr points to AtomicBool, exactly the callback's cast.
+    // cancelled outlives state.full; atomic reads may run on worker threads.
+    unsafe {
+        params.set_abort_callback(Some(whisper_should_abort));
+        params.set_abort_callback_user_data(Arc::as_ptr(&cancelled) as *mut std::ffi::c_void);
+    }
     update_transcription(&operation_id, "transcribing", Some(0));
     eprintln!("[voice] whisper inference started");
     if let Err(error) = state.full(params, &samples) {
@@ -378,6 +390,17 @@ pub async fn synthesize_speech_native(text: String) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn abort_callback_reads_the_actual_shared_flag() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let pointer = Arc::as_ptr(&flag) as *mut std::ffi::c_void;
+        assert!(!unsafe { whisper_should_abort(pointer) });
+        flag.store(true, Ordering::Relaxed);
+        assert!(unsafe { whisper_should_abort(pointer) });
+        flag.store(false, Ordering::Relaxed);
+        assert!(!unsafe { whisper_should_abort(pointer) });
+    }
 
     #[test]
     fn wav_round_trip_is_whisper_pcm() {

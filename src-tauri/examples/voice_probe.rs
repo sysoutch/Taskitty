@@ -13,6 +13,22 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 const WHISPER_NAME: &str = "ggml-large-v3-turbo.bin";
 
 fn main() {
+    // Exercise the actual command, including progress and cancellation callbacks,
+    // rather than only the dependency defaults used by the baseline probe.
+    if std::env::args().any(|arg| arg == "--native-command") {
+        use base64::Engine as _;
+        let mut wav = std::io::Cursor::new(Vec::new());
+        let spec = hound::WavSpec { channels: 1, sample_rate: 16_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut writer = hound::WavWriter::new(&mut wav, spec).unwrap();
+        for _ in 0..48_000 { writer.write_sample(0i16).unwrap(); }
+        writer.finalize().unwrap();
+        let audio = base64::engine::general_purpose::STANDARD.encode(wav.into_inner());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let result = runtime.block_on(taskitty_lib::voice::transcribe_audio_native(audio, "voice-probe".into()));
+        println!("Native command result (synthetic silence; not a speech-accuracy test): {result:?}");
+        if result.is_err() { std::process::exit(1); }
+        return;
+    }
     let model = dirs::data_dir()
         .unwrap_or_default()
         .join("taskitty")

@@ -55,6 +55,12 @@ Transcribe button stuck before the native command is dispatched. Run
 `node scripts/test-voice-wasm-clock.cjs` to reproduce the old trap and verify
 the shared clock in a WebAssembly runtime (requires the Rust WASM target).
 
+Native inference uses a typed atomic cancellation callback to avoid the invalid
+closure-pointer cast in `whisper-rs` 0.16.0's `set_abort_callback_safe` helper.
+`cargo run -p taskitty --example voice_probe -- --native-command` exercises the
+actual native command and its callbacks against the installed model using three
+seconds of synthetic silence; it does not measure speech-recognition accuracy.
+
 Voice-command interpretation defaults to deterministic, offline command rules.
 **Settings > Voice & AI** can instead opt into a local Ollama server or any
 OpenAI-compatible `/v1` endpoint. Taskitty can discover provider models and test
