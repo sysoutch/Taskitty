@@ -3750,6 +3750,85 @@ textarea {
   line-height: 1.45;
 }
 
+/* Per-assignee workload breakdown (card 75). */
+.outlook-workload {
+  margin: 14px 30px 0;
+  padding: 15px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+.outlook-workload > header {
+  display: grid;
+  gap: 3px;
+}
+
+.outlook-workload > header span {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.outlook-workload > header strong {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.outlook-workload > header p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.outlook-workload ul {
+  display: grid;
+  gap: 12px;
+  margin: 13px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.outlook-wl-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.outlook-wl-top span {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.outlook-wl-top strong {
+  color: var(--text);
+  font-size: 14px;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.outlook-workload li i {
+  display: block;
+  height: 7px;
+  margin-top: 5px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--accent), var(--success));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 46%, transparent);
+}
+
+.outlook-workload li small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
 @media (max-width: 1120px) {
   .outlook-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -9956,6 +10035,7 @@ textarea {
 .roadmap-quarter,
 .outlook-stat,
 .outlook-panel,
+.outlook-workload,
 .ws-row,
 .ws-pathbar,
 .ws-browse-list,
@@ -9976,6 +10056,7 @@ textarea {
 .roadmap-task,
 .outlook-stat,
 .outlook-panel,
+.outlook-workload,
 .ws-row,
 .flow-node,
 .mind-task,
@@ -9991,6 +10072,7 @@ textarea {
 .roadmap-task:hover,
 .outlook-stat:hover,
 .outlook-panel:hover,
+.outlook-workload:hover,
 .ws-row:hover,
 .flow-node:hover,
 .mind-task:hover,

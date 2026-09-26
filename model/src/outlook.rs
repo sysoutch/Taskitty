@@ -21,4 +21,8 @@ pub struct OutlookTask {
     pub on_hold: bool,
     pub added_datetime: String,
     pub tags: Vec<Tag>,
+    /// Display names of the workspace members assigned to this card. Used by
+    /// the per-assignee workload breakdown; empty for unassigned cards.
+    #[serde(default)]
+    pub members: Vec<String>,
 }

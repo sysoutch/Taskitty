@@ -1395,6 +1395,22 @@ pub fn get_outlook_tasks(conn: &Connection) -> Result<Vec<OutlookTask>, Error> {
     })))?;
     for row in rows { let (card_id, tag) = row?; tags_by_card.entry(card_id).or_default().push(tag); }
     for task in &mut tasks { task.tags = tags_by_card.remove(&task.id).unwrap_or_default(); }
+    // Card member names drive the per-assignee workload breakdown. One dynamic
+    // IN query, mirroring attach_task_details; card_member has no soft delete.
+    let mut members_by_card: HashMap<i64, Vec<String>> = HashMap::new();
+    {
+        let placeholders = (1..=tasks.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
+        let ids: Vec<i64> = tasks.iter().map(|t| t.id).collect();
+        let args = rusqlite::params_from_iter(ids.iter().copied());
+        let mut st = conn.prepare(&format!(
+            "SELECT cm.card_id, mem.name \
+             FROM card_member cm JOIN member mem ON mem.id = cm.member_id \
+             WHERE cm.card_id IN ({placeholders}) ORDER BY mem.rowid"
+        ))?;
+        let rows = st.query_map(args, |r| Ok((int_(r, 0)?, str_(r, 1)?)))?;
+        for row in rows { let (card_id, name) = row?; members_by_card.entry(card_id).or_default().push(name); }
+    }
+    for task in &mut tasks { task.members = members_by_card.remove(&task.id).unwrap_or_default(); }
     Ok(tasks)
 }
 
