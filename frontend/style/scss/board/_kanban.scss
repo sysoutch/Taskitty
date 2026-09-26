@@ -497,26 +497,6 @@
     --context-y: 48px;
 }
 
-.context-menu summary {
-    display: grid;
-    place-items: center;
-    width: 25px;
-    height: 25px;
-    color: var(--muted);
-    border-radius: 5px;
-    cursor: pointer;
-    list-style: none;
-}
-
-.context-menu summary::-webkit-details-marker {
-    display: none;
-}
-
-.context-menu summary:hover {
-    color: var(--text);
-    background: #303842;
-}
-
 .context-menu[open] .context-popover {
     position: fixed;
     z-index: 190;
@@ -643,9 +623,11 @@
     cursor: pointer;
 }
 
+/* Task 207: hover tint from the per-theme icon token (was a hardcoded dark literal that
+   clashed with every light theme). Dark mode overrides this in _dark-mode.scss. */
 .context-menu.task-context:hover {
     color: var(--text);
-    background: #303842;
+    background: var(--icon-hover-bg);
 }
 
 /* Task 148: stable app-root host for the open card context menu. Keyed card windows replace their DOM nodes on lazy list refetch/eviction; rendering the menu inside a card let those replacements detach it mid-interaction. This out-of-flow 1px host keeps the <details> (and its fixed popover) outside every keyed subtree while remaining visible to automation. The explicit z-index is load-bearing: the host's subtree must paint above board content whose cards form their own stacking contexts (done cards drop opacity below 1, drag animations apply transforms), which would otherwise cover the popover and swallow swatch clicks. */
@@ -693,9 +675,11 @@
     cursor: pointer;
 }
 
+/* Task 208: hover tint from the per-theme icon token (was a hardcoded dark literal that
+   clashed with every light theme). Dark mode overrides this in _dark-mode.scss. */
 .board-options-trigger:hover {
     color: var(--text);
-    background: #303842;
+    background: var(--icon-hover-bg);
 }
 
 .task-tags {

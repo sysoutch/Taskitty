@@ -15,7 +15,6 @@
     }
 
     .window-control:hover,
-    .context-menu summary:hover,
     .card-quick-actions button:hover {
         color: var(--text);
         background: color-mix(in srgb, var(--text) 10%, transparent);
@@ -197,7 +196,11 @@
     .icon-btn:hover,
     .star-btn:hover,
     .modal-close:hover,
-    .status-close:hover {
+    .status-close:hover,
+    /* Task 207/208: the card ⋮ and board ⋮ triggers are plain buttons now (card 148);
+       give them the same dark-mode tint as every other icon button instead of a light-theme token. */
+    .context-menu.task-context:hover,
+    .board-options-trigger:hover {
         color: var(--text);
         background: color-mix(in srgb, var(--text) 10%, transparent);
     }

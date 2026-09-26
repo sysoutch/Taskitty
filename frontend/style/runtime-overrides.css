@@ -6,7 +6,7 @@
 :root[data-theme="paper"] { --shell:#edf0f3; --hue:#edf0f3; --rail:#dfe5e9; --sidebar:#f6f8fa; --surface:#fff; --surface-raised:#fff; --surface-hover:#edf1f4; --line:#c8d0d8; --line-strong:#aeb9c4; --text:#1f2933; --text-soft:#354452; --muted:#687786; --accent:#6055c9; --accent-hover:#4a42a8; --danger:#c7374b; --success:#26834a; }
 :root[data-theme="paper"] { color-scheme:light; }
 :root[data-theme="paper"] .window-chrome { color:var(--text-soft); background:#f7f9fb; border-bottom-color:var(--line); }
-:root[data-theme="paper"] .window-control:hover,:root[data-theme="paper"] .context-menu summary:hover,:root[data-theme="paper"] .card-quick-actions button:hover { color:var(--text); background:#e7ecf1; }
+:root[data-theme="paper"] .window-control:hover,:root[data-theme="paper"] .card-quick-actions button:hover { color:var(--text); background:#e7ecf1; }
 :root[data-theme="paper"] .theme-select { color:var(--text); background:#fff; }
 :root[data-theme="paper"] .list,:root[data-theme="paper"] .cal-cell,:root[data-theme="paper"] .ms-cat,:root[data-theme="paper"] .rep-filters,:root[data-theme="paper"] .rep-document,:root[data-theme="paper"] .roadmap-quarter,:root[data-theme="paper"] .notes-list,:root[data-theme="paper"] .note-markdown,:root[data-theme="paper"] .ws-row,:root[data-theme="paper"] .ws-pathbar,:root[data-theme="paper"] .ws-browse-list,:root[data-theme="paper"] .ws-picked,:root[data-theme="paper"] .list-ops-menu,:root[data-theme="paper"] .context-popover { color:var(--text); background:#f8fafc; border-color:var(--line); }
 :root[data-theme="paper"] .card,:root[data-theme="paper"] .ms-row,:root[data-theme="paper"] .rep-row,:root[data-theme="paper"] .roadmap-task { color:var(--text); background:#fff; border-color:var(--line); }
@@ -23,8 +23,8 @@
 :root[data-theme="taskitty"],:root[data-theme="taskitty2"]{ color-scheme:light; }
 :root[data-theme="taskitty"] .window-chrome{ color:var(--text-soft); background:#fdf8dc; border-bottom-color:var(--line); }
 :root[data-theme="taskitty2"] .window-chrome{ color:var(--text-soft); background:#dcfbfd; border-bottom-color:var(--line); }
-:root[data-theme="taskitty"].window-control:hover,:root[data-theme="taskitty"] .context-menu summary:hover,:root[data-theme="taskitty"] .card-quick-actions button:hover{ color:var(--text); background:#f5e9a6; }
-:root[data-theme="taskitty2"].window-control:hover,:root[data-theme="taskitty2"] .context-menu summary:hover,:root[data-theme="taskitty2"] .card-quick-actions button:hover{ color:var(--text); background:#c6effa; }
+:root[data-theme="taskitty"] .window-control:hover,:root[data-theme="taskitty"] .card-quick-actions button:hover{ color:var(--text); background:#f5e9a6; }
+:root[data-theme="taskitty2"] .window-control:hover,:root[data-theme="taskitty2"] .card-quick-actions button:hover{ color:var(--text); background:#c6effa; }
 :root[data-theme="taskitty"] .theme-select,:root[data-theme="taskitty2"] .theme-select{ color:var(--text); background:#fff; }
 :root[data-theme="taskitty"].list,:root[data-theme="taskitty"].cal-cell,:root[data-theme="taskitty"].ms-cat,:root[data-theme="taskitty"].rep-filters,:root[data-theme="taskitty"].rep-document,:root[data-theme="taskitty"].roadmap-quarter,:root[data-theme="taskitty"].notes-list,:root[data-theme="taskitty"].note-markdown,:root[data-theme="taskitty"].ws-row,:root[data-theme="taskitty"].ws-pathbar,:root[data-theme="taskitty"].ws-browse-list,:root[data-theme="taskitty"].ws-picked,:root[data-theme="taskitty"].list-ops-menu,:root[data-theme="taskitty"].context-popover{ color:var(--text); background:#fdf7d8; border-color:var(--line); }
 :root[data-theme="taskitty2"].list,:root[data-theme="taskitty2"].cal-cell,:root[data-theme="taskitty2"].ms-cat,:root[data-theme="taskitty2"].rep-filters,:root[data-theme="taskitty2"].rep-document,:root[data-theme="taskitty2"].roadmap-quarter,:root[data-theme="taskitty2"].notes-list,:root[data-theme="taskitty2"].note-markdown,:root[data-theme="taskitty2"].ws-row,:root[data-theme="taskitty2"].ws-pathbar,:root[data-theme="taskitty2"].ws-browse-list,:root[data-theme="taskitty2"].ws-picked,:root[data-theme="taskitty2"].list-ops-menu,:root[data-theme="taskitty2"].context-popover{ color:var(--text); background:#ecfafd; border-color:var(--line); }
@@ -162,7 +162,7 @@
    block at the end of this file, whose var() fallbacks cover older main.css
    builds that predate the --hue token. */
 :root[data-dark] .window-chrome { color:var(--text-soft); background:var(--rail); border-bottom-color:var(--line); }
-:root[data-dark] .window-control:hover,:root[data-dark] .context-menu summary:hover,:root[data-dark] .card-quick-actions button:hover { color:var(--text); background:color-mix(in srgb,var(--text) 10%,transparent); }
+:root[data-dark] .window-control:hover,:root[data-dark] .card-quick-actions button:hover { color:var(--text); background:color-mix(in srgb,var(--text) 10%,transparent); }
 :root[data-dark] .theme-select { color:var(--text); background:var(--surface-raised); }
 :root[data-dark] .list,:root[data-dark] .cal-cell,:root[data-dark] .ms-cat,:root[data-dark] .rep-filters,:root[data-dark] .rep-document,:root[data-dark] .roadmap-quarter,:root[data-dark] .notes-list,:root[data-dark] .note-markdown,:root[data-dark] .ws-row,:root[data-dark] .ws-pathbar,:root[data-dark] .ws-browse-list,:root[data-dark] .ws-picked,:root[data-dark] .list-ops-menu,:root[data-dark] .context-popover { color:var(--text); background:var(--surface); border-color:var(--line); }
 :root[data-dark] .card,:root[data-dark] .ms-row,:root[data-dark] .rep-row,:root[data-dark] .roadmap-task { color:var(--text); background:var(--surface-raised); border-color:var(--line); }
@@ -192,7 +192,7 @@
 :root[data-dark] .board-search { color:var(--muted); background:var(--surface-raised); border-color:var(--line-strong); }
 :root[data-dark] .btn { color:var(--text-soft); background:var(--surface-raised); border-color:var(--line-strong); }
 :root[data-dark] .btn:hover { color:var(--text); background:color-mix(in srgb,var(--text) 8%,transparent); }
-:root[data-dark] .icon-btn:hover,:root[data-dark] .star-btn:hover,:root[data-dark] .modal-close:hover,:root[data-dark] .status-close:hover { color:var(--text); background:color-mix(in srgb,var(--text) 10%,transparent); }
+:root[data-dark] .icon-btn:hover,:root[data-dark] .star-btn:hover,:root[data-dark] .modal-close:hover,:root[data-dark] .status-close:hover,:root[data-dark] .context-menu.task-context:hover,:root[data-dark] .board-options-trigger:hover { color:var(--text); background:color-mix(in srgb,var(--text) 10%,transparent); }
 :root[data-dark] .board-summary span { color:var(--text-soft); background:color-mix(in srgb,var(--accent) 10%,var(--surface)); border-color:var(--line-strong); }
 :root[data-dark] .add-card-btn { color:var(--accent); background:var(--surface-raised); border-color:var(--line-strong); border-radius:50%; }
 :root[data-dark] .add-card-btn:hover { color:#fff; background:var(--accent); border-color:var(--accent); }
