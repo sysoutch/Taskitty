@@ -2065,6 +2065,26 @@ input.rename {
   gap: 4px;
 }
 
+.voice-transcription-progress {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.voice-transcription-progress .voice-recording-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
+  animation: voice-transcription-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes voice-transcription-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
 .voice-recording-state {
   color: var(--text);
   font-size: 12px;

@@ -963,8 +963,26 @@ pub async fn install_native_voice_models() -> Result<NativeVoiceStatus, String> 
     invoke("install_native_voice_models", Map::new()).await
 }
 
-pub async fn transcribe_audio_native(data_b64: String) -> Result<String, String> {
-    invoke("transcribe_audio_native", one("dataB64", Value::String(data_b64))).await
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeTranscriptionStatus {
+    pub phase: String,
+    pub progress: Option<i32>,
+}
+
+pub async fn native_transcription_status(operation_id: String) -> Result<Option<NativeTranscriptionStatus>, String> {
+    invoke("native_transcription_status", one("operationId", Value::String(operation_id))).await
+}
+
+pub async fn cancel_native_transcription(operation_id: String) -> Result<bool, String> {
+    invoke("cancel_native_transcription", one("operationId", Value::String(operation_id))).await
+}
+
+pub async fn transcribe_audio_native(data_b64: String, operation_id: String) -> Result<String, String> {
+    let mut args = Map::new();
+    args.insert("dataB64".into(), Value::String(data_b64));
+    args.insert("operationId".into(), Value::String(operation_id));
+    invoke("transcribe_audio_native", args).await
 }
 
 pub async fn synthesize_speech_native(text: String) -> Result<String, String> {

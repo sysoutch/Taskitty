@@ -1672,6 +1672,7 @@ pub fn run() {
             load_flow_chart, save_flow_chart,
             transcribe_audio, scan_comfyui_instances,
             voice::native_voice_status, voice::install_native_voice_models,
+            voice::native_transcription_status, voice::cancel_native_transcription,
             voice::transcribe_audio_native, voice::synthesize_speech_native,
             llm::voice_llm_settings, llm::save_voice_llm_settings,
             llm::clear_voice_llm_api_key, llm::list_voice_llm_models,

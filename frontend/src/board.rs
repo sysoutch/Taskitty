@@ -199,6 +199,30 @@ async fn recorded_blob_pcm_base64(blob: JsValue) -> Result<String, String> {
     Ok(STANDARD.encode(wav))
 }
 
+async fn voice_progress_delay() {
+    let Some(window) = web_sys::window() else { return };
+    let promise = Promise::new(&mut |resolve: Function, _reject: Function| {
+        let callback = Closure::<dyn FnMut()>::once_into_js(move || {
+            let _ = resolve.call0(&JsValue::NULL);
+        });
+        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 250);
+    });
+    let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+}
+
+fn native_transcription_message(phase: &str, progress: Option<i32>, elapsed_seconds: f64) -> String {
+    let elapsed = format!("{elapsed_seconds:.0}s");
+    match phase {
+        "queued" => format!("Starting local Whisper… {elapsed}"),
+        "loading_model" => format!("Loading the local Whisper model… {elapsed}"),
+        "cancelling" => "Cancelling local transcription…".into(),
+        "transcribing" => progress
+            .map(|progress| format!("Transcribing locally… {progress}% ({elapsed})"))
+            .unwrap_or_else(|| format!("Transcribing locally… {elapsed}")),
+        _ => format!("Working locally… {elapsed}"),
+    }
+}
+
 fn voice_task_title(transcript: &str) -> String {
     let text = transcript.trim().trim_end_matches(['.', '!', '?']).trim();
     let lower = text.to_ascii_lowercase();
@@ -1906,6 +1930,9 @@ fn ListView(m: AppModel, lid: i64) -> AnyView {
     // True while a transcription request is in flight: keeps the Transcribe
     // button disabled and labelled so slow local inference never looks dead.
     let transcribing = RwSignal::new(false);
+    let transcription_operation = RwSignal::new(None::<String>);
+    let transcription_message = RwSignal::new(String::new());
+    let transcription_cancel_requested = RwSignal::new(false);
     let speech_player = RwSignal::new(None::<web_sys::HtmlAudioElement>);
     view! {
         <section
@@ -2100,9 +2127,27 @@ on:dragend=move |_| m.dragging_list.set(None)
                                 let Some(blob) = recording_blob.get_untracked() else { return };
                                 if transcribing.get_untracked() { return }
                                 transcribing.set(true);
+                                transcription_cancel_requested.set(false);
+                                let backend = crate::app::load_voice_backend();
+                                let operation_id = (backend != "comfyui").then(|| format!("native-{lid}-{}", now_ms()));
+                                transcription_operation.set(operation_id.clone());
+                                transcription_message.set("Preparing recorded audio…".into());
                                 let m2 = m.clone();
+                                if let Some(operation_id) = operation_id.clone() {
+                                    let progress_active = transcribing;
+                                    let progress_operation = transcription_operation;
+                                    let progress_message = transcription_message;
+                                    let progress_started = std::time::Instant::now();
+                                    leptos::task::spawn_local(async move {
+                                        while progress_active.get_untracked() && progress_operation.get_untracked().as_deref() == Some(&operation_id) {
+                                            if let Ok(Some(status)) = crate::ipc::native_transcription_status(operation_id.clone()).await {
+                                                progress_message.set(native_transcription_message(&status.phase, status.progress, progress_started.elapsed().as_secs_f64()));
+                                            }
+                                            voice_progress_delay().await;
+                                        }
+                                    });
+                                }
                                 leptos::task::spawn_local(async move {
-                                    let backend = crate::app::load_voice_backend();
                                     // Busy status persists until the result replaces it — a six-second
                                     // toast made local inference (model load + CPU decode) look dead.
                                     set_busy_status(m2, if backend == "comfyui" { "Sending recorded audio to ComfyUI Whisper…" } else { "Transcribing locally with Whisper… (first run loads the model)" });
@@ -2116,8 +2161,9 @@ on:dragend=move |_| m.dragging_list.set(None)
                                     } else {
                                         match recorded_blob_pcm_base64(blob).await {
                                             Ok(audio) => {
+                                                transcription_message.set("Starting local Whisper…".into());
                                                 crate::ipc::dbg_log(&format!("voice pcm ready ({} b64 chars); invoking native whisper", audio.len())).await;
-                                                crate::ipc::transcribe_audio_native(audio).await
+                                                crate::ipc::transcribe_audio_native(audio, operation_id.expect("native transcription has an operation id")).await
                                             }
                                             Err(error) => Err(error),
                                         }
@@ -2154,13 +2200,31 @@ on:dragend=move |_| m.dragging_list.set(None)
                                         }
                                     }
                                     transcribing.set(false);
+                                    transcription_operation.set(None);
+                                    transcription_message.set(String::new());
                                 });
                             }><FileText size=15 />{move || if transcribing.get() { "Transcribing…".to_string() } else { "Transcribe".to_string() }}</button>
-                            <button class="btn quiet" type="button" title="Remove recording" on:click=move |_| {
-                                if let Some(url) = recording_url.get_untracked() { let _ = web_sys::Url::revoke_object_url(&url); }
-                                recording_url.set(None);
-                                recording_blob.set(None);
-                            }><X size=15 /></button>
+                            <button class="btn quiet" type="button" disabled=move || transcribing.get() && (transcription_cancel_requested.get() || transcription_operation.get().is_none()) title=move || if transcribing.get() && transcription_operation.get().is_some() { "Cancel transcription" } else if transcribing.get() { "Cancellation is only available for local Whisper" } else { "Remove recording" } on:click=move |_| {
+                                if transcribing.get_untracked() {
+                                    let Some(operation_id) = transcription_operation.get_untracked() else { return };
+                                    transcription_cancel_requested.set(true);
+                                    transcription_message.set("Cancelling local transcription…".into());
+                                    leptos::task::spawn_local(async move {
+                                        // PCM conversion happens before the native command registers its
+                                        // operation. Retry briefly so a Cancel click during that tiny
+                                        // window still reaches whisper.cpp once it starts.
+                                        for _ in 0..20 {
+                                            if matches!(crate::ipc::cancel_native_transcription(operation_id.clone()).await, Ok(true)) { break; }
+                                            voice_progress_delay().await;
+                                        }
+                                    });
+                                } else {
+                                    if let Some(url) = recording_url.get_untracked() { let _ = web_sys::Url::revoke_object_url(&url); }
+                                    recording_url.set(None);
+                                    recording_blob.set(None);
+                                }
+                            }>{move || if transcribing.get() && transcription_operation.get().is_some() { view! { "Cancel" }.into_any() } else { view! { <X size=15 /> }.into_any() }}</button>
+                            {move || transcribing.get().then(|| view! { <div class="voice-transcription-progress"><span class="voice-recording-dot"></span><span>{move || transcription_message.get()}</span></div> })}
                         </div>
                     </div>
                 })}

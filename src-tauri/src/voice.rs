@@ -5,9 +5,10 @@
 //! upstream model files into Taskitty's per-user data directory.
 
 use std::{
+    collections::HashMap,
     io::Cursor,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, OnceLock},
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -28,6 +29,57 @@ const KOKORO_VOICE_URL: &str = "https://huggingface.co/onnx-community/Kokoro-82M
 
 static WHISPER_CONTEXT: OnceLock<Mutex<Option<WhisperContext>>> = OnceLock::new();
 static KOKORO_ENGINE: tokio::sync::OnceCell<KokoroTts> = tokio::sync::OnceCell::const_new();
+static TRANSCRIPTIONS: OnceLock<Mutex<HashMap<String, NativeTranscriptionOperation>>> = OnceLock::new();
+
+#[derive(Clone)]
+struct NativeTranscriptionOperation {
+    cancelled: Arc<AtomicBool>,
+    phase: String,
+    progress: Option<i32>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeTranscriptionStatus {
+    pub phase: String,
+    pub progress: Option<i32>,
+}
+
+fn transcriptions() -> &'static Mutex<HashMap<String, NativeTranscriptionOperation>> {
+    TRANSCRIPTIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn update_transcription(operation_id: &str, phase: &str, progress: Option<i32>) {
+    if let Ok(mut operations) = transcriptions().lock() {
+        if let Some(operation) = operations.get_mut(operation_id) {
+            if operation.cancelled.load(Ordering::Relaxed) && phase != "cancelling" {
+                return;
+            }
+            operation.phase = phase.to_string();
+            operation.progress = progress;
+        }
+    }
+}
+
+#[tauri::command]
+pub fn native_transcription_status(operation_id: String) -> Option<NativeTranscriptionStatus> {
+    transcriptions().lock().ok()?.get(&operation_id).map(|operation| NativeTranscriptionStatus {
+        phase: operation.phase.clone(),
+        progress: operation.progress,
+    })
+}
+
+/// Cancellation is cooperative: model loading itself cannot be interrupted by
+/// whisper.cpp, but its decode loop checks this flag and exits promptly.
+#[tauri::command]
+pub fn cancel_native_transcription(operation_id: String) -> bool {
+    let Ok(mut operations) = transcriptions().lock() else { return false };
+    let Some(operation) = operations.get_mut(&operation_id) else { return false };
+    operation.cancelled.store(true, Ordering::Relaxed);
+    operation.phase = "cancelling".into();
+    operation.progress = None;
+    true
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -173,7 +225,7 @@ fn decode_pcm_wav(data_b64: &str) -> Result<Vec<f32>, String> {
         .collect()
 }
 
-fn transcribe(samples: Vec<f32>) -> Result<String, String> {
+fn transcribe(samples: Vec<f32>, operation_id: String, cancelled: Arc<AtomicBool>) -> Result<String, String> {
     let started = std::time::Instant::now();
     eprintln!("[voice] whisper start samples={}", samples.len());
     let model = whisper_path();
@@ -186,6 +238,7 @@ fn transcribe(samples: Vec<f32>) -> Result<String, String> {
         .map_err(|_| "native Whisper model lock is unavailable")?;
     if context.is_none() {
         // First-use load blocks this worker thread for a few seconds — the timing log makes a stuck load visible in the console instead of an unexplained UI hang (card 133).
+        update_transcription(&operation_id, "loading_model", None);
         eprintln!("[voice] loading whisper model…");
         *context = Some(
             WhisperContext::new_with_params(
@@ -199,6 +252,9 @@ fn transcribe(samples: Vec<f32>) -> Result<String, String> {
         );
         eprintln!("[voice] whisper model loaded in {:.1}s", started.elapsed().as_secs_f32());
     }
+    if cancelled.load(Ordering::Relaxed) {
+        return Err("native Whisper transcription was cancelled".into());
+    }
     let mut state = context
         .as_ref()
         .expect("Whisper context was initialized")
@@ -211,13 +267,20 @@ fn transcribe(samples: Vec<f32>) -> Result<String, String> {
     params.set_print_realtime(false);
     params.set_print_timestamps(false);
     params.set_suppress_blank(true);
+    let progress_operation = operation_id.clone();
+    params.set_progress_callback_safe(move |progress| {
+        update_transcription(&progress_operation, "transcribing", Some(progress));
+    });
+    let abort_flag = cancelled.clone();
+    params.set_abort_callback_safe(move || abort_flag.load(Ordering::Relaxed));
+    update_transcription(&operation_id, "transcribing", Some(0));
     eprintln!("[voice] whisper inference started");
-    state
-        .full(params, &samples)
-        .map_err(|error| format!(
-            "native Whisper failed after {:.1}s: {error}",
-            started.elapsed().as_secs_f32()
-        ))?;
+    if let Err(error) = state.full(params, &samples) {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err("native Whisper transcription was cancelled".into());
+        }
+        return Err(format!("native Whisper failed after {:.1}s: {error}", started.elapsed().as_secs_f32()));
+    }
     eprintln!("[voice] whisper inference finished in {:.1}s", started.elapsed().as_secs_f32());
     let count = state.full_n_segments();
     let mut text = String::new();
@@ -242,15 +305,22 @@ fn transcribe(samples: Vec<f32>) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn transcribe_audio_native(data_b64: String) -> Result<String, String> {
+pub async fn transcribe_audio_native(data_b64: String, operation_id: String) -> Result<String, String> {
     let samples = decode_pcm_wav(&data_b64)?;
+    let cancelled = Arc::new(AtomicBool::new(false));
+    transcriptions().lock().map_err(|_| "native Whisper status lock is unavailable")?.insert(operation_id.clone(), NativeTranscriptionOperation {
+        cancelled: cancelled.clone(),
+        phase: "queued".into(),
+        progress: None,
+    });
     // A wedged whisper.cpp call must not hang the UI forever: cap the whole
     // blocking job and surface a retryable error instead (card 133).
     const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
-    tokio::time::timeout(TIMEOUT, tokio::task::spawn_blocking(move || transcribe(samples)))
+    let result = tokio::time::timeout(TIMEOUT, tokio::task::spawn_blocking(move || transcribe(samples, operation_id.clone(), cancelled)))
         .await
         .map_err(|_| "native Whisper timed out after 5 minutes; wait a moment and try again".to_string())?
-        .map_err(|error| format!("native Whisper worker failed: {error}"))?
+        .map_err(|error| format!("native Whisper worker failed: {error}"))?;
+    result
 }
 
 fn wav_base64(samples: &[f32], sample_rate: u32) -> Result<String, String> {
@@ -315,5 +385,20 @@ mod tests {
         let decoded = decode_pcm_wav(&encoded).unwrap();
         assert_eq!(decoded.len(), 3);
         assert!(decoded[1] > 0.49 && decoded[2] < -0.49);
+    }
+
+    #[test]
+    fn cancellation_is_visible_to_the_native_operation() {
+        let operation_id = "voice-test-cancellation".to_string();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        transcriptions().lock().unwrap().insert(operation_id.clone(), NativeTranscriptionOperation {
+            cancelled: cancelled.clone(),
+            phase: "queued".into(),
+            progress: None,
+        });
+        assert_eq!(native_transcription_status(operation_id.clone()).unwrap().phase, "queued");
+        assert!(cancel_native_transcription(operation_id.clone()));
+        assert!(cancelled.load(Ordering::Relaxed));
+        transcriptions().lock().unwrap().remove(&operation_id);
     }
 }

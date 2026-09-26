@@ -43,6 +43,11 @@ editable title, and optional Kokoro ONNX speech reads back a short confirmation.
 The title is still reviewed and sent explicitly; voice input never writes a
 card merely because speech recognition guessed a command.
 
+During local transcription, the quick-add panel reports audio preparation,
+model loading, and Whisper's inference percentage with elapsed time. **Cancel**
+cooperatively interrupts Whisper decoding; a model load already executing inside
+whisper.cpp finishes its current load before cancellation takes effect.
+
 Voice-command interpretation defaults to deterministic, offline command rules.
 **Settings > Voice & AI** can instead opt into a local Ollama server or any
 OpenAI-compatible `/v1` endpoint. Taskitty can discover provider models and test
