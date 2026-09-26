@@ -49,6 +49,12 @@ model loading, and Whisper's inference percentage with elapsed time. **Cancel**
 cooperatively interrupts Whisper decoding; a model load already executing inside
 whisper.cpp finishes its current load before cancellation takes effect.
 
+Frontend elapsed-time tracking uses the browser-safe `now_ms()` clock:
+`std::time::Instant::now()` panics on `wasm32-unknown-unknown`, leaving the
+Transcribe button stuck before the native command is dispatched. Run
+`node scripts/test-voice-wasm-clock.cjs` to reproduce the old trap and verify
+the shared clock in a WebAssembly runtime (requires the Rust WASM target).
+
 Voice-command interpretation defaults to deterministic, offline command rules.
 **Settings > Voice & AI** can instead opt into a local Ollama server or any
 OpenAI-compatible `/v1` endpoint. Taskitty can discover provider models and test

@@ -2171,11 +2171,13 @@ on:dragend=move |_| m.dragging_list.set(None)
                                     let progress_active = transcribing;
                                     let progress_operation = transcription_operation;
                                     let progress_message = transcription_message;
-                                    let progress_started = std::time::Instant::now();
+                                    // std::time::Instant panics on wasm32-unknown-unknown,
+                                    // aborting this click before either future is spawned.
+                                    let progress_started = now_ms();
                                     leptos::task::spawn_local(async move {
                                         while progress_active.get_untracked() && progress_operation.get_untracked().as_deref() == Some(&operation_id) {
                                             if let Ok(Some(status)) = crate::ipc::native_transcription_status(operation_id.clone()).await {
-                                                progress_message.set(native_transcription_message(&status.phase, status.progress, progress_started.elapsed().as_secs_f64()));
+                                                progress_message.set(native_transcription_message(&status.phase, status.progress, now_ms().saturating_sub(progress_started) as f64 / 1000.0));
                                             }
                                             voice_progress_delay().await;
                                         }
@@ -2185,7 +2187,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                                     // Busy status persists until the result replaces it — a six-second
                                     // toast made local inference (model load + CPU decode) look dead.
                                     set_busy_status(m2, if backend == "comfyui" { "Sending recorded audio to ComfyUI Whisper…" } else { "Transcribing locally with Whisper… (first run loads the model)" });
-                                    let started = std::time::Instant::now();
+                                    let started = now_ms();
                                     crate::ipc::dbg_log(&format!("voice transcribe start backend={backend}")).await;
                                     let result = if backend == "comfyui" {
                                         match recorded_blob_base64(blob).await {
@@ -2201,7 +2203,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                                             None => Err("local transcription needs microphone PCM; record this clip again".into()),
                                         }
                                     };
-                                    let elapsed = started.elapsed().as_secs_f32();
+                                    let elapsed = now_ms().saturating_sub(started) as f64 / 1000.0;
                                     match result {
                                         Ok(text) => {
                                             crate::ipc::dbg_log(&format!("voice transcribe ok in {elapsed:.1}s: {text:?}")).await;
