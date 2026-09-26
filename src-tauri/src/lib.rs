@@ -137,13 +137,28 @@ fn open_board(board_id: i64, state: State<'_, AppState>) -> Result<Board, String
     res
 }
 
+/// One rendered export file as delivered over IPC. Mirrors the local API's
+/// `{ filename, markdown }` object shape — the frontend deserializes into its
+/// `ExportFile` struct, so raw `(String, String)` tuples (which serialize as
+/// JSON arrays) would fail with "missing field `filename`" (card 132 regression,
+/// found by task 201's manual workspace-export verification).
+#[derive(serde::Serialize)]
+struct ExportFileOut {
+    filename: String,
+    markdown: String,
+}
+
+fn export_files(files: Vec<(String, String)>) -> Vec<ExportFileOut> {
+    files.into_iter().map(|(filename, markdown)| ExportFileOut { filename, markdown }).collect()
+}
+
 /// Renders a Markdown export of the requested scope from the *full* board
 /// graph in SQLite (not the lazy-loaded UI state), so exports always cover
 /// every list and card. `filter` uses the same [`CardFilter`] as the GUI, so
-/// "what you see is what you export". Returns one `(filename, markdown)` pair
-/// per file: a single combined board file for [`ExportFormat::Single`], or one
-/// file per visible list for [`ExportFormat::Lists`]. The frontend decides how
-/// to deliver them (download).
+/// "what you see is what you export". Returns one `{ filename, markdown }`
+/// object per file: a single combined board file for [`ExportFormat::Single`],
+/// or one file per visible list for [`ExportFormat::Lists`]. The frontend
+/// decides how to deliver them (download).
 ///
 /// `workspace` targets another *registered* workspace database (task 6,
 /// workspace-scoped export); it must already exist in Taskitty's registry — the
@@ -158,7 +173,7 @@ fn export_markdown(
     filter: CardFilter,
     workspace: Option<String>,
     state: State<'_, AppState>,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<Vec<ExportFileOut>, String> {
     let run = |conn: &mut Connection| query::markdown_export(conn, board_id, scope, format, list_id, task_id, &filter);
     match workspace.as_deref() {
         Some(path) => {
@@ -168,9 +183,9 @@ fn export_markdown(
                 return Err("workspace is not registered in Taskitty".into());
             }
             let db = AppDb::open(std::path::Path::new(path)).map_err(|e| e.to_string())?;
-            db.with_conn(run)
+            db.with_conn(run).map(export_files)
         }
-        None => state.db.lock().unwrap_or_else(|e| e.into_inner()).with_conn(run),
+        None => state.db.lock().unwrap_or_else(|e| e.into_inner()).with_conn(run).map(export_files),
     }
 }
 

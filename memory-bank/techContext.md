@@ -34,6 +34,8 @@ node scripts/e2e-desktop.js <pass>       # CDP e2e vs the RELEASE exe, WebView2 
 - `wasm-bindgen-cli` must match the wasm-bindgen version in `Cargo.lock` (`cargo install wasm-bindgen-cli --version <that>`), or the wasm build fails at link time.
 - Runtime logs land next to the repo root: `taskitty-debug.log`, `taskitty-out.log`.
 - On Windows, do not invoke the `taskitty-api token` Cargo subcommand while the server executable is running: Cargo cannot replace a locked `.exe`. Read the existing `%APPDATA%\taskitty\api-token` file without echoing it, or generate it before starting the service.
+- WebView2 CDP: set `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=<port>'` **before** spawning the exe (a CLI flag alone does not enable debugging); then drive the page over a raw WebSocket from `http://127.0.0.1:<port>/json`.
+- WebView2 multi-file downloads: after the first programmatic download, Chromium shows its "wants to Download multiple files — Block / Allow" prompt (rendered in-page; clickable via CDP) and holds later downloads until Allow is clicked once (remembered per origin). Affects every multi-file export (workspace Markdown, board lists & tasks); e2e drivers must expect/handle it.
 
 ## Testing strategy
 - **Backend (authoritative)**: unit tests in `src-tauri` against a temp SQLite file cover schema bootstrap, board-graph queries, and mutations — run with `cargo test -p taskitty`. Any new IPC command/mutation should get coverage here.
