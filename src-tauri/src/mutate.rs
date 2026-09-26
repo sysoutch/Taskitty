@@ -100,6 +100,23 @@ pub fn remove_note(conn: &Connection, id: i64) -> Result<(), Error> {
     conn.execute("DELETE FROM note WHERE id = ?", params![id]).map(|_| ())
 }
 
+// --- Mind map thoughts ---------------------------------------------------------
+
+/// Creates a thought and returns its new row id (the UI seeds the demo content
+/// through this path on first load of an empty map).
+pub fn create_mindmap_thought(conn: &Connection, title: &str, body: Option<&str>) -> Result<i64, Error> {
+    conn.execute("INSERT INTO mindmap_thought (title, body) VALUES (?, ?)", params![title, body])?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn save_mindmap_thought(conn: &Connection, id: i64, title: &str, body: Option<&str>) -> Result<(), Error> {
+    conn.execute("UPDATE mindmap_thought SET title = ?, body = ? WHERE id = ?", params![title, body, id]).map(|_| ())
+}
+
+pub fn remove_mindmap_thought(conn: &Connection, id: i64) -> Result<(), Error> {
+    conn.execute("DELETE FROM mindmap_thought WHERE id = ?", params![id]).map(|_| ())
+}
+
 // --- Lists ---------------------------------------------------------------------
 
 pub fn add_list(conn: &Connection, board_id: i64, name: &str) -> Result<i64, Error> {

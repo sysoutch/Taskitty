@@ -13,7 +13,7 @@
 use js_sys::{Function, Object};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
-use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, List, MediaItem, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
+use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, List, MediaItem, Member, MindMapThought, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_futures::JsFuture;
 
@@ -1080,6 +1080,23 @@ pub async fn save_note(note_id: i64, title: String, content: Option<String>) -> 
     invoke("save_note", args).await
 }
 pub async fn remove_note(note_id: i64) -> Result<(), String> { invoke("remove_note", one("noteId", serde_json::json!(note_id))).await }
+
+// --- Mind map thoughts ----------------------------------------------------------
+
+/// Thoughts live in the workspace database (`mindmap_thought` table), so they
+/// survive reloads and restarts — unlike the old in-memory signal.
+pub async fn list_mindmap_thoughts() -> Result<Vec<MindMapThought>, String> { invoke("list_mindmap_thoughts", Map::new()).await }
+pub async fn create_mindmap_thought(title: String, body: Option<String>) -> Result<i64, String> {
+    let mut args = one("title", Value::String(title));
+    args.insert("body".into(), body.map_or(Value::Null, Value::String));
+    invoke("create_mindmap_thought", args).await
+}
+pub async fn save_mindmap_thought(thought_id: i64, title: String, body: Option<String>) -> Result<(), String> {
+    let mut args = one("thoughtId", serde_json::json!(thought_id));
+    args.insert("title".into(), Value::String(title)); args.insert("body".into(), body.map_or(Value::Null, Value::String));
+    invoke("save_mindmap_thought", args).await
+}
+pub async fn remove_mindmap_thought(thought_id: i64) -> Result<(), String> { invoke("remove_mindmap_thought", one("thoughtId", serde_json::json!(thought_id))).await }
 
 /// `toggle_released(taskId)` stamps `released_datetime` when turning on.
 pub async fn toggle_released(task_id: i64) -> Result<bool, String> {

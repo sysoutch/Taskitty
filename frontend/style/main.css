@@ -9016,6 +9016,11 @@ textarea {
   font-size: 9px;
 }
 
+.mind-inspector-state.dirty {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
 .mind-inspector-form {
   display: flex;
   flex-direction: column;
@@ -9071,6 +9076,15 @@ textarea {
 .mind-inspector-form .danger {
   align-self: flex-start;
   margin-top: 8px;
+}
+
+.mind-inspector-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.mind-inspector-actions .btn {
+  margin: 0;
 }
 
 .mind-inspector-empty {

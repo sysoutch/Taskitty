@@ -22,6 +22,15 @@ pub fn list_notes(conn: &Connection) -> Result<Vec<Note>, Error> {
     rows.collect()
 }
 
+/// Mind map thoughts live in their own table (Rust-only extension) so they
+/// never leak into the Notes view. Creation order is preserved — unlike notes,
+/// which list newest first — because the canvas reads top-to-bottom like a map.
+pub fn list_mindmap_thoughts(conn: &Connection) -> Result<Vec<MindMapThought>, Error> {
+    let mut statement = conn.prepare("SELECT id, title, body FROM mindmap_thought ORDER BY rowid ASC")?;
+    let rows = statement.query_map([], |row| Ok(MindMapThought { id: row.get(0)?, title: str_(row, 1)?, body: opt_str(row, 2)? }))?;
+    rows.collect()
+}
+
 pub(crate) fn str_(row: &Row, i: usize) -> Result<String, Error> {
     Ok(opt_str(row, i)?.unwrap_or_default())
 }
