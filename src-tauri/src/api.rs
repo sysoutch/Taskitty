@@ -364,6 +364,16 @@ async fn workspace_groups(headers: HeaderMap, State(state): State<ApiState>) -> 
     Ok(Json(reg.groups))
 }
 
+/// Lists the desktop's registered workspaces for an already paired companion.
+/// This exposes names and paths only after device-token authorization; it never
+/// makes the workspace registry discoverable on the LAN by itself.
+async fn workspaces(headers: HeaderMap, State(state): State<ApiState>) -> Result<Json<Vec<workspace::WorkspaceEntry>>, ApiError> {
+    authorize(&headers, &state)?;
+    let reg = workspace::Registry::load(&workspace::registry_file());
+    let active = reg.active.clone().map(PathBuf::from).unwrap_or_else(workspace::default_db_path);
+    Ok(Json(reg.workspaces.iter().map(|path| workspace::entry_for(&reg, path, &active)).collect()))
+}
+
 /// Creates a named workspace group in the registry — the API equivalent of the desktop "New
 /// folder" action. The optional parent is given by id or stable alias; omit both for a top-level
 /// folder. Sibling names are unique (case-insensitive); the stable alias is derived from the name
@@ -1738,6 +1748,7 @@ pub fn pairing_qr_svg(base_url: &str, code: &str) -> Result<String, String> {
 fn task_router() -> Router<ApiState> {
     Router::new()
         .route("/v1/health", get(health))
+        .route("/v1/workspaces", post(workspaces))
         .route("/v1/project-config", post(write_project_config))
         .route("/v1/workspace-groups", post(workspace_groups))
         .route("/v1/workspace-groups/create", post(create_workspace_group_api))
@@ -2466,5 +2477,77 @@ mod tests {
 
         server.abort();
     }
-}
 
+    /// Companion-facing registry listings (task 211): `/v1/workspaces` and
+    /// `/v1/workspace-groups` expose names, paths and the folder hierarchy only after
+    /// authorization — exactly what the Android connection dialog renders as a nested tree.
+    #[tokio::test]
+    async fn workspace_and_group_listing_round_trip_for_companions() {
+        let dir = temp_dir();
+        let _env = with_data_dir(&dir);
+
+        // Two registered workspaces plus a nested folder; one workspace per level.
+        let ws_a = dir.join("alpha.sqlite");
+        let ws_b = dir.join("beta.sqlite");
+        let mut reg = workspace::Registry { workspaces: vec![ws_a.to_string_lossy().into_owned(), ws_b.to_string_lossy().into_owned()], active: Some(ws_a.to_string_lossy().into_owned()), ..Default::default() };
+        let top = workspace::create_group(&mut reg, "Projects", None).unwrap();
+        let sub = workspace::create_group(&mut reg, "Client A", Some(top.id)).unwrap();
+        reg.group_of.insert(ws_a.to_string_lossy().into_owned(), sub.id);
+        reg.group_of.insert(ws_b.to_string_lossy().into_owned(), top.id);
+        reg.save(&workspace::registry_file()).unwrap();
+
+        let port = free_port().await;
+        let server = tokio::spawn(async move { serve_with_companion(port, None).await });
+
+        install_crypto_provider();
+        let client = reqwest::Client::new();
+        let base = format!("http://127.0.0.1:{port}");
+        // Wait for the listener; any response (even 401) proves it is up.
+        let mut up = false;
+        for _ in 0..100 {
+            if client.get(format!("{base}/v1/health")).send().await.is_ok() { up = true; break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(up, "loopback API did not come up on port {port}");
+
+        // Both listings stay hidden without a token.
+        let anon = client.post(format!("{base}/v1/workspaces")).send().await.unwrap();
+        assert_eq!(anon.status(), 401);
+        let anon = client.post(format!("{base}/v1/workspace-groups")).send().await.unwrap();
+        assert_eq!(anon.status(), 401);
+
+        let token = std::fs::read_to_string(workspace::api_token_file()).unwrap().trim().to_string();
+        async fn call(client: &reqwest::Client, token: &str, base: &str, path: &str) -> (u16, Value) {
+            let resp = client.post(format!("{base}{path}")).bearer_auth(token).json(&json!({})).send().await.unwrap();
+            let status = resp.status().as_u16();
+            let value: Value = resp.json().await.unwrap_or(Value::Null);
+            (status, value)
+        }
+
+        // The workspace listing keeps registry order and carries group + active flags.
+        let (s, ws) = call(&client, &token, &base, "/v1/workspaces").await;
+        assert_eq!(s, 200);
+        assert_eq!(ws.as_array().unwrap().len(), 2);
+        assert_eq!(ws[0]["name"], "alpha");
+        assert_eq!(ws[0]["path"], ws_a.to_string_lossy().into_owned());
+        assert_eq!(ws[0]["alias"], "alpha");
+        assert_eq!(ws[0]["group_id"], sub.id);
+        assert_eq!(ws[0]["active"], true);
+        assert_eq!(ws[0]["default"], false);
+        assert_eq!(ws[1]["name"], "beta");
+        assert_eq!(ws[1]["group_id"], top.id);
+        assert_eq!(ws[1]["active"], false);
+
+        // The group listing keeps the folder hierarchy (parent link + stable alias).
+        let (s, groups) = call(&client, &token, &base, "/v1/workspace-groups").await;
+        assert_eq!(s, 200);
+        assert_eq!(groups.as_array().unwrap().len(), 2);
+        assert_eq!(groups[0]["name"], "Projects");
+        assert_eq!(groups[0]["alias"], "projects");
+        assert!(groups[0]["parent_id"].is_null());
+        assert_eq!(groups[1]["name"], "Client A");
+        assert_eq!(groups[1]["parent_id"], top.id);
+
+        server.abort();
+    }
+}
