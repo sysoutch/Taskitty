@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use leptos::prelude::*;
-use lucide_leptos::{CalendarDays, ChartColumn, Check, ChevronRight, CircleAlert, CircleQuestionMark, ClipboardCheck, Copy, Ellipsis, FileText, Flag, FolderKanban, GitBranch, House, Lightbulb, ListTodo, Maximize, Minus, Moon, Network, Pin, PinOff, Save, Settings, StickyNote, Sun, Tag, TrendingUp, X};
+use lucide_leptos::{CalendarDays, ChartColumn, Check, ChevronDown, ChevronRight, CircleAlert, CircleQuestionMark, ClipboardCheck, Copy, Ellipsis, FileText, Flag, Folder, FolderKanban, GitBranch, House, Lightbulb, ListTodo, Maximize, Minus, Moon, Network, Pin, PinOff, Save, Settings, StickyNote, Sun, Tag, TrendingUp, X};
 use taskitty_model::{Board, Member, MilestoneCategory, Note, Task};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue}; // for timers and `.dyn_ref()` downcasts
 
@@ -560,6 +560,36 @@ pub fn workspaces_for_group_filter(
 /// to "all groups" instead of hiding every workspace.
 pub fn effective_group_filter(groups: &[crate::ipc::WorkspaceGroup], filter: Option<i64>) -> Option<i64> {
     filter.filter(|id| groups.iter().any(|g| g.id == *id))
+}
+
+/// The sidebar picker needs a tree, rather than the slash-delimited strings a
+/// native select offers. Keep registry order within each level and include
+/// malformed/orphaned entries at the end so a bad registry can never make a
+/// workspace group impossible to select.
+pub fn workspace_group_picker_entries(groups: &[crate::ipc::WorkspaceGroup]) -> Vec<(crate::ipc::WorkspaceGroup, usize)> {
+    fn visit(
+        groups: &[crate::ipc::WorkspaceGroup],
+        parent_id: Option<i64>,
+        depth: usize,
+        seen: &mut HashSet<i64>,
+        out: &mut Vec<(crate::ipc::WorkspaceGroup, usize)>,
+    ) {
+        for group in groups.iter().filter(|group| group.parent_id == parent_id) {
+            if !seen.insert(group.id) { continue; }
+            out.push((group.clone(), depth));
+            visit(groups, Some(group.id), depth + 1, seen, out);
+        }
+    }
+
+    let mut out = Vec::with_capacity(groups.len());
+    let mut seen = HashSet::with_capacity(groups.len());
+    visit(groups, None, 0, &mut seen, &mut out);
+    // Registry writes reject cycles, but keep the selector recoverable if an
+    // older hand-edited registry contains one or a missing parent id.
+    for group in groups {
+        if seen.insert(group.id) { out.push((group.clone(), 0)); }
+    }
+    out
 }
 
 /// Pins favorited workspaces at the top of a list (card 189). Stable sort, so the
@@ -3889,32 +3919,56 @@ fn Sidebar(m: AppModel) -> impl IntoView {
             <div class="workspace-head">
                 <div class="workspace-selects">
                     <span class="eyebrow">Workspace</span>
-                    // Card 171: workspace-group filter above the workspace selection.
-                    // Hidden while no groups exist; "All groups" (empty value) shows everything.
+                    // Visible folder picker above the workspace selector; hidden if no groups exist.
                     { move || {
                         let groups = m.workspace_groups.get();
                         if groups.is_empty() { return view! {}.into_any(); }
                         view! {
-                            <select class="ws-group-filter" title="Filter workspaces by group" aria-label="Workspace group filter"
-                                prop:value=move || effective_group_filter(&m.workspace_groups.get(), ws_group_filter.get()).map(|id| id.to_string()).unwrap_or_default()
-                                on:change=move |ev| {
-                                    let raw = event_target_value(&ev);
-                                    ws_group_filter.set(if raw.is_empty() { None } else { raw.parse::<i64>().ok() });
-                                }>
-                                <option value="">{"All groups"}</option>
+                            <details class="ws-group-picker dismiss-on-outside">
+                                <summary title="Filter workspaces by group" aria-label="Workspace group filter">
+                                    <FolderKanban size=15 />
+                                    <span class="ws-group-picker-label">{move || {
+                                        let all_groups = m.workspace_groups.get();
+                                        effective_group_filter(&all_groups, ws_group_filter.get())
+                                            .map(|id| crate::workspace::group_path(&all_groups, id))
+                                            .filter(|path| !path.is_empty())
+                                            .unwrap_or_else(|| "All workspace groups".into())
+                                    }}</span>
+                                    <span class="ws-group-picker-chevron"><ChevronDown size=14 /></span>
+                                </summary>
+                                <div class="ws-group-picker-menu" role="group" aria-label="Workspace groups">
+                                    <button type="button" class=move || if ws_group_filter.get().is_none() { "ws-group-picker-option selected" } else { "ws-group-picker-option" }
+                                        on:click=move |_| { ws_group_filter.set(None); close_open_popovers(); }>
+                                        <span class="ws-group-picker-mark"><FolderKanban size=14 /></span>
+                                        <span>"All workspace groups"</span>
+                                        <span class="ws-group-picker-check">{move || if ws_group_filter.get().is_none() { view! { <Check size=14 /> }.into_any() } else { view! {}.into_any() }}</span>
+                                    </button>
                                 // Card 171: keyed by group id so each <option> node survives list
                                 // changes — the browser's native selection lives on the element, and
                                 // positional node reuse would leave a stale selection on an option
                                 // that now carries different data.
-                                <For
-                                    each=move || m.workspace_groups.get()
-                                    key=move |g: &crate::ipc::WorkspaceGroup| g.id
-                                    children=move |g: crate::ipc::WorkspaceGroup| {
-                                        let groups = m.workspace_groups.get();
-                                        view! { <option value=g.id.to_string()>{crate::workspace::group_path(&groups, g.id)}</option> }
+                                {workspace_group_picker_entries(&groups).into_iter().map(|(group, depth)| {
+                                    let id = group.id;
+                                    let name = group.name;
+                                    let mark: AnyView = match group.icon {
+                                        Some(icon) => view! { <span class="ws-group-picker-mark">{icon}</span> }.into_any(),
+                                        None => view! { <span class="ws-group-picker-mark"><Folder size=14 /></span> }.into_any(),
+                                    };
+                                        let indent = depth * 14;
+                                        let style = group.color.map(|color| format!("--group-indent:{indent}px;--ws-group-picker-color:{color}")).unwrap_or_else(|| format!("--group-indent:{indent}px"));
+                                    view! {
+                                        <button type="button" style=style
+                                            class=move || if ws_group_filter.get() == Some(id) { "ws-group-picker-option selected" } else { "ws-group-picker-option" }
+                                            aria-pressed=move || (ws_group_filter.get() == Some(id)).to_string()
+                                            on:click=move |_| { ws_group_filter.set(Some(id)); close_open_popovers(); }>
+                                            {mark}
+                                            <span class="ws-group-picker-option-name">{name}</span>
+                                            <span class="ws-group-picker-check">{move || if ws_group_filter.get() == Some(id) { view! { <Check size=14 /> }.into_any() } else { view! {}.into_any() }}</span>
+                                        </button>
                                     }
-                                />
-                            </select>
+                                }).collect::<Vec<_>>() }
+                                </div>
+                            </details>
                         }.into_any()
                     }}
                     // Workspace selection: switching the database reloads all app data.
@@ -4187,6 +4241,19 @@ mod tests {
         assert_eq!(subtree, [1, 2, 3].iter().cloned().collect::<std::collections::HashSet<_>>());
         // A leaf has no descendants of its own.
         assert_eq!(group_subtree_ids(&groups, 3), std::collections::HashSet::from([3]));
+    }
+
+    #[test]
+    fn workspace_group_picker_entries_keep_the_folder_hierarchy_visible() {
+        let groups = vec![
+            crate::ipc::WorkspaceGroup { id: 1, name: "URage".into(), alias: "urage".into(), parent_id: None, icon: None, color: None },
+            crate::ipc::WorkspaceGroup { id: 2, name: "Assets".into(), alias: "assets".into(), parent_id: Some(1), icon: None, color: None },
+            crate::ipc::WorkspaceGroup { id: 3, name: "Unity".into(), alias: "unity".into(), parent_id: Some(2), icon: None, color: None },
+            crate::ipc::WorkspaceGroup { id: 4, name: "Personal".into(), alias: "personal".into(), parent_id: None, icon: None, color: None },
+        ];
+        let rows: Vec<_> = workspace_group_picker_entries(&groups)
+            .into_iter().map(|(group, depth)| (group.name, depth)).collect();
+        assert_eq!(rows, [("URage".into(), 0), ("Assets".into(), 1), ("Unity".into(), 2), ("Personal".into(), 0)]);
     }
 
     #[test]
