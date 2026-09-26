@@ -117,6 +117,19 @@ pub fn remove_mindmap_thought(conn: &Connection, id: i64) -> Result<(), Error> {
     conn.execute("DELETE FROM mindmap_thought WHERE id = ?", params![id]).map(|_| ())
 }
 
+// --- Flow chart ------------------------------------------------------------------
+
+/// Upserts the single flow chart document row (id 1) and returns its id. The
+/// Flow chart view keeps exactly one document per workspace (card 64).
+pub fn save_flow_chart(conn: &Connection, title: &str, document: Option<&str>) -> Result<i64, Error> {
+    conn.execute(
+        "INSERT INTO flow_chart (id, title, document) VALUES (1, ?, ?) \
+         ON CONFLICT(id) DO UPDATE SET title = excluded.title, document = excluded.document",
+        params![title, document],
+    )?;
+    Ok(1)
+}
+
 // --- Lists ---------------------------------------------------------------------
 
 pub fn add_list(conn: &Connection, board_id: i64, name: &str) -> Result<i64, Error> {

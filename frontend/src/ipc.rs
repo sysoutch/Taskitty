@@ -13,7 +13,7 @@
 use js_sys::{Function, Object};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
-use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, List, MediaItem, Member, MindMapThought, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
+use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, FlowChart, List, MediaItem, Member, MindMapThought, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_futures::JsFuture;
 
@@ -1097,6 +1097,17 @@ pub async fn save_mindmap_thought(thought_id: i64, title: String, body: Option<S
     invoke("save_mindmap_thought", args).await
 }
 pub async fn remove_mindmap_thought(thought_id: i64) -> Result<(), String> { invoke("remove_mindmap_thought", one("thoughtId", serde_json::json!(thought_id))).await }
+
+// --- Flow chart -------------------------------------------------------------------
+
+/// The flow chart document lives in the workspace database (`flow_chart` table),
+/// so it travels with the workspace across machines and profiles (card 64).
+pub async fn load_flow_chart() -> Result<Option<FlowChart>, String> { invoke("load_flow_chart", Map::new()).await }
+pub async fn save_flow_chart(title: String, document: Option<String>) -> Result<i64, String> {
+    let mut args = one("title", Value::String(title));
+    args.insert("document".into(), document.map_or(Value::Null, Value::String));
+    invoke("save_flow_chart", args).await
+}
 
 /// `toggle_released(taskId)` stamps `released_datetime` when turning on.
 pub async fn toggle_released(task_id: i64) -> Result<bool, String> {

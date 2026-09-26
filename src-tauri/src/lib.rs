@@ -17,7 +17,7 @@ pub mod xworkspace;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
-use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, ExportFormat, ExportScope, List, MediaItem, Member, MindMapThought, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
+use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, ExportFormat, ExportScope, FlowChart, List, MediaItem, Member, MindMapThought, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
 
 use crate::db::AppDb;
 
@@ -262,6 +262,18 @@ fn save_mindmap_thought(thought_id: i64, title: String, body: Option<String>, st
 #[tauri::command]
 fn remove_mindmap_thought(thought_id: i64, state: State<'_, AppState>) -> Result<(), String> {
     with_db(&state, |conn| mutate::remove_mindmap_thought(conn, thought_id)).map_err(|e| e.to_string())
+}
+
+// --- Flow chart ------------------------------------------------------------------
+
+#[tauri::command]
+fn load_flow_chart(state: State<'_, AppState>) -> Result<Option<FlowChart>, String> {
+    with_db(&state, |conn| query::load_flow_chart(conn)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_flow_chart(title: String, document: Option<String>, state: State<'_, AppState>) -> Result<i64, String> {
+    with_db(&state, |conn| mutate::save_flow_chart(conn, &title, document.as_deref())).map_err(|e| e.to_string())
 }
 
 // --- Lists -------------------------------------------------------------------
@@ -1626,6 +1638,7 @@ pub fn run() {
             list_boards, open_board, board_lists, list_page, task_detail, task_for_comment, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, save_board_auto_assign_tags, save_board_color_cards_by_first_tag, remove_board,
             list_notes, create_note, save_note, remove_note,
             list_mindmap_thoughts, create_mindmap_thought, save_mindmap_thought, remove_mindmap_thought,
+            load_flow_chart, save_flow_chart,
             transcribe_audio, scan_comfyui_instances,
             voice::native_voice_status, voice::install_native_voice_models,
             voice::transcribe_audio_native, voice::synthesize_speech_native,
@@ -2980,6 +2993,33 @@ mod compatibility_tests {
         let remaining = dbh.with_conn(|c| query::list_mindmap_thoughts(c)).unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].id, second);
+    }
+
+    #[test]
+    fn flow_chart_save_load_and_upsert() {
+        let dbh = open_test_db();
+
+        // The table exists on a fresh workspace and starts empty — the UI shows
+        // the demo document until the user saves (card 64).
+        let has_table: i64 = dbh.with_conn(|c| c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'flow_chart'", [], |r| r.get(0))).unwrap();
+        assert_eq!(has_table, 1);
+        assert!(dbh.with_conn(|c| query::load_flow_chart(c)).unwrap().is_none());
+
+        let payload = r#"{"nodes":[],"edges":[],"groups":[]}"#;
+        let id = dbh.with_conn(|c| mutate::save_flow_chart(c, "Product delivery architecture", Some(payload))).unwrap();
+        assert_eq!(id, 1);
+        let doc = dbh.with_conn(|c| query::load_flow_chart(c)).unwrap().expect("saved document must load");
+        assert_eq!(doc.title, "Product delivery architecture");
+        assert_eq!(doc.document.as_deref(), Some(payload));
+
+        // Saving again updates the single row instead of adding a second one.
+        dbh.with_conn(|c| mutate::save_flow_chart(c, "Renamed diagram", None)).unwrap();
+        let rows: i64 = dbh.with_conn(|c| c.query_row("SELECT COUNT(*) FROM flow_chart", [], |r| r.get(0))).unwrap();
+        assert_eq!(rows, 1);
+        let doc = dbh.with_conn(|c| query::load_flow_chart(c)).unwrap().expect("updated document must load");
+        assert_eq!(doc.id, 1);
+        assert_eq!(doc.title, "Renamed diagram");
+        assert_eq!(doc.document, None);
     }
 }
 

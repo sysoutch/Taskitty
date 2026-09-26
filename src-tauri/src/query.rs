@@ -31,6 +31,18 @@ pub fn list_mindmap_thoughts(conn: &Connection) -> Result<Vec<MindMapThought>, E
     rows.collect()
 }
 
+/// The flow chart document lives in its own single-row table (Rust-only
+/// extension) so it travels with the workspace database across machines and
+/// profiles instead of browser localStorage (card 64).
+pub fn load_flow_chart(conn: &Connection) -> Result<Option<FlowChart>, Error> {
+    conn.query_row(
+        "SELECT id, title, document FROM flow_chart ORDER BY rowid ASC LIMIT 1",
+        [],
+        |row| Ok(FlowChart { id: row.get(0)?, title: str_(row, 1)?, document: opt_str(row, 2)? }),
+    )
+    .optional()
+}
+
 pub(crate) fn str_(row: &Row, i: usize) -> Result<String, Error> {
     Ok(opt_str(row, i)?.unwrap_or_default())
 }

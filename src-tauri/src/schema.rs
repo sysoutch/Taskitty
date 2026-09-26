@@ -2,16 +2,18 @@
 //! `UR_TkDatabaseManager.InitializeDatabase()` so that files created by the
 //! Rust app stay compatible with Taskitty for Unity.
 
-/// The complete schema (21 tables). Five additive extensions beyond Unity's DDL:
+/// The complete schema (22 tables). Six additive extensions beyond Unity's DDL:
 /// `board.position` powers sidebar board reordering, `card_attachment` gains
 /// its own row id so a card can link several attachments (pasting multiple
 /// images must accumulate instead of replacing — card 122),
 /// `board.autoAssignSuggestedTags` (default on) toggles auto-assigning text-suggested
 /// tags when tasks are saved (card 121), `board.colorCardsByFirstTag`
-/// (default off) colors cards by their first assigned tag (card 191), and the
+/// (default off) colors cards by their first assigned tag (card 191), the
 /// standalone `mindmap_thought` table persists the Mind map view's thoughts in
-/// the workspace database instead of an in-memory signal (card 61). Existing
-/// workspaces get all five via the migrations in [`crate::db::AppDb::open`] —
+/// the workspace database instead of an in-memory signal (card 61), and the
+/// standalone `flow_chart` table persists the Flow chart view's document in the
+/// workspace database instead of browser localStorage (card 64). Existing
+/// workspaces get all six via the migrations in [`crate::db::AppDb::open`] —
 /// whole new tables need no migration because SCHEMA re-runs with
 /// `IF NOT EXISTS` on every open.
 pub const SCHEMA: &str = r#"
@@ -36,5 +38,6 @@ CREATE TABLE IF NOT EXISTS comment_attachment (id INTEGER PRIMARY KEY, comment_i
 CREATE TABLE IF NOT EXISTS note (id INTEGER PRIMARY KEY, title TEXT, content TEXT);
 CREATE TABLE IF NOT EXISTS note_attachment (id INTEGER PRIMARY KEY, note_id INTEGER, attachment_id INTEGER, FOREIGN KEY(note_id) REFERENCES note(id) ON DELETE CASCADE, FOREIGN KEY(attachment_id) REFERENCES attachment(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS mindmap_thought (id INTEGER PRIMARY KEY, title TEXT, body TEXT);
+CREATE TABLE IF NOT EXISTS flow_chart (id INTEGER PRIMARY KEY, title TEXT, document TEXT);
 
 "#;
