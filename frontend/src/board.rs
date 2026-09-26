@@ -138,6 +138,37 @@ async fn recorded_blob_base64(blob: JsValue) -> Result<String, String> {
     Ok(STANDARD.encode(js_sys::Uint8Array::new(&buffer).to_vec()))
 }
 
+/// Encodes the PCM captured directly from the selected microphone as the exact
+/// 16 kHz mono WAV contract the native Whisper command expects. This avoids
+/// asking WebView2 to decode its own WebM/Opus recording after the fact.
+fn microphone_pcm_wav_base64(source: &[f32], source_rate: f64) -> Option<String> {
+    if source.is_empty() || source_rate <= 0.0 { return None; }
+    let frames = ((source.len() as f64 * 16_000.0 / source_rate).round() as usize).max(1);
+    let data_bytes = (frames * 2) as u32;
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&16_000u32.to_le_bytes());
+    wav.extend_from_slice(&(16_000u32 * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    for output in 0..frames {
+        let position = output as f64 * source_rate / 16_000.0;
+        let left = (position.floor() as usize).min(source.len() - 1);
+        let right = (left + 1).min(source.len() - 1);
+        let fraction = (position - left as f64) as f32;
+        let sample = source[left] * (1.0 - fraction) + source[right] * fraction;
+        wav.extend_from_slice(&((sample.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16).to_le_bytes());
+    }
+    Some(STANDARD.encode(wav))
+}
+
 /// WebView2 can occasionally leave either Blob.arrayBuffer or decodeAudioData
 /// pending forever. Both are browser-side audio preparation, so they share one
 /// bounded wait and one actionable retry error.
@@ -388,6 +419,7 @@ async fn begin_recording(
     recorder_slot: RwSignal<Option<JsValue>>,
     recording_url: RwSignal<Option<String>>,
     recording_blob: RwSignal<Option<JsValue>>,
+    recording_pcm: RwSignal<Option<String>>,
 ) {
     let Some(window) = web_sys::window() else { set_status(m, "voice recording is unavailable outside the desktop window"); return };
     let navigator = window.navigator();
@@ -412,6 +444,9 @@ async fn begin_recording(
     if let Some(url) = old_url { let _ = web_sys::Url::revoke_object_url(&url); }
     recording_url.set(None);
     recording_blob.set(None);
+    recording_pcm.set(None);
+    let pcm_samples = RwSignal::new(Vec::<f32>::new());
+    let pcm_sample_rate = RwSignal::new(0.0f64);
     let blob_slot = recording_blob;
     let url_slot = recording_url;
     let on_data = Closure::<dyn FnMut(JsValue)>::new(move |event| {
@@ -425,9 +460,52 @@ async fn begin_recording(
     });
     let _ = Reflect::set(&recorder, &JsValue::from_str("ondataavailable"), on_data.as_ref().unchecked_ref());
     on_data.forget();
+    // Capture PCM while recording. MediaRecorder remains responsible for the
+    // playable preview, but native transcription no longer depends on decoding
+    // that WebM preview back into PCM after recording stops.
+    let pcm_context = Reflect::get(window.as_ref(), &JsValue::from_str("AudioContext"))
+        .or_else(|_| Reflect::get(window.as_ref(), &JsValue::from_str("webkitAudioContext")))
+        .ok().and_then(|ctor| ctor.dyn_into::<Function>().ok())
+        .and_then(|ctor| Reflect::construct(&ctor, &Array::new()).ok());
+    if let Some(context) = pcm_context {
+        // Recording was started from a user gesture, but getUserMedia awaited
+        // before this context was constructed. Ask Chromium to resume it so
+        // ScriptProcessor actually receives microphone frames.
+        let _ = browser_method(&context, "resume", &Array::new());
+        let source = browser_method(&context, "createMediaStreamSource", &Array::of1(&stream)).ok();
+        let processor = browser_method(&context, "createScriptProcessor", &Array::of3(&JsValue::from_f64(4096.0), &JsValue::from_f64(1.0), &JsValue::from_f64(1.0))).ok();
+        let gain = browser_method(&context, "createGain", &Array::new()).ok();
+        if let (Some(source), Some(processor), Some(gain)) = (source, processor, gain) {
+            let sample_rate = Reflect::get(&context, &JsValue::from_str("sampleRate")).ok().and_then(|value| value.as_f64()).unwrap_or(48_000.0);
+            pcm_sample_rate.set(sample_rate);
+            let samples_on_audio = pcm_samples;
+            let on_audio = Closure::<dyn FnMut(JsValue)>::new(move |event| {
+                let Ok(input) = Reflect::get(&event, &JsValue::from_str("inputBuffer")) else { return };
+                let Ok(channel) = browser_method(&input, "getChannelData", &Array::of1(&JsValue::from_f64(0.0))) else { return };
+                samples_on_audio.update(|captured| captured.extend(Float32Array::new(&channel).to_vec()));
+            });
+            let _ = Reflect::set(&processor, &JsValue::from_str("onaudioprocess"), on_audio.as_ref().unchecked_ref());
+            on_audio.forget();
+            if let Ok(gain_value) = Reflect::get(&gain, &JsValue::from_str("gain")) { let _ = Reflect::set(&gain_value, &JsValue::from_str("value"), &JsValue::from_f64(0.0)); }
+            let _ = browser_method(&source, "connect", &Array::of1(&processor));
+            let _ = browser_method(&processor, "connect", &Array::of1(&gain));
+            let _ = browser_method(&gain, "connect", &Array::of1(&Reflect::get(&context, &JsValue::from_str("destination")).unwrap_or(JsValue::NULL)));
+            let _ = Reflect::set(&recorder, &JsValue::from_str("__taskitty_pcm_context"), &context);
+            let _ = Reflect::set(&recorder, &JsValue::from_str("__taskitty_pcm_processor"), &processor);
+        }
+    }
     let stream_on_stop = stream.clone();
     let m_stop = m.clone();
-    let on_stop = Closure::<dyn FnMut()>::new(move || { stop_media_stream(&stream_on_stop); recording.set(false); recorder_slot.set(None); set_status(m_stop, "Audio recording attached — select Transcribe when ready"); });
+    let recorder_on_stop = recorder.clone();
+    let pcm_on_stop = recording_pcm;
+    let on_stop = Closure::<dyn FnMut()>::new(move || {
+        if let Some(wav) = microphone_pcm_wav_base64(&pcm_samples.get_untracked(), pcm_sample_rate.get_untracked()) {
+            pcm_on_stop.set(Some(wav));
+        }
+        if let Ok(processor) = Reflect::get(&recorder_on_stop, &JsValue::from_str("__taskitty_pcm_processor")) { let _ = Reflect::set(&processor, &JsValue::from_str("onaudioprocess"), &JsValue::NULL); }
+        if let Ok(context) = Reflect::get(&recorder_on_stop, &JsValue::from_str("__taskitty_pcm_context")) { let _ = browser_method(&context, "close", &Array::new()); }
+        stop_media_stream(&stream_on_stop); recording.set(false); recorder_slot.set(None); set_status(m_stop, "Audio recording attached — select Transcribe when ready");
+    });
     let _ = Reflect::set(&recorder, &JsValue::from_str("onstop"), on_stop.as_ref().unchecked_ref());
     on_stop.forget();
     if browser_method(&recorder, "start", &Array::new()).is_err() {
@@ -1947,6 +2025,7 @@ fn ListView(m: AppModel, lid: i64) -> AnyView {
     let recorder_slot = RwSignal::new(None::<JsValue>);
     let recording_url = RwSignal::new(None::<String>);
     let recording_blob = RwSignal::new(None::<JsValue>);
+    let recording_pcm = RwSignal::new(None::<String>);
     // True while a transcription request is in flight: keeps the Transcribe
     // button disabled and labelled so slow local inference never looks dead.
     let transcribing = RwSignal::new(false);
@@ -2145,6 +2224,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                         <div class="draft-audio-actions">
                             <button class="btn quiet" type="button" disabled=move || recording_blob.get().is_none() || transcribing.get() on:click=move |_| {
                                 let Some(blob) = recording_blob.get_untracked() else { return };
+                                let direct_pcm = recording_pcm.get_untracked();
                                 if transcribing.get_untracked() { return }
                                 transcribing.set(true);
                                 transcription_cancel_requested.set(false);
@@ -2179,8 +2259,14 @@ on:dragend=move |_| m.dragging_list.set(None)
                                             Err(error) => Err(error),
                                         }
                                     } else {
-                                        transcription_message.set("Decoding and resampling the recording…".into());
-                                        match recorded_blob_pcm_base64(blob).await {
+                                        let pcm = match direct_pcm {
+                                            Some(pcm) => Ok(pcm),
+                                            None => {
+                                                transcription_message.set("Decoding and resampling the recording…".into());
+                                                recorded_blob_pcm_base64(blob).await
+                                            }
+                                        };
+                                        match pcm {
                                             Ok(audio) => {
                                                 transcription_message.set("Starting local Whisper…".into());
                                                 crate::ipc::dbg_log(&format!("voice pcm ready ({} b64 chars); invoking native whisper", audio.len())).await;
@@ -2243,6 +2329,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                                     if let Some(url) = recording_url.get_untracked() { let _ = web_sys::Url::revoke_object_url(&url); }
                                     recording_url.set(None);
                                     recording_blob.set(None);
+                                    recording_pcm.set(None);
                                 }
                             }>{move || if transcribing.get() && transcription_operation.get().is_some() { view! { "Cancel" }.into_any() } else { view! { <X size=15 /> }.into_any() }}</button>
                             {move || transcribing.get().then(|| view! { <div class="voice-transcription-progress"><span class="voice-recording-dot"></span><span>{move || transcription_message.get()}</span></div> })}
@@ -2274,7 +2361,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                             voice_picker_open.set(false);
                             let m2 = m.clone();
                             let device_id = selected_microphone.get_untracked();
-                            leptos::task::spawn_local(async move { begin_recording(m2, device_id, recording, recorder_slot, recording_url, recording_blob).await; });
+                            leptos::task::spawn_local(async move { begin_recording(m2, device_id, recording, recorder_slot, recording_url, recording_blob, recording_pcm).await; });
                         }><Mic size=15 />"Record"</button>
                     </div>
                 })}
@@ -2367,7 +2454,8 @@ on:dragend=move |_| m.dragging_list.set(None)
 
 #[cfg(test)]
 mod voice_tests {
-    use super::voice_task_title;
+    use super::{microphone_pcm_wav_base64, voice_task_title, STANDARD};
+    use base64::Engine as _;
 
     #[test]
     fn extracts_explicit_create_command_title() {
@@ -2378,6 +2466,15 @@ mod voice_tests {
     #[test]
     fn preserves_plain_dictation() {
         assert_eq!(voice_task_title("Buy milk"), "Buy milk");
+    }
+
+    #[test]
+    fn direct_microphone_pcm_is_a_16khz_wav() {
+        let wav = STANDARD.decode(microphone_pcm_wav_base64(&[0.0, 0.5, -0.5], 16_000.0).unwrap()).unwrap();
+        assert_eq!(&wav[..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 16_000);
+        assert_eq!(u16::from_le_bytes(wav[22..24].try_into().unwrap()), 1);
     }
 }
 
