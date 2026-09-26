@@ -36,8 +36,9 @@ Each workspace remembers a **profile** — the member you work as: click the ava
 ### Native local voice
 
 Task quick-add supports a fully local, Python-free voice path. The desktop app
-records the selected microphone in WebView2, decodes and resamples the clip to
-16 kHz mono PCM, and transcribes it in-process with `whisper-rs`/whisper.cpp.
+records 16 kHz mono PCM directly from the selected WebView2 microphone while
+retaining a WebM preview for playback, then transcribes the PCM in-process with
+`whisper-rs`/whisper.cpp. This avoids depending on post-recording WebM decoding.
 Common commands such as "Create a card called Buy milk" are reduced to the
 editable title, and optional Kokoro ONNX speech reads back a short confirmation.
 The title is still reviewed and sent explicitly; voice input never writes a
