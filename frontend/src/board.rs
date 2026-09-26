@@ -169,87 +169,10 @@ fn microphone_pcm_wav_base64(source: &[f32], source_rate: f64) -> Option<String>
     Some(STANDARD.encode(wav))
 }
 
-/// WebView2 can occasionally leave either Blob.arrayBuffer or decodeAudioData
-/// pending forever. Both are browser-side audio preparation, so they share one
-/// bounded wait and one actionable retry error.
-async fn await_audio_preparation(promise: Promise) -> Result<JsValue, String> {
-    let window = web_sys::window().ok_or("window unavailable")?;
-    let timeout = Promise::new(&mut |_: Function, reject: Function| {
-        let callback = Closure::<dyn FnMut()>::once_into_js(move || {
-            let _ = reject.call1(&JsValue::NULL, &JsValue::from_str("audio decode timed out"));
-        });
-        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 15_000);
-    });
-    wasm_bindgen_futures::JsFuture::from(Promise::race(&Array::of2(&promise, &timeout)))
-        .await
-        .map_err(|_| "audio preparation timed out after 15 seconds; try recording again".into())
-}
-
 /// Decodes the browser's MediaRecorder output in WebView2, mixes it to mono,
 /// and linearly resamples it to Whisper's required 16 kHz PCM format. This
 /// keeps codec/container handling in Chromium while native inference receives
 /// a small, stable WAV contract rather than WebM/Opus.
-async fn recorded_blob_pcm_base64(blob: JsValue) -> Result<String, String> {
-    let blob = blob.dyn_into::<web_sys::Blob>().map_err(|_| "recorded audio is unavailable")?;
-    let buffer = await_audio_preparation(blob.array_buffer()).await?;
-    let window = web_sys::window().ok_or("window unavailable")?;
-    let constructor = Reflect::get(window.as_ref(), &JsValue::from_str("AudioContext"))
-        .or_else(|_| Reflect::get(window.as_ref(), &JsValue::from_str("webkitAudioContext")))
-        .map_err(|_| "Web Audio decoding is unavailable")?
-        .dyn_into::<Function>().map_err(|_| "Web Audio decoding is unavailable")?;
-    let context = Reflect::construct(&constructor, &Array::new()).map_err(|_| "could not create an audio decoder")?;
-    let decoded = browser_method(&context, "decodeAudioData", &Array::of1(&buffer))?
-        .dyn_into::<Promise>().map_err(|_| "could not decode the recording")?;
-    let decoded = match await_audio_preparation(decoded).await {
-        Ok(decoded) => decoded,
-        Err(error) => {
-            let _ = browser_method(&context, "close", &Array::new());
-            return Err(error);
-        }
-    };
-    let sample_rate = Reflect::get(&decoded, &JsValue::from_str("sampleRate")).ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let channels = Reflect::get(&decoded, &JsValue::from_str("numberOfChannels")).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
-    let frames = Reflect::get(&decoded, &JsValue::from_str("length")).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
-    if sample_rate <= 0.0 || channels == 0 || frames == 0 { return Err("decoded recording contains no audio".into()); }
-    let mut source = Vec::with_capacity(channels);
-    for channel in 0..channels {
-        let values = browser_method(&decoded, "getChannelData", &Array::of1(&JsValue::from_f64(channel as f64)))?;
-        source.push(Float32Array::new(&values));
-    }
-    let output_frames = ((frames as f64 * 16_000.0 / sample_rate).round() as usize).max(1);
-    let mut pcm = Vec::with_capacity(output_frames);
-    for output_index in 0..output_frames {
-        let position = output_index as f64 * sample_rate / 16_000.0;
-        let left = (position.floor() as usize).min(frames - 1);
-        let right = (left + 1).min(frames - 1);
-        let fraction = (position - left as f64) as f32;
-        let mut mixed = 0.0f32;
-        for channel in &source {
-            mixed += channel.get_index(left as u32) * (1.0 - fraction) + channel.get_index(right as u32) * fraction;
-        }
-        pcm.push((mixed / channels as f32).clamp(-1.0, 1.0));
-    }
-    let _ = browser_method(&context, "close", &Array::new());
-    let data_bytes = (pcm.len() * 2) as u32;
-    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&16_000u32.to_le_bytes());
-    wav.extend_from_slice(&(16_000u32 * 2).to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_bytes.to_le_bytes());
-    for sample in pcm {
-        wav.extend_from_slice(&((sample * i16::MAX as f32).round() as i16).to_le_bytes());
-    }
-    Ok(STANDARD.encode(wav))
-}
-
 async fn voice_progress_delay() {
     let Some(window) = web_sys::window() else { return };
     let promise = Promise::new(&mut |resolve: Function, _reject: Function| {
@@ -422,6 +345,16 @@ async fn begin_recording(
     recording_pcm: RwSignal<Option<String>>,
 ) {
     let Some(window) = web_sys::window() else { set_status(m, "voice recording is unavailable outside the desktop window"); return };
+    // Construct and resume this before the first await.  WebView2 only allows
+    // an AudioContext to start from the click that began recording; creating it
+    // after the microphone-permission promise resolves leaves it suspended.
+    let pcm_context = Reflect::get(window.as_ref(), &JsValue::from_str("AudioContext"))
+        .or_else(|_| Reflect::get(window.as_ref(), &JsValue::from_str("webkitAudioContext")))
+        .ok().and_then(|ctor| ctor.dyn_into::<Function>().ok())
+        .and_then(|ctor| Reflect::construct(&ctor, &Array::new()).ok());
+    if let Some(context) = pcm_context.as_ref() {
+        let _ = browser_method(context, "resume", &Array::new());
+    }
     let navigator = window.navigator();
     let Ok(media_devices) = Reflect::get(navigator.as_ref(), &JsValue::from_str("mediaDevices")) else { set_status(m, "microphone access is unavailable"); return };
     let audio = Object::new();
@@ -463,15 +396,7 @@ async fn begin_recording(
     // Capture PCM while recording. MediaRecorder remains responsible for the
     // playable preview, but native transcription no longer depends on decoding
     // that WebM preview back into PCM after recording stops.
-    let pcm_context = Reflect::get(window.as_ref(), &JsValue::from_str("AudioContext"))
-        .or_else(|_| Reflect::get(window.as_ref(), &JsValue::from_str("webkitAudioContext")))
-        .ok().and_then(|ctor| ctor.dyn_into::<Function>().ok())
-        .and_then(|ctor| Reflect::construct(&ctor, &Array::new()).ok());
     if let Some(context) = pcm_context {
-        // Recording was started from a user gesture, but getUserMedia awaited
-        // before this context was constructed. Ask Chromium to resume it so
-        // ScriptProcessor actually receives microphone frames.
-        let _ = browser_method(&context, "resume", &Array::new());
         let source = browser_method(&context, "createMediaStreamSource", &Array::of1(&stream)).ok();
         let processor = browser_method(&context, "createScriptProcessor", &Array::of3(&JsValue::from_f64(4096.0), &JsValue::from_f64(1.0), &JsValue::from_f64(1.0))).ok();
         let gain = browser_method(&context, "createGain", &Array::new()).ok();
@@ -499,12 +424,18 @@ async fn begin_recording(
     let recorder_on_stop = recorder.clone();
     let pcm_on_stop = recording_pcm;
     let on_stop = Closure::<dyn FnMut()>::new(move || {
-        if let Some(wav) = microphone_pcm_wav_base64(&pcm_samples.get_untracked(), pcm_sample_rate.get_untracked()) {
+        let has_pcm = if let Some(wav) = microphone_pcm_wav_base64(&pcm_samples.get_untracked(), pcm_sample_rate.get_untracked()) {
             pcm_on_stop.set(Some(wav));
-        }
+            true
+        } else { false };
         if let Ok(processor) = Reflect::get(&recorder_on_stop, &JsValue::from_str("__taskitty_pcm_processor")) { let _ = Reflect::set(&processor, &JsValue::from_str("onaudioprocess"), &JsValue::NULL); }
         if let Ok(context) = Reflect::get(&recorder_on_stop, &JsValue::from_str("__taskitty_pcm_context")) { let _ = browser_method(&context, "close", &Array::new()); }
-        stop_media_stream(&stream_on_stop); recording.set(false); recorder_slot.set(None); set_status(m_stop, "Audio recording attached — select Transcribe when ready");
+        stop_media_stream(&stream_on_stop); recording.set(false); recorder_slot.set(None);
+        set_status(m_stop, if has_pcm {
+            "Audio recording attached — select Transcribe when ready"
+        } else {
+            "Microphone capture produced no PCM; record again (local transcription is unavailable for this clip)"
+        });
     });
     let _ = Reflect::set(&recorder, &JsValue::from_str("onstop"), on_stop.as_ref().unchecked_ref());
     on_stop.forget();
@@ -2222,7 +2153,10 @@ on:dragend=move |_| m.dragging_list.set(None)
                     <div class="draft-audio-preview">
                         <audio controls src=url.clone()></audio>
                         <div class="draft-audio-actions">
-                            <button class="btn quiet" type="button" disabled=move || recording_blob.get().is_none() || transcribing.get() on:click=move |_| {
+                            <button class="btn quiet" type="button" disabled=move || {
+                                let local_pcm_missing = crate::app::load_voice_backend() != "comfyui" && recording_pcm.get().is_none();
+                                recording_blob.get().is_none() || local_pcm_missing || transcribing.get()
+                            } on:click=move |_| {
                                 let Some(blob) = recording_blob.get_untracked() else { return };
                                 let direct_pcm = recording_pcm.get_untracked();
                                 if transcribing.get_untracked() { return }
@@ -2231,7 +2165,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                                 let backend = crate::app::load_voice_backend();
                                 let operation_id = (backend != "comfyui").then(|| format!("native-{lid}-{}", now_ms()));
                                 transcription_operation.set(operation_id.clone());
-                                transcription_message.set(if backend == "comfyui" { "Preparing recorded audio…".into() } else { "Decoding and resampling the recording…".into() });
+                                transcription_message.set(if backend == "comfyui" { "Preparing recorded audio…".into() } else { "Starting local Whisper…".into() });
                                 let m2 = m.clone();
                                 if let Some(operation_id) = operation_id.clone() {
                                     let progress_active = transcribing;
@@ -2259,20 +2193,12 @@ on:dragend=move |_| m.dragging_list.set(None)
                                             Err(error) => Err(error),
                                         }
                                     } else {
-                                        let pcm = match direct_pcm {
-                                            Some(pcm) => Ok(pcm),
-                                            None => {
-                                                transcription_message.set("Decoding and resampling the recording…".into());
-                                                recorded_blob_pcm_base64(blob).await
-                                            }
-                                        };
-                                        match pcm {
-                                            Ok(audio) => {
-                                                transcription_message.set("Starting local Whisper…".into());
-                                                crate::ipc::dbg_log(&format!("voice pcm ready ({} b64 chars); invoking native whisper", audio.len())).await;
+                                        match direct_pcm {
+                                            Some(audio) => {
+                                                crate::ipc::dbg_log(&format!("voice PCM ready ({} b64 chars); invoking native Whisper", audio.len())).await;
                                                 crate::ipc::transcribe_audio_native(audio, operation_id.expect("native transcription has an operation id")).await
                                             }
-                                            Err(error) => Err(error),
+                                            None => Err("local transcription needs microphone PCM; record this clip again".into()),
                                         }
                                     };
                                     let elapsed = started.elapsed().as_secs_f32();
@@ -2332,6 +2258,9 @@ on:dragend=move |_| m.dragging_list.set(None)
                                     recording_pcm.set(None);
                                 }
                             }>{move || if transcribing.get() && transcription_operation.get().is_some() { view! { "Cancel" }.into_any() } else { view! { <X size=15 /> }.into_any() }}</button>
+                            {move || (!transcribing.get() && crate::app::load_voice_backend() != "comfyui" && recording_pcm.get().is_none()).then(|| view! {
+                                <div class="voice-transcription-progress"><span class="voice-recording-dot"></span><span>"Microphone PCM was not captured. Remove this clip, then record again."</span></div>
+                            })}
                             {move || transcribing.get().then(|| view! { <div class="voice-transcription-progress"><span class="voice-recording-dot"></span><span>{move || transcription_message.get()}</span></div> })}
                         </div>
                     </div>
