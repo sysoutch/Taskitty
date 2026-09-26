@@ -3330,6 +3330,10 @@ textarea {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 9px;
+  /* Progress/Changelog previews share this sheet with the roadmap section, which
+     stretches it to fill the pane (.roadmap-document). Long reports must scroll
+     inside the white sheet instead of spilling past its bottom edge onto the shell. */
+  overflow-y: auto;
 }
 
 .rep-document pre,
