@@ -138,7 +138,10 @@ async fn recorded_blob_base64(blob: JsValue) -> Result<String, String> {
     Ok(STANDARD.encode(js_sys::Uint8Array::new(&buffer).to_vec()))
 }
 
-async fn await_audio_decode(promise: Promise) -> Result<JsValue, String> {
+/// WebView2 can occasionally leave either Blob.arrayBuffer or decodeAudioData
+/// pending forever. Both are browser-side audio preparation, so they share one
+/// bounded wait and one actionable retry error.
+async fn await_audio_preparation(promise: Promise) -> Result<JsValue, String> {
     let window = web_sys::window().ok_or("window unavailable")?;
     let timeout = Promise::new(&mut |_: Function, reject: Function| {
         let callback = Closure::<dyn FnMut()>::once_into_js(move || {
@@ -157,8 +160,7 @@ async fn await_audio_decode(promise: Promise) -> Result<JsValue, String> {
 /// a small, stable WAV contract rather than WebM/Opus.
 async fn recorded_blob_pcm_base64(blob: JsValue) -> Result<String, String> {
     let blob = blob.dyn_into::<web_sys::Blob>().map_err(|_| "recorded audio is unavailable")?;
-    let buffer = wasm_bindgen_futures::JsFuture::from(blob.array_buffer()).await
-        .map_err(|_| "could not read the recorded audio")?;
+    let buffer = await_audio_preparation(blob.array_buffer()).await?;
     let window = web_sys::window().ok_or("window unavailable")?;
     let constructor = Reflect::get(window.as_ref(), &JsValue::from_str("AudioContext"))
         .or_else(|_| Reflect::get(window.as_ref(), &JsValue::from_str("webkitAudioContext")))
@@ -167,7 +169,7 @@ async fn recorded_blob_pcm_base64(blob: JsValue) -> Result<String, String> {
     let context = Reflect::construct(&constructor, &Array::new()).map_err(|_| "could not create an audio decoder")?;
     let decoded = browser_method(&context, "decodeAudioData", &Array::of1(&buffer))?
         .dyn_into::<Promise>().map_err(|_| "could not decode the recording")?;
-    let decoded = match await_audio_decode(decoded).await {
+    let decoded = match await_audio_preparation(decoded).await {
         Ok(decoded) => decoded,
         Err(error) => {
             let _ = browser_method(&context, "close", &Array::new());
@@ -2149,7 +2151,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                                 let backend = crate::app::load_voice_backend();
                                 let operation_id = (backend != "comfyui").then(|| format!("native-{lid}-{}", now_ms()));
                                 transcription_operation.set(operation_id.clone());
-                                transcription_message.set("Preparing recorded audio…".into());
+                                transcription_message.set(if backend == "comfyui" { "Preparing recorded audio…".into() } else { "Decoding and resampling the recording…".into() });
                                 let m2 = m.clone();
                                 if let Some(operation_id) = operation_id.clone() {
                                     let progress_active = transcribing;
