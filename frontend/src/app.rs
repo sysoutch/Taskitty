@@ -324,6 +324,18 @@ pub struct AppModel {
     /// events are frequent; at most one recompute+measure pass runs per frame).
     pub card_window_scroll_gen: RwSignal<u32>,
     pub card_window_timer_pending: RwSignal<bool>,
+    /// Last horizontal `.roadmap-canvas` offset for the report pane (px). The roadmap rebuilds
+    /// its scroller on every filter/data change, so it is captured on scroll and restored one
+    /// frame after each rebuild — same pattern as [`Self::board_scroll_positions`].
+    pub roadmap_canvas_scroll: RwSignal<f32>,
+    /// Last vertical `.roadmap-lane` offset per lane key (`"2026 Q1"` -> px); same capture/restore
+    /// purpose for the lane scrollers a report rebuild replaces.
+    pub roadmap_lane_scrolls: RwSignal<HashMap<String, f32>>,
+    /// Mounted-row window per roadmap lane (`lane_key` -> half-open index range into that lane's
+    /// flattened rows). Rows outside the range are spacers, not DOM nodes; see
+    /// `crate::report::RoadmapView` (window math shared with board card columns via
+    /// `crate::board::compute_card_window`).
+    pub roadmap_card_windows: RwSignal<HashMap<String, std::ops::Range<usize>>>,
     /// Bumped on every editor (re)open; same parity-wrapper purpose for the
     /// task editor overlay.
     pub editor_gen: RwSignal<u32>,
@@ -2510,6 +2522,9 @@ pub fn App() -> impl IntoView {
         card_windows: RwSignal::new(HashMap::new()),
         card_window_scroll_gen: RwSignal::new(0),
         card_window_timer_pending: RwSignal::new(false),
+        roadmap_canvas_scroll: RwSignal::new(0.0),
+        roadmap_lane_scrolls: RwSignal::new(HashMap::new()),
+        roadmap_card_windows: RwSignal::new(HashMap::new()),
         editor_gen: RwSignal::new(0),
         active_view: RwSignal::new(MainView::Boards),
         dragging_list: RwSignal::new(None),

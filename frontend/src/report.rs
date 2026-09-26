@@ -1,10 +1,12 @@
 //! Unity-style progress reporter: generated Progress report, Changelog, and
 //! Roadmap text from one IPC snapshot, with report-local filters.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 use leptos::prelude::*;
 use taskitty_model::ReportTask;
+use wasm_bindgen::{closure::Closure, JsCast};
 use crate::app::{event_target_value, set_status, AppModel};
 
 async fn load(m: AppModel, rows: WriteSignal<Vec<ReportTask>>, loaded: WriteSignal<bool>) {
@@ -184,13 +186,293 @@ fn ReportSummary(total: usize, done: usize, released: usize, pct: f64) -> impl I
     }
 }
 
+/// One rendered row in a lane's flat window space: either a time-group header or one task chip.
+/// Lanes mount only their current scroll window (board card-column pattern); unmounted rows become
+/// spacers sized from measured/estimated heights, so the scrollbar spans the full content while the
+/// DOM stays bounded.
+enum RoadmapRow {
+    Header(String),
+    Task(RoadmapChip),
+}
+
+/// Display data for one chip row, precomputed at flatten time so window slides never re-clone task strings.
+struct RoadmapChip {
+    id: i64,
+    name: String,
+    tooltip: String,
+    state: &'static str, // "planned" | "done" | "released" → chip border color class
+    has_cover: bool,
+}
+
+impl RoadmapRow {
+    /// Stable identity within one build (height-map key and `For` key). A task lands in exactly one lane group, so ids are unique across lanes.
+    fn row_key(&self) -> String {
+        match self { Self::Header(key) => format!("h:{key}"), Self::Task(chip) => format!("t:{}", chip.id) }
+    }
+    /// Estimated box height in px (before top spacing), used until a measure pass replaces it.
+    fn est_box(&self) -> f32 { match self { Self::Header(_) => ROADMAP_EST_HEADER, Self::Task(_) => ROADMAP_EST_CHIP } }
+    /// Top spacing this row contributes to the lane flow (mirrors `.roadmap-row-header`/`.roadmap-task` `margin-top`).
+    fn top_space(&self) -> f32 { match self { Self::Header(_) => ROADMAP_ROW_SPACE_HEADER, Self::Task(_) => ROADMAP_ROW_SPACE_TASK } }
+}
+
+/// Estimated box heights in px for the two row kinds (a post-mount measure pass replaces them with real values).
+/// Calibrated against rendered rows, mirroring [`crate::board::CARD_EST_HEIGHT`]: an estimate far below
+/// real geometry displaces deep scroll jumps by hundreds of pixels until every row has been measured.
+/// Chip boxes run ~31px (one text line) to ~150px (with description); 88 sits near the observed average.
+const ROADMAP_EST_HEADER: f32 = 28.0; // h4 line + padding-bottom + border
+const ROADMAP_EST_CHIP: f32 = 88.0;   // .roadmap-task box at typical title + meta (+ description)
+/// Top spacing per row kind in px (must match the SCSS `margin-top` values).
+const ROADMAP_ROW_SPACE_HEADER: f32 = 12.0;
+const ROADMAP_ROW_SPACE_TASK: f32 = 7.0;
+/// Rows mounted before the first measure pass (~a lane screenful at estimated heights).
+const ROADMAP_INITIAL_ROWS: usize = 24;
+
+/// One roadmap lane: its key/title plus the flattened render rows (Arc-shared so window slides and settle passes only bump refcounts).
+struct RoadmapLaneData {
+    key: String,
+    title: String,
+    task_count: usize,
+    rows: Arc<Vec<Arc<RoadmapRow>>>,
+}
+
+/// Flatten one lane's tasks into render rows: a header per time group followed by its chips, with the active ordering applied to both groups and in-group tasks.
+fn flatten_lane(tasks: Vec<ReportTask>, date_field: RoadmapDate, task_period: RoadmapPeriod, order: RoadmapOrder) -> Vec<Arc<RoadmapRow>> {
+    let mut out = Vec::new();
+    let mut groups: Vec<(String, Vec<ReportTask>)> = roadmap_time_groups(tasks, date_field, task_period).into_iter().collect();
+    if order == RoadmapOrder::NewestFirst { groups.reverse(); }
+    for (group_key, mut group_tasks) in groups {
+        out.push(Arc::new(RoadmapRow::Header(group_key.clone())));
+        group_tasks.sort_by(|a, b| date_field.date(a).cmp(&date_field.date(b)).then_with(|| a.name.cmp(&b.name)));
+        if order == RoadmapOrder::NewestFirst { group_tasks.reverse(); }
+        for task in group_tasks {
+            let tooltip = [task.board_name.clone(), task.list_name.clone(), date_field.date(&task).unwrap_or("No matching date").to_string()].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" / ");
+            let state: &'static str = if task.released { "released" } else if task.done { "done" } else { "planned" };
+            out.push(Arc::new(RoadmapRow::Task(RoadmapChip { id: task.id, name: task.name.clone(), tooltip, state, has_cover: task.cover_attachment_id.is_some() })));
+        }
+    }
+    out
+}
+
+/// Per-row outer size in px (box + own top margin) — measured boxes where known, estimates otherwise. Every row carries its top spacing so spacer sums match the rendered layout exactly at any window position. Prefix sums feed [`crate::board::compute_card_window`].
+fn roadmap_row_outers(rows: &[Arc<RoadmapRow>], heights: &HashMap<String, f32>) -> Vec<f32> {
+    rows.iter().map(|row| {
+        let box_h = heights.get(&row.row_key()).copied().unwrap_or_else(|| row.est_box());
+        box_h + row.top_space()
+    }).collect()
+}
+
+/// The mounted-row window for one lane at a given scroll offset (same math as board card columns).
+fn roadmap_lane_window(rows: &[Arc<RoadmapRow>], heights: &HashMap<String, f32>, scroll_top: f32, view_h: f32) -> std::ops::Range<usize> {
+    crate::board::compute_card_window(&roadmap_row_outers(rows, heights), scroll_top, view_h)
+}
+
+/// The live `.roadmap-lane` scroller of `lane_key`, if one is rendered right now (re-resolved against the document — a report rebuild can replace it between scheduling and run).
+fn current_lane_scroller(lane_key: &str) -> Option<web_sys::HtmlElement> {
+    let Ok(nodes) = web_sys::window()?.document()?.query_selector_all(".roadmap-lane") else { return None };
+    for i in 0..nodes.length() {
+        let Some(node) = nodes.item(i) else { continue };
+        let Ok(el) = node.dyn_into::<web_sys::HtmlElement>() else { continue };
+        if el.get_attribute("data-lane-key").as_deref() == Some(lane_key) { return Some(el); }
+    }
+    None
+}
+
+/// The live `.roadmap-canvas` scroller, if one is rendered right now.
+fn current_roadmap_canvas() -> Option<web_sys::HtmlElement> {
+    web_sys::window().and_then(|w| w.document())
+        .and_then(|d| d.query_selector(".roadmap-canvas").ok()).flatten()
+        .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
+}
+
+/// Measure the mounted `.roadmap-row` boxes inside one lane; returns true when any height materially changed (settle trigger).
+fn measure_lane_rows(lane_key: &str, row_heights: RwSignal<HashMap<String, f32>>) -> bool {
+    let Some(scroller) = current_lane_scroller(lane_key).filter(|s| s.is_connected()) else { return false };
+    let Ok(nodes) = scroller.query_selector_all(".roadmap-row") else { return false };
+    let mut material = false;
+    for i in 0..nodes.length() {
+        let Some(node) = nodes.item(i) else { continue };
+        let Ok(el) = node.dyn_into::<web_sys::HtmlElement>() else { continue };
+        let Some(key) = el.get_attribute("data-row-key") else { continue };
+        // Box only — top spacing is tracked per row kind, not measured.
+        let outer = el.offset_height() as f32;
+        if row_heights.get_untracked().get(&key).is_some_and(|prev| (prev - outer).abs() <= 1.0) { continue; }
+        material = true;
+        row_heights.update(|map| { map.insert(key, outer); });
+    }
+    material
+}
+
+/// One frame after a scroll or rebuild: recompute the lane's window against its live scroller and measure freshly mounted rows (one extra pass when sizes materially changed) — the board card-column settle pattern.
+fn schedule_roadmap_lane_settle(m: AppModel, lane_key: String, rows: Arc<Vec<Arc<RoadmapRow>>>, row_heights: RwSignal<HashMap<String, f32>>) {
+    let Some(window) = web_sys::window() else { return };
+    let callback = Closure::once_into_js(move || {
+        if let Some(scroller) = current_lane_scroller(&lane_key).filter(|s| s.is_connected()) {
+            let heights = row_heights.get_untracked();
+            let range = roadmap_lane_window(&rows, &heights, scroller.scroll_top() as f32, scroller.client_height().max(1) as f32);
+            m.roadmap_card_windows.update(|windows| { windows.insert(lane_key.clone(), range); });
+        }
+        if measure_lane_rows(&lane_key, row_heights.clone()) {
+            // Sizes changed → one more window pass with exact numbers (converges: the next pass measures no change).
+            if let Some(scroller) = current_lane_scroller(&lane_key).filter(|s| s.is_connected()) {
+                let heights = row_heights.get_untracked();
+                let range = roadmap_lane_window(&rows, &heights, scroller.scroll_top() as f32, scroller.client_height().max(1) as f32);
+                m.roadmap_card_windows.update(|windows| { windows.insert(lane_key.clone(), range); });
+            }
+        }
+    });
+    let _ = window.request_animation_frame(callback.unchecked_ref());
+}
+
+/// One frame after a roadmap mount/rebuild: restore the canvas horizontal offset and each lane's vertical offset captured before the rebuild, then settle every lane (recompute windows + measure mounted rows).
+fn schedule_roadmap_restore(m: AppModel, lanes: Vec<(String, Arc<Vec<Arc<RoadmapRow>>>)>, row_heights: RwSignal<HashMap<String, f32>>) {
+    let Some(window) = web_sys::window() else { return };
+    let callback = Closure::once_into_js(move || {
+        if let Some(canvas) = current_roadmap_canvas().filter(|c| c.is_connected()) {
+            let saved = m.roadmap_canvas_scroll.get_untracked();
+            let max_left = canvas.scroll_width().saturating_sub(canvas.client_width());
+            let target = (saved as i32).clamp(0, max_left);
+            if canvas.scroll_left() != target { canvas.set_scroll_left(target); }
+        }
+        for (lane_key, rows) in lanes {
+            if let Some(scroller) = current_lane_scroller(&lane_key).filter(|s| s.is_connected()) {
+                let saved = m.roadmap_lane_scrolls.get_untracked().get(&lane_key).copied();
+                if let Some(saved) = saved {
+                    let max_top = scroller.scroll_height().saturating_sub(scroller.client_height());
+                    let target = (saved as i32).clamp(0, max_top);
+                    if scroller.scroll_top() != target { scroller.set_scroll_top(target); }
+                }
+            }
+            schedule_roadmap_lane_settle(m.clone(), lane_key, rows, row_heights.clone());
+        }
+    });
+    let _ = window.request_animation_frame(callback.unchecked_ref());
+}
+
 fn RoadmapView(m: &AppModel, filter: ReportFilter, rows: Vec<ReportTask>, date_field: RoadmapDate, lane_period: RoadmapPeriod, task_period: RoadmapPeriod, order: RoadmapOrder) -> AnyView {
+    let m = m.clone(); // owned copy for the 'static scroll/restore closures (AppModel is Copy)
     let mut groups: BTreeMap<String, Vec<ReportTask>> = BTreeMap::new();
     for task in filter.visible(&rows) { groups.entry(lane_period.key(date_field.date(task))).or_default().push(task.clone()); }
     if groups.is_empty() { return view! { <p class="muted">"No tasks match the current roadmap filters."</p> }.into_any(); }
-    let mut lanes: Vec<_> = groups.into_iter().collect();
-    if order == RoadmapOrder::NewestFirst { lanes.reverse(); }
-    view! { <section class="roadmap-canvas">{lanes.into_iter().map(|(lane_key, tasks)| { let title = roadmap_group_title(date_field, &lane_key); let mut task_groups: Vec<_> = roadmap_time_groups(tasks, date_field, task_period).into_iter().collect(); if order == RoadmapOrder::NewestFirst { task_groups.reverse(); } let task_count = task_groups.iter().map(|(_, tasks)| tasks.len()).sum::<usize>(); view! { <section class="roadmap-quarter"><header><h3>{title}</h3><span class="count">{task_count}</span></header><div class="roadmap-lane">{task_groups.into_iter().map(|(group_key, mut tasks)| { tasks.sort_by(|a, b| date_field.date(a).cmp(&date_field.date(b)).then(a.name.cmp(&b.name))); if order == RoadmapOrder::NewestFirst { tasks.reverse(); } view! { <section class="roadmap-time-group"><h4>{group_key}</h4><div class="roadmap-time-tasks">{tasks.into_iter().map(|task| { let tooltip = [task.board_name.clone(), task.list_name.clone(), date_field.date(&task).unwrap_or("No matching date").to_string()].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" / "); let state = if task.released { "released" } else if task.done { "done" } else { "planned" }; view! { <div class=format!("roadmap-task {state}") title=tooltip>{cover_image(m, task.id, task.cover_attachment_id.is_some())}<span>{task.name}</span></div> }}).collect::<Vec<_>>()}</div></section> }}).collect::<Vec<_>>()}</div></section> } }).collect::<Vec<_>>()}</section> }.into_any()
+
+    let mut lanes: Vec<RoadmapLaneData> = groups.into_iter().map(|(key, tasks)| RoadmapLaneData {
+        task_count: tasks.len(),
+        title: roadmap_group_title(date_field, &key),
+        rows: Arc::new(flatten_lane(tasks, date_field, task_period, order)),
+        key,
+    }).collect();
+    if order == RoadmapOrder::NewestFirst {
+        // Reverse the chronological lanes; the dateless lane keeps its trailing slot (it has no time to order by).
+        let mut timed = Vec::new();
+        let mut rest = Vec::new();
+        for lane in lanes.drain(..) { if lane.key == "Unscheduled" { rest.push(lane); } else { timed.push(lane); } }
+        timed.reverse();
+        lanes = timed;
+        lanes.extend(rest);
+    }
+
+    // Measured row boxes for this build (row keys are unique across lanes); estimates cover the gap until the first measure pass.
+    let row_heights = RwSignal::new(HashMap::<String, f32>::new());
+    let rh_restore = row_heights.clone();
+    let restore_lanes: Vec<(String, Arc<Vec<Arc<RoadmapRow>>>)> = lanes.iter().map(|lane| (lane.key.clone(), lane.rows.clone())).collect();
+
+    view! {
+        <section class="roadmap-canvas" on:scroll=move |ev| {
+            if let Some(target) = ev.current_target().and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok()) {
+                m.roadmap_canvas_scroll.set(target.scroll_left() as f32);
+            }
+        }>
+            // Runs once per mount (a report rebuild remounts this view): one frame later, restore the scroll offsets captured before the rebuild and settle windows/measurements — same pattern as the board's post-rebuild recompute fragment.
+            {move || { schedule_roadmap_restore(m.clone(), restore_lanes.clone(), rh_restore.clone()); view! {} }}
+            {lanes.into_iter().map(|lane| RoadmapLane(m.clone(), lane, row_heights.clone())).collect::<Vec<_>>()}
+        </section>
+    }.into_any()
+}
+
+fn roadmap_row_view(m: AppModel, row: Arc<RoadmapRow>) -> AnyView {
+    match &*row {
+        RoadmapRow::Header(key) => view! { <h4 class="roadmap-row roadmap-row-header" data-row-key=format!("h:{key}")>{key.clone()}</h4> }.into_any(),
+        RoadmapRow::Task(chip) => view! { <div class=format!("roadmap-row roadmap-task {}", chip.state) data-row-key=format!("t:{}", chip.id) title=chip.tooltip.clone()>{cover_image(&m, chip.id, chip.has_cover)}<span>{chip.name.clone()}</span></div> }.into_any(),
+    }
+}
+
+/// Top spacer for a lane's unmounted prefix: sums measured/estimated outer sizes of rows before the window, so scroll geometry matches the full list.
+fn roadmap_top_spacer(m: AppModel, lane_key: String, rows: Arc<Vec<Arc<RoadmapRow>>>, row_heights: RwSignal<HashMap<String, f32>>) -> AnyView {
+    view! {
+        {move || {
+            let n = rows.len();
+            let start = m.roadmap_card_windows.get().get(&lane_key).cloned().map(|w| w.start.min(n)).unwrap_or(0);
+            if start == 0 { return view! {}.into_any(); }
+            let heights = row_heights.get();
+            let top_h: f32 = roadmap_row_outers(&rows[..start], &heights).iter().sum();
+            if top_h > 1.5 { view! { <div class="roadmap-spacer" aria-hidden="true" style=format!("height:{top_h:.2}px;") /> }.into_any() } else { view! {}.into_any() }
+        }}
+    }.into_any()
+}
+
+/// Bottom spacer for a lane's unmounted tail: same sum over rows after the window, so the scrollbar spans what the full list would occupy.
+fn roadmap_bottom_spacer(m: AppModel, lane_key: String, rows: Arc<Vec<Arc<RoadmapRow>>>, row_heights: RwSignal<HashMap<String, f32>>) -> AnyView {
+    view! {
+        {move || {
+            let n = rows.len();
+            let w = m.roadmap_card_windows.get().get(&lane_key).cloned().unwrap_or(0..ROADMAP_INITIAL_ROWS.min(n));
+            let start = w.start.min(n);
+            let end = w.end.clamp(start, n);
+            if end >= n { return view! {}.into_any(); }
+            let heights = row_heights.get();
+            let bottom_h: f32 = roadmap_row_outers(&rows[end..], &heights).iter().sum();
+            if bottom_h > 1.5 { view! { <div class="roadmap-spacer" aria-hidden="true" style=format!("height:{bottom_h:.2}px;") /> }.into_any() } else { view! {}.into_any() }
+        }}
+    }.into_any()
+}
+
+/// The mounted rows of one lane at its current window (re-reads the window signal reactively when `For` re-runs `each`).
+fn roadmap_lane_window_items(m: AppModel, lane_key: String, rows: Arc<Vec<Arc<RoadmapRow>>>) -> Vec<Arc<RoadmapRow>> {
+    let n = rows.len();
+    let w = m.roadmap_card_windows.get().get(&lane_key).cloned().unwrap_or(0..ROADMAP_INITIAL_ROWS.min(n));
+    let start = w.start.min(n);
+    let end = w.end.clamp(start, n);
+    rows[start..end].to_vec()
+}
+
+/// The mounted window of one lane: only rows inside the current scroll range become DOM nodes.
+fn roadmap_window_for_lane(m: AppModel, lane_key: String, rows: Arc<Vec<Arc<RoadmapRow>>>) -> AnyView {
+    // Closures live outside `view!` because the macro's HTML parser mis-handles bare generics in attribute values.
+    let key_fn = |row: &Arc<RoadmapRow>| row.row_key();
+    let children_fn = move |row: Arc<RoadmapRow>| roadmap_row_view(m.clone(), row);
+    view! {
+        <For
+            each=move || roadmap_lane_window_items(m.clone(), lane_key.clone(), rows.clone())
+            key=key_fn
+            children=children_fn
+        />
+    }.into_any()
+}
+
+fn RoadmapLane(m: AppModel, lane: RoadmapLaneData, row_heights: RwSignal<HashMap<String, f32>>) -> AnyView {
+    let title = lane.title;
+    let count = lane.task_count;
+    // Separate clones per consumer — the `on:scroll` move-closure and the child views each own their copy.
+    let key_attr = lane.key.clone();
+    let (m_scroll, key_scroll, rows_scroll, rh_scroll) = (m.clone(), lane.key.clone(), lane.rows.clone(), row_heights.clone());
+    view! {
+        <section class="roadmap-quarter">
+            <header><h3>{title}</h3><span class="count">{count}</span></header>
+            <div
+                class="roadmap-lane"
+                data-lane-key=key_attr
+                on:scroll=move |ev| {
+                    let Some(target) = ev.current_target().and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok()) else { return };
+                    // Remember the offset per lane; a report rebuild can replace this scroller and would otherwise drop it back to 0.
+                    m_scroll.roadmap_lane_scrolls.update(|positions| { positions.insert(key_scroll.clone(), target.scroll_top() as f32); });
+                    schedule_roadmap_lane_settle(m_scroll.clone(), key_scroll.clone(), rows_scroll.clone(), rh_scroll.clone());
+                }
+            >
+                {roadmap_top_spacer(m.clone(), lane.key.clone(), lane.rows.clone(), row_heights.clone())}
+                {roadmap_window_for_lane(m.clone(), lane.key.clone(), lane.rows.clone())}
+                {roadmap_bottom_spacer(m, lane.key, lane.rows, row_heights)}
+            </div>
+        </section>
+    }.into_any()
 }
 
 pub fn ReportArea(m: AppModel) -> impl IntoView {
@@ -205,7 +487,7 @@ pub fn ReportArea(m: AppModel) -> impl IntoView {
     let roadmap_task_period = RwSignal::new(RoadmapPeriod::Week);
     let roadmap_order = RwSignal::new(RoadmapOrder::OldestFirst);
     leptos::task::spawn_local(async move { load(m, set_rows, set_loaded).await });
-    view! { <main class="board rep">
+    view! { <main class=move || if kind.get() == ReportKind::Roadmap && !source.get() { "board rep rep-roadmap" } else { "board rep" }>
         <header class="rep-head"><div><span class="rep-kicker">"WORKSPACE NARRATIVE"</span><h2>{move || kind.get().label()}</h2><p>"Generate a shareable summary from the current workspace."</p></div><div class="rep-actions">{kind_button(kind, ReportKind::Progress)}{kind_button(kind, ReportKind::Changelog)}{kind_button(kind, ReportKind::Roadmap)}<button class="btn quiet" type="button" on:click=move |_| source.update(|v| *v = !*v)>{move || if source.get() { "Preview" } else { "Edit text" }}</button></div><button class="btn quiet" type="button" on:click=move |_| { let copy = m; leptos::task::spawn_local(async move { load(copy, set_rows, set_loaded).await }); }>"Refresh"</button></header>
         {move || { let now = rows.get(); if !loaded.get() && now.is_empty() { return view! { <p class="muted">"Loading report..."</p> }.into_any(); } let shown = filter.get().visible(&now); let total = shown.len(); let done = shown.iter().filter(|t| t.done).count(); let released = shown.iter().filter(|t| t.released).count(); let pct = if total == 0 { 0. } else { (done as f64 / total as f64 * 100.).round() }; let report_kind = kind.get(); let generated = report_text(report_kind, &filter.get(), &now); if !source.get() { draft.set(generated.clone()); } let roadmap_controls = if report_kind == ReportKind::Roadmap && !source.get() { RoadmapControls(roadmap_date, roadmap_lane_period, roadmap_task_period, roadmap_order) } else { view! {}.into_any() }; if source.get() { view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone())}<section class="rep-document"><textarea class="rep-editor" prop:value=move || draft.get() on:input=move |ev| draft.set(event_target_value(&ev))></textarea></section></> }.into_any() } else { let preview = match report_kind { ReportKind::Roadmap => RoadmapView(&m, filter.get(), now.clone(), roadmap_date.get(), roadmap_lane_period.get(), roadmap_task_period.get(), roadmap_order.get()), ReportKind::Progress => ProgressDoc(&m, now.clone(), filter.get()), ReportKind::Changelog => MarkdownPreview(generated) }; view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone())}{roadmap_controls}<section class="rep-document roadmap-document">{preview}</section></> }.into_any() } }}
     </main> }

@@ -3382,10 +3382,17 @@ textarea {
   margin-left: 0;
 }
 
+/* The roadmap fills the report pane exactly (no outer vertical scrollbar): lanes scroll vertically inside, and the canvas scrolls horizontally. */
+.rep-roadmap {
+  display: flex; /* column so .roadmap-document can stretch to fill the pane height */
+  flex-direction: column;
+}
+
 .roadmap-document {
+  flex: 1;
   min-height: 0;
-  max-height: calc(100vh - 265px);
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   padding: 14px;
 }
 
@@ -3393,9 +3400,11 @@ textarea {
   display: flex;
   align-items: stretch;
   gap: 14px;
-  width: max-content;
-  min-width: 100%;
-  height: 100%;
+  /* Pane-width scroller (stretched by the column parent): lanes overflow it and scroll inside, so many lanes never widen the page. */
+  min-width: 0;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
   overflow-x: auto;
   overflow-y: hidden;
   padding-bottom: 4px;
@@ -3406,7 +3415,6 @@ textarea {
   flex: 0 0 260px;
   flex-direction: column;
   min-height: 0;
-  max-height: calc(100vh - 305px);
   padding: 12px;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -3432,26 +3440,31 @@ textarea {
   margin-left: auto;
 }
 
+/* The lane is the vertical scroller for its windowed rows (see report.rs). Row spacing lives on each row rather than a container gap, so spacer sums match the rendered layout exactly. */
 .roadmap-lane {
   display: flex;
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  gap: 12px;
   overflow-y: auto;
   padding-top: 10px;
   padding-right: 4px;
 }
 
-.roadmap-time-group {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: 6px;
+/* Unmounted prefix/tail of a lane's window — sized from measured/estimated row heights.
+   flex:none keeps the spacer (and every row) at its exact height inside the flex-column lane:
+   without it, items shrink to fit and the scroll geometry no longer matches the window math. */
+.roadmap-spacer {
+  pointer-events: none;
 }
 
-.roadmap-time-group h4 {
-  margin: 0;
+.roadmap-row,
+.roadmap-spacer {
+  flex: none;
+}
+
+.roadmap-row-header {
+  margin: 12px 0 0; /* top spacing per row kind, mirrored in roadmap_row_outers() */
   padding-bottom: 5px;
   color: var(--text-soft);
   border-bottom: 1px solid var(--line);
@@ -3461,14 +3474,9 @@ textarea {
   text-transform: uppercase;
 }
 
-.roadmap-time-tasks {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
 .roadmap-task {
   flex: none;
+  margin-top: 7px; /* top spacing per row kind, mirrored in roadmap_row_outers() */
   padding: 7px 9px;
   border-left: 3px solid #8e96a2;
   border-radius: 5px;
@@ -3866,19 +3874,12 @@ textarea {
   overscroll-behavior: contain;
 }
 
-.roadmap-document {
-  max-height: calc(100vh - 265px);
-  overflow: auto;
-}
-
+/* Roadmap mode keeps a usable minimum height in short panes — the document stretches to fill the pane (no outer vertical scroll). */
 .roadmap-canvas {
-  height: calc(100vh - 305px);
   min-height: 180px;
-  overflow: visible;
 }
 
 .roadmap-quarter {
-  max-height: calc(100vh - 305px);
   min-height: 180px;
 }
 

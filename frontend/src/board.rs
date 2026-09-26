@@ -1013,8 +1013,9 @@ const CARD_GAP_PX: f32 = 8.0;
 /// Pure window math: the half-open index range over *visible* resident rows whose estimated offset
 /// band intersects `[scroll_top - overscan, scroll_top + view_h + overscan]`. Rows hidden by the
 /// active filter occupy no space at all and are excluded upstream (`heights` holds visible rows
-/// only); unmounted rows become spacers. Empty when nothing intersects.
-fn compute_card_window(heights: &[f32], scroll_top: f32, view_h: f32) -> std::ops::Range<usize> {
+/// only); unmounted rows become spacers. Empty when nothing intersects. Shared with the report
+/// roadmap lanes (see `crate::report::RoadmapView`).
+pub(crate) fn compute_card_window(heights: &[f32], scroll_top: f32, view_h: f32) -> std::ops::Range<usize> {
     let top = (scroll_top - CARD_WINDOW_OVERSCAN).max(0.0);
     let bottom = scroll_top + view_h + CARD_WINDOW_OVERSCAN;
     let mut offset = 0.0f32;
