@@ -3,6 +3,8 @@
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use leptos::prelude::*;
+use std::collections::HashMap;
+use taskitty_model::MediaItem;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
@@ -257,6 +259,51 @@ fn existing_posts_list(posts: Vec<ExistingPost>) -> impl IntoView {
     view! { <ul class="blog-existing-list">{posts.iter().map(|post| existing_post_row(post)).collect::<Vec<_>>()}</ul>}
 }
 
+/// Loads the workspace media library (card 71) and fetches thumbnail data URLs
+/// for items that don't have one yet, so re-loading after an upload or delete
+/// keeps already-shown thumbnails instead of flashing them out. In a plain
+/// browser preview there is no Tauri IPC, so this quietly resolves to an empty
+/// library rather than erroring on every open.
+async fn refresh_media_library(
+    items: RwSignal<Vec<MediaItem>>,
+    previews: RwSignal<HashMap<i64, String>>,
+) -> Result<(), String> {
+    let list = crate::ipc::list_media().await?;
+    for item in &list {
+        if !previews.with(|p| p.contains_key(&item.id)) {
+            if let Ok(Some(url)) = crate::ipc::media_preview(item.id).await {
+                previews.update(|p| { p.insert(item.id, url); });
+            }
+        }
+    }
+    items.set(list);
+    Ok(())
+}
+
+/// One thumbnail in the media-library grid: preview image, truncated name and a
+/// delete button. Clicking the tile selects it as the post cover (clicking again
+/// deselects); deleting removes the unlinked attachment from the workspace DB.
+fn media_library_tile(
+    item: MediaItem,
+    selected_media: RwSignal<Option<i64>>,
+    previews: RwSignal<HashMap<i64, String>>,
+    items: RwSignal<Vec<MediaItem>>,
+    m: AppModel,
+) -> impl IntoView {
+    let id = item.id;
+    // One owned copy per owner: the preview closure (alt), the title attribute,
+    // the caption text node, and the delete handler's status message.
+    let name = item.name.clone();
+    let alt_name = name.clone();
+    let title_name = name.clone();
+    let del_name = name.clone();
+    view! { <figure class="blog-media-item" title=title_name.clone() class:selected=move || selected_media.get() == Some(id) on:click=move |_| { selected_media.update(|sel| *sel = if *sel == Some(id) { None } else { Some(id) }); }>
+        {move || previews.with(|p| p.get(&id).cloned()).map(|url| view! { <img src=url alt=alt_name.clone() loading="lazy" /> })}
+        <figcaption>{name}</figcaption>
+        <button class="blog-media-delete" type="button" title="Delete from the media library" on:click=move |ev| { ev.stop_propagation(); let m2 = m; let dn = del_name.clone(); leptos::task::spawn_local(async move { match crate::ipc::remove_media(id).await { Ok(()) => { if selected_media.get() == Some(id) { selected_media.set(None); } set_status(m2, format!("Deleted {} from the media library", dn)); refresh_media_library(items, previews).await.ok(); }, Err(e) => set_status(m2, format!("Could not delete image: {e}")), } }); }>{"✕"}</button>
+    </figure>}
+}
+
 pub fn BlogArea(m: AppModel) -> impl IntoView {
     let title = RwSignal::new(String::new());
     let content = RwSignal::new(String::new());
@@ -269,6 +316,15 @@ pub fn BlogArea(m: AppModel) -> impl IntoView {
     let application_password = RwSignal::new(String::new());
     let existing_posts = RwSignal::new(Vec::<ExistingPost>::new());
     let fetching_posts = RwSignal::new(false);
+    // Workspace media library (card 71): reusable cover images stored as unlinked
+    // attachments. `selected_media` wins over the manual URL field when set.
+    let media_items = RwSignal::new(Vec::<MediaItem>::new());
+    let media_previews = RwSignal::new(HashMap::<i64, String>::new());
+    let selected_media = RwSignal::new(Option::<i64>::None);
+    let media_busy = RwSignal::new(false);
+    // Initial load (card 71): the library is small, so one fetch per open of the
+    // studio is enough; uploads and deletes refresh it afterwards.
+    leptos::task::spawn_local(async move { refresh_media_library(media_items, media_previews).await.ok(); });
     view! { <main class="blog-view">
         <header class="blog-head"><div><span class="eyebrow">Publishing studio</span><h2>Blog post</h2><p class="muted">Write in Markdown, inspect the rendered article, then publish directly to your configured endpoint.</p></div><div class="blog-head-meta"><span>{move || format!("{} words", content.get().split_whitespace().count())}</span><span>{move || format!("~{} min read", (content.get().split_whitespace().count().max(1) + 199) / 200)}</span></div></header>
         <section class="blog-workbench">
@@ -285,9 +341,16 @@ pub fn BlogArea(m: AppModel) -> impl IntoView {
                 <div class="blog-card-heading"><span class="eyebrow">Post settings</span><h3>Ready to publish</h3></div>
                 <label class="field"><span>Status</span><select on:change=move |ev| status.set(event_target_value(&ev))><option value="public">Public (everyone)</option><option value="private">Private (logged-in only)</option><option value="draft">Draft (admin only)</option></select></label>
                 <label class="field"><span>Publish date & time</span><input type="datetime-local" prop:value=move || publish_date.get() on:input=move |ev| publish_date.set(event_target_value(&ev)) /><small>{"Leave empty to publish immediately. A future public date is scheduled by URageNet."}</small></label>
-                <label class="field"><span>Cover image URL</span><input type="url" placeholder="https://…/cover.png" prop:value=move || image.get() on:input=move |ev| image.set(event_target_value(&ev)) /><small>{"Optional external cover. Uploading files to the media library is not implemented here yet."}</small></label>
-                {move || (!image.get().trim().is_empty()).then(|| view! { <img class="blog-cover-preview" src=image.get() alt="Cover preview" /> })}
-                <button class="btn primary blog-publish-button" type="button" on:click=move |_| { let m2=m; let endpoint=endpoint.get(); let user=username.get(); let password=application_password.get(); let post_title=title.get().trim().to_string(); let post_content=content.get(); let post_status=status.get(); let post_image=image.get(); let post_date=publish_date.get(); if post_title.is_empty() || post_content.trim().is_empty() || user.trim().is_empty() || password.trim().is_empty() { set_status(m2, "Title, content, username, and application password are required"); return; } let verb = match post_status.as_str() { "draft" => "Uploading draft…", "private" => "Publishing private post…", _ => "Publishing post…" }; set_status(m2, verb); leptos::task::spawn_local(async move { match publish_post(endpoint, user, password, post_title, post_content, post_status, post_image, post_date).await { Ok(message) => set_status(m2, message), Err(error) => set_status(m2, error), } }); }>{move || match status.get().as_str() { "draft" => "Upload draft", "private" => "Publish privately", _ => "Publish publicly" }}</button>
+                <label class="field"><span>Cover image</span><input type="url" placeholder="https://…/cover.png" prop:value=move || image.get() on:input=move |ev| { let value = event_target_value(&ev); if !value.trim().is_empty() { selected_media.set(None); } image.set(value); } /><small>{"Optional external cover URL — or pick a reusable image from the media library below."}</small></label>
+                {move || selected_media.get().and_then(|id| media_previews.with(|p| p.get(&id).cloned())).or_else(|| (!image.get().trim().is_empty()).then(|| image.get())).map(|url| view! { <img class="blog-cover-preview" src=url alt="Cover preview" /> })}
+<section class="blog-media-library">
+    <div class="blog-media-head"><span class="field-label">Media library</span><label class="btn quiet blog-media-upload" for="blog-media-file">{move || if media_busy.get() { "Adding…" } else { "Upload image" }}</label></div>
+    <input id="blog-media-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" class="sr-only" on:change=move |ev| { let input = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()); let file = input.as_ref().and_then(|i| i.files()).and_then(|f| f.get(0)).and_then(|v| v.dyn_into::<web_sys::File>().ok()); if let Some(ref input) = input { input.set_value(""); } let Some(file) = file else { return; }; let m2 = m; leptos::task::spawn_local(async move { media_busy.set(true); let outcome: Result<(), String> = async { let data_url = crate::app::read_file_as_data_url(&file).await?; let (mime, payload) = crate::app::split_data_url(&data_url).ok_or_else(|| "could not read the image as a base64 data URL".to_string())?; if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp") { return Err(format!("Unsupported image type: {mime} — upload PNG, JPEG, GIF, or WebP")); } crate::ipc::upload_media(file.name(), payload).await?; refresh_media_library(media_items, media_previews).await?; Ok(()) }.await; match outcome { Ok(()) => set_status(m2, "Image added to the workspace media library"), Err(e) => set_status(m2, format!("Could not upload image: {e}")), } media_busy.set(false); }); } />
+    <small>{"Reusable covers stored in this workspace. Click a thumbnail to use it as the post cover; click again to deselect."}</small>
+    {move || media_items.get().is_empty().then(|| view! { <p class="muted small blog-media-empty">{"No images yet — upload one above."}</p> })}
+    {move || (!media_items.get().is_empty()).then(|| { let items = media_items.get(); view! { <div class="blog-media-grid">{items.iter().map(|item| media_library_tile(item.clone(), selected_media, media_previews, media_items, m)).collect::<Vec<_>>()}</div> } })}
+</section>
+                <button class="btn primary blog-publish-button" type="button" on:click=move |_| { let m2=m; let endpoint=endpoint.get(); let user=username.get(); let password=application_password.get(); let post_title=title.get().trim().to_string(); let post_content=content.get(); let post_status=status.get(); let post_image=image.get(); let selected_id=selected_media.get(); let post_date=publish_date.get(); if post_title.is_empty() || post_content.trim().is_empty() || user.trim().is_empty() || password.trim().is_empty() { set_status(m2, "Title, content, username, and application password are required"); return; } let verb = match post_status.as_str() { "draft" => "Uploading draft…", "private" => "Publishing private post…", _ => "Publishing post…" }; set_status(m2, verb); leptos::task::spawn_local(async move { let cover = match selected_id { Some(id) => crate::ipc::media_preview(id).await.ok().flatten().unwrap_or_else(|| post_image.clone()), None => post_image }; match publish_post(endpoint, user, password, post_title, post_content, post_status, cover, post_date).await { Ok(message) => set_status(m2, message), Err(error) => set_status(m2, error), } }); }>{move || match status.get().as_str() { "draft" => "Upload draft", "private" => "Publish privately", _ => "Publish publicly" }}</button>
                 <div class="blog-existing-posts"><button class="btn quiet blog-fetch-button" type="button" on:click=move |_| { let m2=m; let endpoint=endpoint.get(); let user=username.get(); let password=application_password.get(); if user.trim().is_empty() || password.trim().is_empty() { set_status(m2, "Username and application password are required to fetch posts"); return; } existing_posts.set(Vec::new()); fetching_posts.set(true); set_status(m2, "Fetching existing posts…"); leptos::task::spawn_local(async move { match list_posts(endpoint, user, password).await { Ok(posts) => { let count=posts.len(); existing_posts.set(posts); fetching_posts.set(false); if count == 0 { set_status(m2, "No existing posts at this endpoint") } else { let message = if count == 1 { "Fetched 1 existing post".to_string() } else { format!("Fetched {} existing posts", count) }; set_status(m2, message) } }, Err(error) => { fetching_posts.set(false); set_status(m2, error) } } });}>{move || if fetching_posts.get() { "Fetching…" } else { "Fetch existing posts" }}</button>{move || (!existing_posts.get().is_empty()).then(|| { let posts=existing_posts.get(); view! { <div class="blog-existing-label">{"Existing posts on this endpoint"}</div>{existing_posts_list(posts)} } })}</div>
                 <details class="blog-api"><summary>Connection settings</summary><p class="muted small">{"Uses HTTP Basic application-password authentication. These credentials are only kept in this open window."}</p><label class="field"><span>Posts endpoint</span><input type="url" prop:value=move || endpoint.get() on:input=move |ev| endpoint.set(event_target_value(&ev)) /></label><label class="field"><span>Username</span><input autocomplete="username" prop:value=move || username.get() on:input=move |ev| username.set(event_target_value(&ev)) /></label><label class="field"><span>Application password</span><input type="password" autocomplete="current-password" prop:value=move || application_password.get() on:input=move |ev| application_password.set(event_target_value(&ev)) /></label></details>
             </aside>

@@ -962,6 +962,34 @@ pub fn remove_attachment(conn: &Connection, attachment_id: i64) -> Result<(), Er
     conn.execute("DELETE FROM attachment WHERE id = ?", params![attachment_id]).map(|_| ())
 }
 
+/// Inserts an unlinked attachment row into the workspace media library (card 71).
+/// The caller validates that `data` is a known image format; nothing links the
+/// row to a card, comment or note. Returns the new id.
+pub fn add_media_item(conn: &Connection, name: &str, data: &[u8]) -> Result<i64, Error> {
+    let now = now_utc();
+    conn.execute(
+        "INSERT INTO attachment (name, file, addedDateTime) VALUES (?, ?, ?)",
+        params![name, data, now],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Removes a media-library item. Returns `true` when the row was deleted and
+/// `false` when it is unknown or still linked to a card/comment/note (those
+/// flows own their attachments, so deletion is refused as a no-op).
+pub fn remove_media_item(conn: &Connection, attachment_id: i64) -> Result<bool, Error> {
+    let linked: i64 = conn.query_row(
+        "SELECT (SELECT COUNT(*) FROM card_attachment WHERE attachment_id = ?) \
+         + (SELECT COUNT(*) FROM comment_attachment WHERE attachment_id = ?) \
+         + (SELECT COUNT(*) FROM note_attachment WHERE attachment_id = ?)",
+        params![attachment_id, attachment_id, attachment_id],
+        |r| r.get(0),
+    )?;
+    if linked > 0 { return Ok(false); }
+    let n = conn.execute("DELETE FROM attachment WHERE id = ?", params![attachment_id])?;
+    Ok(n > 0)
+}
+
 /// Persists the non-BLOB metadata on an existing attachment. File contents and
 /// thumbnail data are intentionally left untouched by this editor operation.
 pub fn save_attachment_metadata(conn: &Connection, attachment: &taskitty_model::Attachment) -> Result<(), Error> {

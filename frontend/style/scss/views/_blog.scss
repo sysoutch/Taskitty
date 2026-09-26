@@ -245,6 +245,105 @@
     background: var(--shell);
 }
 
+/* Workspace media library (card 71): reusable blog covers. */
+.blog-media-library {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 15px;
+    border-top: 1px solid var(--line);
+}
+
+.blog-media-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.blog-media-upload {
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.blog-media-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+    gap: 8px;
+    max-height: 260px;
+    overflow: auto;
+}
+
+.blog-media-item {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--shell);
+    cursor: pointer;
+}
+
+.blog-media-item:hover {
+    border-color: var(--line-strong);
+}
+
+.blog-media-item.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.blog-media-item img {
+    width: 100%;
+    height: 64px;
+    object-fit: cover;
+    border-radius: 5px;
+    background: var(--surface-raised);
+}
+
+.blog-media-item figcaption {
+    overflow: hidden;
+    color: var(--text-soft);
+    font-size: 10.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.blog-media-delete {
+    position: absolute;
+    top: 9px;
+    right: 9px;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    color: var(--text-soft);
+    background: var(--surface);
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.blog-media-item:hover .blog-media-delete,
+.blog-media-delete:focus-visible {
+    display: flex;
+}
+
+.blog-media-delete:hover {
+    color: var(--danger);
+    border-color: currentColor;
+}
+
+.blog-media-empty {
+    margin: 0;
+}
+
 .blog-existing-posts {
     margin-top: 14px;
 }
@@ -338,6 +437,7 @@
     .blog-card-heading,
     .blog-publish-button,
     .blog-existing-posts,
+    .blog-media-library,
     .blog-api {
         grid-column: 1 / -1;
     }

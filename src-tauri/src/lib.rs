@@ -17,7 +17,7 @@ pub mod xworkspace;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
-use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, ExportFormat, ExportScope, List, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
+use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, ExportFormat, ExportScope, List, MediaItem, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
 
 use crate::db::AppDb;
 
@@ -600,6 +600,47 @@ fn save_attachment_metadata(attachment: Attachment, state: State<'_, AppState>) 
 
 #[tauri::command]
 fn set_card_cover(task_id: i64, attachment_id: Option<i64>, state: State<'_, AppState>) -> Result<(), String> { with_db(&state, |conn| mutate::set_card_cover(conn, task_id, attachment_id)).map_err(|e| e.to_string()) }
+
+// --- Media library (card 71) -----------------------------------------------------
+/// Unlinked image attachments available to the blog studio as reusable covers.
+#[tauri::command]
+fn list_media(state: State<'_, AppState>) -> Result<Vec<MediaItem>, String> {
+    with_db(&state, |conn| query::media_library(conn)).map_err(|e| e.to_string())
+}
+
+/// Stores `data_b64` (base64 payload of a picked image) as a new media-library
+/// item. Only known image formats are accepted; the row stays unlinked so it can
+/// be reused by any post. Returns the new attachment id.
+#[tauri::command]
+fn upload_media(name: String, data_b64: String, state: State<'_, AppState>) -> Result<i64, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let data = STANDARD.decode(data_b64.trim()).map_err(|e| format!("invalid media payload: {e}"))?;
+    if data.is_empty() { return Err("media file is empty".into()); }
+    if data.len() > 20 * 1024 * 1024 { return Err("image exceeds the 20 MiB limit".into()); }
+    if query::image_mime(&data).is_none() {
+        return Err("only image files (PNG, JPEG, GIF or WebP) can be added to the media library".into());
+    }
+    with_db(&state, |conn| mutate::add_media_item(conn, &name, &data)).map_err(|e| e.to_string())
+}
+
+/// One media item's stored bytes as a data URL for thumbnail previews and inline
+/// publishing. `None` when the id is unknown or no longer part of the library.
+#[tauri::command]
+fn media_preview(attachment_id: i64, state: State<'_, AppState>) -> Result<Option<String>, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    with_db(&state, |conn| query::media_bytes(conn, attachment_id))
+        .map_err(|e| e.to_string())
+        .map(|item| item.map(|(_, file)| format!("data:{};base64,{}", query::image_mime(&file).unwrap_or("application/octet-stream"), STANDARD.encode(file))))
+}
+
+/// Removes a media-library item (refused while it is still linked to cards,
+/// comments or notes).
+#[tauri::command]
+fn remove_media(attachment_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::remove_media_item(conn, attachment_id))
+        .map_err(|e| e.to_string())?
+        .then(|| ()).ok_or_else(|| "media item not found".to_string())
+}
 
 // --- Checklists / todos ----------------------------------------------------------
 
@@ -1571,6 +1612,7 @@ pub fn run() {
             add_list, rename_list, remove_list, set_list_hidden, set_list_color, move_all_tasks, minimize_window, start_window_drag, toggle_window_maximized, window_is_maximized, close_window, open_external_url,
             add_task, save_task, set_card_date, delete_task, copy_task, remove_all_checklists, remove_all_tags_from_card, set_task_hidden, toggle_done, toggle_doing, toggle_on_hold, toggle_released, move_task,
             card_attachments, card_cover, add_attachment, remove_attachment, save_attachment_metadata, set_card_cover, task_comment_attachments, add_comment_attachment,
+            list_media, upload_media, media_preview, remove_media,
             add_checklist, rename_checklist, remove_checklist,
             add_todo, rename_todo, toggle_todo, remove_todo,
             add_comment, delete_comment, edit_comment, open_comments_window,
@@ -2733,6 +2775,52 @@ mod compatibility_tests {
 
         // Attaching to a missing card is rejected.
         assert!(dbh.with_conn(|c| mutate::add_attachment(c, 9999, "x", &[1])).is_err());
+    }
+
+    #[test]
+    fn media_library_lists_uploads_and_removes_unlinked_images() {
+        let dbh = open_test_db();
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Media", None)).unwrap();
+        let lid = load(&dbh, bid).lists[0].id;
+        let tid: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "uses a cover")).unwrap();
+
+        // Unlinked image rows are the media library (card 71); newest first.
+        let png = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+        let jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 9, 9];
+        let m1: i64 = dbh.with_conn(|c| mutate::add_media_item(c, "cover-a.png", &png)).unwrap();
+        let m2: i64 = dbh.with_conn(|c| mutate::add_media_item(c, "cover-b.jpg", &jpeg)).unwrap();
+        assert_ne!(m1, m2);
+        let lib = dbh.with_conn(|c| query::media_library(c)).unwrap();
+        assert_eq!(lib.len(), 2);
+        assert_eq!(lib[0].id, m2); // newest first
+        assert_eq!(lib[0].name, "cover-b.jpg");
+        assert_eq!(lib[1].size_bytes, png.len() as i64);
+
+        // media_bytes returns the stored payload for previews / inline publishing.
+        let (name, bytes) = dbh.with_conn(|c| query::media_bytes(c, m1)).unwrap().expect("library item readable");
+        assert_eq!(name, "cover-a.png");
+        assert_eq!(bytes, png);
+
+        // Card- and comment-linked attachments stay out of the library.
+        let linked: i64 = dbh.with_conn(|c| mutate::add_attachment(c, tid, "card-cover.png", &png)).unwrap();
+        let cid: i64 = dbh.with_conn(|c| mutate::add_comment(c, tid, "note")).unwrap();
+        let comment_linked: i64 = dbh.with_conn(|c| mutate::add_comment_attachment(c, cid, "shot.png", &jpeg)).unwrap();
+        let lib_ids: Vec<i64> = dbh.with_conn(|c| query::media_library(c)).unwrap().into_iter().map(|m| m.id).collect();
+        assert!(!lib_ids.contains(&linked));
+        assert!(!lib_ids.contains(&comment_linked));
+
+        // Non-image unlinked rows are filtered out of the library.
+        let pdf: i64 = dbh.with_conn(|c| mutate::add_media_item(c, "doc.pdf", &[0x25, 0x50, 0x44, 0x46])).unwrap();
+        assert!(dbh.with_conn(|c| query::media_library(c)).unwrap().iter().all(|m| m.id != pdf));
+        assert_eq!(dbh.with_conn(|c| query::media_bytes(c, pdf)).unwrap(), None);
+
+        // Deletion removes library items; linked rows are refused as a no-op.
+        assert!(dbh.with_conn(|c| mutate::remove_media_item(c, m1)).unwrap());
+        assert!(!dbh.with_conn(|c| mutate::remove_media_item(c, linked)).unwrap());
+        assert!(!dbh.with_conn(|c| mutate::remove_media_item(c, 9999)).unwrap());
+        let lib_ids: Vec<i64> = dbh.with_conn(|c| query::media_library(c)).unwrap().into_iter().map(|m| m.id).collect();
+        assert!(!lib_ids.contains(&m1));
+        assert!(lib_ids.contains(&m2));
     }
 
     #[test]

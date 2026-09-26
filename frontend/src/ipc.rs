@@ -13,7 +13,7 @@
 use js_sys::{Function, Object};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
-use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, List, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
+use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, List, MediaItem, Member, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_futures::JsFuture;
 
@@ -876,6 +876,39 @@ pub async fn add_comment_attachment(comment_id: i64, name: String, data_b64: Str
     args.insert("name".into(), Value::String(name));
     args.insert("dataB64".into(), Value::String(data_b64));
     invoke("add_comment_attachment", args).await
+}
+
+// --- Media library (card 71) ------------------------------------------------------
+
+/// `list_media()` → unlinked image attachments available as reusable blog covers.
+/// The media library lives in the desktop SQLite database; browser preview has no
+/// Tauri IPC, so return an empty list there instead of erroring on every open.
+pub async fn list_media() -> Result<Vec<MediaItem>, String> {
+    if !is_tauri() { return Ok(Vec::new()); }
+    invoke("list_media", Map::new()).await
+}
+
+/// `upload_media(name, dataB64)` → new media-library id. Desktop only: the bytes
+/// are stored in the workspace database next to the boards.
+pub async fn upload_media(name: String, data_b64: String) -> Result<i64, String> {
+    if !is_tauri() { return Err("the media library is available in the desktop app".into()); }
+    let mut args = Map::new();
+    args.insert("name".into(), Value::String(name));
+    args.insert("dataB64".into(), Value::String(data_b64));
+    invoke("upload_media", args).await
+}
+
+/// `media_preview(attachmentId)` → data URL for thumbnail previews and inline
+/// publishing; `None` when the item is gone. Desktop only (see [`list_media`]).
+pub async fn media_preview(attachment_id: i64) -> Result<Option<String>, String> {
+    if !is_tauri() { return Ok(None); }
+    invoke("media_preview", one("attachmentId", serde_json::json!(attachment_id))).await
+}
+
+/// `remove_media(attachmentId)` → deletes a media-library item. Desktop only.
+pub async fn remove_media(attachment_id: i64) -> Result<(), String> {
+    if !is_tauri() { return Err("the media library is available in the desktop app".into()); }
+    invoke::<()>("remove_media", one("attachmentId", serde_json::json!(attachment_id))).await
 }
 
 /// Moves a list, including all of its cards, to the end of another board.

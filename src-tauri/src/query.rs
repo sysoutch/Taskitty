@@ -1411,6 +1411,68 @@ pub fn card_attachments(conn: &Connection, task_id: i64) -> Result<Vec<Attachmen
     rows.collect()
 }
 
+/// Guesses the MIME type of stored bytes by magic number (the DDL has no MIME
+/// column). Mirrors the frontend's `editor::image_data_url` so both sides agree
+/// on what counts as a previewable image.
+pub(crate) fn image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// Workspace media library (card 71): attachment rows that are not linked to any
+/// card, comment or note and whose stored bytes sniff as a known image format.
+/// These are the reusable blog cover images; newest first.
+pub fn media_library(conn: &Connection) -> Result<Vec<MediaItem>, Error> {
+    let sql = "SELECT a.id, a.name, a.addedDateTime, length(a.file), a.file \
+               FROM attachment AS a \
+               WHERE a.file IS NOT NULL AND length(a.file) > 0 \
+                 AND NOT EXISTS (SELECT 1 FROM card_attachment ca WHERE ca.attachment_id = a.id) \
+                 AND NOT EXISTS (SELECT 1 FROM comment_attachment cma WHERE cma.attachment_id = a.id) \
+                 AND NOT EXISTS (SELECT 1 FROM note_attachment na WHERE na.attachment_id = a.id) \
+               ORDER BY a.rowid DESC";
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![], |r| {
+        Ok((int_(r, 0)?, str_(r, 1)?, str_(r, 2)?, int_(r, 3)?, r.get::<_, Vec<u8>>(4)?))
+    })?;
+    let mut items = Vec::new();
+    for row in rows {
+        let (id, name, added_datetime, size_bytes, file) = row?;
+        if image_mime(&file).is_some() {
+            items.push(MediaItem { id, name, added_datetime, size_bytes });
+        }
+    }
+    Ok(items)
+}
+
+/// One media-library item's stored bytes (name + file), for previews and inline
+/// publishing. `None` when the id is unknown or no longer part of the library
+/// (linked elsewhere or not an image).
+pub fn media_bytes(conn: &Connection, attachment_id: i64) -> Result<Option<(String, Vec<u8>)>, Error> {
+    let sql = "SELECT a.name, a.file FROM attachment AS a \
+               WHERE a.id = ? AND a.file IS NOT NULL AND length(a.file) > 0 \
+                 AND NOT EXISTS (SELECT 1 FROM card_attachment ca WHERE ca.attachment_id = a.id) \
+                 AND NOT EXISTS (SELECT 1 FROM comment_attachment cma WHERE cma.attachment_id = a.id) \
+                 AND NOT EXISTS (SELECT 1 FROM note_attachment na WHERE na.attachment_id = a.id)";
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![attachment_id], |r| {
+        Ok((str_(r, 0)?, r.get::<_, Vec<u8>>(1)?))
+    })?;
+    for row in rows {
+        let (name, file) = row?;
+        if image_mime(&file).is_some() { return Ok(Some((name, file))); }
+    }
+    Ok(None)
+}
+
 /// All attachments linked to any comment on card `task_id` (`comment_attachment` join),
 /// with the full `file` BLOB so the UI can render image previews as data URLs. Returns
 /// `(comment_id, attachment)` pairs in attachment insertion order; one call covers every

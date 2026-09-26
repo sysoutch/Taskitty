@@ -12,7 +12,7 @@ use std::{path::PathBuf, sync::Arc};
 use axum::{
     body::Body,
     extract::{Query, Path, Request, State},
-    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
+    http::{header::{AUTHORIZATION, CONTENT_TYPE}, HeaderMap, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
     routing::{get, patch, post},
@@ -22,7 +22,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use getrandom::fill;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use taskitty_model::{Board, CardFilter, ExportFormat, ExportScope, List, Member, Tag, Task};
+use taskitty_model::{Board, CardFilter, ExportFormat, ExportScope, List, MediaItem, Member, Tag, Task};
 
 use crate::{db::AppDb, mutate, query, workspace, xworkspace};
 
@@ -807,6 +807,39 @@ async fn attach_comment(headers: HeaderMap, State(state): State<ApiState>, Path(
     Ok(Json(json!({ "comment_id": id, "attachment_id": attachment_id })))
 }
 
+/// Workspace media library (card 71): unlinked image attachments reusable as blog covers.
+async fn media_list(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Vec<MediaItem>>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    Ok(Json(db.with_conn(|conn| query::media_library(conn))?))
+}
+
+/// Uploads an image to the workspace media library. Only known image formats are accepted.
+async fn media_upload(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<UploadAttachment>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    let bytes = decode_attachment(&req)?;
+    if query::image_mime(&bytes).is_none() { return Err(ApiError::bad("only image files (PNG, JPEG, GIF or WebP) can be added to the media library")); }
+    let db = db_for(req.workspace.as_deref())?;
+    let id = db.with_conn(|conn| mutate::add_media_item(conn, req.name.trim(), &bytes))?;
+    Ok(Json(json!({ "id": id })))
+}
+
+/// One media item's raw bytes with a sniffed Content-Type (for CLI/LLM image downloads).
+async fn media_get(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Response, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    let item = db.with_conn(|conn| query::media_bytes(conn, id))?
+        .ok_or_else(|| ApiError::not_found("media item not found"))?;
+    let mime = query::image_mime(&item.1).unwrap_or("application/octet-stream");
+    Ok(([(CONTENT_TYPE, mime.to_string())], item.1).into_response())
+}
+
+/// Removes a media-library item. 404 when unknown or still linked to cards/comments/notes.
+async fn media_delete(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    let removed = db.with_conn(|conn| mutate::remove_media_item(conn, id))?;
+    if !removed { return Err(ApiError::not_found("media item not found")); }
+    Ok(Json(json!({ "id": id })))
+}
+
 async fn tags(headers: HeaderMap, State(state): State<ApiState>, Path(board_id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Vec<Tag>>, ApiError> {
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
     Ok(Json(db.with_conn(|conn| Ok::<_, rusqlite::Error>(query::load_board(conn, board_id)?.tags))?))
@@ -1489,6 +1522,9 @@ fn task_router() -> Router<ApiState> {
         .route("/v1/boards/{id}/move", post(move_board_api))
         .route("/v1/comments/{id}", patch(edit_comment).delete(delete_comment))
         .route("/v1/comments/{id}/attachments", post(attach_comment))
+        .route("/v1/media", post(media_list))
+        .route("/v1/media/upload", post(media_upload))
+        .route("/v1/media/{id}", post(media_get).delete(media_delete))
         .route("/v1/boards/{id}/tags", post(tags))
         .route("/v1/tags", post(create_tag))
         .route("/v1/tasks/{id}/tags", post(add_task_tag))
