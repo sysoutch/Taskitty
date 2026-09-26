@@ -82,9 +82,19 @@ pub fn close_task_context(m: AppModel) {
     }
 }
 
+/// Closes the stable board/list surface context menu overlay if open (task 6). Same
+/// model/DOM contract as [`close_task_context`]: every dismissal path that removes the
+/// overlay's `<details>` from the DOM must mirror this.
+pub fn close_surface_context(m: AppModel) {
+    if m.surface_context_menu.get_untracked().is_some() {
+        m.surface_context_menu.set(None);
+    }
+}
+
 fn close_transient_surfaces(m: AppModel) {
     close_open_popovers();
     close_task_context(m);
+    close_surface_context(m);
     m.settings_open.set(false);
     m.go_to_open.set(false);
     m.comments_task_id.set(None);
@@ -170,6 +180,17 @@ pub struct TaskContextMenu {
     pub y: f64,
 }
 
+/// Open board/list surface context menu state for the stable app-root overlay (task 6).
+/// Board and list options menus used to be inline `<details>` in the header/column; they now
+/// render outside every keyed subtree so lazy list remounts cannot detach them mid-interaction.
+#[derive(Clone)]
+pub enum SurfaceContextMenu {
+    /// The board options menu (previously the inline `.board-context` details).
+    Board { x: f64, y: f64 },
+    /// One list column's options menu (previously that column's inline `.list-context` details).
+    List { list_id: i64, x: f64, y: f64 },
+}
+
 #[derive(Clone, Copy)]
 pub struct AppModel {
     /// Sidebar summaries from `list_boards`.
@@ -227,6 +248,8 @@ pub struct AppModel {
     pub editing: RwSignal<Option<Task>>,
     /// Open card context menu rendered by the stable app-root overlay (task 148); None = closed.
     pub task_context_menu: RwSignal<Option<TaskContextMenu>>,
+    /// Open board/list surface context menu rendered by the stable app-root overlay (task 6); None = closed.
+    pub surface_context_menu: RwSignal<Option<SurfaceContextMenu>>,
     /// Card whose focused comments surface is open, independent of task details.
     pub comments_task_id: RwSignal<Option<i64>>,
     /// A pinned comments surface stays in its compact corner position.
@@ -770,6 +793,24 @@ pub async fn toggle_favorite_flow(m: AppModel, path: String) {
     }
 }
 
+/// Task 6: exports every board of one registered workspace as Markdown files
+/// (desktop only — browser mode has no per-workspace export endpoint and the
+/// IPC bridge returns a clear error). Downloads each file sequentially so
+/// browsers/desktops don't drop rapid programmatic downloads.
+pub async fn export_workspace_markdown_flow(m: AppModel, path: String) {
+    match crate::ipc::export_workspace_markdown(&path).await {
+        Ok(files) if files.is_empty() => set_status(m, "no Markdown files to export (workspace has no boards)".to_string()),
+        Ok(files) => {
+            if crate::board::download_files_sequential(&files).await.is_ok() {
+                set_status(m, format!("{} Markdown file(s) downloaded", files.len()));
+            } else {
+                set_status(m, "could not start markdown download".to_string());
+            }
+        }
+        Err(e) => set_status(m, format!("could not export workspace: {e}")),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Lazy board loading
 // ---------------------------------------------------------------------------
@@ -985,6 +1026,8 @@ pub fn select_board(m: AppModel, id: i64) {
     m.selected.set(id);
     // A card context menu belongs to the board it was opened on; switching boards closes it.
     close_task_context(m);
+    // Surface (board/list) menus belong to the previous board too — same cleanup rule.
+    close_surface_context(m);
     // Filters persist per board in browser storage; they never leak ids into a
     // different board and do not mutate the Unity-compatible SQLite schema.
     m.card_filter.set(crate::board::load_saved_filter(id));
@@ -2482,6 +2525,7 @@ pub fn App() -> impl IntoView {
         rename_text: RwSignal::new(String::new()),
         editing: RwSignal::new(None),
         task_context_menu: RwSignal::new(None),
+        surface_context_menu: RwSignal::new(None),
         comments_task_id: RwSignal::new(None),
         comments_pinned: RwSignal::new(false),
         board_settings_id: RwSignal::new(None),
@@ -2836,7 +2880,7 @@ pub fn App() -> impl IntoView {
                     .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
         .and_then(|element| element.closest("details.dismiss-on-outside[open]").ok().flatten())
                     .is_some();
-                if !is_inside_open_popover { close_open_popovers(); close_task_context(m); }
+                if !is_inside_open_popover { close_open_popovers(); close_task_context(m); close_surface_context(m); }
             }
             on:pointermove=move |ev| crate::board::pointer_drag_move(m, ev.client_x(), ev.client_y())
             on:pointerup=move |ev| crate::board::pointer_drag_finish(m, ev.client_x(), ev.client_y())
@@ -2849,6 +2893,8 @@ pub fn App() -> impl IntoView {
             {crate::board::TaskMoveOverlay(m)}
             // Task 148: stable host for the open card context menu, outside every keyed subtree.
             {crate::board::TaskContextMenuOverlay(m)}
+            // Task 6: stable host for the board/list surface context menus, same contract.
+            {crate::board::SurfaceContextOverlay(m)}
             { if let Some((task_id, _)) = detached_comments {
                 m.comments_task_id.set(Some(task_id));
                 view! { <div class="detached-comments">{crate::comments::CommentsSurface(m, true)}</div> }.into_any()

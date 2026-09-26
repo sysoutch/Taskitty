@@ -144,6 +144,10 @@ fn open_board(board_id: i64, state: State<'_, AppState>) -> Result<Board, String
 /// per file: a single combined board file for [`ExportFormat::Single`], or one
 /// file per visible list for [`ExportFormat::Lists`]. The frontend decides how
 /// to deliver them (download).
+///
+/// `workspace` targets another *registered* workspace database (task 6,
+/// workspace-scoped export); it must already exist in Taskitty's registry — the
+/// same rule as the local API's `db_for`. Without it the active database is used.
 #[tauri::command]
 fn export_markdown(
     board_id: i64,
@@ -152,10 +156,22 @@ fn export_markdown(
     list_id: Option<i64>,
     task_id: Option<i64>,
     filter: CardFilter,
+    workspace: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<Vec<(String, String)>, String> {
-    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
-    db.with_conn(|conn| query::markdown_export(conn, board_id, scope, format, list_id, task_id, &filter))
+    let run = |conn: &mut Connection| query::markdown_export(conn, board_id, scope, format, list_id, task_id, &filter);
+    match workspace.as_deref() {
+        Some(path) => {
+            // Explicit target: must be a registered workspace (same rule as the local API's db_for).
+            let registry = crate::workspace::Registry::load(&crate::workspace::registry_file());
+            if !registry.workspaces.iter().any(|known| crate::workspace::same_path_str(known, path)) {
+                return Err("workspace is not registered in Taskitty".into());
+            }
+            let db = AppDb::open(std::path::Path::new(path)).map_err(|e| e.to_string())?;
+            db.with_conn(run)
+        }
+        None => state.db.lock().unwrap_or_else(|e| e.into_inner()).with_conn(run),
+    }
 }
 
 #[tauri::command]

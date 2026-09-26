@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use leptos::prelude::*;
-use lucide_leptos::{ChevronRight, Folder, Pencil, Palette, Star, Trash2, X};
+use lucide_leptos::{ChevronRight, Download, Folder, Pencil, Palette, Star, Trash2, X};
 use wasm_bindgen::JsCast;
 
 use crate::app::{self, AppModel};
@@ -281,6 +281,17 @@ fn ws_row(m: AppModel, w: ipc::WorkspaceEntry, groups: Vec<ipc::WorkspaceGroup>)
             <Star size=16 />
         </button>
     };
+    // Task 6: compact per-workspace Markdown export (desktop only; browser mode
+    // shows a clear error via the flow). Exports every board of this workspace.
+    let export_path = w.path.clone();
+    let name_exp = name.clone();
+    let m_exp = m.clone();
+    let export_button = view! {
+        <button class="icon-btn" title=format!("Export all boards of {} as Markdown", name_exp) aria-label=format!("Export workspace {name_exp} as Markdown") on:click=move |_| {
+            let p = export_path.clone();
+            leptos::task::spawn_local(async move { app::export_workspace_markdown_flow(m_exp, p).await });
+        }><Download size=16 /></button>
+    };
     // Trailing cell: the default workspace is locked, others get a remove button.
     let trailing = if is_default {
         view! { <span class="muted small">default</span> }.into_any()
@@ -300,6 +311,7 @@ fn ws_row(m: AppModel, w: ipc::WorkspaceEntry, groups: Vec<ipc::WorkspaceGroup>)
             </div>
             {group_select}
             {star_button}
+            {export_button}
             {trailing}
         </div>
     }

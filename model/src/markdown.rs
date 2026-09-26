@@ -285,7 +285,7 @@ pub fn render_task(task: &Task, list_name: Option<&str>, now_iso: &str) -> Strin
 }
 /// The scope of one export request. Shared by the Tauri command, the local
 /// API and the CLI so every surface accepts the same values (`"board"`,
-/// `"list"`, `"task"`).
+/// `"list"`, `"task"`, `"workspace"`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ExportScope {
@@ -296,6 +296,9 @@ pub enum ExportScope {
     /// One card with full detail; filters do not apply to an explicitly
     /// requested single card.
     Task,
+    /// Every board of the workspace database (task 6); `board_id`, `list_id`
+    /// and `task_id` are ignored. Rendered by [`render_workspace`].
+    Workspace,
 }
 
 impl std::fmt::Display for ExportScope {
@@ -304,6 +307,7 @@ impl std::fmt::Display for ExportScope {
             ExportScope::Board => "board",
             ExportScope::List => "list",
             ExportScope::Task => "task",
+            ExportScope::Workspace => "workspace",
         };
         f.write_str(name)
     }
@@ -317,7 +321,8 @@ impl std::str::FromStr for ExportScope {
             "board" => Ok(ExportScope::Board),
             "list" => Ok(ExportScope::List),
             "task" => Ok(ExportScope::Task),
-            other => Err(format!("unknown export scope '{other}' (expected board, list or task)")),
+            "workspace" => Ok(ExportScope::Workspace),
+            other => Err(format!("unknown export scope '{other}' (expected board, list, task or workspace)")),
         }
     }
 }
@@ -327,6 +332,8 @@ impl std::str::FromStr for ExportScope {
 /// - [`ExportScope::Board`] → [`render_board`] with `filter`.
 /// - [`ExportScope::List`] → requires `list_id`; that list's cards are filtered.
 /// - [`ExportScope::Task`] → requires `task_id`; full card detail, no filter.
+/// - [`ExportScope::Workspace`] → rejected here; it spans every board of the
+///   database and is rendered by [`render_workspace`].
 pub fn render_scope(
     board: &Board,
     scope: ExportScope,
@@ -355,6 +362,7 @@ pub fn render_scope(
             }
             Err(format!("task {id} not found on board '{}' (id={})", board.name, board.id))
         }
+        ExportScope::Workspace => Err("scope 'workspace' spans every board of the database; use render_workspace".to_string()),
     }
 }
 
@@ -401,6 +409,23 @@ pub fn render_board_lists(board: &Board, filter: &CardFilter, now_iso: &str) -> 
         let (cards, _omitted) = filtered_cards(list, filter, now_iso);
         for task in cards {
             files.push((format!("task-{}.md", task.id), render_task(task, Some(&list.name), now_iso)));
+        }
+    }
+    files
+}
+
+/// One `(filename, markdown)` pair per file for a whole-workspace export (task 6).
+/// Every board of the workspace is exported in database order; with
+/// [`ExportFormat::Single`] each contributes its compact index file and with
+/// [`ExportFormat::Lists`] the full per-list/per-card set from
+/// [`render_board_lists`]. Filenames stay unique across boards because they are
+/// keyed by globally unique board/list/task ids.
+pub fn render_workspace(boards: &[Board], format: ExportFormat, filter: &CardFilter, now_iso: &str) -> Vec<(String, String)> {
+    let mut files = Vec::new();
+    for board in boards {
+        match format {
+            ExportFormat::Single => files.push((format!("board-{}.md", board.id), render_board(board, filter, now_iso))),
+            ExportFormat::Lists => files.extend(render_board_lists(board, filter, now_iso)),
         }
     }
     files

@@ -20,82 +20,34 @@ use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 
 use crate::app::{confirm, event_target_value, now_ms, refresh_board, refresh_boards, set_busy_status, set_error_status, set_status, stop_propagation, AppModel, PointerDrag, RenameTarget};
 
-/// Opens the element's existing contextual `<details>` menu on a native
-/// right-click, preserving the same menu for pointer and keyboard users. Board and list
-/// menus only — card menus render in the stable app-root overlay (see
-/// [`open_task_context_menu`]).
-fn open_context_menu(m: AppModel, ev: &web_sys::MouseEvent, selector: &str) {
+/// Opens the stable app-root surface context menu for a board or list column (task 6), anchored at the cursor. Board and list options used to be inline `<details>` in the header/column; they now render outside every keyed subtree, driven by [`AppModel::surface_context_menu`]. Exactly one context surface is visible: peers are swept before this opens, and a previously open surface overlay of its own is deliberately NOT swept so a Some→Some state change patches it in place instead of desyncing model/DOM.
+pub fn open_surface_context_menu(m: AppModel, menu: crate::app::SurfaceContextMenu, ev: &web_sys::MouseEvent) {
     ev.prevent_default();
-    // Native details menus are transient. Closing peers before opening this
-    // one guarantees a single visible context surface across board/list/card. The card
-    // overlay is excluded from the sweep and closed through model state below so its
-    // DOM node unmounts cleanly instead of being left closed-but-mounted.
+    // Close any other open <details> context menu so exactly one is visible at a time (same rule as before). The surface overlay itself is excluded from the sweep and closed through model state below.
     if let Some(document) = web_sys::window().and_then(|window| window.document()) {
-        if let Ok(open) = document.query_selector_all("details.dismiss-on-outside[open]:not(.task-context)") {
+        if let Ok(open) = document.query_selector_all("details.dismiss-on-outside[open]:not(.task-context):not(.surface-context)") {
             for index in 0..open.length() { if let Some(el) = open.item(index).and_then(|node| node.dyn_into::<web_sys::Element>().ok()) { let _ = el.remove_attribute("open"); } }
         }
     }
+    // The card overlay is a model-driven sibling: close it through state so its DOM node unmounts cleanly.
     crate::app::close_task_context(m);
-    let menu = match ev.current_target() {
-        Some(target) => {
-            let element = target.dyn_ref::<web_sys::Element>();
-            // The right-clicked element itself may be the menu (right-clicking a ⋮ summary keeps it open); `querySelector` never matches the element it is called on.
-            if element.is_some_and(|el| el.matches(selector).unwrap_or(false)) {
-                element.cloned()
-            } else if let Some(el) = element {
-                match el.query_selector(selector) {
-                    Ok(Some(menu)) => Some(menu),
-                    _ => find_unique_context_menu(selector),
-                }
-            } else {
-                None
+    m.surface_context_menu.set(Some(menu));
+    let x = ev.client_x();
+    let y = ev.client_y();
+    // The overlay commits with this signal set (Leptos flushes before the next frame), so a rAF clamp finds it — same bottom-edge re-anchoring every other context menu gets.
+    if let Some(window) = web_sys::window() {
+        let frame_window = window.clone();
+        let frame = Closure::once(move |_ts: f64| {
+            let Some(document) = frame_window.document() else { return };
+            if let Ok(Some(menu)) = document.query_selector(".surface-context-overlay") {
+                clamp_context_menu_to_viewport(&menu, x as f64, y as f64);
             }
-        }
-        None => return,
-    };
-    if let Some(menu) = menu {
-        let _ = menu.set_attribute("open", "");
-        let x = ev.client_x();
-        let y = ev.client_y();
-        let _ = menu.set_attribute("style", &format!("--context-x:{x}px;--context-y:{y}px"));
-        clamp_context_menu_to_viewport(&menu, x as f64, y as f64);
-        // A descendant handler already opened the right menu for this gesture (e.g. a list column's own contextmenu). Letting the event keep bubbling would run an ancestor handler whose peer sweep closes the menu in the same millisecond it was opened.
-        ev.stop_propagation();
+        });
+        let _ = window.request_animation_frame(frame.as_ref().unchecked_ref());
+        frame.forget();
     }
-}
-
-/// Document-wide fallback for context-menu lookups: a scoped lookup misses right-clicks on the board's empty area, where `.board-context` lives in a sibling header rather than under `.lists`. Only used when unambiguous (exactly one match), so a list whose menu is not rendered (rename/search mode) never opens another list's menu.
-fn find_unique_context_menu(selector: &str) -> Option<web_sys::Element> {
-    web_sys::window()
-        .and_then(|window| window.document())
-        .and_then(|document| document.query_selector_all(selector).ok())
-        .filter(|matches| matches.length() == 1)
-        .and_then(|matches| matches.item(0))
-        .and_then(|node| node.dyn_into::<web_sys::Element>().ok())
-}
-
-/// ⋮ summary clicks rely on the browser's native `<details>` toggle and never set `--context-x/--context-y` — only right-clicks do. Without them `.context-popover`'s fixed positioning falls back to its static position, which is off-screen for lists that are horizontally scrolled out of view (the popover landed at x≈2701 on a 1249px viewport). Anchor the popover to the trigger's rect before opening; CSS clamps keep it inside the viewport.
-fn anchor_context_menu_to_trigger(menu: &web_sys::Element) {
-    let Some(summary) = menu.first_element_child().and_then(|node| node.dyn_into::<web_sys::Element>().ok()) else { return };
-    let rect = summary.get_bounding_client_rect();
-    // Right-align the 210px popover with the ⋮ (it sits at the right edge of list headers) and drop it just below.
-    let x = (rect.right() - 210.0).max(8.0);
-    let y = rect.bottom() + 4.0;
-    let _ = menu.set_attribute("style", &format!("--context-x:{x:.1}px;--context-y:{y:.1}px"));
-}
-
-/// Click handling for the ⋮-triggered `<details>` menus (board and list). JS owns the open state: the UA's post-dispatch toggle is suppressed — without it, manually closing an open menu would be undone by the browser re-opening it on the same click. A closed menu opens anchored to its trigger; a click inside an open one dismisses it (menu items included), as before.
-fn toggle_context_menu(m: AppModel, ev: &web_sys::MouseEvent) {
-    ev.prevent_default();
-    let Some(target) = ev.current_target() else { return };
-    let Some(menu) = target.dyn_ref::<web_sys::Element>() else { return };
-    let was_open = menu.has_attribute("open");
-    close_context_menu_peers(m);
-    stop_propagation(ev);
-    if !was_open {
-        anchor_context_menu_to_trigger(menu);
-        let _ = menu.set_attribute("open", "");
-    }
+    // A descendant handler already opened the right menu for this gesture (e.g. a list column's own contextmenu). Letting the event keep bubbling would run an ancestor handler whose peer sweep closes the menu in the same millisecond it was opened.
+    ev.stop_propagation();
 }
 
 /// The context popover is `position:fixed` and anchored to the cursor through CSS custom
@@ -124,19 +76,6 @@ fn clamp_context_menu_to_viewport(menu: &web_sys::Element, x: f64, y: f64) {
     frame.forget();
 }
 
-/// Summary clicks use the browser's native `<details>` toggle after the click
-/// handler runs. Close all peers first so that default toggle opens only this
-/// menu; right-click uses the same peer-clearing rule above. Also closes the stable
-/// task-context overlay through model state (task 148) so it unmounts with its DOM node.
-fn close_context_menu_peers(m: AppModel) {
-    if let Some(document) = web_sys::window().and_then(|window| window.document()) {
-        if let Ok(open) = document.query_selector_all("details.context-menu[open]") {
-            for index in 0..open.length() { if let Some(element) = open.item(index).and_then(|node| node.dyn_into::<web_sys::Element>().ok()) { let _ = element.remove_attribute("open"); } }
-        }
-    }
-    crate::app::close_task_context(m);
-}
-
 /// Opens the stable app-root card context menu for this task (task 148). The menu renders
 /// outside the keyed card subtree, so lazy list refetches/evictions that replace card DOM
 /// nodes can no longer detach an open menu mid-interaction. Position is anchored to the
@@ -145,12 +84,14 @@ fn close_context_menu_peers(m: AppModel) {
 pub fn open_task_context_menu(m: AppModel, task: Task, list_id: i64, ev: &web_sys::MouseEvent) {
     // Close board/list menus (DOM details). A previously open card overlay is deliberately
     // NOT swept here: its `open` attribute must stay intact so the Some→Some state change
-    // patches it in place instead of desyncing model and DOM.
+    // patches it in place instead of desyncing model and DOM. The surface overlay is a
+    // model-driven sibling too, so it closes through state below rather than an attribute sweep.
     if let Some(document) = web_sys::window().and_then(|window| window.document()) {
-        if let Ok(open) = document.query_selector_all("details.dismiss-on-outside[open]:not(.task-context)") {
+        if let Ok(open) = document.query_selector_all("details.dismiss-on-outside[open]:not(.task-context):not(.surface-context)") {
             for index in 0..open.length() { if let Some(el) = open.item(index).and_then(|node| node.dyn_into::<web_sys::Element>().ok()) { let _ = el.remove_attribute("open"); } }
         }
     }
+    crate::app::close_surface_context(m);
     let x = ev.client_x();
     let y = ev.client_y();
     m.task_context_menu.set(Some(crate::app::TaskContextMenu { task, list_id, x: x as f64, y: y as f64 }));
@@ -1609,7 +1550,7 @@ pub fn BoardArea(m: AppModel) -> impl IntoView {
                 view! {
                     <div
                         class="lists"
-                        on:contextmenu=move |ev| open_context_menu(m, &ev, ".board-context")
+                        on:contextmenu=move |ev| open_surface_context_menu(m, crate::app::SurfaceContextMenu::Board { x: ev.client_x() as f64, y: ev.client_y() as f64 }, &ev)
                         on:pointerdown=move |ev| begin_board_pan(m, &ev)
                         on:scroll=move |ev| {
                             if let Some(target) = ev.current_target() {
@@ -1692,16 +1633,11 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
     // Owned snapshots for the 'static reactive closures below (the `b` borrow
     // cannot escape into them); each closure moves its own copy.
     let panel_board = b.clone();
-    // Board exports live in the shared board context menu: markdown renders
-    // natively from the full DB graph, text/HTML snapshot the loaded UI state.
-    let export_md_id = b.id;
-    let export_text_board = panel_board.clone();
-    let export_html_board = panel_board.clone();
     // Evaluated once per header build (the snapshot is static here); kept out of the
     // reactive block below so that closure never captures the non-Copy `b` by value.
     let show_tag_preset = b.tags.is_empty();
     view! {
-        <header class="board-header" on:contextmenu=move |ev| open_context_menu(m, &ev, ".board-context")>
+        <header class="board-header" on:contextmenu=move |ev| open_surface_context_menu(m, crate::app::SurfaceContextMenu::Board { x: ev.client_x() as f64, y: ev.client_y() as f64 }, &ev)>
             <div class="board-title-block">
                 <div class="board-title-row"><h2>{b.name.clone()}</h2><button class="star-btn" title="Favourite board" aria-label="Favourite board"><Star size=18 /></button></div>
                 <p>{description}</p>
@@ -1713,22 +1649,8 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
         // the closure's captured Board values — moving a captured value on every call
         // would make this reactive block FnOnce.
         let panel_board = panel_board.clone();
-        let export_text_board = export_text_board.clone();
-        let export_html_board = export_html_board.clone();
         view! {
-                <details class="context-menu dismiss-on-outside board-context" on:click=move |ev| toggle_context_menu(m, &ev) on:contextmenu=move |ev| open_context_menu(m, &ev, ".board-context")>
-                    <summary title="Board options"><EllipsisVertical size=18 /></summary>
-                    <div class="context-popover">
-                        <button type="button" on:click=move |_| m.filter_panel_open.update(|open| *open = !*open)><Star size=14 />"Filter cards"</button>
-                        <button type="button" on:click=move |_| set_status(m, "Use Workflow routing below the board header")><Play size=14 />"Workflow routing"</button>
-                        <button type="button" on:click=move |_| set_status(m, "Use Bulk list operations below the board header")><Copy size=14 />"Bulk list operations"</button>
-                        <div class="context-section">"Export"</div>
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(export_md_id, "board", "single", None, None, &m2.card_filter.get_untracked()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&f.filename, &f.markdown).is_ok()) { set_status(m2, "Markdown export download started"); } else { set_status(m2, "could not start markdown download"); } }, Err(e) => set_status(m2, format!("could not export board: {e}")) } }); }><FileText size=14 />"Export markdown (board)"</button>
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(export_md_id, "board", "lists", None, None, &m2.card_filter.get_untracked()).await { Ok(files) => { if files.is_empty() { set_status(m2, "no Markdown files to export"); } else if download_files_sequential(&files).await.is_ok() { set_status(m2, format!("{} Markdown file(s) downloaded", files.len())); } else { set_status(m2, "could not start markdown download"); } }, Err(e) => set_status(m2, format!("could not export board: {e}")) } }); }><FileText size=14 />"Export markdown (board, lists & tasks)"</button>
-                        <button type="button" on:click=move |_| match download_board_export(&export_text_board, false) { Ok(()) => set_status(m.clone(), "Text export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) }><Download size=14 />"Export text"</button>
-                        <button type="button" on:click=move |_| match download_board_export(&export_html_board, true) { Ok(()) => set_status(m.clone(), "HTML export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) }><Download size=14 />"Export HTML"</button>
-                    </div>
-                </details>
+                <button class="board-options-trigger" title="Board options" aria-label="Board options" on:click=move |ev| { stop_propagation(&ev); open_surface_context_menu(m, crate::app::SurfaceContextMenu::Board { x: ev.client_x() as f64, y: ev.client_y() as f64 }, &ev) }><EllipsisVertical size=18 /></button>
                 <div class="filter-anchor">
                     <button
                         class="btn quiet"
@@ -1924,8 +1846,9 @@ async fn download_delay(ms: u64) {
 
 /// Downloads several text files one after another. Browsers throttle rapid,
 /// programmatic downloads, so a short pause between each click keeps them from
-/// being silently dropped (used by the per-list Markdown export).
-async fn download_files_sequential(files: &[crate::ipc::ExportFile]) -> Result<(), String> {
+/// being silently dropped (used by the per-list Markdown export and the
+/// workspace-scoped export in `app::export_workspace_markdown_flow`).
+pub async fn download_files_sequential(files: &[crate::ipc::ExportFile]) -> Result<(), String> {
     for file in files {
         download_text_file(&file.filename, &file.markdown)?;
         download_delay(350).await;
@@ -1994,7 +1917,7 @@ class:list-parked=move || !column_render(&m, lid)
 // should end after their content instead of forming empty dark columns.
 class:list-needs-scroll=move || m.list_state.get().get(&lid).is_some_and(|state| state.total > 4)
 class:list-scroll-candidate=move || m.list_state.get().get(&lid).is_some_and(|state| state.total == 4)
-on:contextmenu=move |ev| open_context_menu(m, &ev, ".list-context")
+on:contextmenu=move |ev| open_surface_context_menu(m, crate::app::SurfaceContextMenu::List { list_id: lid, x: ev.client_x() as f64, y: ev.client_y() as f64 }, &ev)
 class:list-drop-target=move || m.drag_hover_list.get() == Some(lid)
 // List colors (card 149) can change while the shell is alive, so read the top-border style live like name/hidden.
 style=move || column_top_color_now(&m, lid)
@@ -2075,14 +1998,6 @@ on:dragend=move |_| m.dragging_list.set(None)
                 }}
                 { move || if m.rename_target.get() != Some(RenameTarget::List(lid)) && m.list_search_target.get() != Some(lid) {
                     let m2 = m.clone();
-                    // List color controls (card 149): read from the live board graph so swatch active-state tracks saves.
-                    let list_color_now: Option<(bool, String)> = m.board.get().and_then(|b| b.lists.into_iter().find(|x| x.id == lid)).map(|l| (l.has_color, l.color.clone().unwrap_or_default()));
-                    let has_list_color = list_color_now.as_ref().is_some_and(|(has, _)| *has);
-                    let list_custom_value: String = list_color_now.as_ref().and_then(|(_, c)| Some(c.clone())).filter(|c| c.starts_with('#') && c.len() == 7).unwrap_or_else(|| TASK_COLOR_PRESETS[0].to_string());
-                    let list_swatches: Vec<(String, String, String, String)> = TASK_COLOR_PRESETS.iter().map(|hex| {
-                        let active = has_list_color && list_color_now.as_ref().and_then(|(_, c)| Some(c.clone())).as_deref().is_some_and(|c| c.eq_ignore_ascii_case(hex));
-                        (if active { "color-swatch active".to_string() } else { "color-swatch".to_string() }, format!("background:{hex};"), format!("Set list color to {hex}"), hex.to_string())
-                    }).collect();
                     view! {
                         <button class="icon-btn" title="Rename list" on:click=move |ev| {
                             stop_propagation(&ev);
@@ -2121,18 +2036,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                                 leptos::task::spawn_local(async move { remove_list_flow(m2, lid).await });
                             }
                         }>{ "\u{1F5D1}".to_string() }</button>
-                        <details class="context-menu dismiss-on-outside list-context" on:click=move |ev| toggle_context_menu(m, &ev) on:contextmenu=move |ev| open_context_menu(m, &ev, ".list-context")>
-                            <summary title="List options"><EllipsisVertical size=17 /></summary>
-                            <div class="context-popover">
-                                <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { add_task_flow(m2, lid, "New Task".to_string(), Vec::new()).await; }); }><Play size=14 />{"New task"}</button>
-                                <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { if let Some(board_id) = m2.board.get().map(|b| b.id) { match crate::ipc::export_markdown(board_id, "list", "single", Some(lid), None, &m2.card_filter.get()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&format!("taskitty-list-{lid}.md"), &f.markdown).is_ok()) { set_status(m2, "List markdown export started"); } else { set_status(m2, "could not start list export download"); } }, Err(e) => set_status(m2, format!("could not export list: {e}")) } } }); }><FileText size=14 />{"Export as markdown"}</button>
-                                <div class="context-section">"Color"</div>
-                                <div class="color-row">{list_swatches.iter().map(|(swatch_class, style, title, hex)| { let m2 = m.clone(); let hex2 = hex.to_string(); view! { <button type="button" class=swatch_class.clone() style=style.clone() title=title.clone() on:click=move |_| { let m3 = m2.clone(); let value = hex2.clone(); leptos::task::spawn_local(async move { apply_list_color(m3, lid, true, value).await; }); }/> }}).collect::<Vec<_>>()}</div>
-                                <div class="color-row"><label class="color-custom"><input type="color" value=list_custom_value.clone() on:change=move |ev| { let hex = crate::app::event_target_value(&ev); if !hex.starts_with('#') || hex.len() != 7 { return; } let m2 = m.clone(); leptos::task::spawn_local(async move { apply_list_color(m2, lid, true, hex).await }); }/><span>"Custom"</span></label>{if has_list_color { view! { <button type="button" on:click=move |_| { let keep = list_custom_value.clone(); let m2 = m.clone(); leptos::task::spawn_local(async move { apply_list_color(m2, lid, false, keep).await }); }>{"No color"}</button> }.into_any() } else { view! {}.into_any() }}</div>
-                                <button type="button" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::set_list_hidden(lid, !column_is_hidden(&m2, lid)).await { Ok(()) => { refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not update list: {e}")) } }); }><Eye size=14 />{move || if column_is_hidden(&m, lid) { "Show list" } else { "Hide list" }}</button>
-                                <button class="danger" type="button" on:click=move |_| { if confirm("Delete this list and all its cards?") { let m2 = m.clone(); leptos::task::spawn_local(async move { remove_list_flow(m2, lid).await; }); } }><Trash2 size=14 />{"Remove list"}</button>
-                            </div>
-                        </details>
+                        <button class="icon-btn list-options-trigger" title="List options" aria-label="List options" on:click=move |ev| { stop_propagation(&ev); open_surface_context_menu(m, crate::app::SurfaceContextMenu::List { list_id: lid, x: ev.client_x() as f64, y: ev.client_y() as f64 }, &ev) }><EllipsisVertical size=17 /></button>
                     }.into_any()
                 } else {
                     view! {}.into_any()
@@ -3031,6 +2935,70 @@ crate::app::remove_task_local(m2.clone(), task_id); if let Some(l) = lid { crate
                 </details>
             }
         })}
+    }
+}
+
+/// Stable app-root host for the open board/list surface context menus (task 6). Board and list options used to be inline `<details>` in the header/column; keyed column rebuilds (rename, search mode, lazy refetch) could replace that DOM mid-interaction. The overlay lives outside every keyed subtree and is driven by [`AppModel::surface_context_menu`], so only explicit close paths (outside click, Escape, peer menus, view/board switches, or a menu action) remove it.
+pub fn SurfaceContextOverlay(m: AppModel) -> impl IntoView {
+    // Leaving the Boards view closes the menu; an effect keeps model and DOM in sync for every switch path without patching each caller.
+    let m2 = m;
+    create_effect(move |_| {
+        if m2.active_view.get() != crate::app::MainView::Boards && m2.surface_context_menu.get().is_some() {
+            m2.surface_context_menu.set(None);
+        }
+    });
+    view! {
+        {move || match m.surface_context_menu.get() {
+            Some(crate::app::SurfaceContextMenu::Board { x, y }) => {
+                let board = m.board.get();
+                match board {
+                    // Text/HTML exports snapshot the loaded UI state (same rule as before); markdown renders natively from the full DB graph.
+                    Some(b) => {
+                        let export_text_board = b.clone();
+                        let export_html_board = b.clone();
+                        view! {
+                            <details class="context-menu dismiss-on-outside surface-context surface-context-overlay" open style=format!("--context-x:{x:.1}px;--context-y:{y:.1}px") on:click=move |ev| stop_propagation(&ev)>
+                                <div class="context-popover">
+                                    <button type="button" on:click=move |_| { crate::app::close_surface_context(m); m.filter_panel_open.update(|open| *open = !*open); }><Star size=14 />{"Filter cards"}</button>
+                                    <button type="button" on:click=move |_| { crate::app::close_surface_context(m); set_status(m, "Use Workflow routing below the board header"); }><Play size=14 />{"Workflow routing"}</button>
+                                    <button type="button" on:click=move |_| { crate::app::close_surface_context(m); set_status(m, "Use Bulk list operations below the board header"); }><Copy size=14 />{"Bulk list operations"}</button>
+                                    <div class="context-section">"Export"</div>
+                                    <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(b.id, "board", "single", None, None, &m.card_filter.get_untracked()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&f.filename, &f.markdown).is_ok()) { set_status(m, "Markdown export download started"); } else { set_status(m, "could not start markdown download"); } }, Err(e) => set_status(m, format!("could not export board: {e}")) } }); }><FileText size=14 />{"Export markdown (board)"}</button>
+                                    <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(b.id, "board", "lists", None, None, &m.card_filter.get_untracked()).await { Ok(files) => { if files.is_empty() { set_status(m, "no Markdown files to export"); } else if download_files_sequential(&files).await.is_ok() { set_status(m, format!("{} Markdown file(s) downloaded", files.len())); } else { set_status(m, "could not start markdown download"); } }, Err(e) => set_status(m, format!("could not export board: {e}")) } }); }><FileText size=14 />{"Export markdown (board, lists & tasks)"}</button>
+                                    <button type="button" on:click=move |_| { crate::app::close_surface_context(m); match download_board_export(&export_text_board, false) { Ok(()) => set_status(m, "Text export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) } }><Download size=14 />{"Export text"}</button>
+                                    <button type="button" on:click=move |_| { crate::app::close_surface_context(m); match download_board_export(&export_html_board, true) { Ok(()) => set_status(m, "HTML export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) } }><Download size=14 />{"Export HTML"}</button>
+                                </div>
+                            </details>
+                        }.into_any()
+                    }
+                    None => view! {}.into_any(),
+                }
+            }
+            Some(crate::app::SurfaceContextMenu::List { list_id, x, y }) => {
+                // Same derivations the inline menu used to do, now from the live board graph so swatch active-state tracks saves.
+                let list_color_now: Option<(bool, String)> = m.board.get().and_then(|b| b.lists.into_iter().find(|l2| l2.id == list_id)).map(|l| (l.has_color, l.color.clone().unwrap_or_default()));
+                let has_list_color = list_color_now.as_ref().is_some_and(|(has, _)| *has);
+                let list_custom_value: String = list_color_now.as_ref().and_then(|(_, c)| Some(c.clone())).filter(|c| c.starts_with('#') && c.len() == 7).unwrap_or_else(|| TASK_COLOR_PRESETS[0].to_string());
+                let list_swatches: Vec<(String, String, String, String)> = TASK_COLOR_PRESETS.iter().map(|hex| {
+                    let active = has_list_color && list_color_now.as_ref().and_then(|(_, c)| Some(c.clone())).as_deref().is_some_and(|c| c.eq_ignore_ascii_case(hex));
+                    (if active { "color-swatch active".to_string() } else { "color-swatch".to_string() }, format!("background:{hex};"), format!("Set list color to {hex}"), hex.to_string())
+                }).collect();
+                view! {
+                    <details class="context-menu dismiss-on-outside surface-context surface-context-overlay" open style=format!("--context-x:{x:.1}px;--context-y:{y:.1}px") on:click=move |ev| stop_propagation(&ev)>
+                        <div class="context-popover">
+                            <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { add_task_flow(m, list_id, "New Task".to_string(), Vec::new()).await; }); }><Play size=14 />{"New task"}</button>
+                            <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { if let Some(board_id) = m.board.get_untracked().map(|b| b.id) { match crate::ipc::export_markdown(board_id, "list", "single", Some(list_id), None, &m.card_filter.get_untracked()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&format!("taskitty-list-{list_id}.md"), &f.markdown).is_ok()) { set_status(m, "List markdown export started"); } else { set_status(m, "could not start list export download"); } }, Err(e) => set_status(m, format!("could not export list: {e}")) } } }); }><FileText size=14 />{"Export as markdown"}</button>
+                            <div class="context-section">"Color"</div>
+                            <div class="color-row">{list_swatches.iter().map(|(swatch_class, style, title, hex)| { let hex2 = hex.to_string(); view! { <button type="button" class=swatch_class.clone() style=style.clone() title=title.clone() on:click=move |_| { crate::app::close_surface_context(m); let value = hex2.clone(); leptos::task::spawn_local(async move { apply_list_color(m, list_id, true, value).await; }); }/> }}).collect::<Vec<_>>()}</div>
+                            <div class="color-row"><label class="color-custom"><input type="color" value=list_custom_value.clone() on:change=move |ev| { let hex = crate::app::event_target_value(&ev); if !hex.starts_with('#') || hex.len() != 7 { return; } crate::app::close_surface_context(m); leptos::task::spawn_local(async move { apply_list_color(m, list_id, true, hex).await }); }/><span>"Custom"</span></label>{if has_list_color { view! { <button type="button" on:click=move |_| { let keep = list_custom_value.clone(); crate::app::close_surface_context(m); leptos::task::spawn_local(async move { apply_list_color(m, list_id, false, keep).await }); }>{"No color"}</button> }.into_any() } else { view! {}.into_any() }}</div>
+                            <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { match crate::ipc::set_list_hidden(list_id, !column_is_hidden(&m, list_id)).await { Ok(()) => { refresh_board(m).await; }, Err(e) => set_status(m, format!("could not update list: {e}")) } }); }><Eye size=14 />{move || if column_is_hidden(&m, list_id) { "Show list" } else { "Hide list" }}</button>
+                            <button class="danger" type="button" on:click=move |_| { if confirm("Delete this list and all its cards?") { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { remove_list_flow(m, list_id).await; }); } }><Trash2 size=14 />{"Remove list"}</button>
+                        </div>
+                    </details>
+                }.into_any()
+            }
+            None => view! {}.into_any(),
+        }}
     }
 }
 

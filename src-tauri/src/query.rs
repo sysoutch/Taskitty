@@ -589,6 +589,8 @@ fn attach_task_details(conn: &Connection, tasks: &mut [Task]) -> Result<(), Erro
 /// - [`ExportFormat::Single`] → one combined file (the historical behavior).
 /// - [`ExportFormat::Lists`] → one `(filename, markdown)` pair per visible list;
 ///   only meaningful for board scope (list/task scopes fall back to single).
+/// - [`ExportScope::Workspace`] (task 6) ignores `board_id`/`list_id`/`task_id`
+///   and exports every board of the database.
 pub fn markdown_export(
     conn: &Connection,
     board_id: i64,
@@ -598,8 +600,17 @@ pub fn markdown_export(
     task_id: Option<i64>,
     filter: &CardFilter,
 ) -> Result<Vec<(String, String)>, String> {
-    let board = load_board(conn, board_id).map_err(|e| e.to_string())?;
     let now_iso = crate::db::now_utc();
+    // Workspace scope spans the whole database, so it loads every board instead of one.
+    if matches!(scope, ExportScope::Workspace) {
+        let layout = list_boards(conn).map_err(|e| e.to_string())?;
+        let mut boards = Vec::with_capacity(layout.len());
+        for meta in &layout {
+            boards.push(load_board(conn, meta.id).map_err(|e| e.to_string())?);
+        }
+        return Ok(taskitty_model::markdown::render_workspace(&boards, format, filter, &now_iso));
+    }
+    let board = load_board(conn, board_id).map_err(|e| e.to_string())?;
     match (scope, format) {
         (ExportScope::Board, ExportFormat::Lists) => Ok(taskitty_model::markdown::render_board_lists(&board, filter, &now_iso)),
         _ => {
@@ -608,6 +619,8 @@ pub fn markdown_export(
                 ExportScope::Board => format!("board-{board_id}.md"),
                 ExportScope::List => format!("list-{}.md", list_id.unwrap_or(0)),
                 ExportScope::Task => format!("task-{}.md", task_id.unwrap_or(0)),
+                // Workspace returns above; keep the match exhaustive.
+                ExportScope::Workspace => unreachable!("workspace scope is handled before this point"),
             };
             Ok(vec![(filename, markdown)])
         }

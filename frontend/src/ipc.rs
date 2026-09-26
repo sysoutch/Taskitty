@@ -221,6 +221,24 @@ pub async fn export_markdown(board_id: i64, scope: &str, format: &str, list_id: 
     invoke::<Vec<ExportFile>>("export_markdown", args).await
 }
 
+/// Task 6: exports *every board* of one registered workspace as Markdown
+/// (scope `"workspace"`, compact single-file-per-board format). Desktop only —
+/// the browser mode has no per-workspace export endpoint, so it returns a clear
+/// error instead. `board_id`/`list_id`/`task_id` are ignored by this scope.
+pub async fn export_workspace_markdown(workspace_path: &str) -> Result<Vec<ExportFile>, String> {
+    if !is_tauri() {
+        return Err("workspace Markdown export is available in the desktop app only".to_string());
+    }
+    let mut args = Map::new();
+    args.insert("boardId".into(), serde_json::json!(0)); // ignored for workspace scope
+    args.insert("scope".into(), Value::String("workspace".to_string()));
+    args.insert("format".into(), Value::String("single".to_string()));
+    let filter = crate::board::CardFilter::default();
+    args.insert("filter".into(), serde_json::to_value(&filter).map_err(|e| e.to_string())?);
+    args.insert("workspace".into(), Value::String(workspace_path.to_string()));
+    invoke::<Vec<ExportFile>>("export_markdown", args).await
+}
+
 pub async fn create_board(name: String, description: Option<String>) -> Result<i64, String> {
     if !is_tauri() {
         return browser_post(

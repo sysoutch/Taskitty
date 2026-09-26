@@ -129,7 +129,7 @@
   .board-title-block { flex:1 1 220px; min-width:0; width:auto; }
   .board-summary { flex:none; width:auto; }
   .board-actions { order:3; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; width:100%; margin-left:0; gap:8px; }
-  .board-actions>.filter-anchor { order:1; }.board-actions>.new-list { order:2; width:auto; min-width:0; }.board-actions>.board-context { order:3; }
+  .board-actions>.filter-anchor { order:1; }.board-actions>.new-list { order:2; width:auto; min-width:0; }.board-actions>.board-options-trigger { order:3; }
   .board-action-tools { order:4; flex:0 0 100%; width:100%; justify-content:flex-start; flex-wrap:wrap; overflow:visible; padding:0 0 2px; }
 }
 @media (max-width:1050px) { .board-actions .btn.quiet { display:inline-flex; } }

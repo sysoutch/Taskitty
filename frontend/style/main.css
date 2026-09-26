@@ -1712,7 +1712,8 @@ input.rename {
   font-size: 12px;
 }
 
-.list-context {
+/* Task 6: list options trigger is a plain button now (the menu renders in the stable app-root overlay); keep it at the right edge of the header row like the old inline menu. */
+.list-options-trigger {
   margin-left: auto;
 }
 
@@ -1755,8 +1756,38 @@ input.rename {
   pointer-events: auto;
 }
 
-.board-context {
-  z-index: 30;
+/* Task 6: stable app-root hosts for the open board/list surface context menus — same contract as .task-context-overlay above (keyed column rebuilds must not detach an open menu mid-interaction). */
+.surface-context-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  z-index: 300;
+  pointer-events: none;
+}
+
+/* The popover does its own fixed positioning via --context-x/--context-y and must stay interactive. */
+.surface-context-overlay .context-popover {
+  pointer-events: auto;
+}
+
+/* Task 6: board options trigger — a plain button now (the menu renders in the stable app-root overlay). Mirrors the card ⋮ trigger look above. */
+.board-options-trigger {
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.board-options-trigger:hover {
+  color: var(--text);
+  background: #303842;
 }
 
 .task-tags {
