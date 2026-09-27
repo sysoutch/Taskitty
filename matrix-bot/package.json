@@ -6,8 +6,8 @@
   "main": "bot.js",
   "scripts": {
     "start": "node bot.js",
-    "selftest": "node selftest.js",
-    "test": "node --test test/"
+    "selftest": "node test/selftest.js",
+    "test": "node test/selftest.js"
   },
   "dependencies": {
     "@cline/sdk": "^0.0.86",
