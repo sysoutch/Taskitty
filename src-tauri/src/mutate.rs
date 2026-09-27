@@ -967,6 +967,17 @@ pub fn add_attachment(conn: &Connection, card_id: i64, name: &str, data: &[u8]) 
     Ok(id)
 }
 
+/// Adds an attachment to the card and makes it the cover by default when its bytes
+/// sniff as a known image format (card 213). Non-image uploads leave any existing
+/// cover untouched. Returns the new id.
+pub fn add_attachment_with_default_cover(conn: &Connection, card_id: i64, name: &str, data: &[u8]) -> Result<i64, Error> {
+    let id = add_attachment(conn, card_id, name, data)?;
+    if crate::query::image_mime(data).is_some() {
+        set_card_cover(conn, card_id, Some(id))?;
+    }
+    Ok(id)
+}
+
 /// Stores a standalone attachment and links it to a comment. Comment uploads do
 /// not replace card attachments: a review can retain both the current capture
 /// (card cover) and its proposed redesign (comment attachment).

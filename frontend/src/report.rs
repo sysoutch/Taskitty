@@ -139,12 +139,12 @@ fn MarkdownPreview(source: String) -> AnyView {
 /// board-card pattern: bounded most-recent cache in [`crate::app`], fetched on first render.
 /// `Some("")` is the "fetched but no usable image" sentinel and renders nothing.
 fn cover_image(m: &AppModel, task_id: i64, has_cover: bool) -> impl IntoView {
-    let src = RwSignal::new(crate::app::cover_cached(m.clone(), task_id));
-    if has_cover && src.get().is_none() {
-        let m2 = m.clone();
-        leptos::task::spawn_local(async move { crate::app::load_card_cover(m2, task_id).await });
+    let m = m.clone(); // owned Arc so the reactive closure below is 'static
+    if has_cover && crate::app::cover_cached(m.clone(), task_id).is_none() {
+        leptos::task::spawn_local(async move { crate::app::load_card_cover(m, task_id).await });
     }
-    move || match src.get() { Some(url) if !url.is_empty() => view! { <img class="rep-cover" src=url alt="" /> }.into_any(), _ => view! {}.into_any() }
+    // Tracked read of the shared cache: a lazy fetch landing while this row is mounted updates it in place.
+    move || match crate::app::cover_cached(m.clone(), task_id) { Some(url) if !url.is_empty() => view! { <img class="rep-cover" src=url alt="" /> }.into_any(), _ => view! {}.into_any() }
 }
 
 /// One Progress-report row: optional cover thumbnail plus the task label.

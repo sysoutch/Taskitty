@@ -1061,7 +1061,8 @@ pub async fn card_cover(task_id: i64) -> Result<Option<Attachment>, String> {
     invoke("card_cover", one("taskId", serde_json::json!(task_id))).await
 }
 
-/// `add_attachment(cardId, name, dataB64)` → new attachment id (replaces any previous).
+/// `add_attachment(cardId, name, dataB64)` → new attachment id. Uploads accumulate;
+/// image uploads become the card's cover by default (card 213).
 pub async fn add_attachment(card_id: i64, name: String, data_b64: String) -> Result<i64, String> {
     let mut args = Map::new();
     args.insert("cardId".into(), serde_json::json!(card_id));

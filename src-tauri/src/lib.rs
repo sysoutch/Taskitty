@@ -522,13 +522,15 @@ fn card_attachments(task_id: i64, state: State<'_, AppState>) -> Result<Vec<Atta
 #[tauri::command]
 fn card_cover(task_id: i64, state: State<'_, AppState>) -> Result<Option<Attachment>, String> { with_db(&state, |conn| query::card_cover(conn, task_id)).map_err(|e| e.to_string()) }
 
-/// Stores `data_b64` (base64 payload of a FileReader data URL) as the card's
-/// attachment, replacing any previous one. Returns the new attachment id.
+/// Stores `data_b64` (base64 payload of a FileReader data URL) as an attachment on
+/// the card; uploads accumulate (card 122). When the bytes sniff as a known image
+/// format, the new attachment becomes the card's cover by default (card 213);
+/// non-image files leave any existing cover untouched. Returns the new id.
 #[tauri::command]
 fn add_attachment(card_id: i64, name: String, data_b64: String, state: State<'_, AppState>) -> Result<i64, String> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     let data = STANDARD.decode(data_b64.trim()).map_err(|e| format!("invalid attachment payload: {e}"))?;
-    with_db(&state, |conn| mutate::add_attachment(conn, card_id, &name, &data)).map_err(|e| e.to_string())
+    with_db(&state, |conn| mutate::add_attachment_with_default_cover(conn, card_id, &name, &data)).map_err(|e| e.to_string())
 }
 
 /// All attachments linked to any comment on the card, keyed by comment id.
@@ -2843,6 +2845,37 @@ mod compatibility_tests {
 
         // Attaching to a missing card is rejected.
         assert!(dbh.with_conn(|c| mutate::add_attachment(c, 9999, "x", &[1])).is_err());
+    }
+
+    #[test]
+    fn image_attachments_become_covers_by_default() {
+        let dbh = open_test_db();
+        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "CoverDefault", None)).unwrap();
+        let lid = load(&dbh, bid).lists[0].id;
+        let tid: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "cover default")).unwrap();
+
+        // Non-image uploads leave the cover untouched (card 213).
+        let pdf = vec![0x25, 0x50, 0x44, 0x46, 0x2D];
+        let a1: i64 = dbh.with_conn(|c| mutate::add_attachment_with_default_cover(c, tid, "doc.pdf", &pdf)).unwrap();
+        assert_eq!(dbh.with_conn(|c| query::card_cover(c, tid)).unwrap(), None);
+
+        // Image uploads become the cover by default.
+        let png = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+        let a2: i64 = dbh.with_conn(|c| mutate::add_attachment_with_default_cover(c, tid, "pic.png", &png)).unwrap();
+        assert_eq!(dbh.with_conn(|c| query::card_cover(c, tid)).unwrap().map(|cover| cover.id), Some(a2));
+
+        // A newer image replaces the previous default cover.
+        let jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 1];
+        let a3: i64 = dbh.with_conn(|c| mutate::add_attachment_with_default_cover(c, tid, "shot.jpg", &jpeg)).unwrap();
+        assert_eq!(dbh.with_conn(|c| query::card_cover(c, tid)).unwrap().map(|cover| cover.id), Some(a3));
+
+        // A later non-image upload keeps the current cover.
+        let a4: i64 = dbh.with_conn(|c| mutate::add_attachment_with_default_cover(c, tid, "notes.txt", b"hello")).unwrap();
+        assert_eq!(dbh.with_conn(|c| query::card_cover(c, tid)).unwrap().map(|cover| cover.id), Some(a3));
+
+        // All four attachments stay on the card in insertion order.
+        let list = dbh.with_conn(|c| query::card_attachments(c, tid)).unwrap();
+        assert_eq!(list.iter().map(|a| a.id).collect::<Vec<_>>(), vec![a1, a2, a3, a4]);
     }
 
     #[test]

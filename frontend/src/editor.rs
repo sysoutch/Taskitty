@@ -1243,7 +1243,7 @@ async fn paste_images_flow(m: AppModel, task_id: i64, files: Vec<web_sys::File>)
                 } else {
                     crate::app::pasted_image_name(&mime)
                 };
-                upload_attachment_flow(m.clone(), task_id, name, b64).await;
+                upload_attachment_flow(m.clone(), task_id, name, b64, true).await; // pasted images become the cover by default (card 213)
             }
             Err(e) => set_status(m.clone(), format!("could not read pasted image: {e}")),
         }
@@ -1265,13 +1265,20 @@ async fn upload_picked_file(m: AppModel, task_id: i64, file: web_sys::File) {
     let buf: js_sys::ArrayBuffer = value.unchecked_into();
     let bytes: Vec<u8> = js_sys::Uint8Array::new(&buf).to_vec();
     use base64::{engine::general_purpose::STANDARD, Engine as _};
-    upload_attachment_flow(m, task_id, name, STANDARD.encode(bytes)).await;
+    // Magic-byte sniff (same rule as the backend) decides whether this upload becomes the cover by default.
+    let is_image = image_data_url(&bytes).is_some();
+    upload_attachment_flow(m, task_id, name, STANDARD.encode(bytes), is_image).await;
 }
 
-async fn upload_attachment_flow(m: AppModel, task_id: i64, name: String, data_b64: String) {
+async fn upload_attachment_flow(m: AppModel, task_id: i64, name: String, data_b64: String, becomes_cover: bool) {
     match crate::ipc::add_attachment(task_id, name.clone(), data_b64).await {
         Ok(_) => {
-            set_status(m, format!("Attached {name}"));
+            if becomes_cover {
+                set_status(m.clone(), format!("Attached {name} as cover"));
+                crate::app::invalidate_cover(m.clone(), task_id); // the card's cover changed server-side; visible rows re-fetch it
+            } else {
+                set_status(m, format!("Attached {name}"));
+            }
             crate::app::refresh_task_details(m.clone(), task_id).await;
             reopen_editor(m, task_id).await; // rebuilds the modal from resident/cache state
         }
