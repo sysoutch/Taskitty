@@ -17,16 +17,27 @@ It provides:
 
 ## Deploy on Debian
 
-1. Install Docker Engine plus the Compose plugin, clone this repository on the
-   server, then enter this directory.
-2. Point a public DNS `A`/`AAAA` record at the server, and allow TCP 80 and 443
+1. Install Docker Engine plus the Compose plugin. Point a public DNS `A`/`AAAA`
+   record at the server, and allow TCP 80 and 443
    through the host and router firewall. Caddy obtains and renews the TLS
    certificate automatically.
-3. Copy `.env.example` to `.env`. Set `APP_DOMAIN` to the domain, create a
-   unique `POSTGRES_PASSWORD`, and generate `JWT_SECRET` with
-   `openssl rand -base64 48`. Set `DATABASE_URL` to use that same database
-   password. Set `ALLOWED_ORIGINS` to `https://your-domain`.
-4. Start it with `docker compose up -d --build`, then check
+2. Run the PowerShell deployment script from this repository. It defaults to
+   `95.179.186.236`, copies only this service, generates a server-side `.env`
+   on the first run, and preserves it on later deployments:
+
+   ```powershell
+   .\global-data-service\scripts\deploy-debian.ps1 -Domain data.example.com
+   # If the server uses a non-root SSH account or a particular key:
+   .\global-data-service\scripts\deploy-debian.ps1 -SshUser deploy -IdentityFile ~/.ssh/id_ed25519 -Domain data.example.com
+   ```
+
+   The script requires a DNS name because trusted HTTPS certificates cannot be
+   issued for an IP address. It only connects when run (use `-WhatIf` to verify
+   packaging without SSH) and never prints or copies the production secrets.
+   If your local PowerShell execution policy blocks scripts, use the one-off
+   invocation `powershell -ExecutionPolicy Bypass -File
+   .\global-data-service\scripts\deploy-debian.ps1 -Domain data.example.com`.
+3. Check
    `curl https://your-domain/health`.
 
 For LAN clients, use the same public domain name. Configure split DNS (your
