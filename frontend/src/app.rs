@@ -831,6 +831,13 @@ pub async fn export_workspace_markdown_flow(m: AppModel, path: String) {
     match crate::ipc::export_workspace_markdown(&path).await {
         Ok(files) if files.is_empty() => set_status(m, "no Markdown files to export (workspace has no boards)".to_string()),
         Ok(files) => {
+            // Multi-file exports can pause on the browser's automatic-downloads
+            // permission prompt (desktop WebView2 / Chromium), so keep a visible
+            // hint up while the sequential download loop runs; the completion
+            // toast below replaces it.
+            if files.len() > 1 {
+                set_busy_status(m, format!("Downloading {} Markdown files… (allow multiple downloads if prompted)", files.len()));
+            }
             if crate::board::download_files_sequential(&files).await.is_ok() {
                 set_status(m, format!("{} Markdown file(s) downloaded", files.len()));
             } else {
