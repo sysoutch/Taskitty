@@ -1105,18 +1105,30 @@ pub async fn save_board_workflow_rules(board_id: i64, move_done: bool, done_list
     invoke::<()>("save_board_workflow_rules", args).await
 }
 
-pub async fn list_notes() -> Result<Vec<Note>, String> { invoke("list_notes", Map::new()).await }
+/// `list_notes()` → workspace notes; browser mode goes through /browser-api.
+pub async fn list_notes() -> Result<Vec<Note>, String> {
+    if !is_tauri() { return browser_get("/browser-api/notes").await; }
+    invoke("list_notes", Map::new()).await
+}
+/// `create_note(title, content)` → new note id; browser mode goes through /browser-api.
 pub async fn create_note(title: String, content: Option<String>) -> Result<i64, String> {
+    if !is_tauri() { return browser_post::<i64>("/browser-api/notes", serde_json::json!({ "title": title, "content": content })).await; }
     let mut args = one("title", Value::String(title));
     args.insert("content".into(), content.map_or(Value::Null, Value::String));
     invoke("create_note", args).await
 }
+/// `save_note(noteId, title, content)` → updates a note; browser mode goes through /browser-api.
 pub async fn save_note(note_id: i64, title: String, content: Option<String>) -> Result<(), String> {
+    if !is_tauri() { return browser_put::<()>(&format!("/browser-api/notes/{note_id}"), serde_json::json!({ "title": title, "content": content })).await; }
     let mut args = one("noteId", serde_json::json!(note_id));
     args.insert("title".into(), Value::String(title)); args.insert("content".into(), content.map_or(Value::Null, Value::String));
     invoke("save_note", args).await
 }
-pub async fn remove_note(note_id: i64) -> Result<(), String> { invoke("remove_note", one("noteId", serde_json::json!(note_id))).await }
+/// `remove_note(noteId)` → deletes a note; browser mode goes through /browser-api.
+pub async fn remove_note(note_id: i64) -> Result<(), String> {
+    if !is_tauri() { return browser_delete::<()>(&format!("/browser-api/notes/{note_id}")).await; }
+    invoke("remove_note", one("noteId", serde_json::json!(note_id))).await
+}
 
 // --- Mind map thoughts ----------------------------------------------------------
 

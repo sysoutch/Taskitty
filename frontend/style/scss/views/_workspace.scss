@@ -799,6 +799,34 @@
     font-size: 11px;
 }
 
+.note-editor-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+/* Auto-save state (task 72): subtle text next to the hint — muted when saved,
+   accent-tinted while dirty, gently pulsing while a save is in flight. */
+.note-save-state {
+    color: var(--muted);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.note-save-state.dirty {
+    color: color-mix(in srgb, var(--accent) 62%, var(--text));
+    font-weight: 650;
+}
+
+.note-save-state.saving {
+    animation: note-save-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes note-save-pulse {
+    50% { opacity: .45; }
+}
+
 .note-editor textarea,
 .note-markdown {
     flex: 1;

@@ -11,6 +11,7 @@ use std::{sync::Arc};
 use axum::{extract::{Path, Query, State}, http::{header::ORIGIN, HeaderMap, StatusCode}, routing::{delete, get, post, put}, Json, Router};
 use serde_json::{json, Value};
 use taskitty_lib::{db::AppDb, mutate, query, workspace};
+use taskitty_model::Note;
 use tower_http::services::ServeDir;
 
 #[derive(Clone)]
@@ -263,6 +264,36 @@ async fn browser_move_all_tasks(headers: HeaderMap, State(state): State<BrowserS
     state.db.with_conn(|conn| mutate::move_all_tasks(conn, id, body.to_list_id)).map(Json).map_err(db_error)
 }
 
+// --- Workspace notes -----------------------------------------------------------
+
+/// GET /browser-api/notes — mirrors the desktop `list_notes` command so browser
+/// mode can render the Notes view (newest first). Read-only.
+async fn browser_list_notes(State(state): State<BrowserState>) -> Result<Json<Vec<Note>>, (StatusCode, String)> {
+    state.db.with_conn(|conn| query::list_notes(conn)).map(Json).map_err(db_error)
+}
+
+/// Body of POST /browser-api/notes — mirrors the desktop `create_note` command.
+#[derive(serde::Deserialize)] struct CreateNoteBody { title: String, content: Option<String> }
+
+async fn browser_create_note(headers: HeaderMap, State(state): State<BrowserState>, Json(body): Json<CreateNoteBody>) -> Result<Json<i64>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::create_note(conn, &body.title, body.content.as_deref())).map(Json).map_err(db_error)
+}
+
+/// Body of PUT /browser-api/notes/{id} — mirrors the desktop `save_note` command.
+#[derive(serde::Deserialize)] struct SaveNoteBody { title: String, content: Option<String> }
+
+async fn browser_save_note(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>, Json(body): Json<SaveNoteBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::save_note(conn, id, &body.title, body.content.as_deref())).map(|_| Json(json!(null))).map_err(db_error)
+}
+
+/// DELETE /browser-api/notes/{id} — mirrors the desktop `remove_note` command.
+async fn browser_remove_note(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::remove_note(conn, id)).map(|_| Json(json!(null))).map_err(db_error)
+}
+
 /// GET /browser-api/workspaces — mirrors the desktop `list_workspaces` command so
 /// browser mode can resolve #tk:workspace- refs and show the known-workspaces list.
 /// Read-only against the global registry (workspaces.json); no origin check needed.
@@ -419,6 +450,10 @@ async fn main() {
         .route("/browser-api/lists/{id}", delete(browser_remove_list))
         .route("/browser-api/lists/{id}/hidden", post(browser_set_list_hidden))
         .route("/browser-api/lists/{id}/move-all-tasks", post(browser_move_all_tasks))
+        .route("/browser-api/notes", get(browser_list_notes))
+        .route("/browser-api/notes", post(browser_create_note))
+        .route("/browser-api/notes/{id}", put(browser_save_note))
+        .route("/browser-api/notes/{id}", delete(browser_remove_note))
         .with_state(BrowserState { db })
         .fallback_service(ServeDir::new(site_root));
 
