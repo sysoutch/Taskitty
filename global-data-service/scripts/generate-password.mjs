@@ -23,4 +23,8 @@ for (let index = password.length - 1; index > 0; index -= 1) {
   const other = randomInt(index + 1);
   [password[index], password[other]] = [password[other], password[index]];
 }
-console.log(password.join(""));
+const generated = password.join("");
+console.log("# Replace YOUR_EMAIL before running. This command contains the generated password.");
+console.log("curl -X POST 'https://taskitty.urage.net/v1/auth/register' \\");
+console.log("  -H 'content-type: application/json' \\");
+console.log(`  -d '{"email":"YOUR_EMAIL","password":"${generated}"}'`);

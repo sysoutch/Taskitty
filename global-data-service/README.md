@@ -68,13 +68,17 @@ configured.
 
 ## API quick start
 
-Generate a unique account password locally (nothing is written to disk):
+Generate a one-time registration `curl` command with a unique account password
+(nothing is written to disk). Replace `YOUR_EMAIL` before pasting it on Debian:
 
 ```powershell
 npm run global-data:password
 # Optional length, from 12 through 128 characters:
 npm run global-data:password -- 32
 ```
+
+The generated command contains the password in terminal output and shell
+history. Treat it as sensitive and clear it from history after registering.
 
 ```sh
 curl -X POST https://taskitty.urage.net/v1/auth/register \
