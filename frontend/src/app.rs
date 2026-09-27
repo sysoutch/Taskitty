@@ -1637,6 +1637,13 @@ where
         .unwrap_or_default()
 }
 
+/// ARIA state tokens (`aria-checked`, `aria-pressed`, `aria-selected`) must be the strings `"true"`/`"false"`.
+/// Leptos renders Rust `bool` attribute values as presence-only attributes (empty value when true, absent otherwise),
+/// so `[attr="true"]` CSS selectors and screen readers never see a checked state.
+pub fn aria_state(on: bool) -> String {
+    if on { "true".to_string() } else { "false".to_string() }
+}
+
 /// Resolves the `href` of an `<a>` element at or above the event target when it
 /// is a safe web URL. Rendered Markdown links are intercepted this way so they
 /// open in the system browser instead of navigating the app WebView.
@@ -3533,11 +3540,11 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                     <div class="settings-brand"><span class="settings-brand-mark"><Settings size=19 /></span><div><strong>"Preferences"</strong><small>{move || m.active_workspace_name.get()}</small></div></div>
                     <div class="settings-tabs" role="tablist" aria-label="Settings sections">
                         <span>"APPLICATION"</span>
-                        <button type="button" role="tab" aria-selected=move || active_tab.get() == "general" class:active=move || active_tab.get() == "general" on:click=move |_| active_tab.set("general")><span class="settings-tab-icon">"Aa"</span>"Appearance"</button>
-                        <button type="button" role="tab" aria-selected=move || active_tab.get() == "tasks" class:active=move || active_tab.get() == "tasks" on:click=move |_| active_tab.set("tasks")><span class="settings-tab-icon">"#"</span>"Tasks"</button>
+                        <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "general") class:active=move || active_tab.get() == "general" on:click=move |_| active_tab.set("general")><span class="settings-tab-icon">"Aa"</span>"Appearance"</button>
+                        <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "tasks") class:active=move || active_tab.get() == "tasks" on:click=move |_| active_tab.set("tasks")><span class="settings-tab-icon">"#"</span>"Tasks"</button>
                         <span>"INTEGRATIONS"</span>
-                        <button type="button" role="tab" aria-selected=move || active_tab.get() == "voice" class:active=move || active_tab.get() == "voice" on:click=move |_| active_tab.set("voice")><span class="settings-tab-icon">"♪"</span>"Voice & AI"</button>
-                        <button type="button" role="tab" aria-selected=move || active_tab.get() == "automation" class:active=move || active_tab.get() == "automation" on:click=move |_| active_tab.set("automation")><span class="settings-tab-icon">"<>"</span>"Automation API"</button>
+                        <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "voice") class:active=move || active_tab.get() == "voice" on:click=move |_| active_tab.set("voice")><span class="settings-tab-icon">"♪"</span>"Voice & AI"</button>
+                        <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "automation") class:active=move || active_tab.get() == "automation" on:click=move |_| active_tab.set("automation")><span class="settings-tab-icon">"<>"</span>"Automation API"</button>
                     </div>
                     <p class="settings-nav-note">"Preferences apply immediately and stay on this device."</p>
                 </aside>
@@ -3569,7 +3576,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
 
                             <section class="settings-section settings-dark-mode">
                                 <header><div><h3>"Dark mode"</h3><p class="muted">"Derives a dark palette from the active theme — one toggle instead of separate dark themes."</p></div></header>
-                                <button class="dark-toggle-row" type="button" aria-pressed=move || m.dark_mode.get() on:click=move |_| m.dark_mode.update(|d| *d = !*d)>
+                                <button class="dark-toggle-row" type="button" aria-pressed=move || aria_state(m.dark_mode.get()) on:click=move |_| m.dark_mode.update(|d| *d = !*d)>
                                     <span class="dark-toggle-icon">{move || if m.dark_mode.get() { view! { <Sun size=18 /> }.into_any() } else { view! { <Moon size=18 /> }.into_any() }}</span>
                                     <span class="dark-toggle-copy"><strong>"Dark mode"</strong><small>{move || if m.dark_mode.get() { "On — surfaces derive from the active theme" } else { "Off — light palette of the active theme" }}</small></span>
                                     <span class="dark-switch" aria-hidden="true"></span>
@@ -3652,7 +3659,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                         <div class="settings-tasks-grid" class:hidden=move || active_tab.get() != "tasks">
                             <section class="settings-section settings-auto-tags">
                                 <header><div><h3>"Tag suggestions"</h3><p class="muted">"When a task is saved, tags whose names appear in its text are assigned automatically. Boards can switch the option off per board."</p></div></header>
-                                <button class="dark-toggle-row tasks-toggle-row" type="button" aria-pressed=move || m.auto_assign_tags_ws.get() on:click=move |_| m.auto_assign_tags_ws.update(|v| *v = !*v)>
+                                <button class="dark-toggle-row tasks-toggle-row" type="button" aria-pressed=move || aria_state(m.auto_assign_tags_ws.get()) on:click=move |_| m.auto_assign_tags_ws.update(|v| *v = !*v)>
                                     <span class="dark-toggle-icon"><Tag size=18 /></span>
                                     <span class="dark-toggle-copy"><strong>"Auto-assign suggested tags"</strong><small>{move || if m.auto_assign_tags_ws.get() { "On — matching tags are added when a task is saved" } else { "Off — suggestions stay manual in the editor" }}</small></span>
                                     <span class="dark-switch" aria-hidden="true"></span>
@@ -3664,7 +3671,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                             <section class="settings-section settings-server-card">
                                 <header><div><h3>"Voice engine"</h3><p class="muted">"Native Whisper and Kokoro run inside Taskitty. ComfyUI is retained as an optional transcription backend."</p></div><span class=move || if voice_backend.get() == "native" { "settings-live-badge" } else { "settings-private" }>{move || if voice_backend.get() == "native" { "Default" } else { "Optional" }}</span></header>
                                 <label class="field"><span>"Speech-to-text backend"</span><select class="text" prop:value=move || voice_backend.get() on:change=move |ev| { let backend = event_target_value(&ev); save_voice_backend(&backend); voice_backend.set(backend); }><option value="native">"Native local (Whisper)"</option><option value="comfyui">"ComfyUI server"</option></select></label>
-                                <button class="dark-toggle-row tasks-toggle-row" type="button" aria-pressed=move || spoken_confirmations.get().to_string() on:click=move |_| { spoken_confirmations.update(|enabled| *enabled = !*enabled); save_spoken_voice_confirmations(spoken_confirmations.get_untracked()); }>
+                                <button class="dark-toggle-row tasks-toggle-row" type="button" aria-pressed=move || aria_state(spoken_confirmations.get()) on:click=move |_| { spoken_confirmations.update(|enabled| *enabled = !*enabled); save_spoken_voice_confirmations(spoken_confirmations.get_untracked()); }>
                                     <span class="dark-toggle-icon">"♪"</span>
                                     <span class="dark-toggle-copy"><strong>"Spoken confirmation"</strong><small>{move || if spoken_confirmations.get() { "On — Kokoro reads back a short confirmation" } else { "Off — transcription stays silent" }}</small></span>
                                     <span class="dark-switch" aria-hidden="true"></span>
@@ -3802,7 +3809,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
 
                             <section class="settings-section settings-server-card settings-companion-card">
                                 <header><div><h3>"Android companion"</h3><p class="muted">{move || if companion.get().enabled { if companion.get().url.is_empty() { "Enabled — start the local server to open the listener".to_string() } else if companion.get().mode == "tls" { format!("Encrypted endpoint open at {} (phones must trust the self-signed certificate once)", companion.get().url) } else { format!("LAN endpoint open at {}", companion.get().url) } } else { "Opt-in pairing for the Android app. The desktop master token never works on this listener.".to_string() }}</p></div><div class=move || if companion.get().enabled { "api-status on" } else { "api-status off" } role="status"><span class=move || if companion.get().enabled { "api-dot on" } else { "api-dot off" } aria-hidden="true"></span><strong>{move || if companion.get().enabled { "Enabled".to_string() } else { "Disabled".to_string() }}</strong></div></header>
-                                <div class="settings-server-detail"><div><span>"Endpoint URL"</span><strong>{move || if companion.get().url.is_empty() { "—".to_string() } else { companion.get().url.clone() }}</strong></div><div class="companion-mode" role="radiogroup" aria-label="Companion transport"><button type="button" role="radio" aria-checked=move || companion_mode.get() == "lan" disabled=move || companion_busy.get() on:click=move |_| { if companion.get_untracked().enabled && companion.get_untracked().mode != "lan" { apply_companion_mode("lan"); } else { companion_mode.set("lan".to_string()); } }>"Plain LAN"</button><button type="button" role="radio" aria-checked=move || companion_mode.get() == "tls" disabled=move || companion_busy.get() on:click=move |_| { if companion.get_untracked().enabled && companion.get_untracked().mode != "tls" { apply_companion_mode("tls"); } else { companion_mode.set("tls".to_string()); } }>"Encrypted TLS"</button></div><button class="btn api-toggle" type="button" disabled=move || companion_busy.get() on:click=move |_| { let next = !companion.get_untracked().enabled; let mode = companion_mode.get(); companion_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::companion_set_enabled(next, &mode).await { Ok(s) => { companion_mode.set(s.mode.clone()); companion.set(s); } Err(e) => set_status(m, format!("could not update the companion endpoint: {e}")), } companion_busy.set(false); }); }>{move || if companion_busy.get() { "Working…" } else if companion.get().enabled { "Disable endpoint" } else { "Enable endpoint" }}</button></div>
+                                <div class="settings-server-detail"><div><span>"Endpoint URL"</span><strong>{move || if companion.get().url.is_empty() { "—".to_string() } else { companion.get().url.clone() }}</strong></div><div class="companion-mode" role="radiogroup" aria-label="Companion transport"><button type="button" role="radio" aria-checked=move || aria_state(companion_mode.get() == "lan") disabled=move || companion_busy.get() on:click=move |_| { if companion.get_untracked().enabled && companion.get_untracked().mode != "lan" { apply_companion_mode("lan"); } else { companion_mode.set("lan".to_string()); } }>"Plain LAN"</button><button type="button" role="radio" aria-checked=move || aria_state(companion_mode.get() == "tls") disabled=move || companion_busy.get() on:click=move |_| { if companion.get_untracked().enabled && companion.get_untracked().mode != "tls" { apply_companion_mode("tls"); } else { companion_mode.set("tls".to_string()); } }>"Encrypted TLS"</button></div><button class="btn api-toggle" type="button" disabled=move || companion_busy.get() on:click=move |_| { let next = !companion.get_untracked().enabled; let mode = companion_mode.get(); companion_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::companion_set_enabled(next, &mode).await { Ok(s) => { companion_mode.set(s.mode.clone()); companion.set(s); } Err(e) => set_status(m, format!("could not update the companion endpoint: {e}")), } companion_busy.set(false); }); }>{move || if companion_busy.get() { "Working…" } else if companion.get().enabled { "Disable endpoint" } else { "Enable endpoint" }}</button></div>
                                 <div class="companion-pairing">
                                     {move || match companion.get().pairing_code.clone() {
                                         None => view! { <button class="btn" type="button" disabled=move || companion_busy.get() || !companion.get().enabled on:click=move |_| { companion_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::companion_pairing_start().await { Ok(s) => companion.set(s), Err(e) => set_status(m, format!("could not start pairing: {e}")), } companion_busy.set(false); }); }>{move || if companion_busy.get() { "Working…" } else { "Start pairing" }}</button> }.into_any(),
@@ -3960,7 +3967,7 @@ fn Sidebar(m: AppModel) -> impl IntoView {
                                     view! {
                                         <button type="button" style=style
                                             class=move || if ws_group_filter.get() == Some(id) { "ws-group-picker-option selected" } else { "ws-group-picker-option" }
-                                            aria-pressed=move || (ws_group_filter.get() == Some(id)).to_string()
+                                            aria-pressed=move || aria_state(ws_group_filter.get() == Some(id))
                                             on:click=move |_| { ws_group_filter.set(Some(id)); close_open_popovers(); }>
                                             {mark}
                                             <span class="ws-group-picker-option-name">{name}</span>
@@ -4202,6 +4209,14 @@ mod tests {
     fn reflection_note_trims_whitespace() {
         let note = compose_reflection_note([("Findings", "\n  Pitfall found.  \n".to_string(), false)]).unwrap();
         assert_eq!(note, "Findings: Pitfall found.");
+    }
+
+    #[test]
+    fn aria_state_uses_lowercase_tokens() {
+        // CSS selectors match [attr="true"] and ARIA requires the lowercase tokens;
+        // Rust's bool Display ("True"/"False") would break both.
+        assert_eq!(aria_state(true), "true");
+        assert_eq!(aria_state(false), "false");
     }
 
     #[test]
