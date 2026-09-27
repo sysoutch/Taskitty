@@ -27,8 +27,9 @@ It provides:
    CNAME). Wait for the change to resolve publicly before the first deployment;
    otherwise Caddy's ACME certificate request will fail.
 2. Run the PowerShell deployment script from this repository. It defaults to
-   `95.179.186.236`, copies only this service, generates a server-side `.env`
-   on the first run, and preserves it on later deployments:
+   `95.179.186.236`, copies only this service into
+   `~/taskitty-global-data-service`, generates a server-side `.env` on the
+   first run, and preserves it on later deployments:
 
    ```powershell
    .\global-data-service\scripts\deploy-debian.ps1

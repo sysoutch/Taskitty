@@ -56,7 +56,7 @@ try {
     finally { Pop-Location }
 
     if ($WhatIf) {
-        Write-Host "WhatIf: would upload $archive to $target and deploy it at /opt/global-data-service."
+        Write-Host "WhatIf: would upload $archive to $target and deploy it at ~/taskitty-global-data-service."
         return
     }
 
@@ -74,18 +74,26 @@ try {
     # Random hex values avoid URL-escaping problems in PostgreSQL's URL.
     $remoteScript = @'
 set -eu
-deploy_dir=/opt/global-data-service
+# Deploy under the connected user's home rather than /opt. This works for root
+# and for a Docker-enabled deploy user without assuming /opt is writable.
+deploy_dir="$HOME/taskitty-global-data-service"
 archive=__ARCHIVE__
 domain=__DOMAIN__
+stage_dir=$(mktemp -d "$HOME/.taskitty-deploy.XXXXXX")
+trap 'rm -rf "$stage_dir" "$archive"' EXIT
 
 if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
   echo "Docker Engine with the Compose plugin is required on this host." >&2
   exit 1
 fi
 
-install -d -m 0755 /opt
-tar -xzf "$archive" -C /opt
-rm -f "$archive"
+tar -xzf "$archive" -C "$stage_dir"
+if [ ! -d "$stage_dir/global-data-service" ]; then
+  echo "deployment archive did not contain global-data-service" >&2
+  exit 1
+fi
+mkdir -p "$deploy_dir"
+cp -a "$stage_dir/global-data-service/." "$deploy_dir/"
 cd "$deploy_dir"
 
 if [ ! -f .env ]; then
