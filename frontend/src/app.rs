@@ -1510,8 +1510,9 @@ pub fn invalidate_cover(m: AppModel, task_id: i64) {
 }
 
 /// Returns a cached cover data URL for `task_id` if present (`Some("")` = fetched, no usable image).
+/// Tracked read: reactive consumers (card/report cover blocks) re-render when the cache changes.
 pub fn cover_cached(m: AppModel, task_id: i64) -> Option<String> {
-    m.cover_cache.get_untracked().iter().find(|e| e.task_id == task_id).map(|e| e.url.clone())
+    m.cover_cache.get().iter().find(|e| e.task_id == task_id).map(|e| e.url.clone())
 }
 
 /// Fetches a card's cover (when not already cached — including the "no image"

@@ -2465,7 +2465,14 @@ async fn add_task_flow(m: AppModel, list_id: i64, name: String, images: Vec<Stri
                     }
                 }
             }
-            let mut status = if images.is_empty() { "Card added".to_string() } else { format!("Card added with {} image{}", attached, if attached == 1 { "" } else { "s" }) };
+            // Pasted images become the card's cover by default (card 213) — say so in the status.
+            let mut status = if images.is_empty() {
+                "Card added".to_string()
+            } else if attached == 0 {
+                "Card added (pasted image could not be attached)".to_string()
+            } else {
+                format!("Card added — {} pasted image{} set as cover", attached, if attached == 1 { "" } else { "s" })
+            };
             if auto_assigned > 0 {
                 status.push_str(&format!(" — {} suggested tag{} assigned", auto_assigned, if auto_assigned == 1 { "" } else { "s" }));
             }
@@ -3145,9 +3152,8 @@ fn TaskCard(m: AppModel, t: &taskitty_model::Task, list_id: i64, position: i64) 
     let hidden_assignee_count = assignees.len().saturating_sub(3);
     // Completion note (latest post-done comment, else latest pre-done — see Task::completion_note) — mirrors the Progress Report convention.
     let done_note_text: Option<String> = t.completion_note().map(|c| c.message.clone());
-    // Covers are separate lazy assets: a bounded most-recent cache in [`crate::app`], never embedded in card rows. `Some("")` is the "fetched but no image" sentinel.
-    let cover_src = RwSignal::new(crate::app::cover_cached(m.clone(), snapshot.id));
-    if snapshot.cover_attachment_id.is_some() && cover_src.get().is_none() {
+    // Covers are separate lazy assets: a bounded most-recent cache in [`crate::app`], never embedded in card rows. `Some("")` is the "fetched but no image" sentinel. The img block below reads the shared cache reactively, so a lazy fetch landing while this node is mounted updates it in place (no remount needed).
+    if snapshot.cover_attachment_id.is_some() && crate::app::cover_cached(m.clone(), snapshot.id).is_none() {
         let m2 = m.clone();
         let task_id = snapshot.id;
         leptos::task::spawn_local(async move { crate::app::load_card_cover(m2, task_id).await });
@@ -3224,7 +3230,7 @@ leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some
                 }
             }
         >
-            {move || cover_src.get().map(|src| view! { <img class="card-cover" src=src alt="" /> }.into_any()).unwrap_or_else(|| view! {}.into_any())}
+            {move || crate::app::cover_cached(m.clone(), snapshot.id).filter(|src| !src.is_empty()).map(|src| view! { <img class="card-cover" src=src alt="" /> }.into_any()).unwrap_or_else(|| view! {}.into_any())}
             <div class="card-top"><div class="card-title" on:click=move |ev| { if !crate::app::handle_tk_ref_click(&ev, m.clone()) { let _ = crate::app::handle_rich_link_click(&ev); } } inner_html=title_html></div><span class="drag-grip">{ "⠿" }</span>
                 <button class="context-menu task-context" title="Task options" on:click=move |ev| { stop_propagation(&ev); if m.task_context_menu.get_untracked().is_some_and(|ctx| ctx.task.id == snapshot.id) { crate::app::close_task_context(m); } else { open_task_context_menu(m, context_btn_seed.clone(), list_id, &ev); } }><EllipsisVertical size=17 /></button>
             </div>
