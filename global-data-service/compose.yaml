@@ -6,7 +6,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    networks: [private]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: traefik
+      traefik.http.routers.taskitty-data.rule: Host(`taskitty.urage.net`)
+      traefik.http.routers.taskitty-data.entrypoints: web-secure
+      traefik.http.routers.taskitty-data.tls: "true"
+      traefik.http.routers.taskitty-data.tls.certresolver: default
+      traefik.http.services.taskitty-data.loadbalancer.server.port: "8080"
+    networks: [private, traefik]
 
   db:
     image: postgres:16-alpine
@@ -24,24 +32,10 @@ services:
       retries: 20
     networks: [private]
 
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    depends_on: [app]
-    env_file: .env
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    networks: [private]
-
 volumes:
   postgres-data:
-  caddy-data:
-  caddy-config:
 
 networks:
   private:
+  traefik:
+    external: true

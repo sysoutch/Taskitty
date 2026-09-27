@@ -11,9 +11,9 @@ It provides:
 - 12-hour signed bearer tokens;
 - owner-isolated JSON documents (`collection` + `data`), suitable as a neutral
   foundation until the actual application domain is defined;
-- PostgreSQL migrations, persistent database storage, and Caddy-managed TLS;
-- a Compose deployment that exposes only Caddy publicly. PostgreSQL remains on
-  Docker's private network.
+- PostgreSQL migrations and persistent database storage;
+- Traefik-managed TLS through the server's existing public reverse proxy.
+  PostgreSQL remains on this service's private Docker network.
 
 ## Deploy on Debian
 
@@ -25,14 +25,13 @@ It provides:
 
    A non-root user is added to the `docker` group; log out and reconnect before
    deploying. Point a public DNS `A`/`AAAA`
-   record at the server, and allow TCP 80 and 443
-   through the host and router firewall. Caddy obtains and renews the TLS
-   certificate automatically.
+   record at the server. The existing Traefik proxy owns ports 80/443 and
+   obtains and renews the certificate automatically.
 
    For the intended hostname, replace the current `taskitty.urage.net` DNS
    target with an `A` record for `95.179.186.236` (and remove its existing
    CNAME). Wait for the change to resolve publicly before the first deployment;
-   otherwise Caddy's ACME certificate request will fail.
+   otherwise Traefik's ACME certificate request will fail.
 2. Run the PowerShell deployment script from this repository. It defaults to
    `95.179.186.236`, copies only this service into
    `~/taskitty-global-data-service`, generates a server-side `.env` on the
@@ -53,6 +52,11 @@ It provides:
    .\global-data-service\scripts\deploy-debian.ps1`.
 3. Check
    `curl https://taskitty.urage.net/health`.
+
+The Compose file attaches only the `app` container to the existing external
+Docker network named `traefik`. Its labels use the host's known `web-secure`
+entrypoint and `default` certificate resolver. Matrix containers, databases,
+and application networks are not attached to this service.
 
 For LAN clients, use the same public domain name. Configure split DNS (your
 router/DNS server resolves it to the Debian server's LAN IP) or ensure router
