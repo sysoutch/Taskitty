@@ -103,6 +103,12 @@ MiB including the JSON upload envelope), so the wire contract stays JSON-only
 while the on-device Taskitty/Unity-compatible cache remains a normal SQLite
 file.
 
+Desktop clients use binary chunk upload endpoints for snapshot creation and
+replacement: uploads are staged privately in 1 MiB chunks, retried per chunk,
+validated for complete contiguous byte coverage, then installed in one
+revision-checked transaction. The older base64 snapshot endpoints remain only
+for compatibility.
+
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | `POST` | `/v1/workspaces` | Create a workspace from `{ "name", "snapshot_base64" }`; creator becomes owner. |

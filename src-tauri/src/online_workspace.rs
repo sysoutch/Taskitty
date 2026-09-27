@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, time::Duration};
 
 const KEYRING_SERVICE: &str = "Taskitty shared workspace";
+const UPLOAD_CHUNK_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct SavedService {
@@ -37,6 +38,8 @@ struct RemoteSnapshot {
     revision: i64,
     snapshot_base64: String,
 }
+#[derive(Deserialize)]
+struct UploadSession { id: String, chunk_bytes: usize }
 
 /// The server revision represented by a downloaded SQLite cache. This lives
 /// next to the cache rather than in the workspace registry, so a cache can
@@ -137,19 +140,25 @@ pub async fn list_workspaces() -> Result<Vec<OnlineWorkspace>, String> {
 
 pub async fn create_workspace(name: String, snapshot: Vec<u8>) -> Result<OnlineWorkspace, String> {
     if name.trim().is_empty() { return Err("online workspace name cannot be empty".into()); }
-    let (base_url, token) = configured_token()?;
-    response(client()?.post(format!("{base_url}/v1/workspaces")).bearer_auth(token).json(&serde_json::json!({
-        "name": name.trim(),
-        "snapshot_base64": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, snapshot),
-    }))).await
+    upload_workspace(snapshot, serde_json::json!({"name": name.trim()})).await
 }
 
 pub async fn push_workspace(id: &str, expected_revision: i64, snapshot: Vec<u8>) -> Result<OnlineWorkspace, String> {
+    upload_workspace(snapshot, serde_json::json!({"workspace_id": id, "expected_revision": expected_revision})).await
+}
+
+async fn upload_workspace(snapshot: Vec<u8>, mut details: serde_json::Value) -> Result<OnlineWorkspace, String> {
+    if snapshot.is_empty() || snapshot.len() > 100 * 1024 * 1024 { return Err("workspace snapshot is too large (maximum 100 MiB)".into()); }
     let (base_url, token) = configured_token()?;
-    response(client()?.put(format!("{base_url}/v1/workspaces/{id}/snapshot")).bearer_auth(token).json(&serde_json::json!({
-        "expected_revision": expected_revision,
-        "snapshot_base64": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, snapshot),
-    }))).await
+    details["total_bytes"] = serde_json::json!(snapshot.len());
+    let session: UploadSession = response(client()?.post(format!("{base_url}/v1/workspace-uploads")).bearer_auth(&token).json(&details)).await?;
+    let chunk_bytes = session.chunk_bytes.min(UPLOAD_CHUNK_BYTES).max(1);
+    for (index, chunk) in snapshot.chunks(chunk_bytes).enumerate() {
+        let reply = client()?.put(format!("{base_url}/v1/workspace-uploads/{}/chunks/{index}", session.id)).bearer_auth(&token).body(chunk.to_vec()).send().await
+            .map_err(|error| format!("shared service is unreachable while uploading chunk {}: {error}", index + 1))?;
+        if !reply.status().is_success() { let status = reply.status(); let body = reply.text().await.unwrap_or_default(); return Err(format!("shared service rejected upload chunk {} with {status}: {}", index + 1, body.chars().take(300).collect::<String>())); }
+    }
+    response(client()?.post(format!("{base_url}/v1/workspace-uploads/{}/complete", session.id)).bearer_auth(token)).await
 }
 
 pub async fn download_workspace(id: &str) -> Result<(OnlineWorkspace, Vec<u8>), String> {
