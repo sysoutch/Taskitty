@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["model", "frontend", "server", "src-tauri"]
+members = ["model", "frontend", "server", "src-tauri", "tools/sqlite2pg"]
 
 # The Leptos UI lives in `frontend` and is compiled to wasm by Trunk into
 # `frontend/dist/`, which the Tauri desktop app (src-tauri) embeds via

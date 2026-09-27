@@ -1,0 +1,14 @@
+[package]
+name = "taskitty-sqlite2pg"
+version = "0.1.0"
+edition = "2021"
+
+# Migration tooling for task 127 (SQLite -> PostgreSQL): dumps a Taskitty
+# workspace database as Postgres SQL that loads into the schema in
+# src-tauri/migrations/postgres_schema.sql. Deliberately dependency-light —
+# rusqlite only, so it builds from the existing workspace cache without pulling
+# Tauri/whisper into the build graph.
+
+[dependencies]
+rusqlite = { workspace = true }
+chrono = { workspace = true } # UTC ISO-8601 timestamps in dump headers, like db.rs::now_utc

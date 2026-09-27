@@ -5806,6 +5806,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "taskitty-sqlite2pg"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rusqlite",
+]
+
+[[package]]
 name = "tauri"
 version = "2.11.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
