@@ -1148,6 +1148,47 @@ fn save_online_service_settings(
     online_workspace::save_settings(base_url, token)
 }
 
+/// Makes a transactionally consistent SQLite backup of the workspace currently
+/// open in Taskitty. Copying its database file directly is unsafe when SQLite
+/// is using a WAL, so shared-workspace upload always uses SQLite's backup API.
+fn active_workspace_snapshot(state: &State<'_, AppState>) -> Result<Vec<u8>, String> {
+    let temporary = workspace::data_dir().join(format!(
+        ".online-snapshot-{}-{}.sqlite",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default(),
+    ));
+    let result: Result<(), rusqlite::Error> = {
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        db.with_conn(|source| {
+            let mut destination = Connection::open(&temporary)?;
+            let backup = rusqlite::backup::Backup::new(source, &mut destination)?;
+            backup.run_to_completion(64, std::time::Duration::from_millis(5), None)?;
+            Ok(())
+        })
+    };
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!("could not create a consistent workspace snapshot: {error}"));
+    }
+    let bytes = std::fs::read(&temporary)
+        .map_err(|error| format!("could not read workspace snapshot: {error}"));
+    let _ = std::fs::remove_file(&temporary);
+    bytes
+}
+
+/// Creates an online workspace from the active local workspace, then switches
+/// to the newly created online cache. No existing local file is deleted.
+#[tauri::command]
+async fn create_online_workspace(
+    name: String,
+    state: State<'_, AppState>,
+) -> Result<workspace::WorkspaceEntry, String> {
+    let snapshot = active_workspace_snapshot(&state)?;
+    let remote = online_workspace::create_workspace(name, snapshot.clone()).await?;
+    let cache = online_workspace::replace_cache(&remote.id, &snapshot)?;
+    switch_workspace(cache.to_string_lossy().into_owned(), state)
+}
+
 /// Lists the current user's remote workspaces after authenticating to the
 /// configured shared service.
 #[tauri::command]
@@ -1173,6 +1214,26 @@ async fn open_online_workspace(
     }
     let cache = online_workspace::replace_cache(&remote.id, &snapshot)?;
     switch_workspace(cache.to_string_lossy().into_owned(), state)
+}
+
+/// Pushes the active online cache at the revision shown by the service. A
+/// concurrent remote edit yields the service's 409 conflict error rather than
+/// overwriting data silently.
+#[tauri::command]
+async fn push_online_workspace(
+    workspace_id: String,
+    expected_revision: i64,
+    state: State<'_, AppState>,
+) -> Result<online_workspace::OnlineWorkspace, String> {
+    let cache = online_workspace::cache_path(&workspace_id)?;
+    {
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        if !workspace::same_path_str(&db.path.to_string_lossy(), &cache.to_string_lossy()) {
+            return Err("open this online workspace before pushing its cache".into());
+        }
+    }
+    let snapshot = active_workspace_snapshot(&state)?;
+    online_workspace::push_workspace(&workspace_id, expected_revision, snapshot).await
 }
 
 /// Removes a workspace from the list (the file itself is never deleted). The
@@ -1742,7 +1803,7 @@ pub fn run() {
             link_card_to_milestone, unlink_card_from_milestone,
             calendar_tasks, list_all_tags, get_report_tasks, get_outlook_tasks,
             list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, set_workspace_group_style, delete_workspace_group, assign_workspace_to_group, toggle_workspace_favorite, create_workspaces_from_dir,
-            online_service_settings, save_online_service_settings, list_online_workspaces, open_online_workspace,
+            online_service_settings, save_online_service_settings, list_online_workspaces, create_online_workspace, open_online_workspace, push_online_workspace,
             api_status, api_start, api_stop, api_token,
             companion_status, companion_set_enabled, companion_pairing_start, companion_pairing_cancel, companion_device_revoke,
         ])

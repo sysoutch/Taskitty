@@ -1304,8 +1304,19 @@ pub async fn list_online_workspaces() -> Result<Vec<OnlineWorkspace>, String> {
     invoke("list_online_workspaces", Map::new()).await
 }
 
+pub async fn create_online_workspace(name: String) -> Result<WorkspaceEntry, String> {
+    invoke("create_online_workspace", one("name", Value::String(name))).await
+}
+
 pub async fn open_online_workspace(workspace_id: String) -> Result<WorkspaceEntry, String> {
     invoke("open_online_workspace", one("workspaceId", Value::String(workspace_id))).await
+}
+
+pub async fn push_online_workspace(workspace_id: String, expected_revision: i64) -> Result<OnlineWorkspace, String> {
+    let mut args = Map::new();
+    args.insert("workspaceId".into(), Value::String(workspace_id));
+    args.insert("expectedRevision".into(), Value::from(expected_revision));
+    invoke("push_online_workspace", args).await
 }
 
 pub async fn list_workspace_groups() -> Result<Vec<WorkspaceGroup>, String> {

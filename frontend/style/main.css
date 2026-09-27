@@ -9007,6 +9007,12 @@ select.sr-only {
   text-align: left;
 }
 
+.online-workspace-sync-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
 .settings-tasks-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

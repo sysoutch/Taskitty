@@ -127,6 +127,23 @@ pub async fn list_workspaces() -> Result<Vec<OnlineWorkspace>, String> {
     response(client()?.get(format!("{base_url}/v1/workspaces")).bearer_auth(token)).await
 }
 
+pub async fn create_workspace(name: String, snapshot: Vec<u8>) -> Result<OnlineWorkspace, String> {
+    if name.trim().is_empty() { return Err("online workspace name cannot be empty".into()); }
+    let (base_url, token) = configured_token()?;
+    response(client()?.post(format!("{base_url}/v1/workspaces")).bearer_auth(token).json(&serde_json::json!({
+        "name": name.trim(),
+        "snapshot_base64": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, snapshot),
+    }))).await
+}
+
+pub async fn push_workspace(id: &str, expected_revision: i64, snapshot: Vec<u8>) -> Result<OnlineWorkspace, String> {
+    let (base_url, token) = configured_token()?;
+    response(client()?.put(format!("{base_url}/v1/workspaces/{id}/snapshot")).bearer_auth(token).json(&serde_json::json!({
+        "expected_revision": expected_revision,
+        "snapshot_base64": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, snapshot),
+    }))).await
+}
+
 pub async fn download_workspace(id: &str) -> Result<(OnlineWorkspace, Vec<u8>), String> {
     let (base_url, token) = configured_token()?;
     let snapshot: RemoteSnapshot = response(client()?.get(format!("{base_url}/v1/workspaces/{id}/snapshot")).bearer_auth(token)).await?;

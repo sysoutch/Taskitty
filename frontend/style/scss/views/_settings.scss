@@ -924,6 +924,12 @@
   text-align: left;
 }
 
+.online-workspace-sync-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
 // Tasks tab (card 121): single card, kept narrower than the full content width.
 .settings-tasks-grid {
   display: grid;
