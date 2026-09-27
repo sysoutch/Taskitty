@@ -230,6 +230,87 @@
     margin-top: 14px;
 }
 
+/* Local drafts (card 69): resumable notes titled "Blog…". Mirrors the Notes
+   view's .note-item language so a draft reads like a note at a glance. */
+.blog-drafts {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 16px;
+}
+
+.blog-drafts-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.blog-draft-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 6px;
+}
+
+.blog-draft-item {
+    display: grid;
+    gap: 5px;
+    width: 100%;
+    padding: 11px;
+    overflow: hidden;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    color: var(--text-soft);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+}
+
+.blog-draft-item .blog-draft-title {
+    overflow: hidden;
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.blog-draft-item .blog-draft-snippet {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.4;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.blog-draft-item:hover {
+    border-color: color-mix(in srgb, var(--line) 72%, var(--accent));
+    background: color-mix(in srgb, var(--surface-raised) 88%, var(--accent));
+}
+
+.blog-draft-item.active {
+    border-color: color-mix(in srgb, var(--accent) 72%, var(--line));
+    color: white;
+    background: color-mix(in srgb, var(--accent) 17%, var(--surface-raised));
+    box-shadow: 0 8px 22px rgba(0, 0, 0, .17);
+}
+
+.blog-draft-item.active .blog-draft-title {
+    color: white;
+}
+
+.blog-drafts-empty {
+    margin: 4px 2px 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.55;
+}
+
 .blog-publish-button {
     width: 100%;
     min-height: 42px;

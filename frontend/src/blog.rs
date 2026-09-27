@@ -4,7 +4,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use leptos::prelude::*;
 use std::collections::HashMap;
-use taskitty_model::MediaItem;
+use taskitty_model::{MediaItem, Note};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
@@ -32,6 +32,67 @@ fn split_intro_post(markdown: &str) -> (String, String) {
         }
     }
     (String::new(), markdown.to_string())
+}
+
+/// Title prefix this studio uses when saving local drafts to Notes.
+const BLOG_DRAFT_PREFIX: &str = "Blog draft: ";
+
+/// A note is a resumable blog draft when its title starts with "Blog"
+/// (case-insensitive), matching the card's contract for saved drafts.
+fn is_blog_draft(title: &str) -> bool {
+    title.trim_start().to_ascii_lowercase().starts_with("blog")
+}
+
+/// The post title stored in a draft note: strips this studio's `Blog draft: `
+/// prefix (case-insensitive) so resuming round-trips to the original title;
+/// notes without the prefix are used as-is.
+fn draft_post_title(note_title: &str) -> String {
+    const PREFIX_LOWER: &str = "blog draft: ";
+    if note_title.to_ascii_lowercase().starts_with(PREFIX_LOWER) {
+        note_title[BLOG_DRAFT_PREFIX.len()..].to_string()
+    } else {
+        note_title.to_string()
+    }
+}
+
+/// Loads the resumable local drafts (card 69): workspace notes whose title
+/// starts with "Blog". In a plain browser preview without the dev API this
+/// quietly resolves to an empty list rather than erroring on every open.
+async fn refresh_local_drafts(draft_notes: RwSignal<Vec<Note>>) -> Result<(), String> {
+    let notes = crate::ipc::list_notes().await?;
+    draft_notes.set(notes.into_iter().filter(|note| is_blog_draft(&note.title)).collect());
+    Ok(())
+}
+
+/// One resumable local draft (card 69): the post title plus a short content
+/// snippet. Clicking loads it into the editor and marks that note as the save
+/// target, so saving afterwards updates it in place instead of duplicating it.
+fn local_draft_row(
+    note: Note,
+    title: RwSignal<String>,
+    content: RwSignal<String>,
+    active_draft_id: RwSignal<Option<i64>>,
+    m: AppModel,
+) -> impl IntoView {
+    let id = note.id;
+    let post_title = draft_post_title(&note.title);
+    let body = note.content.clone().unwrap_or_default();
+    let snippet = body.split_whitespace().take(15).collect::<Vec<_>>().join(" ");
+    // One owned copy per owner: the title attribute, the click handler's status
+    // message + editor write, and the visible label.
+    let title_attr = format!("Resume \"{}\" in the editor", post_title);
+    let click_title = post_title.clone();
+    view! { <li>
+        <button class="blog-draft-item" type="button" title=title_attr class:active=move || active_draft_id.get() == Some(id) on:click=move |_| {
+            title.set(click_title.clone());
+            content.set(body.clone());
+            active_draft_id.set(Some(id));
+            set_status(m, format!("Resumed local draft \"{}\" — saving now updates this note", click_title));
+        }>
+            <span class="blog-draft-title">{post_title}</span>
+            {(!snippet.is_empty()).then(|| view! { <span class="muted small blog-draft-snippet">{snippet}</span> })}
+        </button>
+    </li>}
 }
 
 fn js_error(value: JsValue) -> String {
@@ -322,20 +383,31 @@ pub fn BlogArea(m: AppModel) -> impl IntoView {
     let media_previews = RwSignal::new(HashMap::<i64, String>::new());
     let selected_media = RwSignal::new(Option::<i64>::None);
     let media_busy = RwSignal::new(false);
+    // Local drafts (card 69): notes titled "Blog…" are resumable here; the
+    // active id is the note a save updates in place instead of duplicating.
+    let draft_notes: RwSignal<Vec<Note>> = RwSignal::new(Vec::new());
+    let active_draft_id: RwSignal<Option<i64>> = RwSignal::new(None);
     // Initial load (card 71): the library is small, so one fetch per open of the
     // studio is enough; uploads and deletes refresh it afterwards.
     leptos::task::spawn_local(async move { refresh_media_library(media_items, media_previews).await.ok(); });
+    // Local drafts (card 69): list resumable "Blog…" notes when the studio opens.
+    leptos::task::spawn_local(async move { refresh_local_drafts(draft_notes).await.ok(); });
     view! { <main class="blog-view">
         <header class="blog-head"><div><span class="eyebrow">Publishing studio</span><h2>Blog post</h2><p class="muted">Write in Markdown, inspect the rendered article, then publish directly to your configured endpoint.</p></div><div class="blog-head-meta"><span>{move || format!("{} words", content.get().split_whitespace().count())}</span><span>{move || format!("~{} min read", (content.get().split_whitespace().count().max(1) + 199) / 200)}</span></div></header>
         <section class="blog-workbench">
             <div class="blog-writing">
                 <label class="field blog-title-field"><span>Title</span><input placeholder="Give the post a clear title" prop:value=move || title.get() on:input=move |ev| title.set(event_target_value(&ev)) /></label>
-                <div class="blog-editor-head"><div><span class="field-label">Content</span><span class="muted small">Markdown source</span></div>{move || (title.get().trim().is_empty() && content.get().trim().is_empty()).then(|| view! { <button class="btn quiet" type="button" on:click=move |_| { let m2 = m; let (preset_title, preset_content) = split_intro_post(INTRO_POST_MARKDOWN); title.set(preset_title); content.set(preset_content); show_preview.set(true); set_status(m2, "Intro post loaded from the bundled preset — edit it or clear both fields to start your own"); }>{"Start with intro post"}</button> })}<button class="btn quiet" type="button" on:click=move |_| show_preview.update(|shown| *shown = !*shown)>{move || if show_preview.get() { "Hide preview" } else { "Show preview" }}</button></div>
+                <div class="blog-editor-head"><div><span class="field-label">Content</span><span class="muted small">Markdown source</span></div>{move || (title.get().trim().is_empty() && content.get().trim().is_empty()).then(|| view! { <button class="btn quiet" type="button" on:click=move |_| { let m2 = m; let (preset_title, preset_content) = split_intro_post(INTRO_POST_MARKDOWN); title.set(preset_title); content.set(preset_content); active_draft_id.set(None); show_preview.set(true); set_status(m2, "Intro post loaded from the bundled preset — edit it or clear both fields to start your own"); }>{"Start with intro post"}</button> })}<button class="btn quiet" type="button" on:click=move |_| show_preview.update(|shown| *shown = !*shown)>{move || if show_preview.get() { "Hide preview" } else { "Show preview" }}</button></div>
                 <div class="blog-editor-grid" class:single-pane=move || !show_preview.get()>
                     <label class="blog-source"><span class="sr-only">Markdown source</span><textarea placeholder="# Start writing…\n\nUse Markdown for headings, links, lists, code, and images." prop:value=move || content.get() on:input=move |ev| content.set(event_target_value(&ev))></textarea></label>
                     {move || show_preview.get().then(|| view! { <section class="blog-preview"><div class="preview-label">Frontend preview</div><article class="markdown-preview" inner_html=move || crate::markdown::render(&content.get())></article></section> })}
                 </div>
-                <div class="blog-local-actions"><button class="btn quiet" type="button" on:click=move |_| { let m2=m; let post_title=title.get().trim().to_string(); let post_content=content.get(); if post_title.is_empty() { set_status(m2, "Blog post title is required"); return; } leptos::task::spawn_local(async move { match crate::ipc::create_note(format!("Blog draft: {post_title}"), Some(post_content)).await { Ok(_) => set_status(m2, "Blog draft saved in Taskitty Notes"), Err(e) => set_status(m2, format!("Could not save blog draft: {e}")), } }); }>{"Save a local Taskitty draft"}</button><span class="muted small">{"Local drafts never leave your workspace."}</span></div>
+                <div class="blog-local-actions"><button class="btn quiet" type="button" on:click=move |_| { let m2=m; let post_title=title.get().trim().to_string(); let post_content=content.get(); if post_title.is_empty() { set_status(m2, "Blog post title is required"); return; } let active_id=active_draft_id.get(); leptos::task::spawn_local(async move { match active_id { Some(id) => match crate::ipc::save_note(id, format!("Blog draft: {post_title}"), Some(post_content)).await { Ok(()) => set_status(m2, "Local draft updated in Taskitty Notes"), Err(e) => set_status(m2, format!("Could not update local draft: {e}")), }, None => match crate::ipc::create_note(format!("Blog draft: {post_title}"), Some(post_content)).await { Ok(id) => { active_draft_id.set(Some(id)); set_status(m2, "Blog draft saved in Taskitty Notes"); }, Err(e) => set_status(m2, format!("Could not save blog draft: {e}")), }, }; refresh_local_drafts(draft_notes).await.ok(); }); }>{"Save a local Taskitty draft"}</button><span class="muted small">{"Local drafts never leave your workspace."}</span></div>
+                <section class="blog-drafts" aria-label="Local drafts">
+                    <div class="blog-drafts-head"><span class="field-label">{"Local drafts"}</span><small>{"Notes titled \"Blog…\" — click one to resume it in the editor; saving then updates that note."}</small></div>
+                    {move || draft_notes.get().is_empty().then(|| view! { <p class="muted small blog-drafts-empty">{"No local drafts yet — save one above and it will appear here."}</p> })}
+                    {move || (!draft_notes.get().is_empty()).then(|| { let notes = draft_notes.get(); view! { <ul class="blog-draft-list">{notes.iter().map(|note| local_draft_row(note.clone(), title, content, active_draft_id, m)).collect::<Vec<_>>()}</ul> } })}
+                </section>
             </div>
             <aside class="blog-publish-card">
                 <div class="blog-card-heading"><span class="eyebrow">Post settings</span><h3>Ready to publish</h3></div>
@@ -377,6 +449,25 @@ mod tests {
         let (title, body) = split_intro_post("\nno heading here\n");
         assert!(title.is_empty());
         assert_eq!(body, "\nno heading here\n");
+    }
+
+    // Card 69: local draft detection + title round-trip.
+
+    #[test]
+    fn blog_draft_detection_matches_title_prefix_case_insensitively() {
+        assert!(is_blog_draft("Blog draft: My Post"));
+        assert!(is_blog_draft("blog notes"));
+        assert!(is_blog_draft("  Blog ideas")); // leading whitespace is ignored
+        assert!(!is_blog_draft("My Blog post")); // "Blog" must start the title
+        assert!(!is_blog_draft(""));
+    }
+
+    #[test]
+    fn draft_title_strips_only_the_studio_prefix() {
+        assert_eq!(draft_post_title("Blog draft: My Post"), "My Post");
+        assert_eq!(draft_post_title("blog draft: lower case"), "lower case");
+        // Notes without the studio prefix keep their full title.
+        assert_eq!(draft_post_title("Blog ideas"), "Blog ideas");
     }
 
     // Fixtures below mirror the CLI mock test (.agents/skills/urage-blog/scripts/mock-list-test.cjs)
