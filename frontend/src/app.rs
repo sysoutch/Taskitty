@@ -3454,6 +3454,14 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
     // deliberately never surfaced here — they appear once on the phone's pairing page.
     let companion = RwSignal::new(crate::ipc::CompanionStatus { enabled: false, mode: "lan".into(), bind_address: String::new(), port: 0, url: String::new(), pairing_code: None, qr_svg: None, devices: Vec::new() });
     let companion_busy = RwSignal::new(false);
+    // Online workspaces use the public service. The bearer token is accepted
+    // only by the native backend and is stored in the OS credential store.
+    let online_service = RwSignal::new(crate::ipc::OnlineServiceSettings { base_url: "https://taskitty.urage.net".into(), has_token: false });
+    let online_url = RwSignal::new("https://taskitty.urage.net".to_string());
+    let online_token = RwSignal::new(String::new());
+    let online_workspaces = RwSignal::new(Vec::<crate::ipc::OnlineWorkspace>::new());
+    let online_busy = RwSignal::new(false);
+    let online_error = RwSignal::new(String::new());
     // Transport selected for the companion endpoint ("lan" or "tls"). While disabled this is
     // just a pending choice applied by the Enable button; while enabled, switching applies now.
     let companion_mode = RwSignal::new("lan".to_string());
@@ -3480,6 +3488,21 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
         match crate::ipc::companion_status().await {
             Ok(s) => { companion_mode.set(s.mode.clone()); companion.set(s); }
             Err(e) => set_status(m, format!("could not load the companion status: {e}")),
+        }
+    });
+    leptos::task::spawn_local(async move {
+        match crate::ipc::online_service_settings().await {
+            Ok(settings) => {
+                online_url.set(settings.base_url.clone());
+                online_service.set(settings.clone());
+                if settings.has_token {
+                    match crate::ipc::list_online_workspaces().await {
+                        Ok(workspaces) => online_workspaces.set(workspaces),
+                        Err(error) => online_error.set(error),
+                    }
+                }
+            }
+            Err(error) => online_error.set(error),
         }
     });
     leptos::task::spawn_local(async move {
@@ -3551,6 +3574,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                         <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "tasks") class:active=move || active_tab.get() == "tasks" on:click=move |_| active_tab.set("tasks")><span class="settings-tab-icon">"#"</span>"Tasks"</button>
                         <span>"INTEGRATIONS"</span>
                         <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "voice") class:active=move || active_tab.get() == "voice" on:click=move |_| active_tab.set("voice")><span class="settings-tab-icon">"♪"</span>"Voice & AI"</button>
+                        <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "online") class:active=move || active_tab.get() == "online" on:click=move |_| active_tab.set("online")><span class="settings-tab-icon">"Cloud"</span>"Online workspaces"</button>
                         <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "automation") class:active=move || active_tab.get() == "automation" on:click=move |_| active_tab.set("automation")><span class="settings-tab-icon">"<>"</span>"Automation API"</button>
                     </div>
                     <p class="settings-nav-note">"Preferences apply immediately and stay on this device."</p>
@@ -3558,7 +3582,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
 
                 <div class="settings-main">
                     <header class="settings-head">
-                        <div><span class="eyebrow">"APPLICATION SETTINGS"</span><h2>{move || if active_tab.get() == "general" { "Appearance" } else if active_tab.get() == "tasks" { "Tasks" } else if active_tab.get() == "voice" { "Voice & AI" } else { "Automation API" }}</h2></div>
+                        <div><span class="eyebrow">"APPLICATION SETTINGS"</span><h2>{move || if active_tab.get() == "general" { "Appearance" } else if active_tab.get() == "tasks" { "Tasks" } else if active_tab.get() == "voice" { "Voice & AI" } else if active_tab.get() == "online" { "Online workspaces" } else { "Automation API" }}</h2></div>
                         <button class="icon-btn settings-close" type="button" title="Close settings" aria-label="Close settings" on:click=close><X size=19 /></button>
                     </header>
 
@@ -3796,6 +3820,22 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                 <header><div><h3>"Find ComfyUI on your network"</h3><p class="muted">"Explicitly probes port 8188 in one /24 network; it never runs automatically."</p></div></header>
                                 <div class="row"><input class="text" aria-label="Network prefix" placeholder="192.168.1" prop:value=move || scan_prefix.get() on:input=move |ev| scan_prefix.set(event_target_value(&ev)) /><button class="btn" type="button" disabled=move || scan_busy.get() on:click=move |_| { let prefix = scan_prefix.get_untracked(); scan_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::scan_comfyui_instances(prefix).await { Ok(found) => scan_results.set(found), Err(error) => set_status(m, format!("ComfyUI scan failed: {error}")), } scan_busy.set(false); }); }>{move || if scan_busy.get() { "Scanning…" } else { "Scan network" }}</button></div>
                                 {move || scan_results.get().into_iter().map(|endpoint| { let value = endpoint.clone(); view! { <button class="settings-context-row" type="button" on:click=move |_| { comfyui_url.set(value.clone()); save_comfyui_url(&value); }><span class="settings-context-icon">"<>"</span><div><strong>{endpoint}</strong><small>"Use this ComfyUI instance"</small></div></button> } }).collect::<Vec<_>>()}
+                            </section>
+                        </div>
+
+                        <div class="settings-api-grid" class:hidden=move || active_tab.get() != "online">
+                            <section class="settings-section settings-server-card settings-online-card">
+                                <header><div><h3>"Shared workspace service"</h3><p class="muted">"Use your public Taskitty service for online workspaces. The access token is saved only in your operating system credential store."</p></div><span class=move || if online_service.get().has_token { "settings-safe" } else { "settings-private" }>{move || if online_service.get().has_token { "Signed in" } else { "Not connected" }}</span></header>
+                                <label class="field"><span>"Service URL"</span><input class="text" type="url" placeholder="https://taskitty.urage.net" prop:value=move || online_url.get() on:input=move |ev| online_url.set(event_target_value(&ev)) /></label>
+                                <label class="field"><span>"Bearer token"</span><input class="text" type="password" autocomplete="off" placeholder=move || if online_service.get().has_token { "Saved securely — enter a replacement token only" } else { "Paste the token from Sign in" } prop:value=move || online_token.get() on:input=move |ev| online_token.set(event_target_value(&ev)) /></label>
+                                <div class="settings-online-actions"><button class="btn primary" type="button" disabled=move || online_busy.get() on:click=move |_| { online_busy.set(true); online_error.set(String::new()); let url = online_url.get_untracked(); let token = online_token.get_untracked(); leptos::task::spawn_local(async move { match crate::ipc::save_online_service_settings(url, (!token.trim().is_empty()).then_some(token)).await { Ok(settings) => { online_service.set(settings.clone()); online_url.set(settings.base_url); online_token.set(String::new()); if settings.has_token { match crate::ipc::list_online_workspaces().await { Ok(items) => online_workspaces.set(items), Err(error) => online_error.set(error), } } }, Err(error) => online_error.set(error), } online_busy.set(false); }); }>{move || if online_busy.get() { "Saving…" } else { "Save connection" }}</button><button class="btn" type="button" disabled=move || online_busy.get() || !online_service.get().has_token on:click=move |_| { online_busy.set(true); online_error.set(String::new()); leptos::task::spawn_local(async move { match crate::ipc::list_online_workspaces().await { Ok(items) => online_workspaces.set(items), Err(error) => online_error.set(error), } online_busy.set(false); }); }>{move || if online_busy.get() { "Loading…" } else { "Refresh workspaces" }}</button></div>
+                                {move || (!online_error.get().is_empty()).then(|| view! { <p class="settings-online-error">{online_error.get()}</p> })}
+                            </section>
+                            <section class="settings-section settings-online-card">
+                                <header><div><h3>"Choose workspace mode"</h3><p class="muted">"Local workspaces remain normal SQLite files. Opening an online workspace downloads a validated local cache, keeps a dated cache backup, and switches Taskitty to that cache."</p></div></header>
+                                <div class="settings-online-mode"><span class="settings-private">"Local"</span><span>"Work offline with any registered SQLite workspace."</span></div>
+                                <div class="settings-online-mode"><span class="settings-safe">"Online"</span><span>"Choose a shared workspace below to use its local synchronized cache."</span></div>
+                                <div class="online-workspace-list">{move || if !online_service.get().has_token { view! { <p class="muted">"Save a service URL and bearer token to list your shared workspaces."</p> }.into_any() } else if online_workspaces.get().is_empty() { view! { <p class="muted">"No shared workspace is available yet. Create one through the next sync controls or another signed-in desktop."</p> }.into_any() } else { view! { <div>{online_workspaces.get().into_iter().map(|workspace| { let id = workspace.id.clone(); let label = workspace.name.clone(); let role = workspace.role.clone(); let revision = workspace.revision; view! { <button class="settings-context-row online-workspace-row" type="button" disabled=move || online_busy.get() on:click=move |_| { online_busy.set(true); online_error.set(String::new()); let id = id.clone(); let label = label.clone(); leptos::task::spawn_local(async move { match crate::ipc::open_online_workspace(id).await { Ok(_) => { refresh_workspaces(m).await; reload_workspace_data(m).await; set_status(m, format!("opened online workspace: {label}")); }, Err(error) => online_error.set(error), } online_busy.set(false); }); }><span class="settings-context-icon">"Cloud"</span><div><strong>{workspace.name}</strong><small>{format!("{} · revision {} · download and open", role, revision)}</small></div></button> } }).collect_view()}</div> }.into_any() }}</div>
                             </section>
                         </div>
 

@@ -8,6 +8,7 @@ pub mod api;
 pub mod db;
 pub mod mutate;
 pub mod llm;
+pub mod online_workspace;
 pub mod query;
 pub mod schema;
 pub mod voice;
@@ -1130,6 +1131,50 @@ fn switch_workspace(path: String, state: State<'_, AppState>) -> Result<workspac
     Ok(workspace::entry_for(&reg, p.to_string_lossy().as_ref(), &db_guard.path))
 }
 
+/// Sanitized shared-service profile. Its token stays in the OS credential
+/// store; the frontend only learns whether one exists.
+#[tauri::command]
+fn online_service_settings() -> online_workspace::OnlineServiceSettings {
+    online_workspace::settings()
+}
+
+/// Saves a shared-service URL plus an optional bearer token. Tokens are placed
+/// in the OS credential store, not in the workspace registry or IPC response.
+#[tauri::command]
+fn save_online_service_settings(
+    base_url: String,
+    token: Option<String>,
+) -> Result<online_workspace::OnlineServiceSettings, String> {
+    online_workspace::save_settings(base_url, token)
+}
+
+/// Lists the current user's remote workspaces after authenticating to the
+/// configured shared service.
+#[tauri::command]
+async fn list_online_workspaces() -> Result<Vec<online_workspace::OnlineWorkspace>, String> {
+    online_workspace::list_workspaces().await
+}
+
+/// Downloads the chosen online workspace into Taskitty's per-user cache,
+/// validates it as a Unity-compatible Taskitty SQLite database, preserves a
+/// dated cache backup, then opens the cache as the active workspace.
+#[tauri::command]
+async fn open_online_workspace(
+    workspace_id: String,
+    state: State<'_, AppState>,
+) -> Result<workspace::WorkspaceEntry, String> {
+    let (remote, snapshot) = online_workspace::download_workspace(&workspace_id).await?;
+    let cache = online_workspace::cache_path(&remote.id)?;
+    {
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        if workspace::same_path_str(&db.path.to_string_lossy(), &cache.to_string_lossy()) {
+            return Err("this online workspace is already open; sync controls will be added before replacing its active cache".into());
+        }
+    }
+    let cache = online_workspace::replace_cache(&remote.id, &snapshot)?;
+    switch_workspace(cache.to_string_lossy().into_owned(), state)
+}
+
 /// Removes a workspace from the list (the file itself is never deleted). The
 /// default database cannot be removed; removing the active one falls back to it.
 #[tauri::command]
@@ -1697,6 +1742,7 @@ pub fn run() {
             link_card_to_milestone, unlink_card_from_milestone,
             calendar_tasks, list_all_tags, get_report_tasks, get_outlook_tasks,
             list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, set_workspace_group_style, delete_workspace_group, assign_workspace_to_group, toggle_workspace_favorite, create_workspaces_from_dir,
+            online_service_settings, save_online_service_settings, list_online_workspaces, open_online_workspace,
             api_status, api_start, api_stop, api_token,
             companion_status, companion_set_enabled, companion_pairing_start, companion_pairing_cancel, companion_device_revoke,
         ])

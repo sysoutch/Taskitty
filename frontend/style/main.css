@@ -8963,6 +8963,50 @@ select.sr-only {
   margin: 0;
 }
 
+.settings-online-card {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+
+.settings-online-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-online-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.settings-online-mode {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  color: var(--text-soft);
+  font-size: 12px;
+}
+
+.settings-online-mode .settings-private,
+.settings-online-mode .settings-safe {
+  margin-left: 0;
+}
+
+.online-workspace-list {
+  display: grid;
+  gap: 7px;
+  padding-top: 2px;
+}
+
+.online-workspace-row {
+  width: 100%;
+  text-align: left;
+}
+
 .settings-tasks-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

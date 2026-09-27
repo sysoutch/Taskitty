@@ -1,0 +1,159 @@
+//! Credential-backed connection settings and read-only workspace discovery for
+//! the public shared-workspace service. The bearer token deliberately lives in
+//! the operating system credential store, never in `workspaces.json`.
+
+use keyring::Entry;
+use reqwest::{Client, Url};
+use serde::{Deserialize, Serialize};
+use std::{path::PathBuf, time::Duration};
+
+const KEYRING_SERVICE: &str = "Taskitty shared workspace";
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+struct SavedService {
+    #[serde(default)]
+    base_url: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineServiceSettings {
+    pub base_url: String,
+    pub has_token: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct OnlineWorkspace {
+    pub id: String,
+    pub name: String,
+    pub revision: i64,
+    pub role: String,
+}
+
+#[derive(Deserialize)]
+struct RemoteSnapshot {
+    id: String,
+    name: String,
+    revision: i64,
+    snapshot_base64: String,
+}
+
+fn settings_path() -> PathBuf {
+    crate::workspace::data_dir().join("online-service.json")
+}
+
+fn normalize_base_url(value: &str) -> Result<String, String> {
+    let value = value.trim().trim_end_matches('/');
+    let url = Url::parse(value).map_err(|_| "shared service URL is not valid".to_string())?;
+    if url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() {
+        return Err("shared service URL must be an http(s) URL without credentials".into());
+    }
+    if url.scheme() != "https" && !(url.scheme() == "http" && matches!(url.host_str(), Some("localhost") | Some("127.0.0.1"))) {
+        return Err("shared service URL must use HTTPS (HTTP is allowed only for localhost development)".into());
+    }
+    Ok(value.to_string())
+}
+
+fn load_saved() -> SavedService {
+    std::fs::read_to_string(settings_path())
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn token_entry(base_url: &str) -> Result<Entry, String> {
+    Entry::new(KEYRING_SERVICE, base_url)
+        .map_err(|error| format!("OS credential store is unavailable: {error}"))
+}
+
+fn has_token(base_url: &str) -> bool {
+    !base_url.is_empty() && token_entry(base_url).ok().and_then(|entry| entry.get_password().ok()).is_some_and(|value| !value.trim().is_empty())
+}
+
+pub fn settings() -> OnlineServiceSettings {
+    let saved = load_saved();
+    OnlineServiceSettings { has_token: has_token(&saved.base_url), base_url: saved.base_url }
+}
+
+pub fn save_settings(base_url: String, token: Option<String>) -> Result<OnlineServiceSettings, String> {
+    let base_url = normalize_base_url(&base_url)?;
+    let old = load_saved();
+    if let Some(token) = token {
+        let entry = token_entry(&base_url)?;
+        if token.trim().is_empty() {
+            match entry.delete_credential() { Ok(()) | Err(keyring::Error::NoEntry) => {}, Err(error) => return Err(format!("could not clear shared service token: {error}")) }
+        } else {
+            entry.set_password(token.trim()).map_err(|error| format!("could not save shared service token: {error}"))?;
+        }
+    }
+    if old.base_url != base_url && !old.base_url.is_empty() {
+        // A token belongs to its exact service URL. Do not copy it across hosts.
+        let _ = token_entry(&old.base_url).and_then(|entry| match entry.delete_credential() { Ok(()) | Err(keyring::Error::NoEntry) => Ok(()), Err(error) => Err(format!("could not clear previous shared service token: {error}")) });
+    }
+    let path = settings_path();
+    std::fs::create_dir_all(path.parent().ok_or("invalid shared-service settings path")?)
+        .map_err(|error| format!("could not create Taskitty data folder: {error}"))?;
+    let bytes = serde_json::to_vec_pretty(&SavedService { base_url })
+        .map_err(|error| format!("could not encode shared service settings: {error}"))?;
+    std::fs::write(&path, bytes)
+        .map_err(|error| format!("could not save shared service settings: {error}"))?;
+    Ok(settings())
+}
+
+fn configured_token() -> Result<(String, String), String> {
+    let saved = load_saved();
+    if saved.base_url.is_empty() { return Err("configure the shared service URL first".into()); }
+    let token = token_entry(&saved.base_url)?.get_password()
+        .map_err(|_| "sign in by saving a bearer token first".to_string())?;
+    if token.trim().is_empty() { return Err("sign in by saving a bearer token first".into()); }
+    Ok((saved.base_url, token))
+}
+
+fn client() -> Result<Client, String> {
+    Client::builder().connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(45)).build()
+        .map_err(|error| format!("could not create shared service client: {error}"))
+}
+
+async fn response<T: serde::de::DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T, String> {
+    let response = request.send().await.map_err(|error| format!("shared service is unreachable: {error}"))?;
+    let status = response.status();
+    let body = response.text().await.map_err(|error| format!("could not read shared service response: {error}"))?;
+    if !status.is_success() { return Err(format!("shared service returned {status}: {}", body.chars().take(300).collect::<String>())); }
+    serde_json::from_str(&body).map_err(|error| format!("shared service returned invalid JSON: {error}"))
+}
+
+pub async fn list_workspaces() -> Result<Vec<OnlineWorkspace>, String> {
+    let (base_url, token) = configured_token()?;
+    response(client()?.get(format!("{base_url}/v1/workspaces")).bearer_auth(token)).await
+}
+
+pub async fn download_workspace(id: &str) -> Result<(OnlineWorkspace, Vec<u8>), String> {
+    let (base_url, token) = configured_token()?;
+    let snapshot: RemoteSnapshot = response(client()?.get(format!("{base_url}/v1/workspaces/{id}/snapshot")).bearer_auth(token)).await?;
+    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, snapshot.snapshot_base64)
+        .map_err(|_| "shared service returned an invalid workspace snapshot".to_string())?;
+    if bytes.is_empty() || bytes.len() > 100 * 1024 * 1024 { return Err("shared service snapshot has an invalid size".into()); }
+    Ok((OnlineWorkspace { id: snapshot.id, name: snapshot.name, revision: snapshot.revision, role: String::new() }, bytes))
+}
+
+pub fn cache_path(id: &str) -> Result<PathBuf, String> {
+    if id.len() != 36 || !id.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-') {
+        return Err("shared workspace id is invalid".into());
+    }
+    Ok(crate::workspace::data_dir().join("online-workspaces").join(format!("{id}.sqlite")))
+}
+
+pub fn replace_cache(id: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let cache = cache_path(id)?;
+    let parent = cache.parent().ok_or("invalid online workspace cache path")?;
+    std::fs::create_dir_all(parent).map_err(|error| format!("could not create online workspace cache folder: {error}"))?;
+    let temp = cache.with_extension("sqlite.downloading");
+    std::fs::write(&temp, bytes).map_err(|error| format!("could not write downloaded workspace: {error}"))?;
+    if let Err(error) = crate::workspace::validate_taskitty_db(&temp) { let _ = std::fs::remove_file(&temp); return Err(format!("downloaded workspace is not a valid Taskitty database: {error}")); }
+    if cache.exists() {
+        let backup = cache.with_extension(format!("sqlite.backup-{}", chrono::Utc::now().format("%Y%m%d-%H%M%S")));
+        std::fs::rename(&cache, backup).map_err(|error| format!("could not back up local online cache: {error}"))?;
+    }
+    std::fs::rename(&temp, &cache).map_err(|error| format!("could not activate downloaded workspace: {error}"))?;
+    Ok(cache)
+}

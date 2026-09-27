@@ -32,8 +32,10 @@ swap. The normal Taskitty SQLite file remains the on-device format.
 1. ~~Add server workspace/membership/snapshot endpoints and revision tests.~~
    Complete: `/v1/workspaces`, membership routes, snapshot pull/push and a
    `409 Conflict` revision fence are implemented in `global-data-service`.
-2. Add desktop online-workspace configuration with bearer tokens in the OS
-   credential store, never in `workspaces.json`.
+2. Desktop settings now provide Local / Online mode guidance, a configurable
+   service URL, OS-credential-store bearer token, remote workspace list, and
+   safe download/open into a validated cache. The token is never written to
+   `workspaces.json` or returned to the frontend.
 3. Add create, pull, push, and conflict-safe cache operations in the desktop
    backend.
 4. Add the Workspace Settings UI: Local / Online mode, sign-in, workspace

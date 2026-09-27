@@ -1237,6 +1237,21 @@ pub struct BatchOutcome {
     pub detail: Option<String>,
 }
 
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineServiceSettings {
+    pub base_url: String,
+    pub has_token: bool,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct OnlineWorkspace {
+    pub id: String,
+    pub name: String,
+    pub revision: i64,
+    pub role: String,
+}
+
 /// `list_workspaces()` → known databases; the default is first, `active` = open now.
 pub async fn list_workspaces() -> Result<Vec<WorkspaceEntry>, String> {
     if !is_tauri() { return browser_get("/browser-api/workspaces").await; }
@@ -1274,6 +1289,25 @@ pub async fn forget_workspace(path: String) -> Result<(), String> {
 }
 
 /// `list_workspace_groups()` → named groups in registry order.
+pub async fn online_service_settings() -> Result<OnlineServiceSettings, String> {
+    invoke("online_service_settings", Map::new()).await
+}
+
+pub async fn save_online_service_settings(base_url: String, token: Option<String>) -> Result<OnlineServiceSettings, String> {
+    let mut args = Map::new();
+    args.insert("baseUrl".into(), Value::String(base_url));
+    if let Some(token) = token { args.insert("token".into(), Value::String(token)); }
+    invoke("save_online_service_settings", args).await
+}
+
+pub async fn list_online_workspaces() -> Result<Vec<OnlineWorkspace>, String> {
+    invoke("list_online_workspaces", Map::new()).await
+}
+
+pub async fn open_online_workspace(workspace_id: String) -> Result<WorkspaceEntry, String> {
+    invoke("open_online_workspace", one("workspaceId", Value::String(workspace_id))).await
+}
+
 pub async fn list_workspace_groups() -> Result<Vec<WorkspaceGroup>, String> {
     if !is_tauri() { return browser_get("/browser-api/workspace-groups").await; }
     invoke("list_workspace_groups", Map::new()).await
