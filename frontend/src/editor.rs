@@ -330,10 +330,12 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                             {if let Some(comment) = &latest_comment {
                                 let author = comment.author_name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or("You").to_string();
                                 let initial = author.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
+                                // The preview renders as Markdown with clickable #tk: references (task 220); CSS clamps it to two lines.
+                                let preview_html = crate::markdown::render_rich_named(&comment.message, &crate::app::tk_names(&m));
                                 view! {
                                     <div class="ed-comment-preview">
                                         <span class="ed-avatar ed-avatar-initial" aria-hidden="true">{initial}</span>
-                                        <div class="ed-comment-body"><strong>{author.clone()}</strong>{" • "}{relative_time(&comment.added_datetime)}<p>{comment.message.clone()}</p></div>
+                                        <div class="ed-comment-body" on:click=move |ev| open_editor_rich_link(&ev, m.clone())><strong>{author.clone()}</strong>{" • "}{relative_time(&comment.added_datetime)}<div class="ed-comment-text" inner_html=preview_html></div></div>
                                     </div>
                                 }.into_any()
                             } else { view! {}.into_any() }}

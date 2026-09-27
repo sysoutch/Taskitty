@@ -28,8 +28,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 4px;
+  gap: 18px;
 }
 
 .settings-head h2 {
@@ -300,16 +299,16 @@
 
 .settings-head {
   flex: 0 0 auto;
-  min-height: 88px;
+  min-height: 112px;
   margin: 0;
-  padding: 20px 26px;
-  border-bottom: 1px solid var(--line);
+  padding: 22px 30px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
 .settings-head h2 {
   margin: 5px 0 0;
-  font-size: 24px;
-  letter-spacing: -.03em;
+  font-size: 26px;
+  letter-spacing: -.035em;
 }
 
 .settings-close {

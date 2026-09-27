@@ -2,23 +2,28 @@
     flex: 1;
     min-width: 0;
     overflow: auto;
-    padding: 30px clamp(24px, 4vw, 68px) 46px;
     background: var(--shell);
 }
 
 .blog-head {
+    min-height: 112px;
     display: flex;
-    align-items: end;
+    align-items: center;
     justify-content: space-between;
-    gap: 24px;
-    max-width: 1560px;
-    margin: 0 auto 22px;
+    gap: 18px;
+    padding: 22px 30px;
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
 .blog-view h2 {
     margin: 3px 0;
     color: var(--shell-text);
     font-size: 26px;
+}
+
+.blog-head h2 {
+    margin: 4px 0 0;
+    letter-spacing: -.035em;
 }
 
 .blog-head p {
@@ -50,6 +55,7 @@
     gap: 20px;
     max-width: 1560px;
     margin: 0 auto;
+    padding: 26px 30px 46px;
 }
 
 .blog-writing,
@@ -505,6 +511,17 @@
     border: 0;
 }
 
+/* Hidden form controls (e.g. the media-library file input) must stay a 1px box:
+   shared control rules such as `.blog-view input { width: 100% }` outrank plain
+   `.sr-only`, and an absolutely-positioned full-width input extends the document
+   past the app-shell floor, forcing horizontal scroll on narrow viewports. */
+input.sr-only,
+textarea.sr-only,
+select.sr-only {
+    width: 1px;
+    height: 1px;
+}
+
 @media (max-width: 1120px) {
     .blog-view {
         padding: 24px;
@@ -530,14 +547,8 @@
 }
 
 @media (max-width: 760px) {
-    .blog-view {
+    .blog-workbench {
         padding: 18px;
-    }
-
-    .blog-head {
-        align-items: start;
-        flex-direction: column;
-        gap: 12px;
     }
 
     .blog-editor-grid {
@@ -569,14 +580,11 @@
         display: flex;
         flex-direction: column;
         overflow: hidden;
-        padding: 22px 26px;
     }
 
     .blog-head {
         flex: 0 0 auto;
         width: 100%;
-        max-width: none;
-        margin: 0 0 16px;
     }
 
     .blog-workbench {

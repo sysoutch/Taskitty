@@ -63,11 +63,11 @@
 .cal-head,
 .ms-head,
 .rep-head {
-  min-height: 96px;
+  min-height: 112px;
   display: flex;
   align-items: center;
-  gap: 24px;
-  padding: 20px 30px;
+  gap: 18px;
+  padding: 22px 30px;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
@@ -77,7 +77,6 @@
   margin: 0;
   color: var(--shell-text);
   font-size: 26px;
-  line-height: 1.2;
   letter-spacing: -.035em;
 }
 
@@ -795,8 +794,21 @@
 .markdown-preview code {
   padding: 2px 5px;
   border-radius: 4px;
-  background: #0f1419;
-  color: #d5cfff;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+/* Fenced blocks share the same theme-aware tint so they read correctly in light and dark themes alike. */
+.markdown-preview pre {
+  margin: 8px 0;
+  padding: 9px 11px;
+  overflow-x: auto;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+.markdown-preview pre code {
+  padding: 0;
+  background: transparent;
 }
 
 .markdown-preview a {

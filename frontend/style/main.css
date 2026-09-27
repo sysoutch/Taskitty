@@ -2779,11 +2779,11 @@ textarea {
 .cal-head,
 .ms-head,
 .rep-head {
-  min-height: 96px;
+  min-height: 112px;
   display: flex;
   align-items: center;
-  gap: 24px;
-  padding: 20px 30px;
+  gap: 18px;
+  padding: 22px 30px;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
@@ -2793,7 +2793,6 @@ textarea {
   margin: 0;
   color: var(--shell-text);
   font-size: 26px;
-  line-height: 1.2;
   letter-spacing: -0.035em;
 }
 
@@ -3511,8 +3510,21 @@ textarea {
 .markdown-preview code {
   padding: 2px 5px;
   border-radius: 4px;
-  background: #0f1419;
-  color: #d5cfff;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+/* Fenced blocks share the same theme-aware tint so they read correctly in light and dark themes alike. */
+.markdown-preview pre {
+  margin: 8px 0;
+  padding: 9px 11px;
+  overflow-x: auto;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+.markdown-preview pre code {
+  padding: 0;
+  background: transparent;
 }
 
 .markdown-preview a {
@@ -4778,10 +4790,84 @@ textarea {
   font-size: 12px;
 }
 
-.comment p {
+/* Comments render as Markdown (task 220); pre-wrap keeps single line breaks of plain text intact. */
+.comment-body {
   margin: 4px 0 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.comment-body > :first-child {
+  margin-top: 0;
+}
+
+.comment-body > :last-child {
+  margin-bottom: 0;
+}
+
+.comment-body p {
+  margin: 0 0 6px;
+}
+
+.comment-body a {
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Taskitty reference tokens (#tk:board-/list-/task-) — app navigation links */
+.comment-body a.tk-ref {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  text-decoration: none;
+}
+
+.comment-body a.tk-ref:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.comment-body code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  font-size: 0.95em;
+}
+
+.comment-body pre {
+  margin: 6px 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.comment-body pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.comment-body ul,
+.comment-body ol {
+  margin: 4px 0 8px;
+  padding-left: 20px;
+}
+
+.comment-body h1,
+.comment-body h2,
+.comment-body h3 {
+  margin: 8px 0 4px;
+  color: var(--text);
+  line-height: 1.3;
+  font-size: 13px;
+}
+
+.comment-body blockquote {
+  margin: 6px 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--line-strong);
+  color: var(--muted);
 }
 
 .comments-overlay {
@@ -5159,6 +5245,15 @@ textarea {
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
+}
+
+/* Keep hidden form controls a 1px box even where shared control rules set
+   `width: 100%` on inputs (see the matching rule in views/_blog.scss). */
+input.sr-only,
+textarea.sr-only,
+select.sr-only {
+  width: 1px;
+  height: 1px;
 }
 
 @media (max-width: 620px) {
@@ -6029,13 +6124,36 @@ textarea {
   overflow-wrap: anywhere;
 }
 
-.ed-comment-body p {
+/* Latest comment preview renders as Markdown (task 220) but stays clamped to two lines like the old plain-text version. */
+.ed-comment-text {
   margin: 3px 0 0;
   color: var(--muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.ed-comment-text p {
+  margin: 0 0 4px;
+}
+
+.ed-comment-text ul, .ed-comment-text ol {
+  margin: 0 0 4px;
+  padding-left: 18px;
+}
+
+.ed-comment-text code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  font-size: 0.95em;
+}
+
+.ed-comment-text a {
+  color: var(--accent);
+  text-decoration: none;
+  cursor: pointer;
 }
 
 .ed-btn-wide {
@@ -6178,18 +6296,20 @@ textarea {
 }
 
 .ws-head {
+  min-height: 112px;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 20px 30px 6px;
+  gap: 18px;
+  padding: 22px 30px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
 .ws-head h3 {
-  margin: 3px 0 0;
+  margin: 4px 0 0;
   color: var(--shell-text);
-  font-size: 22px;
-  letter-spacing: -0.025em;
+  font-size: 26px;
+  letter-spacing: -0.035em;
 }
 
 .ws-head p {
@@ -6788,13 +6908,13 @@ textarea {
 }
 
 .notes-head {
-  min-height: 96px;
+  min-height: 112px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 18px;
-  padding: 20px 30px;
-  border-bottom: 1px solid var(--line);
+  padding: 22px 30px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
 .notes-head h2 {
@@ -7216,23 +7336,28 @@ textarea {
   flex: 1;
   min-width: 0;
   overflow: auto;
-  padding: 30px clamp(24px, 4vw, 68px) 46px;
   background: var(--shell);
 }
 
 .blog-head {
+  min-height: 112px;
   display: flex;
-  align-items: end;
+  align-items: center;
   justify-content: space-between;
-  gap: 24px;
-  max-width: 1560px;
-  margin: 0 auto 22px;
+  gap: 18px;
+  padding: 22px 30px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
 .blog-view h2 {
   margin: 3px 0;
   color: var(--shell-text);
   font-size: 26px;
+}
+
+.blog-head h2 {
+  margin: 4px 0 0;
+  letter-spacing: -0.035em;
 }
 
 .blog-head p {
@@ -7264,6 +7389,7 @@ textarea {
   gap: 20px;
   max-width: 1560px;
   margin: 0 auto;
+  padding: 26px 30px 46px;
 }
 
 .blog-writing,
@@ -7719,6 +7845,17 @@ textarea {
   border: 0;
 }
 
+/* Hidden form controls (e.g. the media-library file input) must stay a 1px box:
+   shared control rules such as `.blog-view input { width: 100% }` outrank plain
+   `.sr-only`, and an absolutely-positioned full-width input extends the document
+   past the app-shell floor, forcing horizontal scroll on narrow viewports. */
+input.sr-only,
+textarea.sr-only,
+select.sr-only {
+  width: 1px;
+  height: 1px;
+}
+
 @media (max-width: 1120px) {
   .blog-view {
     padding: 24px;
@@ -7740,13 +7877,8 @@ textarea {
   }
 }
 @media (max-width: 760px) {
-  .blog-view {
+  .blog-workbench {
     padding: 18px;
-  }
-  .blog-head {
-    align-items: start;
-    flex-direction: column;
-    gap: 12px;
   }
   .blog-editor-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -7772,13 +7904,10 @@ textarea {
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    padding: 22px 26px;
   }
   .blog-head {
     flex: 0 0 auto;
     width: 100%;
-    max-width: none;
-    margin: 0 0 16px;
   }
   .blog-workbench {
     flex: 1 1 auto;
@@ -7858,8 +7987,7 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 4px;
+  gap: 18px;
 }
 
 .settings-head h2 {
@@ -8126,16 +8254,16 @@ textarea {
 
 .settings-head {
   flex: 0 0 auto;
-  min-height: 88px;
+  min-height: 112px;
   margin: 0;
-  padding: 20px 26px;
-  border-bottom: 1px solid var(--line);
+  padding: 22px 30px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
 .settings-head h2 {
   margin: 5px 0 0;
-  font-size: 24px;
-  letter-spacing: -0.03em;
+  font-size: 26px;
+  letter-spacing: -0.035em;
 }
 
 .settings-close {
@@ -9964,15 +10092,17 @@ textarea {
   right: -6px;
 }
 
+.flow-canvas header,
+.diagram-toolbar {
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
+}
+
 .cal-head,
 .ms-head,
 .rep-head,
 .outlook-head,
-.notes-head,
-.ws-head,
-.blog-head {
+.notes-head {
   position: relative;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
 .cal-head::after,
@@ -10373,10 +10503,6 @@ textarea {
   box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 54%, transparent);
 }
 
-.outlook-head {
-  align-items: center;
-}
-
 .outlook-kicker {
   margin-bottom: 7px;
 }
@@ -10658,10 +10784,6 @@ textarea {
   background: #f4bc5b;
 }
 
-.rep-head {
-  align-items: center;
-}
-
 .rep-kicker {
   margin-bottom: 7px;
 }
@@ -10871,16 +10993,12 @@ textarea {
 
 .ws-head {
   position: relative;
-  align-items: center;
-  padding-top: 24px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
 .ws-head::after {
   content: "WORKSPACE DIRECTORY";
   position: absolute;
-  top: 25px;
+  top: 24px;
   right: 30px;
   color: color-mix(in srgb, var(--accent) 72%, var(--text-soft));
   font-size: 10px;
@@ -13196,7 +13314,8 @@ textarea {
   .cal-head,
   .ms-head,
   .rep-head,
-  .notes-head {
+  .notes-head,
+  .blog-head {
     min-height: 0;
     flex-wrap: wrap;
     gap: 10px 14px;
@@ -13221,8 +13340,10 @@ textarea {
     order: 3;
   }
   .ws-head {
+    min-height: 0;
     flex-wrap: wrap;
-    padding: 16px 18px 8px;
+    gap: 10px 14px;
+    padding: 14px 18px;
   }
   .ws-head > div {
     flex: 1 1 220px;
@@ -13237,7 +13358,9 @@ textarea {
   .cal-head,
   .ms-head,
   .rep-head,
-  .notes-head {
+  .notes-head,
+  .ws-head,
+  .blog-head {
     padding: 12px 16px;
     gap: 8px 10px;
   }
@@ -13245,7 +13368,9 @@ textarea {
   .cal-head h2,
   .ms-head h2,
   .rep-head h2,
-  .notes-head h2 {
+  .notes-head h2,
+  .ws-head h3,
+  .blog-head h2 {
     font-size: 22px;
   }
   .board-title-block {
@@ -13287,22 +13412,9 @@ textarea {
   .notes-head > .btn {
     margin-left: auto;
   }
-  .ws-head {
-    padding: 14px 16px 8px;
-    gap: 5px;
-  }
   .ws-head p {
     flex-basis: 100%;
     margin: 0;
-  }
-  .blog-view {
-    padding: 18px;
-  }
-  .blog-head {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 8px;
-    margin-bottom: 14px;
   }
   .blog-head-meta {
     width: 100%;
