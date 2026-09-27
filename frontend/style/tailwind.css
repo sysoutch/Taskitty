@@ -16,7 +16,12 @@ textarea {
 }
 
 /* shadcn/ui theme variables (HSL triplets), mapped onto Taskitty's palette so
-   component colors match the existing app: dark slate chrome, light cards. */
+   component colors match the existing app: dark slate chrome, light cards.
+   NOTE (card 224): these are FALLBACKS only — scss/base/_foundation.scss
+   re-declares them per theme + [data-dark] in HSL-triplet form (this browser's
+   hsl() rejects full colors), and main.min.css loads after this file so those
+   overrides win. The shadcn components therefore follow the active theme +
+   dark mode; do not "fix" values here without updating that block too. */
 :root {
     --background: 222 47% 11%;        /* #0f172a page background              */
     --foreground: 214 32% 91%;        /* #e2e8f0 main text                    */

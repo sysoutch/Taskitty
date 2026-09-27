@@ -344,6 +344,134 @@
   --shell-soft: rgba(238, 242, 249, .78);
 }
 
+/* shadcn/ui component tokens (card 224) — HSL triplets for the hsl(var(--x))
+   utilities that tailwind.min.css compiles. tailwind.css declares a fixed
+   dark-slate set on :root; these blocks override it (main.min.css loads after,
+   so equal-specificity rules win here). The values are hand-converted from each
+   theme's hex tokens — this browser's hsl() only accepts HSL triplets, NOT full
+   colors (hsl(#fff) computes to nothing), so token references like
+   var(--surface-raised) cannot be used. Layout: shared light defaults on :root,
+   per-theme blocks for the values that visibly differ (accent, hover fill,
+   borders — accent triplets apply in dark mode too because [data-dark] leaves
+   --accent unchanged), one :root[data-dark] block for the dark neutrals (every
+   theme derives to the same slate family). Light-only per-theme rules carry a
+   :not([data-dark]) guard so they never leak into dark mode. */
+/* Shared light defaults (= paper values; per-theme blocks refine below). */
+:root {
+  --background: 0 0% 100%; /* surface-raised ≈ #fff in every theme */
+  --foreground: 210 24% 16%; /* text #1f2933                         */
+  --card: 0 0% 100%;
+  --popover: 210 39% 98%; /* ≈ panel #f8fafc                       */
+  --primary: 246 52% 56%; /* paper accent #6055c9; per-theme below */
+  --primary-foreground: 0 0% 100%; /* app convention: white on accent       */
+  --secondary: 206 37% 96%; /* ≈ surface-hover #edf1f4               */
+  --secondary-foreground: 210 24% 16%;
+  --muted-foreground: 210 13% 47%; /* ≈ muted #687786 (placeholder text)     */
+  --accent-foreground: 0 0% 100%; /* hover:text-accent-foreground on accent fills */
+  --destructive: 352 57% 50%; /* ≈ danger #c7374b                      */
+  --destructive-foreground: 0 0% 100%;
+  --border: 210 17% 75%; /* ≈ line-strong #aeb9c4                 */
+  --input: 210 17% 75%; /* outline-button + input borders        */
+  --ring: 246 52% 56%; /* focus rings follow the accent         */
+}
+
+/* Taskitty family (warm light themes) — text/muted/danger differ from paper. */
+:root[data-theme=taskitty]:not([data-dark]),
+:root[data-theme=taskitty2]:not([data-dark]),
+:root[data-theme=taskitty-orange]:not([data-dark]),
+:root[data-theme=taskitty-purple]:not([data-dark]),
+:root[data-theme=taskitty-green]:not([data-dark]) {
+  --foreground: 48 67% 11%; /* text #2d2609                          */
+  --secondary-foreground: 48 67% 11%;
+  --muted-foreground: 49 35% 42%; /* muted #8f8145                         */
+  --destructive: 350 64% 56%; /* danger #d6455c                        */
+}
+
+/* Per-theme accents — identical in light and dark mode ([data-dark] never
+   redefines --accent, so one triplet set serves both). */
+:root[data-theme=paper] {
+  --primary: 246 52% 56%; /* #6055c9 */
+  --ring: 246 52% 56%;
+}
+
+:root[data-theme=taskitty],
+:root[data-theme=taskitty2],
+:root[data-theme=taskitty-green] {
+  --primary: 24 94% 53%; /* #f97316 */
+  --ring: 24 94% 53%;
+}
+
+:root[data-theme=taskitty-orange] {
+  --primary: 214 94% 53%; /* #1678f9 */
+  --ring: 214 94% 53%;
+}
+
+:root[data-theme=taskitty-purple] {
+  --primary: 54 100% 50%; /* #ffe600 */
+  --ring: 54 100% 50%;
+}
+
+/* Per-theme hover fills + borders — light mode only. */
+:root[data-theme=paper]:not([data-dark]) {
+  --secondary: 206 37% 96%; /* surface-hover #edf1f4 */
+  --border: 210 17% 75%; /* line-strong #aeb9c4   */
+  --input: 210 17% 75%;
+}
+
+:root[data-theme=taskitty]:not([data-dark]) {
+  --secondary: 51 84% 82%; /* surface-hover #f7ecab */
+  --border: 51 55% 57%; /* line-strong #cdbb55   */
+  --input: 51 55% 57%;
+}
+
+:root[data-theme=taskitty2]:not([data-dark]) {
+  --secondary: 172 84% 82%; /* surface-hover #abf7ed */
+  --border: 207 55% 57%; /* line-strong #5597cd   */
+  --input: 207 55% 57%;
+}
+
+:root[data-theme=taskitty-orange]:not([data-dark]) {
+  --secondary: 37 88% 84%; /* surface-hover #f9ddb0 */
+  --border: 34 59% 59%; /* line-strong #d5a05a   */
+  --input: 34 59% 59%;
+}
+
+:root[data-theme=taskitty-purple]:not([data-dark]) {
+  --secondary: 267 100% 91%; /* surface-hover #e0ccf8 */
+  --border: 268 56% 71%; /* line-strong #b18ade   */
+  --input: 268 56% 71%;
+}
+
+:root[data-theme=taskitty-green]:not([data-dark]) {
+  --secondary: 142 63% 83%; /* surface-hover #b8efcc */
+  --border: 145 47% 56%; /* line-strong #5cc488   */
+  --input: 145 47% 56%;
+}
+
+/* Dark-mode neutrals — one set for all themes (their derived dark palettes are
+   the same slate family; per-theme accent tints are too subtle to encode). */
+:root[data-dark] {
+  --background: 219 23% 12%; /* ≈ surface-raised #171c25 + accent tint */
+  --card: 219 23% 12%;
+  --popover: 218 23% 9%; /* ≈ panel/surface #12161d                */
+  --foreground: 220 59% 98%; /* text #f2f4f8 (identical across themes) */
+  --secondary-foreground: 220 59% 98%;
+  --secondary: 220 23% 15%; /* ≈ surface-hover base #1e2430 + tint    */
+  --muted-foreground: 217 13% 60%; /* muted #8b95a5 (identical across themes)*/
+  --border: 214 16% 26%; /* ≈ line-strong base #39424e + hue tint  */
+  --input: 214 16% 26%;
+}
+
+/* hsl() only accepts triplets, so the two shadcn utilities that read app hex
+   tokens (--accent/--muted) are overridden with real properties (card 224). */
+.hover\:bg-accent:hover {
+  background-color: var(--accent);
+}
+
+.bg-muted {
+  background-color: var(--muted);
+}
+
 * {
   box-sizing: border-box;
 }
