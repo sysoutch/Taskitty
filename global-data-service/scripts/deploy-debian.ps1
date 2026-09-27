@@ -3,9 +3,9 @@ param(
     # This is the supplied Debian host. Override it only for a replacement host.
     [string]$ServerHost = "95.179.186.236",
 
-    # Fresh Debian cloud instances commonly use root. Use a sudo-capable account
-    # only if it can write /opt and run Docker without an interactive password.
-    [string]$SshUser = "root",
+    # Leave blank to be asked at runtime. Fresh Debian cloud instances commonly
+    # use root; a sudo-capable deploy user is also supported.
+    [string]$SshUser,
 
     # Required because Caddy needs a DNS name to obtain a trusted certificate.
     [string]$Domain,
@@ -27,6 +27,10 @@ function Require-Command([string]$Name) {
 
 if ([string]::IsNullOrWhiteSpace($Domain)) {
     $Domain = Read-Host "Public DNS name for this service (for example data.example.com)"
+}
+if ([string]::IsNullOrWhiteSpace($SshUser)) {
+    $SshUser = Read-Host "SSH user [root]"
+    if ([string]::IsNullOrWhiteSpace($SshUser)) { $SshUser = "root" }
 }
 if ($Domain -notmatch '^(?=.{1,253}$)([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$') {
     throw "Domain must be a normal DNS name. An IP address cannot receive Caddy's public HTTPS certificate."

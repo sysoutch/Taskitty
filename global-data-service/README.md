@@ -33,7 +33,8 @@ It provides:
 
    The script requires a DNS name because trusted HTTPS certificates cannot be
    issued for an IP address. It only connects when run (use `-WhatIf` to verify
-   packaging without SSH) and never prints or copies the production secrets.
+   packaging without SSH), asks for the SSH user when `-SshUser` is omitted
+   (press Enter to use `root`), and never prints or copies the production secrets.
    If your local PowerShell execution policy blocks scripts, use the one-off
    invocation `powershell -ExecutionPolicy Bypass -File
    .\global-data-service\scripts\deploy-debian.ps1 -Domain data.example.com`.
