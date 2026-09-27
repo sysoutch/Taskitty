@@ -29,7 +29,9 @@ swap. The normal Taskitty SQLite file remains the on-device format.
 
 ## Implementation sequence
 
-1. Add server workspace/membership/snapshot endpoints and revision tests.
+1. ~~Add server workspace/membership/snapshot endpoints and revision tests.~~
+   Complete: `/v1/workspaces`, membership routes, snapshot pull/push and a
+   `409 Conflict` revision fence are implemented in `global-data-service`.
 2. Add desktop online-workspace configuration with bearer tokens in the OS
    credential store, never in `workspaces.json`.
 3. Add create, pull, push, and conflict-safe cache operations in the desktop

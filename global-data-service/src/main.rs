@@ -11,6 +11,7 @@ use axum::{
     response::{Html, IntoResponse},
     routing::{get, post},
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::{Duration, Utc};
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,27 @@ struct NewDocument {
 struct ReplaceDocument {
     data: Value,
 }
+#[derive(Deserialize)]
+struct CreateWorkspace {
+    name: String,
+    snapshot_base64: String,
+}
+#[derive(Deserialize)]
+struct ReplaceWorkspaceSnapshot {
+    expected_revision: i64,
+    snapshot_base64: String,
+    #[serde(default)]
+    force: bool,
+}
+#[derive(Deserialize)]
+struct AddWorkspaceMember {
+    email: String,
+    role: String,
+}
+#[derive(Deserialize)]
+struct ChangeWorkspaceMemberRole {
+    role: String,
+}
 #[derive(Serialize)]
 struct TokenResponse {
     token: String,
@@ -56,6 +78,29 @@ struct Document {
     created_at: chrono::DateTime<Utc>,
     updated_at: chrono::DateTime<Utc>,
 }
+#[derive(Serialize, sqlx::FromRow)]
+struct WorkspaceSummary {
+    id: Uuid,
+    name: String,
+    revision: i64,
+    role: String,
+    owner_id: Uuid,
+    created_at: chrono::DateTime<Utc>,
+    updated_at: chrono::DateTime<Utc>,
+}
+#[derive(Serialize, sqlx::FromRow)]
+struct WorkspaceMember {
+    user_id: Uuid,
+    email: String,
+    role: String,
+}
+#[derive(Serialize)]
+struct WorkspaceSnapshot {
+    id: Uuid,
+    name: String,
+    revision: i64,
+    snapshot_base64: String,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Claims {
     sub: Uuid,
@@ -64,6 +109,7 @@ struct Claims {
 }
 
 type ApiResult<T> = Result<T, ApiError>;
+#[derive(Debug)]
 struct ApiError(StatusCode, String);
 impl IntoResponse for ApiError {
     fn into_response(self) -> axum::response::Response {
@@ -73,6 +119,60 @@ impl IntoResponse for ApiError {
 
 fn bad(message: impl Into<String>) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, message.into())
+}
+fn forbidden(message: impl Into<String>) -> ApiError {
+    ApiError(StatusCode::FORBIDDEN, message.into())
+}
+fn validate_workspace_name(name: &str) -> ApiResult<&str> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 120 {
+        return Err(bad("workspace name must be 1 to 120 characters"));
+    }
+    Ok(name)
+}
+fn validate_member_role(role: &str) -> ApiResult<&'static str> {
+    match role.trim().to_ascii_lowercase().as_str() {
+        "editor" => Ok("editor"),
+        "viewer" => Ok("viewer"),
+        "owner" => Err(bad(
+            "owner role cannot be granted through membership editing",
+        )),
+        _ => Err(bad("member role must be editor or viewer")),
+    }
+}
+fn decode_snapshot(encoded: &str) -> ApiResult<Vec<u8>> {
+    let snapshot = BASE64
+        .decode(encoded.trim())
+        .map_err(|_| bad("snapshot_base64 is not valid base64"))?;
+    // This ceiling prevents a single JSON request from exhausting the service.
+    // It still leaves room for substantial Taskitty SQLite workspaces.
+    if snapshot.is_empty() || snapshot.len() > 100 * 1024 * 1024 {
+        return Err(bad("snapshot must be between 1 byte and 100 MiB"));
+    }
+    Ok(snapshot)
+}
+async fn workspace_role(db: &PgPool, workspace_id: Uuid, user_id: Uuid) -> ApiResult<String> {
+    sqlx::query_scalar(
+        "SELECT role FROM shared_workspace_member WHERE workspace_id=$1 AND user_id=$2",
+    )
+    .bind(workspace_id)
+    .bind(user_id)
+    .fetch_optional(db)
+    .await
+    .map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not load workspace membership".into(),
+        )
+    })?
+    .ok_or_else(|| forbidden("you are not a member of this workspace"))
+}
+async fn require_workspace_owner(db: &PgPool, workspace_id: Uuid, user_id: Uuid) -> ApiResult<()> {
+    if workspace_role(db, workspace_id, user_id).await? == "owner" {
+        Ok(())
+    } else {
+        Err(forbidden("only a workspace owner can manage members"))
+    }
 }
 fn token_for(id: Uuid, role: String, secret: &str) -> ApiResult<String> {
     let exp = (Utc::now() + Duration::hours(12)).timestamp() as usize;
@@ -257,6 +357,273 @@ async fn delete_document(
     }
 }
 
+/// Creates an online workspace from an explicit local SQLite snapshot. The
+/// creator is inserted as its immutable first owner in the same transaction.
+async fn create_workspace(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(input): Json<CreateWorkspace>,
+) -> ApiResult<(StatusCode, Json<WorkspaceSummary>)> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    let name = validate_workspace_name(&input.name)?.to_string();
+    let snapshot = decode_snapshot(&input.snapshot_base64)?;
+    let id = Uuid::new_v4();
+    let mut tx = state.db.begin().await.map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not start workspace creation".into(),
+        )
+    })?;
+    let workspace = sqlx::query_as::<_, WorkspaceSummary>(
+        "INSERT INTO shared_workspace (id,owner_id,name,snapshot) VALUES ($1,$2,$3,$4) \
+         RETURNING id,name,revision,'owner'::TEXT AS role,owner_id,created_at,updated_at",
+    )
+    .bind(id)
+    .bind(user.sub)
+    .bind(name)
+    .bind(snapshot)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not create workspace".into(),
+        )
+    })?;
+    sqlx::query(
+        "INSERT INTO shared_workspace_member (workspace_id,user_id,role) VALUES ($1,$2,'owner')",
+    )
+    .bind(id)
+    .bind(user.sub)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not create workspace owner membership".into(),
+        )
+    })?;
+    tx.commit().await.map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not finish workspace creation".into(),
+        )
+    })?;
+    Ok((StatusCode::CREATED, Json(workspace)))
+}
+
+async fn list_workspaces(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<WorkspaceSummary>>> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    let workspaces = sqlx::query_as::<_, WorkspaceSummary>(
+        "SELECT w.id,w.name,w.revision,m.role,w.owner_id,w.created_at,w.updated_at \
+         FROM shared_workspace w JOIN shared_workspace_member m ON m.workspace_id=w.id \
+         WHERE m.user_id=$1 ORDER BY w.updated_at DESC",
+    )
+    .bind(user.sub)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not list workspaces".into(),
+        )
+    })?;
+    Ok(Json(workspaces))
+}
+
+async fn get_workspace_snapshot(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<WorkspaceSnapshot>> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    workspace_role(&state.db, id, user.sub).await?;
+    let row: Option<(String, i64, Vec<u8>)> =
+        sqlx::query_as("SELECT name,revision,snapshot FROM shared_workspace WHERE id=$1")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|_| {
+                ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "could not load workspace snapshot".into(),
+                )
+            })?;
+    let Some((name, revision, snapshot)) = row else {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "workspace not found".into(),
+        ));
+    };
+    Ok(Json(WorkspaceSnapshot {
+        id,
+        name,
+        revision,
+        snapshot_base64: BASE64.encode(snapshot),
+    }))
+}
+
+async fn replace_workspace_snapshot(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<ReplaceWorkspaceSnapshot>,
+) -> ApiResult<Json<WorkspaceSummary>> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    let role = workspace_role(&state.db, id, user.sub).await?;
+    if role == "viewer" {
+        return Err(forbidden("viewers cannot push a workspace snapshot"));
+    }
+    if input.expected_revision < 1 {
+        return Err(bad("expected_revision must be positive"));
+    }
+    if input.force && role != "owner" {
+        return Err(forbidden("only a workspace owner can force-push"));
+    }
+    let snapshot = decode_snapshot(&input.snapshot_base64)?;
+    let query = if input.force {
+        "UPDATE shared_workspace w SET snapshot=$1,revision=revision+1,updated_at=now() WHERE id=$2 \
+         RETURNING w.id,w.name,w.revision,$3::TEXT AS role,w.owner_id,w.created_at,w.updated_at"
+    } else {
+        "UPDATE shared_workspace w SET snapshot=$1,revision=revision+1,updated_at=now() WHERE id=$2 AND revision=$4 \
+         RETURNING w.id,w.name,w.revision,$3::TEXT AS role,w.owner_id,w.created_at,w.updated_at"
+    };
+    let mut request = sqlx::query_as::<_, WorkspaceSummary>(query)
+        .bind(snapshot)
+        .bind(id)
+        .bind(role);
+    if !input.force {
+        request = request.bind(input.expected_revision);
+    }
+    match request.fetch_optional(&state.db).await.map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not update workspace snapshot".into(),
+        )
+    })? {
+        Some(workspace) => Ok(Json(workspace)),
+        None if input.force => Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "workspace not found".into(),
+        )),
+        None => Err(ApiError(
+            StatusCode::CONFLICT,
+            "workspace revision changed; pull before pushing or explicitly force-push as owner"
+                .into(),
+        )),
+    }
+}
+
+async fn list_workspace_members(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Vec<WorkspaceMember>>> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    workspace_role(&state.db, id, user.sub).await?;
+    let members = sqlx::query_as::<_, WorkspaceMember>(
+        "SELECT m.user_id,u.email,m.role FROM shared_workspace_member m JOIN app_user u ON u.id=m.user_id WHERE m.workspace_id=$1 ORDER BY m.role DESC,u.email",
+    ).bind(id).fetch_all(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not list workspace members".into()))?;
+    Ok(Json(members))
+}
+
+async fn add_workspace_member(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<AddWorkspaceMember>,
+) -> ApiResult<(StatusCode, Json<WorkspaceMember>)> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    require_workspace_owner(&state.db, id, user.sub).await?;
+    let role = validate_member_role(&input.role)?;
+    let email = input.email.trim().to_ascii_lowercase();
+    let member = sqlx::query_as::<_, WorkspaceMember>(
+        "INSERT INTO shared_workspace_member (workspace_id,user_id,role) \
+         SELECT $1,id,$2 FROM app_user WHERE email=$3 \
+         ON CONFLICT (workspace_id,user_id) DO UPDATE SET role=EXCLUDED.role \
+         RETURNING user_id,(SELECT email FROM app_user WHERE id=user_id) AS email,role",
+    )
+    .bind(id)
+    .bind(role)
+    .bind(email)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not add workspace member".into(),
+        )
+    })?
+    .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "user is not registered".into()))?;
+    Ok((StatusCode::CREATED, Json(member)))
+}
+
+async fn change_workspace_member_role(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path((id, user_id)): Path<(Uuid, Uuid)>,
+    Json(input): Json<ChangeWorkspaceMemberRole>,
+) -> ApiResult<Json<WorkspaceMember>> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    require_workspace_owner(&state.db, id, user.sub).await?;
+    let role = validate_member_role(&input.role)?;
+    let member = sqlx::query_as::<_, WorkspaceMember>(
+        "UPDATE shared_workspace_member SET role=$1 WHERE workspace_id=$2 AND user_id=$3 AND role <> 'owner' \
+         RETURNING user_id,(SELECT email FROM app_user WHERE id=user_id) AS email,role",
+    ).bind(role).bind(id).bind(user_id).fetch_optional(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not update workspace member".into()))?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "member not found or is the workspace owner".into()))?;
+    Ok(Json(member))
+}
+
+async fn remove_workspace_member(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path((id, user_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<StatusCode> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    require_workspace_owner(&state.db, id, user.sub).await?;
+    let result = sqlx::query("DELETE FROM shared_workspace_member WHERE workspace_id=$1 AND user_id=$2 AND role <> 'owner'")
+        .bind(id).bind(user_id).execute(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not remove workspace member".into()))?;
+    if result.rows_affected() == 0 {
+        Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "member not found or is the workspace owner".into(),
+        ))
+    } else {
+        Ok(StatusCode::NO_CONTENT)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_validation_rejects_invalid_or_oversized_input() {
+        assert_eq!(
+            decode_snapshot(&BASE64.encode(b"sqlite")).unwrap(),
+            b"sqlite"
+        );
+        assert!(decode_snapshot("not base64!").is_err());
+        assert!(decode_snapshot(&BASE64.encode(Vec::<u8>::new())).is_err());
+        assert!(decode_snapshot(&BASE64.encode(vec![0; 100 * 1024 * 1024 + 1])).is_err());
+    }
+
+    #[test]
+    fn membership_roles_do_not_allow_ownership_transfer() {
+        assert_eq!(validate_member_role(" editor ").unwrap(), "editor");
+        assert_eq!(validate_member_role("VIEWER").unwrap(), "viewer");
+        assert!(validate_member_role("owner").is_err());
+        assert!(validate_member_role("admin").is_err());
+    }
+}
+
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok();
@@ -299,6 +666,22 @@ async fn main() {
         .route(
             "/v1/documents/{id}",
             axum::routing::put(replace_document).delete(delete_document),
+        )
+        .route(
+            "/v1/workspaces",
+            post(create_workspace).get(list_workspaces),
+        )
+        .route(
+            "/v1/workspaces/{id}/snapshot",
+            get(get_workspace_snapshot).put(replace_workspace_snapshot),
+        )
+        .route(
+            "/v1/workspaces/{id}/members",
+            get(list_workspace_members).post(add_workspace_member),
+        )
+        .route(
+            "/v1/workspaces/{id}/members/{user_id}",
+            axum::routing::put(change_workspace_member_role).delete(remove_workspace_member),
         )
         .layer(cors)
         .layer(TraceLayer::new_for_http())

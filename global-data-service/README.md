@@ -14,6 +14,8 @@ It provides:
 - PostgreSQL migrations and persistent database storage;
 - Traefik-managed TLS through the server's existing public reverse proxy.
   PostgreSQL remains on this service's private Docker network.
+- online Taskitty workspaces: versioned SQLite snapshots with owner/editor/viewer
+  memberships and conflict-safe conditional uploads.
 
 ## Deploy on Debian
 
@@ -80,3 +82,25 @@ The first registered account is still a `member`; administrator promotion and
 domain-specific authorization intentionally wait for a defined product model.
 Do not use the generic JSON-document API as a substitute for an audited
 database design once the application data and sharing rules are known.
+
+## Online workspace API
+
+All workspace endpoints require `Authorization: Bearer YOUR_TOKEN`. Snapshots
+are base64-encoded SQLite bytes (maximum 100 MiB), so the wire contract stays
+JSON-only while the on-device Taskitty/Unity-compatible cache remains a normal
+SQLite file.
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `POST` | `/v1/workspaces` | Create a workspace from `{ "name", "snapshot_base64" }`; creator becomes owner. |
+| `GET` | `/v1/workspaces` | List workspaces available to the signed-in user and their role/revision. |
+| `GET` | `/v1/workspaces/{id}/snapshot` | Download the current snapshot and revision. |
+| `PUT` | `/v1/workspaces/{id}/snapshot` | Push `{ "expected_revision", "snapshot_base64" }`; stale revisions receive `409 Conflict`. An owner may add `"force": true`. |
+| `GET/POST` | `/v1/workspaces/{id}/members` | List members or add an existing registered user as editor/viewer. |
+| `PUT/DELETE` | `/v1/workspaces/{id}/members/{user_id}` | Change an editor/viewer role or remove that member (owner only). |
+
+The server never silently overwrites an online workspace. Editors can push only
+against the revision they downloaded; viewers are read-only; force-push and
+membership changes require the workspace owner. The desktop sync UI has not yet
+been connected to these endpoints, so use them only for development/testing
+until that client slice is delivered.
