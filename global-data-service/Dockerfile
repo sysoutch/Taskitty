@@ -2,6 +2,8 @@ FROM rust:1.88-bookworm AS build
 WORKDIR /app
 COPY Cargo.toml Cargo.lock* ./
 COPY src ./src
+# sqlx::migrate! resolves this directory while compiling, not only at runtime.
+COPY migrations ./migrations
 RUN cargo build --release
 
 FROM debian:bookworm-slim
