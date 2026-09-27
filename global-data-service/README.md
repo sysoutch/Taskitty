@@ -68,6 +68,14 @@ configured.
 
 ## API quick start
 
+Generate a unique account password locally (nothing is written to disk):
+
+```powershell
+npm run global-data:password
+# Optional length, from 12 through 128 characters:
+npm run global-data:password -- 32
+```
+
 ```sh
 curl -X POST https://taskitty.urage.net/v1/auth/register \
   -H 'content-type: application/json' \
