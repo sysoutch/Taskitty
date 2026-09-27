@@ -39,8 +39,9 @@ swap. The normal Taskitty SQLite file remains the on-device format.
    service URL, OS-credential-store bearer token, remote workspace list, and
    safe download/open into a validated cache. The token is never written to
    `workspaces.json` or returned to the frontend.
-3. Desktop can now create an online workspace from the active local database,
-   pull/open a remote workspace into a validated backed-up cache, and push the
+3. Desktop can now create an online workspace from a selected registered local
+   database (without switching it first), pull/open a remote workspace into a
+   validated backed-up cache, and push the
    active online cache using the cache revision captured on download (not the
    latest revision merely displayed by the server). Snapshot creation uses
    SQLite's backup API so WAL-backed local changes are included. New cards

@@ -129,3 +129,9 @@ currently refresh/download the workspace to see a new server revision. Automatic
 remote-change notifications, safe active-cache replacement, and field-level
 merge resolution are the next sync slice; opaque whole-SQLite snapshots cannot
 be merged safely by merely polling and overwriting the open file.
+
+In Settings > Online workspaces, enter the new shared-workspace name and choose
+one of the registered **local** workspaces as its source. Taskitty uses
+SQLite's backup API to copy that selected database without deleting, moving, or
+requiring it to become the current workspace first. Managed online caches are
+not selectable as sources, preventing accidental duplicate shared workspaces.

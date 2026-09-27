@@ -60,6 +60,10 @@ pub struct WorkspaceEntry {
     pub group_id: Option<i64>,
     /// True when the workspace is pinned as a favorite (star; shown first in lists).
     pub favorite: bool,
+    /// True when this registered database is Taskitty's local cache for an
+    /// online workspace. It must not be offered as a source for creating a
+    /// second online workspace.
+    pub online_cache: bool,
 }
 
 /// One entry of a folder listing (workspace browser).
@@ -306,7 +310,17 @@ pub fn entry_for(reg: &Registry, path: &str, active_path: &Path) -> WorkspaceEnt
         default,
         group_id: group_id_for(reg, path),
         favorite: is_favorite(reg, path),
+        online_cache: is_online_cache_path(Path::new(path)),
     }
+}
+
+/// Whether `path` belongs to Taskitty's managed online-workspace cache folder.
+/// The caller still validates database files normally; this only establishes
+/// their workspace mode for UI and upload safety.
+pub fn is_online_cache_path(path: &Path) -> bool {
+    let cache_dir = data_dir().join("online-workspaces");
+    path.parent().is_some_and(|parent| same_path_str(&parent.to_string_lossy(), &cache_dir.to_string_lossy()))
+        && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("sqlite"))
 }
 
 /// The id a new group should get (max existing id + 1, starting at 1).

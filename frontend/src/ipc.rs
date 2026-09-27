@@ -1185,6 +1185,10 @@ pub struct WorkspaceEntry {
     /// True when the workspace is pinned as a favorite (star; shown first in lists).
     #[serde(default)]
     pub favorite: bool,
+    /// True when this is a managed cache of an online workspace, not an
+    /// independent local workspace that can be published as a new one.
+    #[serde(default)]
+    pub online_cache: bool,
 }
 
 /// One named group that categorizes workspaces (`list_workspace_groups`).
@@ -1304,8 +1308,11 @@ pub async fn list_online_workspaces() -> Result<Vec<OnlineWorkspace>, String> {
     invoke("list_online_workspaces", Map::new()).await
 }
 
-pub async fn create_online_workspace(name: String) -> Result<WorkspaceEntry, String> {
-    invoke("create_online_workspace", one("name", Value::String(name))).await
+pub async fn create_online_workspace(name: String, source_workspace_path: String) -> Result<WorkspaceEntry, String> {
+    let mut args = Map::new();
+    args.insert("name".into(), Value::String(name));
+    args.insert("sourceWorkspacePath".into(), Value::String(source_workspace_path));
+    invoke("create_online_workspace", args).await
 }
 
 pub async fn open_online_workspace(workspace_id: String) -> Result<WorkspaceEntry, String> {

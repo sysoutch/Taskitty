@@ -1151,21 +1151,18 @@ fn save_online_service_settings(
 /// Makes a transactionally consistent SQLite backup of the workspace currently
 /// open in Taskitty. Copying its database file directly is unsafe when SQLite
 /// is using a WAL, so shared-workspace upload always uses SQLite's backup API.
-fn active_workspace_snapshot(state: &State<'_, AppState>) -> Result<Vec<u8>, String> {
+fn snapshot_from_connection(source: &Connection) -> Result<Vec<u8>, String> {
     let temporary = workspace::data_dir().join(format!(
         ".online-snapshot-{}-{}.sqlite",
         std::process::id(),
         chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default(),
     ));
-    let result: Result<(), rusqlite::Error> = {
-        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
-        db.with_conn(|source| {
-            let mut destination = Connection::open(&temporary)?;
-            let backup = rusqlite::backup::Backup::new(source, &mut destination)?;
-            backup.run_to_completion(64, std::time::Duration::from_millis(5), None)?;
-            Ok(())
-        })
-    };
+    let result: Result<(), rusqlite::Error> = (|| {
+        let mut destination = Connection::open(&temporary)?;
+        let backup = rusqlite::backup::Backup::new(source, &mut destination)?;
+        backup.run_to_completion(64, std::time::Duration::from_millis(5), None)?;
+        Ok(())
+    })();
     if let Err(error) = result {
         let _ = std::fs::remove_file(&temporary);
         return Err(format!("could not create a consistent workspace snapshot: {error}"));
@@ -1176,14 +1173,48 @@ fn active_workspace_snapshot(state: &State<'_, AppState>) -> Result<Vec<u8>, Str
     bytes
 }
 
+fn active_workspace_snapshot(state: &State<'_, AppState>) -> Result<Vec<u8>, String> {
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let mut snapshot = None;
+    db.with_conn(|source| {
+        snapshot = Some(snapshot_from_connection(source));
+        Ok::<(), rusqlite::Error>(())
+    }).map_err(|error| format!("could not create a consistent workspace snapshot: {error}"))?;
+    snapshot.expect("workspace snapshot closure always runs")
+}
+
+/// Takes a safe SQLite backup from a registered *local* workspace. The chosen
+/// source can be inactive, avoiding a surprising workspace switch merely to
+/// publish it online.
+fn local_workspace_snapshot(path: &str, state: &State<'_, AppState>) -> Result<Vec<u8>, String> {
+    let source = std::path::PathBuf::from(path.trim());
+    let registry = workspace::Registry::load(&workspace::registry_file());
+    if !registry.workspaces.iter().any(|candidate| workspace::same_path_str(candidate, &source.to_string_lossy())) {
+        return Err("select a registered local workspace".into());
+    }
+    if workspace::is_online_cache_path(&source) {
+        return Err("an online cache cannot be used to create another online workspace".into());
+    }
+    workspace::validate_taskitty_db(&source)?;
+    let is_active = {
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        workspace::same_path_str(&db.path.to_string_lossy(), &source.to_string_lossy())
+    };
+    if is_active { return active_workspace_snapshot(state); }
+    let connection = Connection::open(&source)
+        .map_err(|error| format!("could not open selected local workspace: {error}"))?;
+    snapshot_from_connection(&connection)
+}
+
 /// Creates an online workspace from the active local workspace, then switches
 /// to the newly created online cache. No existing local file is deleted.
 #[tauri::command]
 async fn create_online_workspace(
     name: String,
+    source_workspace_path: String,
     state: State<'_, AppState>,
 ) -> Result<workspace::WorkspaceEntry, String> {
-    let snapshot = active_workspace_snapshot(&state)?;
+    let snapshot = local_workspace_snapshot(&source_workspace_path, &state)?;
     let remote = online_workspace::create_workspace(name, snapshot.clone()).await?;
     let cache = online_workspace::replace_cache(&remote.id, remote.revision, &snapshot)?;
     switch_workspace(cache.to_string_lossy().into_owned(), state)
