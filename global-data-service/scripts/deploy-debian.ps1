@@ -7,8 +7,8 @@ param(
     # use root; a sudo-capable deploy user is also supported.
     [string]$SshUser,
 
-    # Required because Caddy needs a DNS name to obtain a trusted certificate.
-    [string]$Domain,
+    # Override for a different deployment. Caddy needs a DNS name for trusted TLS.
+    [string]$Domain = "taskitty.urage.net",
 
     # Optional path to the private key passed to OpenSSH.
     [string]$IdentityFile,
@@ -25,9 +25,6 @@ function Require-Command([string]$Name) {
     }
 }
 
-if ([string]::IsNullOrWhiteSpace($Domain)) {
-    $Domain = Read-Host "Public DNS name for this service (for example data.example.com)"
-}
 if ([string]::IsNullOrWhiteSpace($SshUser)) {
     $SshUser = Read-Host "SSH user [root]"
     if ([string]::IsNullOrWhiteSpace($SshUser)) { $SshUser = "root" }

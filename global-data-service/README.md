@@ -21,14 +21,19 @@ It provides:
    record at the server, and allow TCP 80 and 443
    through the host and router firewall. Caddy obtains and renews the TLS
    certificate automatically.
+
+   For the intended hostname, replace the current `taskitty.urage.net` DNS
+   target with an `A` record for `95.179.186.236` (and remove its existing
+   CNAME). Wait for the change to resolve publicly before the first deployment;
+   otherwise Caddy's ACME certificate request will fail.
 2. Run the PowerShell deployment script from this repository. It defaults to
    `95.179.186.236`, copies only this service, generates a server-side `.env`
    on the first run, and preserves it on later deployments:
 
    ```powershell
-   .\global-data-service\scripts\deploy-debian.ps1 -Domain data.example.com
+   .\global-data-service\scripts\deploy-debian.ps1
    # If the server uses a non-root SSH account or a particular key:
-   .\global-data-service\scripts\deploy-debian.ps1 -SshUser deploy -IdentityFile ~/.ssh/id_ed25519 -Domain data.example.com
+   .\global-data-service\scripts\deploy-debian.ps1 -SshUser deploy -IdentityFile ~/.ssh/id_ed25519
    ```
 
    The script requires a DNS name because trusted HTTPS certificates cannot be
@@ -37,9 +42,9 @@ It provides:
    (press Enter to use `root`), and never prints or copies the production secrets.
    If your local PowerShell execution policy blocks scripts, use the one-off
    invocation `powershell -ExecutionPolicy Bypass -File
-   .\global-data-service\scripts\deploy-debian.ps1 -Domain data.example.com`.
+   .\global-data-service\scripts\deploy-debian.ps1`.
 3. Check
-   `curl https://your-domain/health`.
+   `curl https://taskitty.urage.net/health`.
 
 For LAN clients, use the same public domain name. Configure split DNS (your
 router/DNS server resolves it to the Debian server's LAN IP) or ensure router
@@ -50,11 +55,11 @@ configured.
 ## API quick start
 
 ```sh
-curl -X POST https://your-domain/v1/auth/register \
+curl -X POST https://taskitty.urage.net/v1/auth/register \
   -H 'content-type: application/json' \
   -d '{"email":"me@example.com","password":"a-long-unique-password"}'
 
-curl -X POST https://your-domain/v1/documents \
+curl -X POST https://taskitty.urage.net/v1/documents \
   -H 'authorization: Bearer YOUR_TOKEN' -H 'content-type: application/json' \
   -d '{"collection":"notes","data":{"title":"First note"}}'
 ```
