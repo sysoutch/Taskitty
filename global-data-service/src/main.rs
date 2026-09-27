@@ -6,7 +6,7 @@ use argon2::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{DefaultBodyLimit, Path, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{Html, IntoResponse},
     routing::{get, post},
@@ -20,6 +20,13 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing::info;
 use uuid::Uuid;
+
+/// A 100 MiB SQLite snapshot grows to about 133.4 MiB in base64, plus its JSON
+/// envelope. Axum's default JSON limit is only 2 MiB, which would reject large
+/// but otherwise valid Taskitty workspaces before `decode_snapshot` can apply
+/// the intentional decoded-size ceiling below.
+const MAX_SNAPSHOT_BYTES: usize = 100 * 1024 * 1024;
+const MAX_WORKSPACE_JSON_BYTES: usize = 140 * 1024 * 1024;
 
 #[derive(Clone)]
 struct AppState {
@@ -146,7 +153,7 @@ fn decode_snapshot(encoded: &str) -> ApiResult<Vec<u8>> {
         .map_err(|_| bad("snapshot_base64 is not valid base64"))?;
     // This ceiling prevents a single JSON request from exhausting the service.
     // It still leaves room for substantial Taskitty SQLite workspaces.
-    if snapshot.is_empty() || snapshot.len() > 100 * 1024 * 1024 {
+    if snapshot.is_empty() || snapshot.len() > MAX_SNAPSHOT_BYTES {
         return Err(bad("snapshot must be between 1 byte and 100 MiB"));
     }
     Ok(snapshot)
@@ -669,11 +676,15 @@ async fn main() {
         )
         .route(
             "/v1/workspaces",
-            post(create_workspace).get(list_workspaces),
+            post(create_workspace)
+                .get(list_workspaces)
+                .layer(DefaultBodyLimit::max(MAX_WORKSPACE_JSON_BYTES)),
         )
         .route(
             "/v1/workspaces/{id}/snapshot",
-            get(get_workspace_snapshot).put(replace_workspace_snapshot),
+            get(get_workspace_snapshot)
+                .put(replace_workspace_snapshot)
+                .layer(DefaultBodyLimit::max(MAX_WORKSPACE_JSON_BYTES)),
         )
         .route(
             "/v1/workspaces/{id}/members",

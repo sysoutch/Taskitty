@@ -98,9 +98,10 @@ database design once the application data and sharing rules are known.
 ## Online workspace API
 
 All workspace endpoints require `Authorization: Bearer YOUR_TOKEN`. Snapshots
-are base64-encoded SQLite bytes (maximum 100 MiB), so the wire contract stays
-JSON-only while the on-device Taskitty/Unity-compatible cache remains a normal
-SQLite file.
+are base64-encoded SQLite bytes (maximum 100 MiB decoded; approximately 140
+MiB including the JSON upload envelope), so the wire contract stays JSON-only
+while the on-device Taskitty/Unity-compatible cache remains a normal SQLite
+file.
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
