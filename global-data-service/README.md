@@ -17,7 +17,14 @@ It provides:
 
 ## Deploy on Debian
 
-1. Install Docker Engine plus the Compose plugin. Point a public DNS `A`/`AAAA`
+1. Provision Docker Engine plus the Compose plugin on the Debian host:
+
+   ```powershell
+   .\global-data-service\scripts\provision-debian-docker.ps1 -SshUser root
+   ```
+
+   A non-root user is added to the `docker` group; log out and reconnect before
+   deploying. Point a public DNS `A`/`AAAA`
    record at the server, and allow TCP 80 and 443
    through the host and router firewall. Caddy obtains and renews the TLS
    certificate automatically.
