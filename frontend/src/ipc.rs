@@ -1312,11 +1312,14 @@ pub async fn open_online_workspace(workspace_id: String) -> Result<WorkspaceEntr
     invoke("open_online_workspace", one("workspaceId", Value::String(workspace_id))).await
 }
 
-pub async fn push_online_workspace(workspace_id: String, expected_revision: i64) -> Result<OnlineWorkspace, String> {
-    let mut args = Map::new();
-    args.insert("workspaceId".into(), Value::String(workspace_id));
-    args.insert("expectedRevision".into(), Value::from(expected_revision));
-    invoke("push_online_workspace", args).await
+pub async fn push_online_workspace(workspace_id: String) -> Result<OnlineWorkspace, String> {
+    invoke("push_online_workspace", one("workspaceId", Value::String(workspace_id))).await
+}
+
+/// Uploads the active workspace only when it is an online cache. `None` means
+/// the active workspace is local, which is a deliberate no-op.
+pub async fn sync_active_online_workspace() -> Result<Option<OnlineWorkspace>, String> {
+    invoke("sync_active_online_workspace", Map::new()).await
 }
 
 pub async fn list_workspace_groups() -> Result<Vec<WorkspaceGroup>, String> {

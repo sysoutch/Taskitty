@@ -23,9 +23,12 @@ swap. The normal Taskitty SQLite file remains the on-device format.
    never a silent overwrite.
 5. A conflict UI offers: pull server copy (keeping a dated local backup), keep
    local copy only, or force-push for owners after explicit confirmation.
-6. Offline use stays available from the local cache. Changes wait for an
-   explicit sync; automatic background sync can be added only after the
-   revision/conflict path is proven.
+6. Offline use stays available from the local cache. New-card creation on an
+   active online cache now uploads automatically after its local write has
+   completed. It uses the cache's recorded download revision, so a concurrent
+   remote change remains a visible conflict rather than an overwrite. Other
+   edits still have an explicit Push control while broader change tracking is
+   being implemented.
 
 ## Implementation sequence
 
@@ -38,12 +41,13 @@ swap. The normal Taskitty SQLite file remains the on-device format.
    `workspaces.json` or returned to the frontend.
 3. Desktop can now create an online workspace from the active local database,
    pull/open a remote workspace into a validated backed-up cache, and push the
-   active online cache using its expected revision. Snapshot creation uses
-   SQLite's backup API so WAL-backed local changes are included. A stale push
-   remains a visible `409 Conflict`; owner force-push and conflict-choice UI
-   remain follow-up work.
-4. Add the Workspace Settings UI: Local / Online mode, sign-in, workspace
-   picker, sync status, pull/push, fallback and conflict actions.
+   active online cache using the cache revision captured on download (not the
+   latest revision merely displayed by the server). Snapshot creation uses
+   SQLite's backup API so WAL-backed local changes are included. New cards
+   automatically upload when online. A stale push remains a visible `409
+   Conflict`; owner force-push and conflict-choice UI remain follow-up work.
+4. Add remote-revision notifications and safe active-cache pull/reopen, then
+   expand automatic upload to the other mutating card and board actions.
 5. Validate against the deployed HTTPS service with two desktop caches and a
    deliberate concurrent-edit conflict.
 

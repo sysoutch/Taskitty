@@ -112,7 +112,20 @@ SQLite file.
 | `PUT/DELETE` | `/v1/workspaces/{id}/members/{user_id}` | Change an editor/viewer role or remove that member (owner only). |
 
 The server never silently overwrites an online workspace. Editors can push only
-against the revision they downloaded; viewers are read-only; force-push and
-membership changes require the workspace owner. The desktop sync UI has not yet
-been connected to these endpoints, so use them only for development/testing
-until that client slice is delivered.
+against the revision their local cache was downloaded at; viewers are read-only;
+force-push and membership changes require the workspace owner.
+
+## Desktop live upload
+
+When an online workspace cache is active, Taskitty automatically uploads a new
+card after it and any pasted-image/tag work have been saved locally. The cache's
+download revision is stored alongside it and sent as `expected_revision`, so a
+remote change produces a visible conflict instead of being overwritten. Local
+workspaces remain entirely local, and the Settings > Online workspaces **Push**
+button remains available for edits other than new-card creation.
+
+This is live upload, not yet full real-time replication: another desktop must
+currently refresh/download the workspace to see a new server revision. Automatic
+remote-change notifications, safe active-cache replacement, and field-level
+merge resolution are the next sync slice; opaque whole-SQLite snapshots cannot
+be merged safely by merely polling and overwriting the open file.

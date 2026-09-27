@@ -38,6 +38,14 @@ struct RemoteSnapshot {
     snapshot_base64: String,
 }
 
+/// The server revision represented by a downloaded SQLite cache. This lives
+/// next to the cache rather than in the workspace registry, so a cache can
+/// never be uploaded against a revision it did not actually start from.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct CacheMetadata {
+    revision: i64,
+}
+
 fn settings_path() -> PathBuf {
     crate::workspace::data_dir().join("online-service.json")
 }
@@ -160,7 +168,31 @@ pub fn cache_path(id: &str) -> Result<PathBuf, String> {
     Ok(crate::workspace::data_dir().join("online-workspaces").join(format!("{id}.sqlite")))
 }
 
-pub fn replace_cache(id: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+fn cache_metadata_path(id: &str) -> Result<PathBuf, String> {
+    Ok(cache_path(id)?.with_extension("sync.json"))
+}
+
+pub fn cached_revision(id: &str) -> Result<i64, String> {
+    let path = cache_metadata_path(id)?;
+    let metadata: CacheMetadata = std::fs::read_to_string(&path)
+        .map_err(|_| "this online cache has no revision metadata; download it again before syncing".to_string())
+        .and_then(|text| serde_json::from_str(&text).map_err(|_| "this online cache has invalid revision metadata; download it again before syncing".to_string()))?;
+    if metadata.revision < 1 {
+        return Err("this online cache has an invalid revision; download it again before syncing".into());
+    }
+    Ok(metadata.revision)
+}
+
+pub fn save_cached_revision(id: &str, revision: i64) -> Result<(), String> {
+    if revision < 1 { return Err("shared service returned an invalid workspace revision".into()); }
+    let path = cache_metadata_path(id)?;
+    let bytes = serde_json::to_vec(&CacheMetadata { revision })
+        .map_err(|error| format!("could not encode online cache revision: {error}"))?;
+    std::fs::write(&path, bytes)
+        .map_err(|error| format!("could not save online cache revision: {error}"))
+}
+
+pub fn replace_cache(id: &str, revision: i64, bytes: &[u8]) -> Result<PathBuf, String> {
     let cache = cache_path(id)?;
     let parent = cache.parent().ok_or("invalid online workspace cache path")?;
     std::fs::create_dir_all(parent).map_err(|error| format!("could not create online workspace cache folder: {error}"))?;
@@ -172,5 +204,6 @@ pub fn replace_cache(id: &str, bytes: &[u8]) -> Result<PathBuf, String> {
         std::fs::rename(&cache, backup).map_err(|error| format!("could not back up local online cache: {error}"))?;
     }
     std::fs::rename(&temp, &cache).map_err(|error| format!("could not activate downloaded workspace: {error}"))?;
+    save_cached_revision(id, revision)?;
     Ok(cache)
 }

@@ -2479,6 +2479,15 @@ async fn add_task_flow(m: AppModel, list_id: i64, name: String, images: Vec<Stri
             set_status(m, status);
             crate::ipc::dbg_log(&format!("add_task optimistic id={task_id} list={list_id}")).await;
             refresh_board(m).await;
+            // New cards are the first live-sync trigger. A local workspace is
+            // a deliberate no-op; an online cache uploads using the revision
+            // it was downloaded at, so another user's edit becomes a visible
+            // conflict instead of a silent overwrite.
+            match crate::ipc::sync_active_online_workspace().await {
+                Ok(Some(remote)) => set_status(m, format!("Card added and synced to online revision {}", remote.revision)),
+                Ok(None) => {},
+                Err(error) => set_status(m, format!("Card added locally; online sync needs attention: {error}")),
+            }
         }
         Err(e) => set_status(m, format!("could not add card: {e}")),
     }
