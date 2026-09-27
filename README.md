@@ -16,6 +16,7 @@ any time.
 | `taskitty` (tauri app) | `src-tauri/` | Tauri 2 desktop shell: SQLite access (`rusqlite`), board load/save queries, and the IPC command surface used by the UI. |
 | `taskitty-frontend` | `frontend/` | Leptos UI compiled to wasm with [Trunk](https://trunkrs.dev): board sidebar, kanban columns, card editor (checklists, due dates). Uses Tauri IPC on desktop and a deliberately limited local bridge in browser mode. |
 | `server` | `server/` | Optional axum server: serves `frontend/dist/`, supplies active-workspace board reads, and permits same-origin local creation of boards, lists, and tasks. |
+| `global-data-service` | `global-data-service/` | Standalone Debian deployment: PostgreSQL-backed multi-user JSON API with Docker Compose and Caddy TLS. It is intentionally separate from Taskitty's Unity-compatible SQLite workspace. |
 
 ### Current entity editing coverage
 
