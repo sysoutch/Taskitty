@@ -8,6 +8,10 @@ node_modules/
 .env
 .taskitty-agent/
 
+# matrix-bot runtime state
+matrix-bot/bot-storage.json
+matrix-bot/bot.lock
+
 # Leptos build output (site root)
 target/site/
 

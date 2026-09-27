@@ -1,0 +1,16 @@
+{
+  "name": "taskitty-matrixbot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Matrix bot that accepts commands to prompt the Taskitty Cline SDK runner to work on a specific task (Taskitty task 214)",
+  "main": "bot.js",
+  "scripts": {
+    "start": "node bot.js",
+    "selftest": "node selftest.js",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "@cline/sdk": "^0.0.86",
+    "matrix-bot-sdk": "^0.7.1"
+  }
+}
