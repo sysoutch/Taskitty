@@ -69,6 +69,18 @@ struct ReplaceWorkspaceSnapshot {
     #[serde(default)]
     force: bool,
 }
+/// A field-level Android edit. Only supplied fields are changed, which lets a
+/// client retry safely when a concurrent edit touched different fields.
+#[derive(Deserialize)]
+struct SharedTaskPatch {
+    expected_revision: i64,
+    name: Option<String>,
+    description: Option<String>,
+    done: Option<bool>,
+    doing: Option<bool>,
+    on_hold: Option<bool>,
+    due: Option<String>,
+}
 #[derive(Deserialize)]
 struct StartWorkspaceUpload {
     name: Option<String>,
@@ -602,6 +614,62 @@ async fn shared_workspace_board(headers: HeaderMap, State(state): State<AppState
     let result = (|| -> Result<Value, rusqlite::Error> { shared_board_payload(&rusqlite::Connection::open(&temp)?, board_id) })(); let _=std::fs::remove_file(&temp); result.map(Json).map_err(|_| ApiError(StatusCode::NOT_FOUND, "board not found in shared workspace".into()))
 }
 
+/// Minimal task shape used for shared editing and conflict checks. Attachments,
+/// tags and comments remain available through the board payload after a pull.
+fn shared_task_payload(db: &rusqlite::Connection, task_id: i64) -> Result<Value, rusqlite::Error> {
+    db.query_row(
+        "SELECT id,list_id,COALESCE(name,'Untitled'),COALESCE(description,''),COALESCE(done,0),COALESCE(doing,0),COALESCE(onhold,0),COALESCE(due_datetime,'') FROM card WHERE id=?1 AND deleted=0",
+        [task_id],
+        |r| Ok(json!({"id": r.get::<_, i64>(0)?, "list_id": r.get::<_, i64>(1)?, "name": r.get::<_, String>(2)?, "description": r.get::<_, String>(3)?, "done": r.get::<_, bool>(4)?, "doing": r.get::<_, bool>(5)?, "on_hold": r.get::<_, bool>(6)?, "due": r.get::<_, String>(7)?})),
+    )
+}
+
+/// Reads one shared task plus the workspace revision. Android uses this after
+/// a 409 to merge non-overlapping field edits or present a real conflict.
+async fn shared_workspace_task(headers: HeaderMap, State(state): State<AppState>, Path((id, task_id)): Path<(Uuid, i64)>) -> ApiResult<Json<Value>> {
+    let user = authenticated(&headers, &state.jwt_secret)?; workspace_role(&state.db, id, user.sub).await?;
+    let row: Option<(i64, Vec<u8>)> = sqlx::query_as("SELECT revision,snapshot FROM shared_workspace WHERE id=$1").bind(id).fetch_optional(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load shared workspace".into()))?;
+    let Some((revision, snapshot)) = row else { return Err(ApiError(StatusCode::NOT_FOUND, "workspace not found".into())); };
+    let temp = std::env::temp_dir().join(format!("taskitty-shared-{id}-{task_id}-{}.sqlite", Uuid::new_v4())); std::fs::write(&temp, snapshot).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not open shared workspace".into()))?;
+    let result = (|| -> Result<Value, rusqlite::Error> { Ok(json!({"revision": revision, "task": shared_task_payload(&rusqlite::Connection::open(&temp)?, task_id)?})) })();
+    let _ = std::fs::remove_file(&temp);
+    result.map(Json).map_err(|_| ApiError(StatusCode::NOT_FOUND, "task not found in shared workspace".into()))
+}
+
+/// Applies one shared Android task edit to the authoritative SQLite snapshot.
+/// The PostgreSQL revision condition prevents a stale phone or desktop snapshot
+/// from overwriting a newer change. Fields omitted from the patch are never
+/// written, enabling a client-side three-way merge for disjoint field edits.
+async fn edit_shared_workspace_task(headers: HeaderMap, State(state): State<AppState>, Path((id, task_id)): Path<(Uuid, i64)>, Json(input): Json<SharedTaskPatch>) -> ApiResult<Json<Value>> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    if workspace_role(&state.db, id, user.sub).await? == "viewer" { return Err(forbidden("viewers cannot edit shared tasks")); }
+    if input.expected_revision < 1 { return Err(bad("expected_revision must be positive")); }
+    if input.name.as_ref().is_some_and(|name| name.trim().is_empty()) { return Err(bad("task name cannot be empty")); }
+    if input.name.is_none() && input.description.is_none() && input.done.is_none() && input.doing.is_none() && input.on_hold.is_none() && input.due.is_none() { return Err(bad("provide at least one task field")); }
+    let snapshot: Option<Vec<u8>> = sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1").bind(id).fetch_optional(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load shared workspace".into()))?;
+    let snapshot = snapshot.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "workspace not found".into()))?;
+    let temp = std::env::temp_dir().join(format!("taskitty-shared-edit-{id}-{task_id}-{}.sqlite", Uuid::new_v4())); std::fs::write(&temp, snapshot).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not open shared workspace".into()))?;
+    let update = (|| -> Result<(Vec<u8>, Value), rusqlite::Error> {
+        let mut db = rusqlite::Connection::open(&temp)?;
+        let tx = db.transaction()?;
+        let changed = tx.execute("UPDATE card SET name=COALESCE(?1,name),description=COALESCE(?2,description),done=COALESCE(?3,done),doing=COALESCE(?4,doing),onhold=COALESCE(?5,onhold),due_datetime=COALESCE(?6,due_datetime) WHERE id=?7 AND deleted=0",
+            rusqlite::params![input.name.as_deref().map(str::trim), input.description.as_deref(), input.done, input.doing, input.on_hold, input.due.as_deref(), task_id])?;
+        if changed != 1 { return Err(rusqlite::Error::QueryReturnedNoRows); }
+        let task = shared_task_payload(&tx, task_id)?;
+        tx.commit()?;
+        Ok((std::fs::read(&temp).map_err(|_| rusqlite::Error::InvalidQuery)?, task))
+    })();
+    let _ = std::fs::remove_file(&temp);
+    let (bytes, task) = update.map_err(|_| ApiError(StatusCode::NOT_FOUND, "task not found in shared workspace".into()))?;
+    let revision: Option<i64> = sqlx::query_scalar("UPDATE shared_workspace SET snapshot=$1,revision=revision+1,updated_at=now() WHERE id=$2 AND revision=$3 RETURNING revision")
+        .bind(bytes).bind(id).bind(input.expected_revision).fetch_optional(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not save shared task".into()))?;
+    let Some(revision) = revision else { return Err(ApiError(StatusCode::CONFLICT, "workspace revision changed; the task was not saved. Pull and merge before retrying.".into())); };
+    Ok(Json(json!({"revision": revision, "task": task})))
+}
+
 async fn replace_workspace_snapshot(
     headers: HeaderMap,
     State(state): State<AppState>,
@@ -766,6 +834,21 @@ mod tests {
         assert_eq!(shared_image_mime(b"GIF89a"), Some("image/gif"));
         assert_eq!(shared_image_mime(b"not an image"), None);
     }
+
+    #[test]
+    fn shared_task_payload_keeps_editable_fields_and_routing() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE card (id INTEGER PRIMARY KEY,list_id INTEGER,name TEXT,description TEXT,done INTEGER,doing INTEGER,onhold INTEGER,due_datetime TEXT,deleted INTEGER)").unwrap();
+        db.execute("INSERT INTO card VALUES (7,3,'Ship','Keep details',1,0,1,'2026-10-01T00:00:00Z',0)", []).unwrap();
+        let task = shared_task_payload(&db, 7).unwrap();
+        assert_eq!(task["id"], 7);
+        assert_eq!(task["list_id"], 3);
+        assert_eq!(task["name"], "Ship");
+        assert_eq!(task["description"], "Keep details");
+        assert_eq!(task["done"], true);
+        assert_eq!(task["on_hold"], true);
+        assert_eq!(task["due"], "2026-10-01T00:00:00Z");
+    }
 }
 
 #[tokio::main]
@@ -794,7 +877,7 @@ async fn main() {
         .filter_map(|s| s.trim().parse().ok())
         .collect();
     let cors = CorsLayer::new()
-        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
         .allow_origin(origins);
     let state = AppState {
@@ -825,6 +908,7 @@ async fn main() {
         )
         .route("/v1/shared-workspaces/{id}/boards", get(shared_workspace_boards))
         .route("/v1/shared-workspaces/{id}/boards/{board_id}", get(shared_workspace_board))
+        .route("/v1/shared-workspaces/{id}/tasks/{task_id}", get(shared_workspace_task).patch(edit_shared_workspace_task))
         .route("/v1/workspace-uploads", post(start_workspace_upload))
         .route("/v1/workspace-uploads/{id}/chunks/{index}", axum::routing::put(upload_workspace_chunk).layer(DefaultBodyLimit::max(WORKSPACE_UPLOAD_CHUNK_BYTES)))
         .route("/v1/workspace-uploads/{id}/complete", post(complete_workspace_upload))

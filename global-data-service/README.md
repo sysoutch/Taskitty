@@ -136,8 +136,10 @@ for compatibility.
 | `PUT` | `/v1/workspaces/{id}/snapshot` | Push `{ "expected_revision", "snapshot_base64" }`; stale revisions receive `409 Conflict`. An owner may add `"force": true`. |
 | `GET/POST` | `/v1/workspaces/{id}/members` | List members or add an existing registered user as editor/viewer. |
 | `PUT/DELETE` | `/v1/workspaces/{id}/members/{user_id}` | Change an editor/viewer role or remove that member (owner only). |
-| `GET` | `/v1/shared-workspaces/{id}/boards` | Android's read-only board index. |
-| `GET` | `/v1/shared-workspaces/{id}/boards/{board_id}` | Android's read-only board graph, including task descriptions, workflow state, tags, comment counts, and up to four previewable images per task (3 MiB each). |
+| `GET` | `/v1/shared-workspaces/{id}/boards` | Android's shared board index. |
+| `GET` | `/v1/shared-workspaces/{id}/boards/{board_id}` | Android's board graph, including task descriptions, workflow state, tags, comment counts, and up to four previewable images per task (3 MiB each). |
+| `GET` | `/v1/shared-workspaces/{id}/tasks/{task_id}` | A shared task plus the current workspace revision, used for conflict resolution. |
+| `PATCH` | `/v1/shared-workspaces/{id}/tasks/{task_id}` | Revision-checked field-level task edit. Send `expected_revision` and only fields being changed; stale edits receive `409 Conflict`. |
 
 The server never silently overwrites an online workspace. Editors can push only
 against the revision their local cache was downloaded at; viewers are read-only;
@@ -152,11 +154,15 @@ remote change produces a visible conflict instead of being overwritten. Local
 workspaces remain entirely local, and the Settings > Online workspaces **Push**
 button remains available for edits other than new-card creation.
 
-This is live upload, not yet full real-time replication: another desktop must
-currently refresh/download the workspace to see a new server revision. Automatic
-remote-change notifications, safe active-cache replacement, and field-level
-merge resolution are the next sync slice; opaque whole-SQLite snapshots cannot
-be merged safely by merely polling and overwriting the open file.
+Android first checks the lightweight workspace revision and keeps its cached
+boards when it is unchanged. Shared Android task edits are queued locally and
+sent as revision-checked, field-level patches; disjoint concurrent fields are
+retried as a merge, while same-field edits remain visible for the user to
+resolve. Desktop-originated changes still travel as opaque SQLite snapshots, so
+the service cannot yet identify only their changed boards/tasks; the Android
+client reloads its shared board graph only after that revision changes. A proper
+desktop change feed is tracked as follow-up work rather than risking a blind
+snapshot overwrite.
 
 In Settings > Online workspaces, enter the new shared-workspace name and choose
 one of the registered **local** workspaces as its source. Taskitty uses
