@@ -85,10 +85,20 @@ curl -X POST https://taskitty.urage.net/v1/auth/register \
   -H 'content-type: application/json' \
   -d '{"email":"me@example.com","password":"a-long-unique-password"}'
 
+# Existing account: login issues a fresh 12-hour bearer token.
+curl -X POST https://taskitty.urage.net/v1/auth/login \
+  -H 'content-type: application/json' \
+  -d '{"email":"me@example.com","password":"your-existing-password"}'
+
 curl -X POST https://taskitty.urage.net/v1/documents \
   -H 'authorization: Bearer YOUR_TOKEN' -H 'content-type: application/json' \
   -d '{"collection":"notes","data":{"title":"First note"}}'
 ```
+
+Both registration and login return `{ "token": "..." }`. Copy that token to
+Taskitty's **Online workspace** settings. Existing tokens cannot be retrieved
+from the service; log in again to issue a fresh token. Treat each token like a
+password and do not paste it into tickets, source files, or chat.
 
 The first registered account is still a `member`; administrator promotion and
 domain-specific authorization intentionally wait for a defined product model.
