@@ -109,6 +109,29 @@ Taskitty's **Online workspace** settings. Existing tokens cannot be retrieved
 from the service; log in again to issue a fresh token. Treat each token like a
 password and do not paste it into tickets, source files, or chat.
 
+Desktop and Android can also sign in directly with the same account email and
+password; they exchange it over HTTPS for a short-lived token and do not save
+the password. The email address is the account identifier today—there is no
+separate username field, avoiding two conflicting identities per account.
+The service limits repeated failed sign-ins for an account to eight attempts
+per five minutes.
+
+## Reset an account password
+
+Password reset is a privileged SSH/Docker maintenance action, deliberately not
+an unauthenticated public HTTP endpoint. It asks twice for a new password and
+sends it only over SSH standard input to the service container; it is never
+placed in a command argument, environment file, deployment archive, or
+terminal output.
+
+```powershell
+.\global-data-service\scripts\reset-online-password.ps1 -SshUser rainer -Email you@example.com
+```
+
+After reset, sign in again in desktop or Android to store a fresh 12-hour
+token. Existing tokens remain valid until their normal expiry; immediate token
+revocation is not implemented yet.
+
 The first registered account is still a `member`; administrator promotion and
 domain-specific authorization intentionally wait for a defined product model.
 Do not use the generic JSON-document API as a substitute for an audited

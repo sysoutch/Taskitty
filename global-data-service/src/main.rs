@@ -1,4 +1,4 @@
-use std::{env, net::SocketAddr, sync::Arc};
+use std::{collections::HashMap, env, io::Read, net::SocketAddr, sync::{Arc, Mutex}, time::{Duration as StdDuration, Instant}};
 
 use argon2::{
     Argon2,
@@ -37,7 +37,9 @@ const MAX_SHARED_TASK_IMAGE_BYTES: usize = 3 * 1024 * 1024;
 struct AppState {
     db: PgPool,
     jwt_secret: Arc<String>,
+    login_failures: Arc<Mutex<HashMap<String, LoginFailures>>>,
 }
+struct LoginFailures { first: Instant, count: u8 }
 #[derive(Deserialize)]
 struct Register {
     email: String,
@@ -261,6 +263,37 @@ fn validate_credentials(email: &str, password: &str) -> ApiResult<()> {
     Ok(())
 }
 
+const LOGIN_FAILURE_WINDOW: StdDuration = StdDuration::from_secs(5 * 60);
+const MAX_LOGIN_FAILURES: u8 = 8;
+
+fn login_allowed(state: &AppState, email: &str) -> bool {
+    let mut failures = state.login_failures.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    failures.retain(|_, entry| entry.first.elapsed() < LOGIN_FAILURE_WINDOW);
+    failures.get(email).is_none_or(|entry| entry.count < MAX_LOGIN_FAILURES)
+}
+
+fn record_login_failure(state: &AppState, email: String) {
+    let mut failures = state.login_failures.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let entry = failures.entry(email).or_insert(LoginFailures { first: Instant::now(), count: 0 });
+    if entry.first.elapsed() >= LOGIN_FAILURE_WINDOW {
+        entry.first = Instant::now();
+        entry.count = 0;
+    }
+    entry.count = entry.count.saturating_add(1);
+}
+
+fn clear_login_failures(state: &AppState, email: &str) {
+    state.login_failures.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(email);
+}
+
+fn password_hash(password: &str) -> ApiResult<String> {
+    let salt = SaltString::generate(&mut OsRng);
+    Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not hash password".into()))
+        .map(|hash| hash.serialize().to_string())
+}
+
 async fn health() -> Json<Value> {
     Json(json!({"status":"ok"}))
 }
@@ -274,17 +307,7 @@ async fn register(
     Json(input): Json<Register>,
 ) -> ApiResult<(StatusCode, Json<TokenResponse>)> {
     validate_credentials(&input.email, &input.password)?;
-    let salt = SaltString::generate(&mut OsRng);
-    let hash = Argon2::default()
-        .hash_password(input.password.as_bytes(), &salt)
-        .map_err(|_| {
-            ApiError(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "could not hash password".into(),
-            )
-        })?
-        .serialize()
-        .to_string();
+    let hash = password_hash(&input.password)?;
     let id = Uuid::new_v4();
     let result =
         sqlx::query("INSERT INTO app_user (id,email,password_hash) VALUES ($1,lower($2),$3)")
@@ -314,9 +337,13 @@ async fn login(
     State(state): State<AppState>,
     Json(input): Json<Login>,
 ) -> ApiResult<Json<TokenResponse>> {
+    let email = input.email.trim().to_ascii_lowercase();
+    if !login_allowed(&state, &email) {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many failed sign-in attempts; try again in a few minutes".into()));
+    }
     let row: Option<(Uuid, String, String)> =
         sqlx::query_as("SELECT id,password_hash,role FROM app_user WHERE email=lower($1)")
-            .bind(input.email.trim())
+            .bind(&email)
             .fetch_optional(&state.db)
             .await
             .map_err(|_| {
@@ -326,6 +353,7 @@ async fn login(
                 )
             })?;
     let Some((id, hash, role)) = row else {
+        record_login_failure(&state, email);
         return Err(ApiError(
             StatusCode::UNAUTHORIZED,
             "invalid email or password".into(),
@@ -337,12 +365,38 @@ async fn login(
             "stored password hash is invalid".into(),
         )
     })?;
-    Argon2::default()
+    if Argon2::default()
         .verify_password(input.password.as_bytes(), &parsed)
-        .map_err(|_| ApiError(StatusCode::UNAUTHORIZED, "invalid email or password".into()))?;
+        .is_err() {
+        record_login_failure(&state, email);
+        return Err(ApiError(StatusCode::UNAUTHORIZED, "invalid email or password".into()));
+    }
+    clear_login_failures(&state, &email);
     Ok(Json(TokenResponse {
         token: token_for(id, role, &state.jwt_secret)?,
     }))
+}
+
+/// Privileged maintenance path used only by the container command, never an
+/// HTTP route. The caller must already have SSH/Docker access to the server.
+async fn reset_password_from_stdin(db: &PgPool, email: &str) -> Result<(), String> {
+    let mut password = String::new();
+    std::io::stdin()
+        .read_to_string(&mut password)
+        .map_err(|error| format!("could not read replacement password: {error}"))?;
+    let password = password.trim_end_matches(['\r', '\n']);
+    validate_credentials(email, password).map_err(|error| error.1)?;
+    let hash = password_hash(password).map_err(|error| error.1)?;
+    let changed = sqlx::query("UPDATE app_user SET password_hash=$1 WHERE email=lower($2)")
+        .bind(hash)
+        .bind(email.trim())
+        .execute(db)
+        .await
+        .map_err(|_| "could not reset password".to_string())?;
+    if changed.rows_affected() != 1 {
+        return Err("no account exists for that email address".into());
+    }
+    Ok(())
 }
 async fn create_document(
     headers: HeaderMap,
@@ -932,6 +986,21 @@ async fn main() {
         .run(&db)
         .await
         .expect("database migration failed");
+    let mut args = env::args().skip(1);
+    if let Some(command) = args.next() {
+        if command != "reset-password" {
+            panic!("unknown command; use reset-password EMAIL");
+        }
+        let email = args.next().expect("usage: global-data-service reset-password EMAIL");
+        if args.next().is_some() {
+            panic!("usage: global-data-service reset-password EMAIL");
+        }
+        reset_password_from_stdin(&db, &email)
+            .await
+            .unwrap_or_else(|error| panic!("password reset failed: {error}"));
+        println!("Password reset completed.");
+        return;
+    }
     let origins: Vec<HeaderValue> = env::var("ALLOWED_ORIGINS")
         .unwrap_or_default()
         .split(',')
@@ -944,6 +1013,7 @@ async fn main() {
     let state = AppState {
         db,
         jwt_secret: Arc::new(jwt_secret),
+        login_failures: Arc::new(Mutex::new(HashMap::new())),
     };
     let app = Router::new()
         .route("/", get(landing))

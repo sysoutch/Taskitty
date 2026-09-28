@@ -946,6 +946,17 @@
   align-items: center;
 }
 
+.settings-online-signin {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+
+@media (max-width: 740px) {
+  .settings-online-signin { grid-template-columns: 1fr; }
+}
+
 // Tasks tab (card 121): single card, kept narrower than the full content width.
 .settings-tasks-grid {
   display: grid;

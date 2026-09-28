@@ -1311,6 +1311,16 @@ pub async fn save_online_service_settings(base_url: String, token: Option<String
     invoke("save_online_service_settings", args).await
 }
 
+/// Signs in with the account email/password over HTTPS. Desktop persists only
+/// the returned short-lived token in the operating-system credential vault.
+pub async fn login_online_service(base_url: String, email: String, password: String) -> Result<OnlineServiceSettings, String> {
+    let mut args = Map::new();
+    args.insert("baseUrl".into(), Value::String(base_url));
+    args.insert("email".into(), Value::String(email));
+    args.insert("password".into(), Value::String(password));
+    invoke("login_online_service", args).await
+}
+
 pub async fn list_online_workspaces() -> Result<Vec<OnlineWorkspace>, String> {
     invoke("list_online_workspaces", Map::new()).await
 }

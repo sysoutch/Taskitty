@@ -41,6 +41,8 @@ struct RemoteSnapshot {
 }
 #[derive(Deserialize)]
 struct UploadSession { id: String, chunk_bytes: usize }
+#[derive(Deserialize)]
+struct TokenResponse { token: String }
 
 /// The server revision represented by a downloaded SQLite cache. This lives
 /// next to the cache rather than in the workspace registry, so a cache can
@@ -122,6 +124,24 @@ pub fn save_settings(base_url: String, token: Option<String>) -> Result<OnlineSe
     std::fs::write(&path, bytes)
         .map_err(|error| format!("could not save shared service settings: {error}"))?;
     Ok(settings())
+}
+
+/// Exchanges an account email and password over HTTPS for a short-lived bearer
+/// token, then stores only that token in the operating-system credential vault.
+/// Passwords are never persisted in Taskitty settings or the workspace registry.
+pub async fn login_and_save(base_url: String, email: String, password: String) -> Result<OnlineServiceSettings, String> {
+    let base_url = normalize_base_url(&base_url)?;
+    if email.trim().is_empty() || password.is_empty() {
+        return Err("enter your account email and password".into());
+    }
+    let reply: TokenResponse = response(
+        client()?.post(format!("{base_url}/v1/auth/login"))
+            .json(&serde_json::json!({"email": email.trim(), "password": password})),
+    ).await?;
+    if reply.token.trim().is_empty() {
+        return Err("shared service returned an empty sign-in token".into());
+    }
+    save_settings(base_url, Some(reply.token))
 }
 
 fn configured_token() -> Result<(String, String), String> {

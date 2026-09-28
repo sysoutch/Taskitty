@@ -9032,6 +9032,18 @@ select.sr-only {
   align-items: center;
 }
 
+.settings-online-signin {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+
+@media (max-width: 740px) {
+  .settings-online-signin {
+    grid-template-columns: 1fr;
+  }
+}
 .settings-tasks-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
