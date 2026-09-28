@@ -134,6 +134,7 @@ for compatibility.
 | `GET` | `/v1/workspaces` | List workspaces available to the signed-in user and their role/revision. |
 | `GET` | `/v1/workspaces/{id}/snapshot` | Download the current snapshot and revision. |
 | `PUT` | `/v1/workspaces/{id}/snapshot` | Push `{ "expected_revision", "snapshot_base64" }`; stale revisions receive `409 Conflict`. An owner may add `"force": true`. |
+| `DELETE` | `/v1/workspaces/{id}` | Permanently delete an online workspace (owner only). It removes its server snapshot and memberships, never a local SQLite cache. |
 | `GET/POST` | `/v1/workspaces/{id}/members` | List members or add an existing registered user as editor/viewer. |
 | `PUT/DELETE` | `/v1/workspaces/{id}/members/{user_id}` | Change an editor/viewer role or remove that member (owner only). |
 | `GET` | `/v1/shared-workspaces/{id}/boards` | Android's shared board index. |
@@ -145,6 +146,20 @@ for compatibility.
 The server never silently overwrites an online workspace. Editors can push only
 against the revision their local cache was downloaded at; viewers are read-only;
 force-push and membership changes require the workspace owner.
+
+## Delete an online workspace
+
+An owner can delete a workspace from the desktop or Android shared-workspace
+settings. Both clients keep their local SQLite files as recoverable local data.
+For server administration, the guarded script prompts for the bearer token and
+requires typing `DELETE` before it calls the owner-only endpoint:
+
+```powershell
+.\global-data-service\scripts\delete-online-workspace.ps1 -WorkspaceId YOUR-WORKSPACE-UUID
+```
+
+Pass `-ServiceUrl` only when using a non-default HTTPS deployment. The script
+does not print the token.
 
 ## Desktop live upload
 

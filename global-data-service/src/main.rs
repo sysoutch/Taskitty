@@ -617,7 +617,19 @@ async fn shared_workspace_board(headers: HeaderMap, State(state): State<AppState
     let user = authenticated(&headers, &state.jwt_secret)?; workspace_role(&state.db, id, user.sub).await?;
     let snapshot: Vec<u8> = sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1").bind(id).fetch_optional(&state.db).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load shared workspace".into()))?.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "workspace not found".into()))?;
     let temp = std::env::temp_dir().join(format!("taskitty-shared-{id}-{}.sqlite", Uuid::new_v4())); std::fs::write(&temp, snapshot).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not open shared workspace".into()))?;
-    let result = (|| -> Result<Value, rusqlite::Error> { shared_board_payload(&rusqlite::Connection::open(&temp)?, board_id) })(); let _=std::fs::remove_file(&temp); result.map(Json).map_err(|_| ApiError(StatusCode::NOT_FOUND, "board not found in shared workspace".into()))
+    let result = (|| -> Result<Value, rusqlite::Error> { shared_board_payload(&rusqlite::Connection::open(&temp)?, board_id) })();
+    let _ = std::fs::remove_file(&temp);
+    result.map(Json).map_err(|error| {
+        // `QueryReturnedNoRows` is the one expected reason a board read is a
+        // 404. Mapping every SQLite error to 404 made schema/read failures in
+        // an otherwise listed workspace look like a stale Android selection.
+        if matches!(error, rusqlite::Error::QueryReturnedNoRows) {
+            ApiError(StatusCode::NOT_FOUND, "board not found in shared workspace".into())
+        } else {
+            tracing::error!(workspace_id = %id, board_id, error = %error, "could not read shared board snapshot");
+            ApiError(StatusCode::INTERNAL_SERVER_ERROR, "shared workspace board snapshot could not be read".into())
+        }
+    })
 }
 
 /// Minimal task shape used for shared editing and conflict checks. Attachments,
@@ -756,6 +768,18 @@ async fn replace_workspace_snapshot(
                 .into(),
         )),
     }
+}
+
+/// Permanently removes an online workspace. Only its owner may do this; foreign
+/// keys cascade memberships and abandoned upload sessions, while every local
+/// SQLite source/cache remains on the user's device as a recoverable backup.
+async fn delete_workspace(headers: HeaderMap, State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    require_workspace_owner(&state.db, id, user.sub).await?;
+    let result = sqlx::query("DELETE FROM shared_workspace WHERE id=$1 AND owner_id=$2")
+        .bind(id).bind(user.sub).execute(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not delete shared workspace".into()))?;
+    if result.rows_affected() == 0 { Err(ApiError(StatusCode::NOT_FOUND, "workspace not found".into())) } else { Ok(StatusCode::NO_CONTENT) }
 }
 
 async fn list_workspace_members(
@@ -943,6 +967,7 @@ async fn main() {
                 .put(replace_workspace_snapshot)
                 .layer(DefaultBodyLimit::max(MAX_WORKSPACE_JSON_BYTES)),
         )
+        .route("/v1/workspaces/{id}", axum::routing::delete(delete_workspace))
         .route("/v1/shared-workspaces/{id}/boards", get(shared_workspace_boards))
         .route("/v1/shared-workspaces/{id}/boards/{board_id}", get(shared_workspace_board))
         .route("/v1/shared-workspaces/{id}/tasks", post(create_shared_workspace_task))

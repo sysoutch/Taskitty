@@ -1245,6 +1245,22 @@ async fn list_online_workspaces() -> Result<Vec<online_workspace::OnlineWorkspac
     online_workspace::list_workspaces().await
 }
 
+/// Deletes an owner-owned remote workspace and hides its managed cache from
+/// Taskitty. The cache file stays on disk as a recoverable local backup.
+#[tauri::command]
+async fn delete_online_workspace(workspace_id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let cache = online_workspace::cache_path(&workspace_id)?;
+    let active = { state.db.lock().unwrap_or_else(|e| e.into_inner()).path.clone() };
+    if workspace::same_path_str(&active.to_string_lossy(), &cache.to_string_lossy()) {
+        return Err("switch to another workspace before deleting this online workspace".into());
+    }
+    online_workspace::delete_workspace(&workspace_id).await?;
+    let registry_file = workspace::registry_file();
+    let mut registry = workspace::Registry::load(&registry_file);
+    workspace::suppress_workspace(&mut registry, &cache.to_string_lossy());
+    registry.save(&registry_file)
+}
+
 /// Downloads the chosen online workspace into Taskitty's per-user cache,
 /// validates it as a Unity-compatible Taskitty SQLite database, preserves a
 /// dated cache backup, then opens the cache as the active workspace.
@@ -1883,7 +1899,7 @@ pub fn run() {
             link_card_to_milestone, unlink_card_from_milestone,
             calendar_tasks, list_all_tags, get_report_tasks, get_outlook_tasks,
             list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, set_workspace_group_style, delete_workspace_group, assign_workspace_to_group, toggle_workspace_favorite, create_workspaces_from_dir,
-            online_service_settings, save_online_service_settings, list_online_workspaces, create_online_workspace, open_online_workspace, push_online_workspace, sync_active_online_workspace,
+            online_service_settings, save_online_service_settings, list_online_workspaces, create_online_workspace, open_online_workspace, delete_online_workspace, push_online_workspace, sync_active_online_workspace,
             api_status, api_start, api_stop, api_token,
             companion_status, companion_set_enabled, companion_pairing_start, companion_pairing_cancel, companion_device_revoke,
         ])

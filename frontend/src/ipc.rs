@@ -1326,6 +1326,10 @@ pub async fn open_online_workspace(workspace_id: String) -> Result<WorkspaceEntr
     invoke("open_online_workspace", one("workspaceId", Value::String(workspace_id))).await
 }
 
+pub async fn delete_online_workspace(workspace_id: String) -> Result<(), String> {
+    invoke("delete_online_workspace", one("workspaceId", Value::String(workspace_id))).await
+}
+
 pub async fn push_online_workspace(workspace_id: String) -> Result<OnlineWorkspace, String> {
     invoke("push_online_workspace", one("workspaceId", Value::String(workspace_id))).await
 }

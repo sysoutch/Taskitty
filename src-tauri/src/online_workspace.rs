@@ -138,6 +138,16 @@ pub async fn list_workspaces() -> Result<Vec<OnlineWorkspace>, String> {
     response(client()?.get(format!("{base_url}/v1/workspaces")).bearer_auth(token)).await
 }
 
+/// Permanently removes a remote workspace owned by the signed-in user. This
+/// deliberately does not touch its local cache or source SQLite file.
+pub async fn delete_workspace(id: &str) -> Result<(), String> {
+    let (base_url, token) = configured_token()?;
+    let reply = client()?.delete(format!("{base_url}/v1/workspaces/{id}")).bearer_auth(token).send().await
+        .map_err(|error| format!("shared service is unreachable: {error}"))?;
+    if reply.status().is_success() { Ok(()) }
+    else { let status = reply.status(); let body = reply.text().await.unwrap_or_default(); Err(format!("shared service returned {status}: {}", body.chars().take(300).collect::<String>())) }
+}
+
 pub async fn create_workspace(name: String, snapshot: Vec<u8>) -> Result<OnlineWorkspace, String> {
     if name.trim().is_empty() { return Err("online workspace name cannot be empty".into()); }
     upload_workspace(snapshot, serde_json::json!({"name": name.trim()})).await

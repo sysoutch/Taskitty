@@ -924,6 +924,15 @@
   text-align: left;
 }
 
+.online-workspace-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 7px;
+
+  .online-workspace-row { flex: 1; }
+  .btn { flex: 0 0 auto; }
+}
+
 .online-workspace-sync-actions {
   display: flex;
   flex-wrap: wrap;
