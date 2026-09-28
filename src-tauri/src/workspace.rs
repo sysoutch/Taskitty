@@ -1196,11 +1196,18 @@ mod tests {
         let source = "C:\\data\\local.sqlite";
         let cache = "C:\\data\\online-workspaces\\11111111-1111-1111-1111-111111111111.sqlite";
         let mut reg = Registry { workspaces: vec![source.into(), cache.into()], ..Default::default() };
+        let group = create_group(&mut reg, "Studio", None).unwrap();
+        assign_workspace(&mut reg, source, Some(group.id)).unwrap();
+        set_favorite(&mut reg, source, true).unwrap();
 
         set_display_name(&mut reg, cache, "Studio planning").unwrap();
+        if is_favorite(&reg, source) { set_favorite(&mut reg, cache, true).unwrap(); }
+        if let Some(group_id) = group_id_for(&reg, source) { assign_workspace(&mut reg, cache, Some(group_id)).unwrap(); }
         suppress_workspace(&mut reg, source);
 
         assert_eq!(entry_for(&reg, cache, Path::new(cache)).name, "Studio planning");
+        assert!(is_favorite(&reg, cache));
+        assert_eq!(group_id_for(&reg, cache), Some(group.id));
         assert!(!reg.workspaces.iter().any(|path| same_path_str(path, source)));
         assert!(reg.suppressed.iter().any(|path| same_path_str(path, source)));
         assert!(reg.workspaces.iter().any(|path| same_path_str(path, cache)));

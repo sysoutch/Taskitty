@@ -1224,7 +1224,11 @@ async fn create_online_workspace(
     switch_workspace(cache_path.clone(), state.clone())?;
     let registry_file = workspace::registry_file();
     let mut registry = workspace::Registry::load(&registry_file);
+    let source_favorite = workspace::is_favorite(&registry, &source_workspace_path);
+    let source_group = workspace::group_id_for(&registry, &source_workspace_path);
     workspace::set_display_name(&mut registry, &cache_path, &remote.name)?;
+    if source_favorite { workspace::set_favorite(&mut registry, &cache_path, true)?; }
+    if let Some(group_id) = source_group { workspace::assign_workspace(&mut registry, &cache_path, Some(group_id))?; }
     // Conversion makes the cache the one visible workspace. The source database
     // remains untouched on disk and can be registered again deliberately later.
     workspace::suppress_workspace(&mut registry, &source_workspace_path);
