@@ -12,11 +12,11 @@
 //   1. Discovers the first board that has at least one list and at least one task via /browser-api.
 //   2. Loads the app headlessly, then creates temporary cards in the shortest of its first three
 //      lists (same-origin fetch from inside the page so the server's write-origin check passes):
-//        - a title containing #tk:task-<id> pointing at an existing card on that board,
-//        - a title containing #tk:list-<id> pointing at another column of the same board,
-//        - invalid tokens (#tk:board-0 / #tk:nope-1) which must stay plain text,
-//        - a valid #tk:board-<id> plus an unknown #tk:workspace-<name>,
-//        - (when the registry has workspaces/groups) known #tk:workspace- and #tk:workspacegroup- refs,
+//        - a title containing #tk:task:<id> pointing at an existing card on that board,
+//        - a title containing #tk:list:<id> pointing at another column of the same board,
+//        - invalid tokens (#tk:board:0 / #tk:nope:1) which must stay plain text,
+//        - a valid #tk:board:<id> plus an unknown #tk:workspace:<name>,
+//        - (when the registry has workspaces/groups) known #tk:workspace: and #tk:workspacegroup: refs,
 //          using stable aliases where available plus a legacy numeric group id.
 //   3. Reloads and verifies rendering + clicks each rendered .tk-ref anchor:
 //        - resolved display names: task/list/board/workspace/group anchors show the referenced item's NAME, not the token,
@@ -97,24 +97,24 @@ async function discoverTarget(baseUrl) {
     throw new Error("no board with a task found via /browser-api -- nothing to test");
 }
 
-// Pick a #tk:workspace- ref that resolves against the registry. Stable aliases are
+// Pick a #tk:workspace: ref that resolves against the registry. Stable aliases are
 // preferred (they address names containing spaces or duplicates and survive renames);
 // fall back to a unique token-safe display name, then to the path form. Returns null
 // when no registered workspace can be addressed by token at all.
 function pickWorkspaceRef(workspaces) {
     const isSlug = (s) => typeof s === "string" && /^[A-Za-z0-9_-]+$/.test(s);
     for (const w of workspaces) {
-        if (isSlug(w.alias)) return { ref: `#tk:workspace-${w.alias}`, label: w.name, via: "alias" };
+        if (isSlug(w.alias)) return { ref: `#tk:workspace:${w.alias}`, label: w.name, via: "alias" };
     }
     const isTokenSafe = (s) => typeof s === "string" && /^[A-Za-z0-9_\-./:\\]+$/.test(s);
     const safe = workspaces.filter((w) => isTokenSafe(w.name));
     const ordered = [...safe].sort((a, b) => Number(b.active || false) - Number(a.active || false));
     for (const w of ordered) {
         const dupes = workspaces.filter((x) => String(x.name).toLowerCase() === w.name.toLowerCase()).length;
-        if (dupes === 1) return { ref: `#tk:workspace-${w.name}`, label: w.name, via: "name" };
+        if (dupes === 1) return { ref: `#tk:workspace:${w.name}`, label: w.name, via: "name" };
     }
     const w = workspaces.find((x) => x.active) || workspaces[0];
-    if (w && isTokenSafe(w.path)) return { ref: `#tk:workspace-${w.path}`, label: w.name, via: "path" };
+    if (w && isTokenSafe(w.path)) return { ref: `#tk:workspace:${w.path}`, label: w.name, via: "path" };
     return null;
 }
 
@@ -279,24 +279,24 @@ async function main() {
         console.log(`[tk-ref-e2e] registry: ${Array.isArray(workspaces) ? workspaces.length : 0} workspace(s), ${group ? `group "${group.name}" (id=${group.id})` : "no groups"}`);
 
         const names = {
-            taskRef: `e2e-tk task-ref #tk:task-${target.targetTask.id}`,
-            listRef: `e2e-tk list-ref #tk:list-${listB.id}`,
-            invalid: "e2e-tk invalid #tk:board-0 and #tk:nope-1",
-            boardRef: `e2e-tk board-ref #tk:board-${board.id} plus #tk:workspace-Nope`,
+            taskRef: `e2e-tk task-ref #tk:task:${target.targetTask.id}`,
+            listRef: `e2e-tk list-ref #tk:list:${listB.id}`,
+            invalid: "e2e-tk invalid #tk:board:0 and #tk:nope:1",
+            boardRef: `e2e-tk board-ref #tk:board:${board.id} plus #tk:workspace:Nope`,
         };
         if (wsRefInfo) names.wsRef = `e2e-tk ws-ref ${wsRefInfo.ref}`;
         const hasGroupAlias = !!(group && group.alias);
         if (group) {
             // Prefer the stable alias ref (survives renames, spaces and duplicate names).
-            names.groupRef = `e2e-tk group-ref #tk:workspacegroup-${hasGroupAlias ? group.alias : group.id}`;
+            names.groupRef = `e2e-tk group-ref #tk:workspacegroup:${hasGroupAlias ? group.alias : group.id}`;
             // A legacy numeric-id card alongside proves pre-alias refs still resolve.
-            if (hasGroupAlias) names.groupRefLegacy = `e2e-tk group-legacy #tk:workspacegroup-${group.id}`;
+            if (hasGroupAlias) names.groupRefLegacy = `e2e-tk group-legacy #tk:workspacegroup:${group.id}`;
             // Unknown slug key with a loaded registry: raw-token link, "not found" on click.
-            names.groupRefUnknown = "e2e-tk group-unknown #tk:workspacegroup-e2e-nope";
+            names.groupRefUnknown = "e2e-tk group-unknown #tk:workspacegroup:e2e-nope";
         } else {
             // No groups in the registry: an unknown id must still render as a raw-token link,
             // and clicking it surfaces "not found" (after the load-in-flight retries).
-            names.groupRefUnknown = "e2e-tk group-unknown #tk:workspacegroup-987654";
+            names.groupRefUnknown = "e2e-tk group-unknown #tk:workspacegroup:987654";
         }
         for (const [key, name] of Object.entries(names)) {
             const id = await apiInPage(page, "POST", "/browser-api/tasks", { list_id: fixtureList.id, name });
@@ -393,7 +393,7 @@ async function main() {
             wsLabel = snap.anchors.find((a) => a.kind === "workspace")?.text ?? null;
         }
         if (groupCardEntry) {
-            const expectedGroup = group ? group.name : "#tk:workspacegroup-987654";
+            const expectedGroup = group ? group.name : "#tk:workspacegroup:987654";
             const snap = await pollCardLabels(groupCardEntry, (s) => s.anchors.some((a) => a.kind === "workspacegroup" && a.text === expectedGroup), `group label on card ${groupCardEntry.id}`);
             groupLabel = snap.anchors.find((a) => a.kind === "workspacegroup")?.text ?? null;
             groupTitleHtml = snap.titleHtml;
@@ -408,7 +408,7 @@ async function main() {
             listLabel: (listSnap.anchors.find((a) => a.kind === "list" && a.id === String(listB.id)) || {}).text || "missing",
             boardAnchors: boardSnap.anchors.length,
             boardLabel: (boardSnap.anchors.find((a) => a.kind === "board") || {}).text || null,
-            workspacePlain: boardSnap.titleText.includes("#tk:workspace-Nope"),
+            workspacePlain: boardSnap.titleText.includes("#tk:workspace:Nope"),
             wsLabel: wsCardEntry ? (wsLabel === null ? "missing" : wsLabel) : null,
             groupLabel: groupCardEntry ? (groupLabel === null ? "missing" : groupLabel) : null,
             legacyGroupLabel: legacyGroupCardEntry && group ? (legacyGroupLabel === null ? "missing" : legacyGroupLabel) : null,

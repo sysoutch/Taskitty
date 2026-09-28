@@ -396,7 +396,7 @@
     border-top: 1px dashed var(--line);
 }
 
-/* #tk:workspacegroup-<id> navigation target: brief highlight when a ref click lands here */
+/* #tk:workspacegroup:<id> navigation target: brief highlight when a ref click lands here */
 .ws-group.tk-flash {
     animation: ws-group-flash 1.4s ease-out;
 }

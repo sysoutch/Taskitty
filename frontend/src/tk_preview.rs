@@ -255,7 +255,7 @@ async fn task_content(m: AppModel, id: i64) -> PreviewContent {
                 Some(task) => task_preview(m, task),
                 None => PreviewContent {
                     kind_label: "Task",
-                    title: format!("#tk:task-{id}"),
+                    title: format!("#tk:task:{id}"),
                     badges: vec!["Not found".to_string()],
                     meta: None,
                     excerpt: None,
@@ -275,7 +275,7 @@ fn task_preview(m: AppModel, t: &Task) -> PreviewContent {
     if t.released { badges.push("Released".to_string()); }
     PreviewContent {
         kind_label: "Task",
-        title: display_name(&t.name, &format!("#tk:task-{}", t.id)),
+        title: display_name(&t.name, &format!("#tk:task:{}", t.id)),
         badges,
         meta: list_name_for(m, t.list_id),
         excerpt: plain_excerpt(t.description.as_deref(), 240),
@@ -299,7 +299,7 @@ async fn list_content(m: AppModel, id: i64) -> PreviewContent {
             let more_count = list.task_total.saturating_sub(items.len() as i64);
             return PreviewContent {
                 kind_label: "List",
-                title: display_name(&list.name, &format!("#tk:list-{id}")),
+                title: display_name(&list.name, &format!("#tk:list:{id}")),
                 badges: vec![card_count_badge(list.task_total)],
                 meta: if board.name.is_empty() { None } else { Some(board.name.clone()) },
                 excerpt: None,
@@ -313,7 +313,7 @@ async fn list_content(m: AppModel, id: i64) -> PreviewContent {
         let more_count = total.saturating_sub(items.len() as i64);
         return PreviewContent {
             kind_label: "List",
-            title: display_name(&name, &format!("#tk:list-{id}")),
+            title: display_name(&name, &format!("#tk:list:{id}")),
             badges: vec![card_count_badge(total)],
             meta: None,
             excerpt: None,
@@ -328,7 +328,7 @@ async fn list_content(m: AppModel, id: i64) -> PreviewContent {
             cache_put(list_cache(), id, (page.name.clone(), page.task_total, items.clone()));
             PreviewContent {
                 kind_label: "List",
-                title: display_name(&page.name, &format!("#tk:list-{id}")),
+                title: display_name(&page.name, &format!("#tk:list:{id}")),
                 badges: vec![card_count_badge(page.task_total)],
                 meta: None,
                 excerpt: None,
@@ -338,7 +338,7 @@ async fn list_content(m: AppModel, id: i64) -> PreviewContent {
         }
         Err(_) => PreviewContent {
             kind_label: "List",
-            title: format!("#tk:list-{id}"),
+            title: format!("#tk:list:{id}"),
             badges: vec!["Not found".to_string()],
             meta: None,
             excerpt: None,
@@ -363,7 +363,7 @@ async fn board_content(m: AppModel, id: i64) -> PreviewContent {
         }
         Err(_) => PreviewContent {
             kind_label: "Board",
-            title: format!("#tk:board-{id}"),
+            title: format!("#tk:board:{id}"),
             badges: vec!["Not found".to_string()],
             meta: None,
             excerpt: None,
@@ -383,7 +383,7 @@ fn board_preview(board: &Board) -> PreviewContent {
     let more_count = (board.lists.len() as i64).saturating_sub(items.len() as i64);
     PreviewContent {
         kind_label: "Board",
-        title: display_name(&board.name, &format!("#tk:board-{}", board.id)),
+        title: display_name(&board.name, &format!("#tk:board:{}", board.id)),
         badges: vec![format!("{} lists", board.lists.len())],
         meta: None,
         excerpt: plain_excerpt(board.description.as_deref(), 200),
@@ -485,7 +485,7 @@ fn group_content(m: &AppModel, key: &str) -> PreviewContent {
         }
         None => PreviewContent {
             kind_label: "Group",
-            title: format!("#tk:workspacegroup-{key}"),
+            title: format!("#tk:workspacegroup:{key}"),
             badges: vec!["Unknown".to_string()],
             meta: None,
             excerpt: None,
@@ -647,9 +647,9 @@ mod tests {
 
     #[test]
     fn display_name_falls_back_to_token() {
-        assert_eq!(display_name("", "#tk:task-9"), "#tk:task-9");
-        assert_eq!(display_name("  ", "#tk:list-3"), "#tk:list-3");
-        assert_eq!(display_name("Real name", "#tk:board-1"), "Real name");
+        assert_eq!(display_name("", "#tk:task:9"), "#tk:task:9");
+        assert_eq!(display_name("  ", "#tk:list:3"), "#tk:list:3");
+        assert_eq!(display_name("Real name", "#tk:board:1"), "Real name");
     }
 
     #[test]

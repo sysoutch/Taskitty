@@ -164,7 +164,7 @@ struct UploadAttachment { name: String, data_base64: String, workspace: Option<S
 /// Request to create a new workflow database in Taskitty's data directory and register it
 /// (mirrors the desktop "New workspace" action). `group_id` / `group_alias` optionally assign
 /// the fresh workspace to a named group right away; the alias accepts `web-tools` or
-/// `#tk:workspacegroup-web-tools`.
+/// `#tk:workspacegroup:web-tools`.
 #[derive(Deserialize)]
 struct CreateWorkspace {
     name: String,
@@ -175,7 +175,7 @@ struct CreateWorkspace {
 }
 
 /// Request to move a registered workspace into (or out of) a named group. The workspace is given
-/// by its registered path or stable alias (`#tk:workspace-<alias>`). Exactly one of `group_id`,
+/// by its registered path or stable alias (`#tk:workspace:<alias>`). Exactly one of `group_id`,
 /// `group_alias` (the target group) or `ungroup: true` must be provided.
 #[derive(Deserialize)]
 struct AssignWorkspaceGroup {
@@ -292,7 +292,7 @@ fn workspace_for_config(explicit: Option<&str>) -> Result<String, ApiError> {
 static REGISTRY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Resolves the target group of a request: an explicit id wins, otherwise the stable alias
-/// (`#tk:workspacegroup-<alias>` or bare alias). `(None, None)` means "no assignment requested".
+/// (`#tk:workspacegroup:<alias>` or bare alias). `(None, None)` means "no assignment requested".
 fn resolve_group(reg: &workspace::Registry, id: Option<i64>, alias: Option<&str>) -> Result<Option<i64>, ApiError> {
     match (id, alias) {
         (Some(_), Some(_)) => Err(ApiError::bad("pass either an id or an alias, not both")),
@@ -300,7 +300,7 @@ fn resolve_group(reg: &workspace::Registry, id: Option<i64>, alias: Option<&str>
             if reg.groups.iter().any(|g| g.id == id) { Ok(Some(id)) } else { Err(ApiError::not_found(format!("no workspace group with id {id}"))) }
         }
         (None, Some(raw)) => {
-            let alias = raw.trim().strip_prefix("#tk:workspacegroup-").unwrap_or(raw.trim());
+            let alias = raw.trim().strip_prefix("#tk:workspacegroup:").unwrap_or(raw.trim());
             if alias.is_empty() { return Err(ApiError::bad("groupAlias is empty")); }
             match reg.groups.iter().find(|g| g.alias.eq_ignore_ascii_case(alias)) {
                 Some(g) => Ok(Some(g.id)),
@@ -314,14 +314,14 @@ fn resolve_group(reg: &workspace::Registry, id: Option<i64>, alias: Option<&str>
     }
 }
 
-/// Resolves a registered workspace by path or stable alias (`#tk:workspace-<alias>` or bare
+/// Resolves a registered workspace by path or stable alias (`#tk:workspace:<alias>` or bare
 /// alias). Returns the registry's own spelling of the path.
 fn resolve_workspace_path(reg: &workspace::Registry, raw: &str) -> Result<String, ApiError> {
     let trimmed = raw.trim();
     if let Some(key) = reg.workspaces.iter().find(|x| workspace::same_path_str(x, trimmed)) {
         return Ok(key.clone());
     }
-    let alias = trimmed.strip_prefix("#tk:workspace-").unwrap_or(trimmed);
+    let alias = trimmed.strip_prefix("#tk:workspace:").unwrap_or(trimmed);
     if let Some((key, _)) = reg.aliases.iter().find(|(_, a)| a.eq_ignore_ascii_case(alias)) {
         return Ok(key.clone());
     }

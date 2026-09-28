@@ -44,7 +44,7 @@ pub fn render_rich_inline_named(source: &str, names: &TkNames) -> String {
     render_with(source, true, names)
 }
 
-/// One registered workspace for `#tk:workspace-` resolution (registry order).
+/// One registered workspace for `#tk:workspace:` resolution (registry order).
 #[derive(Clone, Default)]
 pub struct WorkspaceName {
     /// Display label (file name without extension).
@@ -257,9 +257,9 @@ fn push_plain(out: &mut String, text: &str, inline: bool) {
     }
 }
 
-/// Pushes text while turning Taskitty reference tokens (`#tk:board-<id>`,
-/// `#tk:list-<id>`, `#tk:task-<id>`, `#tk:workspacegroup-<alias>` and
-/// `#tk:workspace-<name-or-path>`) into clickable anchors. When a token resolves against `names` the anchor shows
+/// Pushes text while turning Taskitty reference tokens (`#tk:board:<id>`,
+/// `#tk:list:<id>`, `#tk:task:<id>`, `#tk:workspacegroup:<alias>` and
+/// `#tk:workspace:<name-or-path>`) into clickable anchors. When a token resolves against `names` the anchor shows
 /// the referenced item's display name; numeric refs that do not resolve keep
 /// the raw token as label (clicking surfaces "not found"), while workspace
 /// refs without a registry hit stay plain text. The host surface (card title,
@@ -311,14 +311,14 @@ fn push_id_ref(out: &mut String, kind: &'static str, id: i64, label: Option<&Str
     ));
 }
 
-/// Finds the first Taskitty reference token in `text`: `#tk:board-<id>`,
-/// `#tk:list-<id>` and `#tk:task-<id>` take a positive integer id;
-/// `#tk:workspacegroup-<key>` takes a stable alias (a run of word characters,
-/// `-` and `_`) or a legacy numeric id; `#tk:workspace-<ref>` takes a display
+/// Finds the first Taskitty reference token in `text`: `#tk:board:<id>`,
+/// `#tk:list:<id>` and `#tk:task:<id>` take a positive integer id;
+/// `#tk:workspacegroup:<key>` takes a stable alias (a run of word characters,
+/// `-` and `_`) or a numeric id; `#tk:workspace:<ref>` takes a display
 /// name, database path or stable alias (a run of word characters plus the path
 /// separators `\ / : . -`). Returns the byte range plus the parsed token. The
 /// prefix and kind are matched case-insensitively; for numeric kinds the digit
-/// run must end at a non-alphanumeric boundary so `#tk:task-15x` is not read as
+/// run must end at a non-alphanumeric boundary so `#tk:task:15x` is not read as
 /// task 15, and zero or overflowing ids do not match.
 fn find_tk_ref<'a>(text: &'a str) -> Option<(usize, usize, TkToken<'a>)> {
     let bytes = text.as_bytes();
@@ -333,12 +333,12 @@ fn find_tk_ref<'a>(text: &'a str) -> Option<(usize, usize, TkToken<'a>)> {
         while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
             j += 1;
         }
-        if j == kind_start || j >= bytes.len() || bytes[j] != b'-' {
+        if j == kind_start || j >= bytes.len() || bytes[j] != b':' {
             i += 1;
             continue;
         }
         let kind = text[kind_start..j].to_ascii_lowercase();
-        j += 1; // skip '-'
+        j += 1; // skip ':'
         match kind.as_str() {
             "board" | "list" | "task" => {
                 let digits_start = j;
@@ -360,7 +360,7 @@ fn find_tk_ref<'a>(text: &'a str) -> Option<(usize, usize, TkToken<'a>)> {
                 }));
             }
             // Group refs use the stable alias (or a legacy numeric id): a run of
-            // word characters plus `-`/`_`, so `#tk:workspacegroup-unity-assets` is
+            // word characters plus `-`/`_`, so `#tk:workspacegroup:unity-assets` is
             // one token. Trailing sentence punctuation is trimmed like workspace refs.
             "workspacegroup" => {
                 let ref_start = j;
@@ -387,7 +387,7 @@ fn find_tk_ref<'a>(text: &'a str) -> Option<(usize, usize, TkToken<'a>)> {
                         break;
                     }
                 }
-                // Trim trailing sentence punctuation so "see #tk:workspace-Foo."
+                // Trim trailing sentence punctuation so "see #tk:workspace:Foo."
                 // still links Foo (file names cannot end in '.' or ',').
                 while end > ref_start && matches!(text.as_bytes()[end - 1], b'.' | b',') {
                     end -= 1;
@@ -404,14 +404,14 @@ fn find_tk_ref<'a>(text: &'a str) -> Option<(usize, usize, TkToken<'a>)> {
     None
 }
 
-/// Characters allowed in a `#tk:workspace-` reference: word characters plus the
+/// Characters allowed in a `#tk:workspace:` reference: word characters plus the
 /// separators paths use (`\ / : . -`). Whitespace ends the run, so multi-word
 /// names are not addressable by name — use the stable alias or the path form instead.
 fn is_workspace_ref_char(ch: char) -> bool {
     ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.' | '\\' | '/' | ':')
 }
 
-/// Resolves a `#tk:workspace-` reference against the registered workspaces: a stable
+/// Resolves a `#tk:workspace:` reference against the registered workspaces: a stable
 /// alias match (case-insensitive) wins — aliases are unique by construction and immune
 /// to whitespace or duplicate display names — then an exact path match (case-insensitive),
 /// then a unique display-name match. Unknown or ambiguous refs resolve to nothing and
@@ -989,51 +989,52 @@ mod tests {
 
     #[test]
     fn tk_ref_tokens_become_links() {
-        let html = render_rich_inline("see #tk:board-3 and #tk:list-6 plus #tk:task-153");
+        let html = render_rich_inline("see #tk:board:3 and #tk:list:6 plus #tk:task:153");
         assert_eq!(
             html,
-            "see <a class=\"tk-ref\" data-tk-kind=\"board\" data-tk-id=\"3\">#tk:board-3</a> \
-             and <a class=\"tk-ref\" data-tk-kind=\"list\" data-tk-id=\"6\">#tk:list-6</a> \
-             plus <a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"153\">#tk:task-153</a>"
+            "see <a class=\"tk-ref\" data-tk-kind=\"board\" data-tk-id=\"3\">#tk:board:3</a> \
+             and <a class=\"tk-ref\" data-tk-kind=\"list\" data-tk-id=\"6\">#tk:list:6</a> \
+             plus <a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"153\">#tk:task:153</a>"
         );
     }
 
     #[test]
     fn tk_ref_links_in_block_mode() {
-        let html = render_rich("open #tk:list-6\nthen #tk:task-153");
-        assert!(html.contains("<a class=\"tk-ref\" data-tk-kind=\"list\" data-tk-id=\"6\">#tk:list-6</a>"), "{html}");
-        assert!(html.contains("<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"153\">#tk:task-153</a>"), "{html}");
+        let html = render_rich("open #tk:list:6\nthen #tk:task:153");
+        assert!(html.contains("<a class=\"tk-ref\" data-tk-kind=\"list\" data-tk-id=\"6\">#tk:list:6</a>"), "{html}");
+        assert!(html.contains("<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"153\">#tk:task:153</a>"), "{html}");
     }
 
     #[test]
     fn tk_ref_requires_a_valid_shape() {
         // unknown kind, missing digits, zero id and a trailing alnum stay plain text
-        assert_eq!(render_rich_inline("#tk:project-2"), "#tk:project-2");
-        assert_eq!(render_rich_inline("#tk:board-"), "#tk:board-");
-        assert_eq!(render_rich_inline("#tk:task-0"), "#tk:task-0");
-        assert_eq!(render_rich_inline("x #tk:task-15y"), "x #tk:task-15y");
+        assert_eq!(render_rich_inline("#tk:project:2"), "#tk:project:2");
+        assert_eq!(render_rich_inline("#tk:board:"), "#tk:board:");
+        assert_eq!(render_rich_inline("#tk:task:0"), "#tk:task:0");
+        assert_eq!(render_rich_inline("x #tk:task:15y"), "x #tk:task:15y");
+        assert_eq!(render_rich_inline("#tk:task-153"), "#tk:task-153");
     }
 
     #[test]
     fn tk_ref_is_case_insensitive_and_keeps_original_text() {
-        let html = render_rich_inline("#TK:Board-7");
-        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"board\" data-tk-id=\"7\">#TK:Board-7</a>");
+        let html = render_rich_inline("#TK:Board:7");
+        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"board\" data-tk-id=\"7\">#TK:Board:7</a>");
     }
 
     #[test]
     fn tk_ref_escaping_still_applies_around_tokens() {
-        let html = render_rich_inline("a & b #tk:list-6 < c");
+        let html = render_rich_inline("a & b #tk:list:6 < c");
         assert_eq!(
             html,
-            "a &amp; b <a class=\"tk-ref\" data-tk-kind=\"list\" data-tk-id=\"6\">#tk:list-6</a> &lt; c"
+            "a &amp; b <a class=\"tk-ref\" data-tk-kind=\"list\" data-tk-id=\"6\">#tk:list:6</a> &lt; c"
         );
     }
 
     #[test]
     fn tk_ref_inside_emphasis_still_links() {
-        let html = render_rich_inline("*see #tk:task-9*");
+        let html = render_rich_inline("*see #tk:task:9*");
         assert!(html.contains("<em>"), "{html}");
-        assert!(html.contains("<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"9\">#tk:task-9</a>"), "{html}");
+        assert!(html.contains("<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"9\">#tk:task:9</a>"), "{html}");
     }
 
     fn ws(name: &str, path: &str, alias: &str) -> WorkspaceName {
@@ -1044,7 +1045,7 @@ mod tests {
     fn tk_ref_workspace_resolves_by_unique_name() {
         let mut names = TkNames::empty();
         names.workspaces.push(ws("Taskitty-Rust", "C:\\Data\\Taskitty-Rust.sqlite", "taskitty-rust"));
-        let html = render_rich_inline_named("open #tk:workspace-Taskitty-Rust now", &names);
+        let html = render_rich_inline_named("open #tk:workspace:Taskitty-Rust now", &names);
         assert_eq!(
             html,
             "open <a class=\"tk-ref\" data-tk-kind=\"workspace\" \
@@ -1056,7 +1057,7 @@ mod tests {
     fn tk_ref_workspace_resolves_by_path_case_insensitive() {
         let mut names = TkNames::empty();
         names.workspaces.push(ws("Docs", "C:\\Data\\docs.sqlite", "docs"));
-        let html = render_rich_inline_named("#tk:workspace-c:\\data\\DOCS.SQLITE", &names);
+        let html = render_rich_inline_named("#tk:workspace:c:\\data\\DOCS.SQLITE", &names);
         assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspace\" data-tk-path=\"C:\\Data\\docs.sqlite\">Docs</a>");
     }
 
@@ -1067,7 +1068,7 @@ mod tests {
         let mut names = TkNames::empty();
         names.workspaces.push(ws("Documentation", "C:\\A\\Documentation.sqlite", "docs-a"));
         names.workspaces.push(ws("Documentation", "C:\\B\\Documentation.sqlite", "docs-b"));
-        assert_eq!(render_rich_inline_named("see #tk:workspace-Documentation", &names), "see #tk:workspace-Documentation");
+        assert_eq!(render_rich_inline_named("see #tk:workspace:Documentation", &names), "see #tk:workspace:Documentation");
     }
 
     #[test]
@@ -1078,7 +1079,7 @@ mod tests {
         names.workspaces.push(ws("Documentation", "C:\\A\\Documentation.sqlite", "documentation"));
         names.workspaces.push(ws("Documentation", "C:\\B\\Documentation.sqlite", "documentation-2"));
 
-        let html = render_rich_inline_named("#tk:workspace-documentation and #TK:WORKSPACE-DOCUMENTATION-2", &names);
+        let html = render_rich_inline_named("#tk:workspace:documentation and #TK:WORKSPACE:DOCUMENTATION-2", &names);
         assert_eq!(
             html,
             "<a class=\"tk-ref\" data-tk-kind=\"workspace\" \
@@ -1091,18 +1092,18 @@ mod tests {
     #[test]
     fn tk_ref_workspace_unknown_stays_plain() {
         // No registry data at all (browser mode) and unknown names/aliases both stay plain text.
-        assert_eq!(render_rich_inline_named("x #tk:workspace-Nope", &TkNames::empty()), "x #tk:workspace-Nope");
+        assert_eq!(render_rich_inline_named("x #tk:workspace:Nope", &TkNames::empty()), "x #tk:workspace:Nope");
         let mut names = TkNames::empty();
         names.workspaces.push(ws("Foo", "C:\\Data\\foo.sqlite", "foo"));
-        assert_eq!(render_rich_inline_named("x #tk:workspace-Other", &names), "x #tk:workspace-Other");
-        assert_eq!(render_rich_inline_named("x #tk:workspace-other-alias", &names), "x #tk:workspace-other-alias");
+        assert_eq!(render_rich_inline_named("x #tk:workspace:Other", &names), "x #tk:workspace:Other");
+        assert_eq!(render_rich_inline_named("x #tk:workspace:other-alias", &names), "x #tk:workspace:other-alias");
     }
 
     #[test]
     fn tk_ref_workspace_trims_sentence_punctuation() {
         let mut names = TkNames::empty();
         names.workspaces.push(ws("Foo", "C:\\Data\\foo.sqlite", "foo"));
-        let html = render_rich_inline_named("done #tk:workspace-Foo.", &names);
+        let html = render_rich_inline_named("done #tk:workspace:Foo.", &names);
         assert_eq!(html, "done <a class=\"tk-ref\" data-tk-kind=\"workspace\" data-tk-path=\"C:\\Data\\foo.sqlite\">Foo</a>.");
     }
 
@@ -1110,7 +1111,7 @@ mod tests {
     fn tk_ref_workspace_kind_is_case_insensitive() {
         let mut names = TkNames::empty();
         names.workspaces.push(ws("Foo", "C:\\Data\\foo.sqlite", "foo"));
-        let html = render_rich_inline_named("#TK:WORKSPACE-FOO", &names);
+        let html = render_rich_inline_named("#TK:WORKSPACE:FOO", &names);
         assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspace\" data-tk-path=\"C:\\Data\\foo.sqlite\">Foo</a>");
     }
 
@@ -1118,7 +1119,7 @@ mod tests {
     fn tk_ref_workspace_group_resolves_by_alias() {
         let mut names = TkNames::empty();
         names.group_aliases.insert("unity-assets".into(), "Unity Assets".into());
-        let html = render_rich_inline_named("see #tk:workspacegroup-unity-assets for details", &names);
+        let html = render_rich_inline_named("see #tk:workspacegroup:unity-assets for details", &names);
         assert_eq!(
             html,
             "see <a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"unity-assets\">Unity Assets</a> for details"
@@ -1129,7 +1130,7 @@ mod tests {
     fn tk_ref_workspace_group_alias_is_case_insensitive() {
         let mut names = TkNames::empty();
         names.group_aliases.insert("urage".into(), "URage".into());
-        let html = render_rich_inline_named("#TK:WORKSPACEGROUP-URAGE.", &names);
+        let html = render_rich_inline_named("#TK:WORKSPACEGROUP:URAGE.", &names);
         assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"URAGE\">URage</a>.");
     }
 
@@ -1138,7 +1139,7 @@ mod tests {
         // Cards written before aliases used numeric ids; those keep resolving.
         let mut names = TkNames::empty();
         names.groups.insert(2, "Personal".into());
-        let html = render_rich_inline_named("see #tk:workspacegroup-2 for details", &names);
+        let html = render_rich_inline_named("see #tk:workspacegroup:2 for details", &names);
         assert_eq!(
             html,
             "see <a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"2\">Personal</a> for details"
@@ -1148,22 +1149,22 @@ mod tests {
     #[test]
     fn tk_ref_workspace_group_unknown_key_keeps_raw_token_label() {
         // Like other kinds: unknown keys stay links, clicking surfaces "not found".
-        let html = render_rich_inline_named("#tk:workspacegroup-99", &TkNames::empty());
-        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"99\">#tk:workspacegroup-99</a>");
-        let html = render_rich_inline_named("#tk:workspacegroup-nope-group", &TkNames::empty());
-        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"nope-group\">#tk:workspacegroup-nope-group</a>");
+        let html = render_rich_inline_named("#tk:workspacegroup:99", &TkNames::empty());
+        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"99\">#tk:workspacegroup:99</a>");
+        let html = render_rich_inline_named("#tk:workspacegroup:nope-group", &TkNames::empty());
+        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"nope-group\">#tk:workspacegroup:nope-group</a>");
     }
 
     #[test]
     fn tk_ref_workspace_group_requires_a_valid_shape() {
         // An empty key stays plain text; the kind is case-insensitive. "0" is a valid
         // slug token (a group literally named "0"), so it links with its raw label.
-        assert_eq!(render_rich_inline_named("#tk:workspacegroup-", &TkNames::empty()), "#tk:workspacegroup-");
-        let html = render_rich_inline_named("#tk:workspacegroup-0", &TkNames::empty());
-        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"0\">#tk:workspacegroup-0</a>");
+        assert_eq!(render_rich_inline_named("#tk:workspacegroup:", &TkNames::empty()), "#tk:workspacegroup:");
+        let html = render_rich_inline_named("#tk:workspacegroup:0", &TkNames::empty());
+        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"0\">#tk:workspacegroup:0</a>");
         let mut names = TkNames::empty();
         names.groups.insert(4, "Work".into());
-        let html = render_rich_inline_named("#TK:WORKSPACEGROUP-4", &names);
+        let html = render_rich_inline_named("#TK:WORKSPACEGROUP:4", &names);
         assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"4\">Work</a>");
     }
 
@@ -1173,7 +1174,7 @@ mod tests {
         names.boards.insert(3, "Inbox".into());
         names.lists.insert(6, "Doing".into());
         names.tasks.insert(153, "Ship the thing".into());
-        let html = render_rich_inline_named("#tk:board-3 #tk:list-6 #tk:task-153", &names);
+        let html = render_rich_inline_named("#tk:board:3 #tk:list:6 #tk:task:153", &names);
         assert_eq!(
             html,
             "<a class=\"tk-ref\" data-tk-kind=\"board\" data-tk-id=\"3\">Inbox</a> \
@@ -1185,15 +1186,15 @@ mod tests {
     #[test]
     fn tk_ref_numeric_unknown_id_keeps_raw_token_label() {
         // Unknown numeric ids stay links (clicking surfaces "not found"); only the label degrades.
-        let html = render_rich_inline_named("#tk:task-999", &TkNames::empty());
-        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"999\">#tk:task-999</a>");
+        let html = render_rich_inline_named("#tk:task:999", &TkNames::empty());
+        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"999\">#tk:task:999</a>");
     }
 
     #[test]
     fn tk_ref_resolved_name_is_html_escaped() {
         let mut names = TkNames::empty();
         names.tasks.insert(7, "A&B <draft>".into());
-        let html = render_rich_inline_named("#tk:task-7", &names);
+        let html = render_rich_inline_named("#tk:task:7", &names);
         assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"7\">A&amp;B &lt;draft&gt;</a>");
     }
 

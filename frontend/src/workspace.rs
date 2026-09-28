@@ -248,7 +248,7 @@ fn ws_row(m: AppModel, w: ipc::WorkspaceEntry, groups: Vec<ipc::WorkspaceGroup>)
     let ref_token = if alias.is_empty() {
         view! {}.into_any()
     } else {
-        let token = format!("#tk:workspace-{alias}");
+        let token = format!("#tk:workspace:{alias}");
         view! { <code class="ws-ref-token" title="Stable reference token (survives renames)">{token}</code> }.into_any()
     };
     // Group picker: "" = ungrouped; options come from the current group list.
@@ -344,7 +344,7 @@ fn ws_group_tree(m: AppModel, g: ipc::WorkspaceGroup, list: Vec<ipc::WorkspaceEn
     let ref_token = if alias.is_empty() {
         view! {}.into_any()
     } else {
-        let token = format!("#tk:workspacegroup-{alias}");
+        let token = format!("#tk:workspacegroup:{alias}");
         view! { <code class="ws-ref-token" title="Stable reference token (survives renames)">{token}</code> }.into_any()
     };
     // Card 180: optional custom mark on the group head. A set icon renders as
@@ -517,7 +517,7 @@ fn ws_ungrouped_block(m: AppModel, members: Vec<ipc::WorkspaceEntry>, groups: Ve
     }
 }
 
-/// Scrolls the workspace group block into view and flashes it — the landing target for `#tk:workspacegroup-<alias>` clicks. Tries the stable alias attribute first, then a legacy numeric id (cards written before aliases existed). Returns false when the block is not mounted yet (the caller retries).
+/// Scrolls the workspace group block into view and flashes it — the landing target for `#tk:workspacegroup:<alias>` clicks. Tries the stable alias attribute first, then a legacy numeric id (cards written before aliases existed). Returns false when the block is not mounted yet (the caller retries).
 pub fn center_on_workspace_group(key: &str) -> bool {
     let Some(window) = web_sys::window() else { return false };
     let Some(doc) = window.document() else { return false };

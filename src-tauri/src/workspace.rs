@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 pub struct WorkspaceGroup {
     pub id: i64,
     pub name: String,
-    /// Stable reference alias (`#tk:workspacegroup-<alias>`). Derived from the
+    /// Stable reference alias (`#tk:workspacegroup:<alias>`). Derived from the
     /// display name when the group is created and then persisted — renaming the
     /// group never changes its alias.
     #[serde(default)]
@@ -48,7 +48,7 @@ pub struct WorkspaceEntry {
     pub name: String,
     /// Absolute path of the database file.
     pub path: String,
-    /// Stable reference alias (`#tk:workspace-<alias>`). Derived from the display
+    /// Stable reference alias (`#tk:workspace:<alias>`). Derived from the display
     /// name at first registration and persisted in the registry — it never changes
     /// when the workspace is renamed.
     pub alias: String,
@@ -105,7 +105,7 @@ pub struct Registry {
     #[serde(default)]
     pub group_of: std::collections::HashMap<String, i64>,
     /// Stable reference alias per workspace (registry path spelling → slug), used by
-    /// `#tk:workspace-<alias>` refs. Backfilled from the display name at first sight;
+    /// `#tk:workspace:<alias>` refs. Backfilled from the display name at first sight;
     /// persisted afterwards so renaming a workspace never changes its alias.
     #[serde(default)]
     pub aliases: std::collections::HashMap<String, String>,
@@ -398,7 +398,7 @@ pub fn create_group(reg: &mut Registry, name: &str, parent_id: Option<i64>) -> R
 }
 
 /// Renames a group; its workspaces keep their assignment and — importantly for
-/// `#tk:workspacegroup-<alias>` refs — so does its stable alias. The duplicate
+/// `#tk:workspacegroup:<alias>` refs — so does its stable alias. The duplicate
 /// check is per-parent (siblings must be unique).
 pub fn rename_group(reg: &mut Registry, id: i64, name: &str) -> Result<WorkspaceGroup, String> {
     let clean = name.trim();
@@ -671,7 +671,7 @@ pub struct BatchOutcome {
 
 /// Creates one workspace per immediate subdirectory of `dir` and registers each into the
 /// optional group (`group_id` wins over `group_alias`, which accepts `web-tools` or
-/// `#tk:workspacegroup-web-tools`). Hidden folders are skipped. A subfolder whose sanitized
+/// `#tk:workspacegroup:web-tools`). Hidden folders are skipped. A subfolder whose sanitized
 /// name or target path already matches a registered workspace case-insensitively is skipped,
 /// so rerunning on the same folder never duplicates; an unregistered `.sqlite` file with the
 /// right name in the data directory is adopted only when it passes [`validate_taskitty_db`].
@@ -715,7 +715,7 @@ pub fn create_workspaces_from_dir_in(
             Some(id)
         }
         (None, Some(raw)) => {
-            let alias = raw.trim().strip_prefix("#tk:workspacegroup-").unwrap_or(raw.trim());
+            let alias = raw.trim().strip_prefix("#tk:workspacegroup:").unwrap_or(raw.trim());
             if alias.is_empty() {
                 return Err("group alias is empty".into());
             }
@@ -1394,7 +1394,7 @@ mod tests {
         // The alias accepts the bare form and the #tk: ref prefix (case-insensitive).
         let outcomes = create_workspaces_from_dir_in(&assets, &data, &reg_file, None, Some("unity-assets")).unwrap();
         assert_eq!(outcomes[0].status, "created"); // first run creates; later runs skip
-        let again = create_workspaces_from_dir_in(&assets, &data, &reg_file, None, Some("#tk:workspacegroup-UNITY-ASSETS")).unwrap();
+        let again = create_workspaces_from_dir_in(&assets, &data, &reg_file, None, Some("#tk:workspacegroup:UNITY-ASSETS")).unwrap();
         assert_eq!(again[0].status, "skipped");
         let reg = Registry::load(&reg_file);
         assert_eq!(group_id_for(&reg, &data.join("One.sqlite").to_string_lossy()), Some(group.id));

@@ -318,7 +318,7 @@ async fn browser_remove_note(headers: HeaderMap, State(state): State<BrowserStat
 }
 
 /// GET /browser-api/workspaces — mirrors the desktop `list_workspaces` command so
-/// browser mode can resolve #tk:workspace- refs and show the known-workspaces list.
+/// browser mode can resolve #tk:workspace: refs and show the known-workspaces list.
 /// Read-only against the global registry (workspaces.json); no origin check needed.
 async fn browser_workspaces() -> Result<Json<Vec<workspace::WorkspaceEntry>>, (StatusCode, String)> {
     let reg = workspace::Registry::load(&workspace::registry_file());

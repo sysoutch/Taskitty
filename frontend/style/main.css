@@ -2823,7 +2823,7 @@ textarea {
   cursor: pointer;
 }
 
-/* Taskitty reference tokens (#tk:board-/list-/task-) — app navigation links */
+/* Taskitty reference tokens (#tk:board:/list-/task-) — app navigation links */
 .card-title a.tk-ref {
   padding: 0 4px;
   border-radius: 4px;
@@ -4943,7 +4943,7 @@ textarea {
   cursor: pointer;
 }
 
-/* Taskitty reference tokens (#tk:board-/list-/task-) — app navigation links */
+/* Taskitty reference tokens (#tk:board:/list-/task-) — app navigation links */
 .comment-body a.tk-ref {
   padding: 0 4px;
   border-radius: 4px;
@@ -5689,7 +5689,7 @@ select.sr-only {
   cursor: pointer;
 }
 
-/* Taskitty reference tokens (#tk:board-/list-/task-) — app navigation links */
+/* Taskitty reference tokens (#tk:board:/list-/task-) — app navigation links */
 .field-preview a.tk-ref {
   padding: 0 4px;
   border-radius: 4px;
@@ -6814,7 +6814,7 @@ select.sr-only {
   border-top: 1px dashed var(--line);
 }
 
-/* #tk:workspacegroup-<id> navigation target: brief highlight when a ref click lands here */
+/* #tk:workspacegroup:<id> navigation target: brief highlight when a ref click lands here */
 .ws-group.tk-flash {
   animation: ws-group-flash 1.4s ease-out;
 }

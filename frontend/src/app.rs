@@ -1704,8 +1704,8 @@ pub enum TkRef {
 }
 
 /// Resolves a rendered Taskitty reference token (a `.tk-ref` anchor produced
-/// from `#tk:board-<id>` / `#tk:list-<id>` / `#tk:task-<id>` /
-/// `#tk:workspacegroup-<id>` / `#tk:workspace-<name-or-path>`) at or above the event target — mirrors
+/// from `#tk:board:<id>` / `#tk:list:<id>` / `#tk:task:<id>` /
+/// `#tk:workspacegroup:<id>` / `#tk:workspace:<name-or-path>`) at or above the event target — mirrors
 /// [`anchor_url_from_event`].
 pub fn tk_ref_from_event<T>(ev: &T) -> Option<TkRef>
 where
@@ -1896,18 +1896,18 @@ fn digits_only(s: &str) -> bool { !s.is_empty() && s.bytes().all(|b| b.is_ascii_
 
 /// Parses the raw text of a Go-to input into a target. Accepted forms (case-
 /// insensitive): `board 3`, `list 6` (`column 6`), `task 181` (`card 181`),
-/// `comment 42`; in-card reference syntax `#tk:board-3` / `#tk:list-6` /
-/// `#tk:task-153`; and a bare number, which is treated as a task id.
+/// `comment 42`; in-card reference syntax `#tk:board:3` / `#tk:list:6` /
+/// `#tk:task:153`; and a bare number, which is treated as a task id.
 pub fn parse_go_to(raw: &str) -> Option<GoToTarget> {
     let text = raw.trim();
     if text.is_empty() { return None; }
 
-    // In-card reference syntax (#tk:<kind>-<id>, mirroring the markdown tokens).
+    // In-card reference syntax (#tk:<kind>:<id>, mirroring the markdown tokens).
     if let Some(rest) = text.strip_prefix('#') {
         let lower = rest.to_ascii_lowercase();
         if let Some(body) = lower.strip_prefix("tk:") {
             for kind in ["board", "list", "task"] {
-                if let Some(num) = body.strip_prefix(kind).and_then(|s| s.strip_prefix('-')) {
+                if let Some(num) = body.strip_prefix(kind).and_then(|s| s.strip_prefix(':')) {
                     if digits_only(num) {
                         return match (kind, num.parse::<i64>()) {
                             ("board", Ok(id)) => Some(GoToTarget::Board(id)),
@@ -2072,9 +2072,9 @@ mod go_to_tests {
 
     #[test]
     fn parses_in_card_ref_syntax() {
-        assert_eq!(parse_go_to("#tk:board-3"), Some(GoToTarget::Board(3)));
-        assert_eq!(parse_go_to("#TK:List-6"), Some(GoToTarget::List(6)));
-        assert_eq!(parse_go_to("#tk:task-153"), Some(GoToTarget::Task(153)));
+        assert_eq!(parse_go_to("#tk:board:3"), Some(GoToTarget::Board(3)));
+        assert_eq!(parse_go_to("#TK:List:6"), Some(GoToTarget::List(6)));
+        assert_eq!(parse_go_to("#tk:task:153"), Some(GoToTarget::Task(153)));
     }
 
     #[test]
@@ -2084,8 +2084,9 @@ mod go_to_tests {
         assert_eq!(parse_go_to("board"), None);
         assert_eq!(parse_go_to("board x"), None);
         assert_eq!(parse_go_to("project 2"), None);
-        assert_eq!(parse_go_to("#tk:task-15x"), None);
-        assert_eq!(parse_go_to("#tk:comment-4"), None); // comments are not #tk: refs
+        assert_eq!(parse_go_to("#tk:task:15x"), None);
+        assert_eq!(parse_go_to("#tk:comment:4"), None); // comments are not #tk: refs
+        assert_eq!(parse_go_to("#tk:task-153"), None); // legacy hyphen form is not supported
         assert_eq!(parse_go_to("#nope"), None);
     }
 }
@@ -3204,7 +3205,7 @@ fn reflection_panel(m: AppModel, task_id: i64, source_list_id: i64) -> AnyView {
 /// and a compact pinned position. New entity settings surfaces use this shell.
 /// One row of the board settings "Members" tab: member + assign/unassign toggle,
 /// plus the workspace-level remove action (moved here from the card editor's
-/// Manage members section — #tk:task-158).
+/// Manage members section — #tk:task:158).
 fn board_member_row(m: AppModel, board_id: i64, member: Member, assigned: RwSignal<Vec<i64>>) -> AnyView {
     let mid = member.id;
     let initial = member.name.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
@@ -4296,7 +4297,7 @@ mod tests {
     }
 
     fn ws_entry(name: &str, group_id: Option<i64>, active: bool) -> crate::ipc::WorkspaceEntry {
-        crate::ipc::WorkspaceEntry { name: name.into(), path: format!("/data/{name}.db"), alias: name.to_lowercase(), active, default: false, group_id, favorite: false }
+        crate::ipc::WorkspaceEntry { name: name.into(), path: format!("/data/{name}.db"), alias: name.to_lowercase(), active, default: false, group_id, favorite: false, online_cache: false }
     }
 
     fn ws_entry_fav(name: &str, group_id: Option<i64>, active: bool) -> crate::ipc::WorkspaceEntry {

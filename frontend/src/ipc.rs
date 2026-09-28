@@ -1179,7 +1179,7 @@ pub struct WorkspaceEntry {
     pub name: String,
     /// Absolute path of the database file.
     pub path: String,
-    /// Stable reference alias for `#tk:workspace-<alias>` refs (never changes on rename).
+    /// Stable reference alias for `#tk:workspace:<alias>` refs (never changes on rename).
     #[serde(default)]
     pub alias: String,
     /// True for the workspace currently open in this app instance.
@@ -1205,7 +1205,7 @@ pub struct WorkspaceEntry {
 pub struct WorkspaceGroup {
     pub id: i64,
     pub name: String,
-    /// Stable reference alias for `#tk:workspacegroup-<alias>` refs (never changes on rename).
+    /// Stable reference alias for `#tk:workspacegroup:<alias>` refs (never changes on rename).
     #[serde(default)]
     pub alias: String,
     /// The id of the parent group (folder). `None` = top-level folder.
