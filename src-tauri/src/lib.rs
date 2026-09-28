@@ -1075,6 +1075,7 @@ fn add_workspace(path: String, state: State<'_, AppState>) -> Result<workspace::
     if !reg.workspaces.iter().any(|x| workspace::same_path_str(x, &path_str)) {
         reg.workspaces.push(path_str.clone());
     }
+    workspace::unsuppress_workspace(&mut reg, &path_str);
     reg.save(&reg_file)?; // backfills the new workspace's stable alias before writing
     Ok(workspace::entry_for(&reg, &path_str, &db_guard.path))
 }
@@ -1098,6 +1099,7 @@ fn create_workspace(name: String, state: State<'_, AppState>) -> Result<workspac
     if !reg.workspaces.iter().any(|x| workspace::same_path_str(x, &path_str)) {
         reg.workspaces.push(path_str.clone());
     }
+    workspace::unsuppress_workspace(&mut reg, &path_str);
     reg.save(&reg_file)?; // backfills the new workspace's stable alias before writing
     Ok(workspace::entry_for(&reg, &path_str, &db_guard.path))
 }
@@ -1126,6 +1128,7 @@ fn switch_workspace(path: String, state: State<'_, AppState>) -> Result<workspac
     if !reg.workspaces.iter().any(|x| workspace::same_path_str(x, &path_str)) {
         reg.workspaces.push(path_str.clone());
     }
+    workspace::unsuppress_workspace(&mut reg, &path_str);
     reg.active = Some(path_str.clone());
     reg.save(&reg_file)?; // backfills the new workspace's stable alias before writing
     Ok(workspace::entry_for(&reg, p.to_string_lossy().as_ref(), &db_guard.path))
@@ -1217,7 +1220,18 @@ async fn create_online_workspace(
     let snapshot = local_workspace_snapshot(&source_workspace_path, &state)?;
     let remote = online_workspace::create_workspace(name, snapshot.clone()).await?;
     let cache = online_workspace::replace_cache(&remote.id, remote.revision, &snapshot)?;
-    switch_workspace(cache.to_string_lossy().into_owned(), state)
+    let cache_path = cache.to_string_lossy().into_owned();
+    switch_workspace(cache_path.clone(), state.clone())?;
+    let registry_file = workspace::registry_file();
+    let mut registry = workspace::Registry::load(&registry_file);
+    workspace::set_display_name(&mut registry, &cache_path, &remote.name)?;
+    // Conversion makes the cache the one visible workspace. The source database
+    // remains untouched on disk and can be registered again deliberately later.
+    workspace::suppress_workspace(&mut registry, &source_workspace_path);
+    registry.active = Some(cache_path.clone());
+    registry.save(&registry_file)?;
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(workspace::entry_for(&registry, &cache_path, &db.path))
 }
 
 /// Lists the current user's remote workspaces after authenticating to the
@@ -1244,7 +1258,14 @@ async fn open_online_workspace(
         }
     }
     let cache = online_workspace::replace_cache(&remote.id, remote.revision, &snapshot)?;
-    switch_workspace(cache.to_string_lossy().into_owned(), state)
+    let cache_path = cache.to_string_lossy().into_owned();
+    switch_workspace(cache_path.clone(), state.clone())?;
+    let registry_file = workspace::registry_file();
+    let mut registry = workspace::Registry::load(&registry_file);
+    workspace::set_display_name(&mut registry, &cache_path, &remote.name)?;
+    registry.save(&registry_file)?;
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(workspace::entry_for(&registry, &cache_path, &db.path))
 }
 
 /// Pushes the active online cache against the revision at which that cache was
@@ -1313,11 +1334,7 @@ fn forget_workspace(path: String, state: State<'_, AppState>) -> Result<(), Stri
 
     let reg_file = workspace::registry_file();
     let mut reg = workspace::Registry::load(&reg_file);
-    reg.workspaces.retain(|x| !workspace::same_path_str(x, &path_str));
-    // Drop the favorite pin too so a removed workspace never lingers in the set.
-    reg.favorites.retain(|f| !workspace::same_path_str(f, &path_str));
-    // Free the alias too so a re-registered file can derive a fresh one.
-    workspace::forget_alias(&mut reg, &path_str);
+    workspace::unregister_workspace(&mut reg, &path_str);
     if reg.active.as_deref().map(|a| workspace::same_path_str(a, &path_str)) == Some(true) {
         reg.active = Some(default_path.to_string_lossy().into_owned());
     }

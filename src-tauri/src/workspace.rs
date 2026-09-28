@@ -113,6 +113,15 @@ pub struct Registry {
     /// shown first in the workspace lists and carry a star mark.
     #[serde(default)]
     pub favorites: std::collections::HashSet<String>,
+    /// Optional user-facing labels for registered databases. Online caches use
+    /// this to retain the shared workspace's name instead of exposing its UUID
+    /// file name; ordinary local databases continue to use their file stem.
+    #[serde(default)]
+    pub display_names: std::collections::HashMap<String, String>,
+    /// Local files deliberately replaced by an online cache. They stay on disk
+    /// as recoverable backups but must not be re-added by startup scanning.
+    #[serde(default)]
+    pub suppressed: std::collections::HashSet<String>,
 }
 
 impl Registry {
@@ -227,6 +236,39 @@ pub fn forget_alias(reg: &mut Registry, path: &str) {
     reg.aliases.retain(|key, _| !same_path_str(key, path));
 }
 
+/// Sets the user-facing label for a registered workspace. The path remains the
+/// stable identity for switching and service requests; only presentation changes.
+pub fn set_display_name(reg: &mut Registry, path: &str, name: &str) -> Result<(), String> {
+    let key = canonical_path(reg, path).ok_or_else(|| "workspace is not registered".to_string())?;
+    let name = name.trim();
+    if name.is_empty() { return Err("workspace display name cannot be empty".into()); }
+    reg.display_names.insert(key, name.to_string());
+    Ok(())
+}
+
+/// Removes a database from the visible registry without touching its file.
+/// Callers that expose this as a user action still enforce default-workspace
+/// protections; conversion uses it to replace a local entry with its online cache.
+pub fn unregister_workspace(reg: &mut Registry, path: &str) {
+    reg.workspaces.retain(|known| !same_path_str(known, path));
+    reg.favorites.retain(|known| !same_path_str(known, path));
+    reg.group_of.retain(|known, _| !same_path_str(known, path));
+    reg.members.retain(|known, _| !same_path_str(known, path));
+    reg.display_names.retain(|known, _| !same_path_str(known, path));
+    forget_alias(reg, path);
+}
+
+/// Hides a converted local source until it is deliberately registered again.
+pub fn suppress_workspace(reg: &mut Registry, path: &str) {
+    unregister_workspace(reg, path);
+    reg.suppressed.insert(path.trim().to_string());
+}
+
+/// Marks an explicitly added or opened database visible again.
+pub fn unsuppress_workspace(reg: &mut Registry, path: &str) {
+    reg.suppressed.retain(|known| !same_path_str(known, path));
+}
+
 /// True for file names that can be a Taskitty workspace database.
 pub fn is_workspace_file(file_name: &str) -> bool {
     let lower = file_name.to_lowercase();
@@ -303,7 +345,7 @@ pub fn sanitize_workspace_name(input: &str) -> String {
 pub fn entry_for(reg: &Registry, path: &str, active_path: &Path) -> WorkspaceEntry {
     let default = same_path_str(path, &default_db_path().to_string_lossy());
     WorkspaceEntry {
-        name: display_name(Path::new(path)),
+        name: reg.display_names.iter().find(|(known, _)| same_path_str(known, path)).map(|(_, name)| name.clone()).unwrap_or_else(|| display_name(Path::new(path))),
         path: path.to_string(),
         alias: alias_for(reg, path).unwrap_or_else(|| "workspace".into()),
         active: same_path_str(path, &active_path.to_string_lossy()),
@@ -548,9 +590,9 @@ pub fn seed(reg: &mut Registry, scan_dirs: &[PathBuf]) -> bool {
     let default = default_db_path().to_string_lossy().into_owned();
 
     // Default first; keep the previously known workspaces in order.
-    let mut next: Vec<String> = vec![default.clone()];
+    let mut next: Vec<String> = if reg.suppressed.iter().any(|path| same_path_str(path, &default)) { Vec::new() } else { vec![default.clone()] };
     for p in &reg.workspaces {
-        if !same_path_str(p, &default) && !next.iter().any(|x| same_path_str(x, p)) {
+        if !reg.suppressed.iter().any(|path| same_path_str(path, p)) && !same_path_str(p, &default) && !next.iter().any(|x| same_path_str(x, p)) {
             next.push(p.clone());
         }
     }
@@ -563,7 +605,7 @@ pub fn seed(reg: &mut Registry, scan_dirs: &[PathBuf]) -> bool {
                     continue;
                 }
                 let path_str = entry.path().to_string_lossy().into_owned();
-                if Path::new(&path_str).is_file() && !next.iter().any(|x| same_path_str(x, &path_str)) {
+                if Path::new(&path_str).is_file() && !reg.suppressed.iter().any(|path| same_path_str(path, &path_str)) && !next.iter().any(|x| same_path_str(x, &path_str)) {
                     next.push(path_str);
                 }
             }
@@ -1147,6 +1189,21 @@ mod tests {
         // Unregistered paths still produce a row (ungrouped, fallback alias).
         let ungrouped = entry_for(&reg, "C:\\data\\b.sqlite", Path::new("C:\\data\\other.sqlite"));
         assert_eq!(ungrouped.group_id, None);
+    }
+
+    #[test]
+    fn online_cache_uses_service_name_and_conversion_unregisters_source() {
+        let source = "C:\\data\\local.sqlite";
+        let cache = "C:\\data\\online-workspaces\\11111111-1111-1111-1111-111111111111.sqlite";
+        let mut reg = Registry { workspaces: vec![source.into(), cache.into()], ..Default::default() };
+
+        set_display_name(&mut reg, cache, "Studio planning").unwrap();
+        suppress_workspace(&mut reg, source);
+
+        assert_eq!(entry_for(&reg, cache, Path::new(cache)).name, "Studio planning");
+        assert!(!reg.workspaces.iter().any(|path| same_path_str(path, source)));
+        assert!(reg.suppressed.iter().any(|path| same_path_str(path, source)));
+        assert!(reg.workspaces.iter().any(|path| same_path_str(path, cache)));
     }
 
     #[test]
