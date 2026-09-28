@@ -29,6 +29,9 @@ use uuid::Uuid;
 const MAX_SNAPSHOT_BYTES: usize = 100 * 1024 * 1024;
 const MAX_WORKSPACE_JSON_BYTES: usize = 140 * 1024 * 1024;
 const WORKSPACE_UPLOAD_CHUNK_BYTES: usize = 1024 * 1024;
+/// Shared-board responses include only compact, previewable task images so a
+/// single old attachment cannot make Android's board cache unbounded.
+const MAX_SHARED_TASK_IMAGE_BYTES: usize = 3 * 1024 * 1024;
 
 #[derive(Clone)]
 struct AppState {
@@ -555,11 +558,48 @@ async fn shared_workspace_boards(headers: HeaderMap, State(state): State<AppStat
     result.map(Json).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "shared workspace has an invalid Taskitty board database".into()))
 }
 
+fn shared_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) { Some("image/png") }
+    else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) { Some("image/jpeg") }
+    else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") { Some("image/gif") }
+    else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" { Some("image/webp") }
+    else { None }
+}
+
+/// Builds Android's read-only task payload directly from the authoritative
+/// SQLite snapshot. Keep IDs and other routing fields internal, but include
+/// the task metadata people need to understand work away from their desktop.
+fn shared_board_payload(db: &rusqlite::Connection, board_id: i64) -> Result<Value, rusqlite::Error> {
+    let (name, description): (String, Option<String>) = db.query_row("SELECT COALESCE(name,'Untitled'),description FROM board WHERE id=?1 AND deleted=0", [board_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let mut lists = Vec::new();
+    let mut st = db.prepare("SELECT id,COALESCE(name,'Untitled') FROM list WHERE board_id=?1 AND deleted=0 ORDER BY position,rowid")?;
+    for list in st.query_map([board_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+        let (list_id, list_name) = list?;
+        let mut tasks = Vec::new();
+        let mut cards = db.prepare("SELECT id,COALESCE(name,'Untitled'),COALESCE(description,''),COALESCE(done,0),COALESCE(doing,0),COALESCE(onhold,0),COALESCE(due_datetime,'') FROM card WHERE list_id=?1 AND deleted=0 ORDER BY position,rowid")?;
+        for card in cards.query_map([list_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?, r.get::<_, bool>(4)?, r.get::<_, bool>(5)?, r.get::<_, String>(6)?)))? {
+            let (card_id, card_name, card_description, done, doing, on_hold, due) = card?;
+            let mut tag_query = db.prepare("SELECT COALESCE(t.name,''),COALESCE(t.color,'') FROM tag t JOIN card_tag ct ON ct.tag_id=t.id WHERE ct.card_id=?1 AND COALESCE(ct.deleted,0)=0 AND COALESCE(t.deleted,0)=0 ORDER BY t.rowid")?;
+            let tags: Vec<Value> = tag_query.query_map([card_id], |r| Ok(json!({"name": r.get::<_, String>(0)?, "color": r.get::<_, String>(1)?})))?.collect::<Result<_, _>>()?;
+            let comment_count: i64 = db.query_row("SELECT COUNT(*) FROM comment WHERE card_id=?1 AND COALESCE(deleted,0)=0", [card_id], |r| r.get(0))?;
+            let mut attachment_query = db.prepare("SELECT COALESCE(a.name,'Image'),a.file FROM attachment a JOIN card_attachment ca ON ca.attachment_id=a.id WHERE ca.card_id=?1 AND a.file IS NOT NULL ORDER BY CASE WHEN a.id=(SELECT coverAttachmentId FROM card WHERE id=?1) THEN 0 ELSE 1 END,ca.rowid")?;
+            let images: Vec<Value> = attachment_query.query_map([card_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?
+                .filter_map(|row| row.ok())
+                .filter_map(|(name, bytes)| shared_image_mime(&bytes).filter(|_| bytes.len() <= MAX_SHARED_TASK_IMAGE_BYTES).map(|mime| json!({"name": name, "mime": mime, "data_base64": BASE64.encode(bytes)})))
+                .take(4)
+                .collect();
+            tasks.push(json!({"id": card_id, "name": card_name, "description": card_description, "done": done, "doing": doing, "on_hold": on_hold, "due": due, "tags": tags, "comment_count": comment_count, "images": images}));
+        }
+        lists.push(json!({"id": list_id, "name": list_name, "tasks": tasks}));
+    }
+    Ok(json!({"id": board_id, "name": name, "description": description.unwrap_or_default(), "lists": lists}))
+}
+
 async fn shared_workspace_board(headers: HeaderMap, State(state): State<AppState>, Path((id, board_id)): Path<(Uuid, i64)>) -> ApiResult<Json<Value>> {
     let user = authenticated(&headers, &state.jwt_secret)?; workspace_role(&state.db, id, user.sub).await?;
     let snapshot: Vec<u8> = sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1").bind(id).fetch_optional(&state.db).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load shared workspace".into()))?.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "workspace not found".into()))?;
     let temp = std::env::temp_dir().join(format!("taskitty-shared-{id}-{}.sqlite", Uuid::new_v4())); std::fs::write(&temp, snapshot).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not open shared workspace".into()))?;
-    let result = (|| -> Result<Value, rusqlite::Error> { let db = rusqlite::Connection::open(&temp)?; let (name, description): (String, Option<String>) = db.query_row("SELECT COALESCE(name,'Untitled'),description FROM board WHERE id=?1 AND deleted=0", [board_id], |r| Ok((r.get(0)?,r.get(1)?)))?; let mut lists = Vec::new(); let mut st = db.prepare("SELECT id,COALESCE(name,'Untitled') FROM list WHERE board_id=?1 AND deleted=0 ORDER BY position,rowid")?; for list in st.query_map([board_id], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))? { let (list_id,list_name)=list?; let mut tasks=Vec::new(); let mut cards=db.prepare("SELECT id,COALESCE(name,'Untitled'),COALESCE(description,''),COALESCE(done,0),COALESCE(due_datetime,'') FROM card WHERE list_id=?1 AND deleted=0 ORDER BY position,rowid")?; for card in cards.query_map([list_id], |r| Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"description":r.get::<_,String>(2)?,"done":r.get::<_,bool>(3)?,"due":r.get::<_,String>(4)?})))? { tasks.push(card?); } lists.push(json!({"id":list_id,"name":list_name,"tasks":tasks})); } Ok(json!({"id":board_id,"name":name,"description":description.unwrap_or_default(),"lists":lists})) })(); let _=std::fs::remove_file(&temp); result.map(Json).map_err(|_| ApiError(StatusCode::NOT_FOUND, "board not found in shared workspace".into()))
+    let result = (|| -> Result<Value, rusqlite::Error> { shared_board_payload(&rusqlite::Connection::open(&temp)?, board_id) })(); let _=std::fs::remove_file(&temp); result.map(Json).map_err(|_| ApiError(StatusCode::NOT_FOUND, "board not found in shared workspace".into()))
 }
 
 async fn replace_workspace_snapshot(
@@ -717,6 +757,14 @@ mod tests {
         assert_eq!(validate_member_role("VIEWER").unwrap(), "viewer");
         assert!(validate_member_role("owner").is_err());
         assert!(validate_member_role("admin").is_err());
+    }
+
+    #[test]
+    fn shared_task_images_are_limited_to_previewable_formats() {
+        assert_eq!(shared_image_mime(&[0x89, 0x50, 0x4E, 0x47]), Some("image/png"));
+        assert_eq!(shared_image_mime(&[0xFF, 0xD8, 0xFF]), Some("image/jpeg"));
+        assert_eq!(shared_image_mime(b"GIF89a"), Some("image/gif"));
+        assert_eq!(shared_image_mime(b"not an image"), None);
     }
 }
 

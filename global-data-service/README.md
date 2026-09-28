@@ -136,6 +136,8 @@ for compatibility.
 | `PUT` | `/v1/workspaces/{id}/snapshot` | Push `{ "expected_revision", "snapshot_base64" }`; stale revisions receive `409 Conflict`. An owner may add `"force": true`. |
 | `GET/POST` | `/v1/workspaces/{id}/members` | List members or add an existing registered user as editor/viewer. |
 | `PUT/DELETE` | `/v1/workspaces/{id}/members/{user_id}` | Change an editor/viewer role or remove that member (owner only). |
+| `GET` | `/v1/shared-workspaces/{id}/boards` | Android's read-only board index. |
+| `GET` | `/v1/shared-workspaces/{id}/boards/{board_id}` | Android's read-only board graph, including task descriptions, workflow state, tags, comment counts, and up to four previewable images per task (3 MiB each). |
 
 The server never silently overwrites an online workspace. Editors can push only
 against the revision their local cache was downloaded at; viewers are read-only;
