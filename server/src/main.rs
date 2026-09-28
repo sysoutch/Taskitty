@@ -201,6 +201,29 @@ async fn browser_save_task(headers: HeaderMap, State(state): State<BrowserState>
     state.db.with_conn(|conn| mutate::save_task(conn, &body)).map(|_| Json(json!(null))).map_err(db_error)
 }
 
+/// Body of POST /browser-api/tasks/{id}/date. Mirrors the desktop
+/// `set_card_date` command used by calendar drag-rescheduling without replacing
+/// unrelated fields that might have been edited concurrently.
+#[derive(serde::Deserialize)] struct SetTaskDateBody { field: String, value: String }
+
+async fn browser_set_task_date(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>, Json(body): Json<SetTaskDateBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    if body.field != "start" && body.field != "due" {
+        return Err((StatusCode::BAD_REQUEST, format!("unknown date field {}", body.field)));
+    }
+    state.db.with_conn(|conn| {
+        let mut task = query::task_detail(conn, id)?;
+        if body.field == "start" {
+            task.has_start_date = !body.value.is_empty();
+            task.start_datetime = (!body.value.is_empty()).then_some(body.value);
+        } else {
+            task.has_due_date = !body.value.is_empty();
+            task.due_datetime = (!body.value.is_empty()).then_some(body.value);
+        }
+        mutate::save_task(conn, &task)
+    }).map(|_| Json(json!(null))).map_err(db_error)
+}
+
 /// Body of POST /browser-api/tasks/{id}/hidden — toggles the card's board
 /// visibility, mirroring the desktop `set_task_hidden` command.
 #[derive(serde::Deserialize)] struct HiddenTaskBody { hidden: bool }
@@ -443,6 +466,7 @@ async fn main() {
         .route("/browser-api/tasks/{id}/tags", post(browser_tag_task))
         .route("/browser-api/tasks/{id}", delete(browser_delete_task))
         .route("/browser-api/tasks/{id}", put(browser_save_task))
+        .route("/browser-api/tasks/{id}/date", post(browser_set_task_date))
         .route("/browser-api/tasks/{id}/hidden", post(browser_set_task_hidden))
         .route("/browser-api/lists/{id}/color", post(browser_set_list_color))
         .route("/browser-api/lists/{id}/rename", post(browser_rename_list))
@@ -465,4 +489,56 @@ async fn main() {
     )
     .await
     .expect("server crashed");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    fn test_db() -> AppDb {
+        let path = std::env::temp_dir().join(format!("taskitty-server-date-{}-{}.sqlite", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let _ = std::fs::remove_file(&path);
+        AppDb::open(&path).unwrap()
+    }
+
+    fn local_headers() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(ORIGIN, HeaderValue::from_static("http://127.0.0.1:3000"));
+        headers
+    }
+
+    #[tokio::test]
+    async fn browser_date_endpoint_updates_only_the_requested_date_field() {
+        let db = Arc::new(test_db());
+        let board_id = db.with_conn(|conn| mutate::create_board(conn, "Calendar", None)).unwrap();
+        let list_id = db.with_conn(|conn| mutate::add_list(conn, board_id, "Doing")).unwrap();
+        let task_id = db.with_conn(|conn| mutate::add_task(conn, list_id, "Move me")).unwrap();
+        let state = BrowserState { db: db.clone() };
+
+        let _ = browser_set_task_date(
+            local_headers(),
+            State(state.clone()),
+            Path(task_id),
+            Json(SetTaskDateBody { field: "due".into(), value: "2026-09-30T09:00:00.000Z".into() }),
+        )
+        .await
+        .unwrap();
+
+        let task = db.with_conn(|conn| query::task_detail(conn, task_id)).unwrap();
+        assert!(task.has_due_date);
+        assert_eq!(task.due_datetime.as_deref(), Some("2026-09-30T09:00:00.000Z"));
+        assert!(!task.has_start_date);
+        assert!(task.start_datetime.is_none());
+
+        let invalid = browser_set_task_date(
+            local_headers(),
+            State(state),
+            Path(task_id),
+            Json(SetTaskDateBody { field: "released".into(), value: "2026-09-30T09:00:00.000Z".into() }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
+    }
 }

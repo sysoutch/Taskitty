@@ -401,9 +401,16 @@ pub async fn save_task(task: &Task) -> Result<(), String> {
 }
 
 /// `set_card_date(taskId, field, value)` — partial start/due update used by the
-/// calendar drag-reschedule; only the given field changes. Desktop-only (there is
-/// no browser-api route for task edits).
+/// calendar drag-reschedule; only the given field changes. Browser mode uses the
+/// local dev service rather than attempting unavailable Tauri IPC.
 pub async fn set_card_date(task_id: i64, field: &str, value: String) -> Result<(), String> {
+    if !is_tauri() {
+        return browser_post::<()>(
+            &format!("/browser-api/tasks/{task_id}/date"),
+            serde_json::json!({ "field": field, "value": value }),
+        )
+        .await;
+    }
     let mut args = Map::new();
     args.insert("taskId".into(), serde_json::json!(task_id));
     args.insert("field".into(), Value::String(field.to_string()));

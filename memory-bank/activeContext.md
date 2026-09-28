@@ -3,6 +3,8 @@
 _Last updated: 2026-09-28_
 
 ## Latest completed work
+**Browser calendar date endpoint restored (2026-09-28):** The plain-browser web service had no endpoint for `set_card_date`, so calendar drag-rescheduling attempted unavailable Tauri IPC. Added `POST /browser-api/tasks/{id}/date` with local-origin protection, strict `start`/`due` validation, and the desktop command's reload-before-save behavior so concurrent edits to other fields are retained. `frontend/src/ipc.rs` now uses that route outside Tauri. The direct server test proves a due-date update leaves start fields untouched and invalid date fields return 400. Verified: `cargo test -p server` (1 passed) and `cargo check -p taskitty-frontend --target wasm32-unknown-unknown` (passed; existing warnings remain).
+
 **New boards no longer receive an implicit To Do list (2026-09-28):** Card id=225 on General (id=3). `mutate::create_board` now inserts only the board, so the desktop and local API create the same empty-board shape. Tests that need a working column now opt in through an explicit test fixture, while the lifecycle regression asserts that a fresh board has zero lists. The desktop CDP CRUD smoke script now creates its source and review columns explicitly before adding/moving a card. Verified with `cargo test -p taskitty`: 104 passed; `node --check scripts/e2e-desktop.js` passed. The backend test suite proves persistence/API behavior, but no desktop release build or live WebView2 smoke run was performed for this small backend-flow change.
 
 ## Current focus
