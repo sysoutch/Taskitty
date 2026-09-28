@@ -52,8 +52,17 @@ It provides:
    If your local PowerShell execution policy blocks scripts, use the one-off
    invocation `powershell -ExecutionPolicy Bypass -File
    .\global-data-service\scripts\deploy-debian.ps1`.
+
 3. Check
    `curl https://taskitty.urage.net/health`.
+
+   For a build that supports Android shared-board browsing, this unauthenticated
+   probe should return `401` (the route exists but requires a bearer token), not
+   `404`:
+
+   ```powershell
+   curl.exe -sS -o NUL -w "%{http_code}" https://taskitty.urage.net/v1/shared-workspaces/00000000-0000-0000-0000-000000000000/boards
+   ```
 
 The Compose file attaches only the `app` container to the existing external
 Docker network named `traefik`. Its labels use the host's known `web-secure`
