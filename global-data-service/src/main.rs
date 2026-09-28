@@ -119,6 +119,8 @@ struct WorkspaceSnapshot {
     revision: i64,
     snapshot_base64: String,
 }
+#[derive(Serialize)]
+struct SharedBoard { id: i64, name: String }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Claims {
     sub: Uuid,
@@ -538,6 +540,28 @@ async fn get_workspace_snapshot(
     }))
 }
 
+/// Read-only board index for Android's shared-workspace mode. The SQLite file
+/// remains authoritative; this deliberately exposes no raw snapshot bytes.
+async fn shared_workspace_boards(headers: HeaderMap, State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Vec<SharedBoard>>> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    workspace_role(&state.db, id, user.sub).await?;
+    let snapshot: Option<Vec<u8>> = sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1").bind(id).fetch_optional(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load shared workspace".into()))?;
+    let snapshot = snapshot.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "workspace not found".into()))?;
+    let temp = std::env::temp_dir().join(format!("taskitty-shared-{id}-{}.sqlite", Uuid::new_v4()));
+    std::fs::write(&temp, snapshot).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not open shared workspace".into()))?;
+    let result = (|| -> Result<Vec<SharedBoard>, rusqlite::Error> { let db = rusqlite::Connection::open(&temp)?; let mut statement = db.prepare("SELECT id,COALESCE(name,'Untitled') FROM board WHERE deleted=0 ORDER BY position,rowid")?; statement.query_map([], |row| Ok(SharedBoard { id: row.get(0)?, name: row.get(1)? }))?.collect() })();
+    let _ = std::fs::remove_file(&temp);
+    result.map(Json).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "shared workspace has an invalid Taskitty board database".into()))
+}
+
+async fn shared_workspace_board(headers: HeaderMap, State(state): State<AppState>, Path((id, board_id)): Path<(Uuid, i64)>) -> ApiResult<Json<Value>> {
+    let user = authenticated(&headers, &state.jwt_secret)?; workspace_role(&state.db, id, user.sub).await?;
+    let snapshot: Vec<u8> = sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1").bind(id).fetch_optional(&state.db).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load shared workspace".into()))?.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "workspace not found".into()))?;
+    let temp = std::env::temp_dir().join(format!("taskitty-shared-{id}-{}.sqlite", Uuid::new_v4())); std::fs::write(&temp, snapshot).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not open shared workspace".into()))?;
+    let result = (|| -> Result<Value, rusqlite::Error> { let db = rusqlite::Connection::open(&temp)?; let (name, description): (String, Option<String>) = db.query_row("SELECT COALESCE(name,'Untitled'),description FROM board WHERE id=?1 AND deleted=0", [board_id], |r| Ok((r.get(0)?,r.get(1)?)))?; let mut lists = Vec::new(); let mut st = db.prepare("SELECT id,COALESCE(name,'Untitled') FROM list WHERE board_id=?1 AND deleted=0 ORDER BY position,rowid")?; for list in st.query_map([board_id], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))? { let (list_id,list_name)=list?; let mut tasks=Vec::new(); let mut cards=db.prepare("SELECT id,COALESCE(name,'Untitled'),COALESCE(description,''),COALESCE(done,0),COALESCE(due_datetime,'') FROM card WHERE list_id=?1 AND deleted=0 ORDER BY position,rowid")?; for card in cards.query_map([list_id], |r| Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"description":r.get::<_,String>(2)?,"done":r.get::<_,bool>(3)?,"due":r.get::<_,String>(4)?})))? { tasks.push(card?); } lists.push(json!({"id":list_id,"name":list_name,"tasks":tasks})); } Ok(json!({"id":board_id,"name":name,"description":description.unwrap_or_default(),"lists":lists})) })(); let _=std::fs::remove_file(&temp); result.map(Json).map_err(|_| ApiError(StatusCode::NOT_FOUND, "board not found in shared workspace".into()))
+}
+
 async fn replace_workspace_snapshot(
     headers: HeaderMap,
     State(state): State<AppState>,
@@ -751,6 +775,8 @@ async fn main() {
                 .put(replace_workspace_snapshot)
                 .layer(DefaultBodyLimit::max(MAX_WORKSPACE_JSON_BYTES)),
         )
+        .route("/v1/shared-workspaces/{id}/boards", get(shared_workspace_boards))
+        .route("/v1/shared-workspaces/{id}/boards/{board_id}", get(shared_workspace_board))
         .route("/v1/workspace-uploads", post(start_workspace_upload))
         .route("/v1/workspace-uploads/{id}/chunks/{index}", axum::routing::put(upload_workspace_chunk).layer(DefaultBodyLimit::max(WORKSPACE_UPLOAD_CHUNK_BYTES)))
         .route("/v1/workspace-uploads/{id}/complete", post(complete_workspace_upload))
