@@ -17,7 +17,8 @@ It provides:
 - online Taskitty workspaces: versioned SQLite snapshots with owner/editor/viewer
   memberships and conflict-safe conditional uploads.
 - a same-origin browser console at `/` for account sign-in, shared-workspace
-  board browsing, and owner-controlled member access management.
+  board browsing and task editing, plus owner-controlled member access
+  management.
 
 ## Deploy on Debian
 
@@ -80,12 +81,19 @@ configured.
 ## Browser console
 
 Open `https://taskitty.urage.net/` to sign in or register, browse only the
-workspaces shared with that account, inspect their board/task metadata, and
-manage access as an owner. The console stores its issued bearer token in
-`sessionStorage` only, so it is cleared when the browser session ends. Board
-content is intentionally read-only there: desktop and Android remain the
-revision-aware editors for the SQLite snapshots, avoiding browser mutations
-that could bypass their conflict handling.
+workspaces shared with that account, inspect their board/task metadata, create
+tasks, and edit a task's title, description, workflow flags, and due date when
+the account is an owner or editor. Task mutations use the same revision-checked
+shared-task routes as Android: a stale save is rejected rather than silently
+overwriting a newer desktop, Android, or browser change. The console stores its
+issued bearer token in `sessionStorage` only, so it is cleared when the browser
+session ends.
+
+The browser console is deliberately not yet full desktop parity. It cannot
+create or reorder boards/lists, edit tags, add comments, or manage attachments,
+because the shared API has no revision-safe endpoints for those operations.
+Those must be added to the service first; writing raw SQLite snapshots from the
+browser would bypass the desktop/Android conflict model and is unsafe.
 
 The console exposes no global user directory. Owners can add a registered user
 by email, change an editor/viewer role, remove a non-owner member, or delete a
