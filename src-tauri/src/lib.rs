@@ -5,6 +5,7 @@
 //! original app (and vice versa).
 
 pub mod api;
+pub mod attachment_store;
 pub mod db;
 pub mod mutate;
 pub mod llm;

@@ -1,0 +1,77 @@
+//! Workspace-local, content-addressed attachment objects.
+//!
+//! This is deliberately opt-in: legacy Unity/Taskitty databases retain their
+//! embedded BLOBs until an explicit migration calls migrate_embedded_blobs.
+//! Managed keys use taskitty-assets/<sha256>; the actual object lives beside
+//! the workspace and is never resolved from an arbitrary user-provided path.
+
+use rusqlite::{params, Connection, Error};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+pub const MANAGED_PREFIX: &str = "taskitty-assets/";
+
+fn io_error(error: std::io::Error) -> Error { Error::ToSqlConversionFailure(Box::new(error)) }
+pub fn hash(bytes: &[u8]) -> String { format!("{:x}", Sha256::digest(bytes)) }
+pub fn managed_key(bytes: &[u8]) -> String { format!("{MANAGED_PREFIX}{}", hash(bytes)) }
+pub fn managed_hash(key: &str) -> Option<&str> {
+    let hash = key.strip_prefix(MANAGED_PREFIX)?;
+    (hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))).then_some(hash)
+}
+fn root(conn: &Connection) -> Result<PathBuf, Error> {
+    let path = conn.path().ok_or(Error::InvalidQuery)?;
+    let parent = Path::new(path).parent().ok_or(Error::InvalidQuery)?;
+    Ok(parent.join(".taskitty-assets"))
+}
+fn object_path(conn: &Connection, hash: &str) -> Result<PathBuf, Error> { Ok(root(conn)?.join(hash)) }
+fn put(conn: &Connection, bytes: &[u8]) -> Result<String, Error> {
+    let key = managed_key(bytes); let hash = managed_hash(&key).ok_or(Error::InvalidQuery)?;
+    let path = object_path(conn, hash)?; let dir = path.parent().ok_or(Error::InvalidQuery)?;
+    std::fs::create_dir_all(dir).map_err(io_error)?;
+    if path.exists() { return Ok(key); }
+    let temp = dir.join(format!(".{hash}.tmp"));
+    std::fs::write(&temp, bytes).map_err(io_error)?;
+    if let Err(error) = std::fs::rename(&temp, &path) { let _ = std::fs::remove_file(&temp); if !path.exists() { return Err(io_error(error)); } }
+    Ok(key)
+}
+
+/// Returns legacy BLOB bytes unchanged, or reads and verifies a managed object.
+pub fn read(conn: &Connection, embedded: Option<Vec<u8>>, key: &str) -> Result<Option<Vec<u8>>, Error> {
+    if let Some(bytes) = embedded { return Ok(Some(bytes)); }
+    let Some(expected_hash) = managed_hash(key) else { return Ok(None); };
+    let bytes = std::fs::read(object_path(conn, expected_hash)?).map_err(io_error)?;
+    if hash(&bytes) != expected_hash { return Err(Error::InvalidQuery); }
+    Ok(Some(bytes))
+}
+
+/// Explicitly moves embedded bytes into atomic SHA-256 objects and only then
+/// clears each BLOB. Callers must make a database backup before this operation.
+pub fn migrate_embedded_blobs(conn: &mut Connection) -> Result<usize, Error> {
+    let rows: Vec<(i64, Vec<u8>)> = {
+        let mut statement = conn.prepare("SELECT id,file FROM attachment WHERE file IS NOT NULL AND length(file)>0")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let mut updates=Vec::with_capacity(rows.len()); for (id,bytes) in rows { updates.push((id,put(conn,&bytes)?)); }
+    let tx=conn.transaction()?; for (id,key) in &updates { tx.execute("UPDATE attachment SET file=NULL,filePath=? WHERE id=?",params![key,id])?; } tx.commit()?; Ok(updates.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_moves_bytes_to_verified_sidecar_object() {
+        let unique = format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+        let path = std::env::temp_dir().join(format!("taskitty-asset-test-{unique}.sqlite"));
+        let mut db = Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE attachment (id INTEGER PRIMARY KEY,file BLOB,filePath TEXT); INSERT INTO attachment (file,filePath) VALUES (X'89504E47','');").unwrap();
+        assert_eq!(migrate_embedded_blobs(&mut db).unwrap(), 1);
+        let (bytes, key):(Option<Vec<u8>>,String)=db.query_row("SELECT file,filePath FROM attachment WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+        assert!(bytes.is_none());
+        assert_eq!(read(&db, None, &key).unwrap().unwrap(), vec![0x89,0x50,0x4e,0x47]);
+        drop(db);
+        let _=std::fs::remove_file(&path);
+        let _=std::fs::remove_dir_all(path.parent().unwrap().join(".taskitty-assets"));
+    }
+}
