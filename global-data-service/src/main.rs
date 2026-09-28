@@ -298,9 +298,7 @@ async fn health() -> Json<Value> {
     Json(json!({"status":"ok"}))
 }
 async fn landing() -> Html<&'static str> {
-    Html(
-        "<!doctype html><html><head><title>Global Data Service</title></head><body><main><h1>Global Data Service</h1><p>Secure multi-user JSON API. See <code>/health</code>.</p></main></body></html>",
-    )
+    Html(include_str!("web_console.html"))
 }
 async fn register(
     State(state): State<AppState>,

@@ -16,6 +16,8 @@ It provides:
   PostgreSQL remains on this service's private Docker network.
 - online Taskitty workspaces: versioned SQLite snapshots with owner/editor/viewer
   memberships and conflict-safe conditional uploads.
+- a same-origin browser console at `/` for account sign-in, shared-workspace
+  board browsing, and owner-controlled member access management.
 
 ## Deploy on Debian
 
@@ -74,6 +76,20 @@ router/DNS server resolves it to the Debian server's LAN IP) or ensure router
 hairpin NAT works. This preserves a valid public TLS certificate; exposing a
 second plaintext LAN endpoint would weaken the service and is deliberately not
 configured.
+
+## Browser console
+
+Open `https://taskitty.urage.net/` to sign in or register, browse only the
+workspaces shared with that account, inspect their board/task metadata, and
+manage access as an owner. The console stores its issued bearer token in
+`sessionStorage` only, so it is cleared when the browser session ends. Board
+content is intentionally read-only there: desktop and Android remain the
+revision-aware editors for the SQLite snapshots, avoiding browser mutations
+that could bypass their conflict handling.
+
+The console exposes no global user directory. Owners can add a registered user
+by email, change an editor/viewer role, remove a non-owner member, or delete a
+workspace; the same server authorization checks apply to every operation.
 
 ## API quick start
 
