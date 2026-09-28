@@ -139,6 +139,7 @@ for compatibility.
 | `GET` | `/v1/shared-workspaces/{id}/boards` | Android's shared board index. |
 | `GET` | `/v1/shared-workspaces/{id}/boards/{board_id}` | Android's board graph, including task descriptions, workflow state, tags, comment counts, and up to four previewable images per task (3 MiB each). |
 | `GET` | `/v1/shared-workspaces/{id}/tasks/{task_id}` | A shared task plus the current workspace revision, used for conflict resolution. |
+| `POST` | `/v1/shared-workspaces/{id}/tasks` | Revision-checked title-only shared task creation; send `expected_revision`, `list_id`, and `name`. |
 | `PATCH` | `/v1/shared-workspaces/{id}/tasks/{task_id}` | Revision-checked field-level task edit. Send `expected_revision` and only fields being changed; stale edits receive `409 Conflict`. |
 
 The server never silently overwrites an online workspace. Editors can push only

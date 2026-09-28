@@ -82,6 +82,12 @@ struct SharedTaskPatch {
     due: Option<String>,
 }
 #[derive(Deserialize)]
+struct SharedTaskCreate {
+    expected_revision: i64,
+    list_id: i64,
+    name: String,
+}
+#[derive(Deserialize)]
 struct StartWorkspaceUpload {
     name: Option<String>,
     workspace_id: Option<Uuid>,
@@ -670,6 +676,37 @@ async fn edit_shared_workspace_task(headers: HeaderMap, State(state): State<AppS
     Ok(Json(json!({"revision": revision, "task": task})))
 }
 
+/// Creates a shared task in one existing list. Creation is intentionally
+/// title-only in the Android flow; subsequent field-level edits use PATCH and
+/// receive the same revision/merge protection as every other shared edit.
+async fn create_shared_workspace_task(headers: HeaderMap, State(state): State<AppState>, Path(id): Path<Uuid>, Json(input): Json<SharedTaskCreate>) -> ApiResult<(StatusCode, Json<Value>)> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    if workspace_role(&state.db, id, user.sub).await? == "viewer" { return Err(forbidden("viewers cannot create shared tasks")); }
+    if input.expected_revision < 1 { return Err(bad("expected_revision must be positive")); }
+    let name = input.name.trim(); if name.is_empty() { return Err(bad("task name cannot be empty")); }
+    let snapshot: Option<Vec<u8>> = sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1").bind(id).fetch_optional(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load shared workspace".into()))?;
+    let snapshot = snapshot.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "workspace not found".into()))?;
+    let temp = std::env::temp_dir().join(format!("taskitty-shared-create-{id}-{}.sqlite", Uuid::new_v4())); std::fs::write(&temp, snapshot).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not open shared workspace".into()))?;
+    let created = (|| -> Result<(Vec<u8>, Value), rusqlite::Error> {
+        let mut db = rusqlite::Connection::open(&temp)?;
+        let tx = db.transaction()?;
+        tx.query_row("SELECT id FROM list WHERE id=?1 AND deleted=0", [input.list_id], |r| r.get::<_, i64>(0))?;
+        let position: i64 = tx.query_row("SELECT COALESCE(MAX(position),-1)+1 FROM card WHERE list_id=?1", [input.list_id], |r| r.get(0))?;
+        let now = Utc::now().to_rfc3339();
+        tx.execute("INSERT INTO card (list_id,position,name,added_datetime,edited_datetime,last_activity_datetime) VALUES (?1,?2,?3,?4,?4,?4)", rusqlite::params![input.list_id, position, name, now])?;
+        let task_id = tx.last_insert_rowid(); let task = shared_task_payload(&tx, task_id)?; tx.commit()?;
+        Ok((std::fs::read(&temp).map_err(|_| rusqlite::Error::InvalidQuery)?, task))
+    })();
+    let _ = std::fs::remove_file(&temp);
+    let (bytes, task) = created.map_err(|_| ApiError(StatusCode::NOT_FOUND, "list not found in shared workspace".into()))?;
+    let revision: Option<i64> = sqlx::query_scalar("UPDATE shared_workspace SET snapshot=$1,revision=revision+1,updated_at=now() WHERE id=$2 AND revision=$3 RETURNING revision")
+        .bind(bytes).bind(id).bind(input.expected_revision).fetch_optional(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not save shared task".into()))?;
+    let Some(revision) = revision else { return Err(ApiError(StatusCode::CONFLICT, "workspace revision changed; the task was not created. Pull before retrying.".into())); };
+    Ok((StatusCode::CREATED, Json(json!({"revision": revision, "task": task}))))
+}
+
 async fn replace_workspace_snapshot(
     headers: HeaderMap,
     State(state): State<AppState>,
@@ -908,6 +945,7 @@ async fn main() {
         )
         .route("/v1/shared-workspaces/{id}/boards", get(shared_workspace_boards))
         .route("/v1/shared-workspaces/{id}/boards/{board_id}", get(shared_workspace_board))
+        .route("/v1/shared-workspaces/{id}/tasks", post(create_shared_workspace_task))
         .route("/v1/shared-workspaces/{id}/tasks/{task_id}", get(shared_workspace_task).patch(edit_shared_workspace_task))
         .route("/v1/workspace-uploads", post(start_workspace_upload))
         .route("/v1/workspace-uploads/{id}/chunks/{index}", axum::routing::put(upload_workspace_chunk).layer(DefaultBodyLimit::max(WORKSPACE_UPLOAD_CHUNK_BYTES)))
