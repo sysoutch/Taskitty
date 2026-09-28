@@ -78,6 +78,13 @@ hairpin NAT works. This preserves a valid public TLS certificate; exposing a
 second plaintext LAN endpoint would weaken the service and is deliberately not
 configured.
 
+The Compose deployment also creates the persistent `taskitty-asset-data` volume
+for the new content-addressed attachment object store. Back it up together with
+`postgres-data`: a workspace snapshot without its managed attachment objects is
+incomplete. Set `TASKITTY_ASSET_ROOT` only when deliberately mounting a
+different persistent directory; its default is the volume path inside the app
+container.
+
 ## Browser console
 
 Open `https://taskitty.urage.net/` to sign in or register, browse only the
@@ -189,6 +196,15 @@ for compatibility.
 | `GET` | `/v1/shared-workspaces/{id}/tasks/{task_id}` | A shared task plus the current workspace revision, used for conflict resolution. |
 | `POST` | `/v1/shared-workspaces/{id}/tasks` | Revision-checked title-only shared task creation; send `expected_revision`, `list_id`, and `name`. |
 | `PATCH` | `/v1/shared-workspaces/{id}/tasks/{task_id}` | Revision-checked field-level task edit. Send `expected_revision` and only fields being changed; stale edits receive `409 Conflict`. |
+| `GET` | `/v1/shared-workspaces/{id}/assets` | Authenticated manifest of verified filesystem attachment objects. |
+| `PUT` | `/v1/shared-workspaces/{id}/assets/{sha256}` | Owner/editor preflights one SHA-256-verified object (1 byte–50 MiB); filename does not control storage paths. |
+| `GET` | `/v1/shared-workspaces/{id}/assets/{sha256}` | Authenticated attachment download with a digest integrity check. |
+
+The asset routes are the first rollout stage, not a switch of existing
+workspaces: current desktop/Android clients still embed attachment BLOBs in
+their SQLite snapshots. Do not set `attachment.filePath` to an asset hash or
+rely on the manifest for a shared workspace until the planned desktop migration
+and manifest-aware snapshot push/pull are deployed together.
 
 The server never silently overwrites an online workspace. Editors can push only
 against the revision their local cache was downloaded at; viewers are read-only;

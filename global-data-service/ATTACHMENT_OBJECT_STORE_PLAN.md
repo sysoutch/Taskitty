@@ -1,0 +1,78 @@
+# Attachment object-store plan
+
+## Decision
+
+New attachment bytes move out of SQLite and PostgreSQL into a persistent,
+content-addressed filesystem object store. SQLite retains attachment metadata
+and a managed object key; PostgreSQL retains workspace/revision metadata and a
+manifest of uploaded objects. Existing embedded attachment BLOBs are retained
+until an explicit, recoverable migration has completed.
+
+This is intentionally a shared protocol, not a server-only setting. A desktop
+or Android client that receives a SQLite attachment row must be able to fetch
+the matching object before rendering it.
+
+## Storage layout
+
+- Object identity is the lowercase SHA-256 of its bytes.
+- Server path: `${TASKITTY_ASSET_ROOT}/{workspace UUID}/{sha256}`. The Docker
+  `taskitty-asset-data` volume survives container replacement.
+- Desktop path: a workspace-scoped asset directory under Taskitty data, with
+  the same hash filenames. It is never a user-selected arbitrary path.
+- SQLite `attachment.file` is `NULL` for migrated/created managed objects;
+  `filePath` contains a clearly namespaced managed key, not an absolute path.
+- Keep legacy absolute paths, links, and BLOB rows readable. They are not
+  silently rewritten.
+
+## Sync protocol
+
+1. A client hashes local attachment bytes and writes them atomically into its
+   asset cache.
+2. Before a snapshot commit, it asks the server manifest which hashes are
+   missing and uploads only those objects. Uploads verify SHA-256 and have a
+   per-object size ceiling.
+3. It commits the SQLite snapshot with the expected workspace revision. The
+   service validates every managed object key referenced by that snapshot and
+   atomically advances the revision/manifest.
+4. A pulling client downloads only manifest objects absent from its local cache,
+   verifies each digest, then installs the SQLite snapshot atomically.
+5. Failed or stale snapshot commits leave objects harmlessly unreferenced.
+   Garbage collection runs only after a grace period and only for objects not
+   referenced by any retained workspace revision.
+
+## Migration and recovery
+
+- Add a desktop Settings action: **Migrate attachments to filesystem**. It
+  creates a database backup, copies BLOB bytes to hash-addressed files using
+  temp-file + rename, updates SQLite rows in one transaction, and verifies
+  every digest before clearing each BLOB.
+- Do not migrate automatically on first open. Users may have backup tools or
+  older Taskitty/Unity clients that expect embedded BLOBs.
+- Offer a reverse **portable export** that packages the SQLite file and its
+  managed asset directory together. Import verifies hashes before registering
+  the workspace.
+- Deleting an attachment first removes SQLite links; local/server object
+  cleanup is deferred and reference-counted/grace-period based.
+
+## Rollout order
+
+1. Server persistent object volume, authenticated object upload/download, and
+   manifest schema (this starting change).
+2. Desktop asset-store helper plus read compatibility for legacy BLOBs.
+3. Desktop explicit migration and asset-aware shared push/pull.
+4. Android object cache and manifest-aware pull before treating filesystem
+   attachments as supported for shared workspaces.
+5. Browser attachment upload/detail UI using the same endpoints.
+6. Enable validation of managed object keys during snapshot commits and then
+   add conservative garbage collection/observability.
+
+## Security and operations
+
+- Access to every object requires membership in that workspace; object hashes
+  are not public URLs.
+- Hashes provide integrity/deduplication, not confidentiality. TLS protects
+  transit; disk encryption or encrypted volumes protect server-at-rest data.
+- Enforce a maximum object size, canonical 64-character hex hashes, atomic
+  writes, and no path derived from a user-provided filename.
+- Back up the PostgreSQL volume and `taskitty-asset-data` together. Losing
+  either makes a shared workspace incomplete.

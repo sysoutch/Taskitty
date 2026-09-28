@@ -1,4 +1,12 @@
-use std::{collections::HashMap, env, io::Read, net::SocketAddr, sync::{Arc, Mutex}, time::{Duration as StdDuration, Instant}};
+use std::{
+    collections::HashMap,
+    env,
+    io::Read,
+    net::SocketAddr,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{Duration as StdDuration, Instant},
+};
 
 use argon2::{
     Argon2,
@@ -17,6 +25,7 @@ use chrono::{Duration, Utc};
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing::info;
@@ -32,14 +41,22 @@ const WORKSPACE_UPLOAD_CHUNK_BYTES: usize = 1024 * 1024;
 /// Shared-board responses include only compact, previewable task images so a
 /// single old attachment cannot make Android's board cache unbounded.
 const MAX_SHARED_TASK_IMAGE_BYTES: usize = 3 * 1024 * 1024;
+/// A single managed attachment object is deliberately capped below the
+/// snapshot limit. Large binaries should be linked, not used to exhaust a
+/// shared workspace's volume or mobile cache.
+const MAX_SHARED_ASSET_BYTES: usize = 50 * 1024 * 1024;
 
 #[derive(Clone)]
 struct AppState {
     db: PgPool,
     jwt_secret: Arc<String>,
     login_failures: Arc<Mutex<HashMap<String, LoginFailures>>>,
+    asset_root: Arc<PathBuf>,
 }
-struct LoginFailures { first: Instant, count: u8 }
+struct LoginFailures {
+    first: Instant,
+    count: u8,
+}
 #[derive(Deserialize)]
 struct Register {
     email: String,
@@ -97,7 +114,10 @@ struct StartWorkspaceUpload {
     total_bytes: i64,
 }
 #[derive(Serialize)]
-struct WorkspaceUploadSession { id: Uuid, chunk_bytes: usize }
+struct WorkspaceUploadSession {
+    id: Uuid,
+    chunk_bytes: usize,
+}
 #[derive(Deserialize)]
 struct AddWorkspaceMember {
     email: String,
@@ -143,7 +163,15 @@ struct WorkspaceSnapshot {
     snapshot_base64: String,
 }
 #[derive(Serialize)]
-struct SharedBoard { id: i64, name: String }
+struct SharedBoard {
+    id: i64,
+    name: String,
+}
+#[derive(Serialize, sqlx::FromRow)]
+struct SharedAsset {
+    sha256: String,
+    byte_len: i64,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Claims {
     sub: Uuid,
@@ -194,6 +222,25 @@ fn decode_snapshot(encoded: &str) -> ApiResult<Vec<u8>> {
     }
     Ok(snapshot)
 }
+fn normalized_asset_hash(value: &str) -> ApiResult<&str> {
+    let value = value.trim();
+    if value.len() != 64
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(bad("asset hash must be a lowercase SHA-256 hex digest"));
+    }
+    Ok(value)
+}
+fn asset_hash(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+fn asset_path(root: &std::path::Path, workspace_id: Uuid, hash: &str) -> PathBuf {
+    // `hash` is validated before this function is reached, so no user input can
+    // influence a filesystem component other than a UUID or canonical digest.
+    root.join(workspace_id.to_string()).join(hash)
+}
 async fn workspace_role(db: &PgPool, workspace_id: Uuid, user_id: Uuid) -> ApiResult<String> {
     sqlx::query_scalar(
         "SELECT role FROM shared_workspace_member WHERE workspace_id=$1 AND user_id=$2",
@@ -216,6 +263,152 @@ async fn require_workspace_owner(db: &PgPool, workspace_id: Uuid, user_id: Uuid)
     } else {
         Err(forbidden("only a workspace owner can manage members"))
     }
+}
+
+/// Lists attachment objects that were safely uploaded for this workspace. The
+/// manifest is intentionally separate from the SQLite snapshot until clients
+/// implement manifest-aware snapshot commits; that rollout avoids deleting or
+/// treating legacy embedded BLOBs as external objects prematurely.
+async fn list_shared_workspace_assets(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Vec<SharedAsset>>> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    workspace_role(&state.db, id, user.sub).await?;
+    let assets = sqlx::query_as::<_, SharedAsset>(
+        "SELECT sha256,byte_len FROM shared_workspace_asset WHERE workspace_id=$1 ORDER BY created_at,sha256",
+    )
+    .bind(id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load workspace asset manifest".into()))?;
+    Ok(Json(assets))
+}
+
+/// Stores one verified content-addressed attachment in the persistent service
+/// volume. An editor may preflight missing objects before committing a future
+/// filesystem-backed snapshot; a viewer can only download objects already in
+/// the manifest.
+async fn put_shared_workspace_asset(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path((id, hash)): Path<(Uuid, String)>,
+    body: Bytes,
+) -> ApiResult<(StatusCode, Json<SharedAsset>)> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    if workspace_role(&state.db, id, user.sub).await? == "viewer" {
+        return Err(forbidden("viewers cannot upload workspace attachments"));
+    }
+    let hash = normalized_asset_hash(&hash)?;
+    if body.is_empty() || body.len() > MAX_SHARED_ASSET_BYTES {
+        return Err(bad("attachment must be between 1 byte and 50 MiB"));
+    }
+    if asset_hash(&body) != hash {
+        return Err(bad("attachment bytes do not match the SHA-256 path"));
+    }
+    let directory = state.asset_root.join(id.to_string());
+    std::fs::create_dir_all(&directory).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not create workspace attachment directory".into(),
+        )
+    })?;
+    let path = asset_path(&state.asset_root, id, hash);
+    if path.exists() {
+        let bytes = std::fs::read(&path).map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not read existing workspace attachment".into(),
+            )
+        })?;
+        if asset_hash(&bytes) != hash {
+            return Err(ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "stored workspace attachment failed its integrity check".into(),
+            ));
+        }
+    } else {
+        let temporary = directory.join(format!(".{hash}.{}.uploading", Uuid::new_v4()));
+        std::fs::write(&temporary, &body).map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not write workspace attachment".into(),
+            )
+        })?;
+        // Same-volume rename makes a finished object appear atomically. If a
+        // concurrent uploader won the race, verify that canonical object and
+        // discard our temporary file rather than replacing it.
+        if let Err(error) = std::fs::rename(&temporary, &path) {
+            let _ = std::fs::remove_file(&temporary);
+            if !path.exists() {
+                return Err(ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("could not finalize workspace attachment: {error}"),
+                ));
+            }
+        }
+    }
+    let asset = SharedAsset {
+        sha256: hash.to_string(),
+        byte_len: body.len() as i64,
+    };
+    sqlx::query("INSERT INTO shared_workspace_asset (workspace_id,sha256,byte_len) VALUES ($1,$2,$3) ON CONFLICT (workspace_id,sha256) DO NOTHING")
+        .bind(id).bind(&asset.sha256).bind(asset.byte_len).execute(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not save workspace attachment manifest".into()))?;
+    Ok((StatusCode::CREATED, Json(asset)))
+}
+
+async fn get_shared_workspace_asset(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path((id, hash)): Path<(Uuid, String)>,
+) -> ApiResult<axum::response::Response> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    workspace_role(&state.db, id, user.sub).await?;
+    let hash = normalized_asset_hash(&hash)?;
+    let exists: Option<i64> = sqlx::query_scalar(
+        "SELECT byte_len FROM shared_workspace_asset WHERE workspace_id=$1 AND sha256=$2",
+    )
+    .bind(id)
+    .bind(hash)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not load workspace attachment manifest".into(),
+        )
+    })?;
+    if exists.is_none() {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "workspace attachment not found".into(),
+        ));
+    }
+    let bytes = std::fs::read(asset_path(&state.asset_root, id, hash)).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "workspace attachment is missing from storage".into(),
+        )
+    })?;
+    if asset_hash(&bytes) != hash {
+        return Err(ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "stored workspace attachment failed its integrity check".into(),
+        ));
+    }
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (
+                header::CACHE_CONTROL,
+                "private, max-age=31536000, immutable",
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 fn token_for(id: Uuid, role: String, secret: &str) -> ApiResult<String> {
     let exp = (Utc::now() + Duration::hours(12)).timestamp() as usize;
@@ -267,14 +460,25 @@ const LOGIN_FAILURE_WINDOW: StdDuration = StdDuration::from_secs(5 * 60);
 const MAX_LOGIN_FAILURES: u8 = 8;
 
 fn login_allowed(state: &AppState, email: &str) -> bool {
-    let mut failures = state.login_failures.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut failures = state
+        .login_failures
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     failures.retain(|_, entry| entry.first.elapsed() < LOGIN_FAILURE_WINDOW);
-    failures.get(email).is_none_or(|entry| entry.count < MAX_LOGIN_FAILURES)
+    failures
+        .get(email)
+        .is_none_or(|entry| entry.count < MAX_LOGIN_FAILURES)
 }
 
 fn record_login_failure(state: &AppState, email: String) {
-    let mut failures = state.login_failures.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let entry = failures.entry(email).or_insert(LoginFailures { first: Instant::now(), count: 0 });
+    let mut failures = state
+        .login_failures
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let entry = failures.entry(email).or_insert(LoginFailures {
+        first: Instant::now(),
+        count: 0,
+    });
     if entry.first.elapsed() >= LOGIN_FAILURE_WINDOW {
         entry.first = Instant::now();
         entry.count = 0;
@@ -283,14 +487,23 @@ fn record_login_failure(state: &AppState, email: String) {
 }
 
 fn clear_login_failures(state: &AppState, email: &str) {
-    state.login_failures.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(email);
+    state
+        .login_failures
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(email);
 }
 
 fn password_hash(password: &str) -> ApiResult<String> {
     let salt = SaltString::generate(&mut OsRng);
     Argon2::default()
         .hash_password(password.as_bytes(), &salt)
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not hash password".into()))
+        .map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not hash password".into(),
+            )
+        })
         .map(|hash| hash.serialize().to_string())
 }
 
@@ -337,7 +550,10 @@ async fn login(
 ) -> ApiResult<Json<TokenResponse>> {
     let email = input.email.trim().to_ascii_lowercase();
     if !login_allowed(&state, &email) {
-        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many failed sign-in attempts; try again in a few minutes".into()));
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many failed sign-in attempts; try again in a few minutes".into(),
+        ));
     }
     let row: Option<(Uuid, String, String)> =
         sqlx::query_as("SELECT id,password_hash,role FROM app_user WHERE email=lower($1)")
@@ -365,9 +581,13 @@ async fn login(
     })?;
     if Argon2::default()
         .verify_password(input.password.as_bytes(), &parsed)
-        .is_err() {
+        .is_err()
+    {
         record_login_failure(&state, email);
-        return Err(ApiError(StatusCode::UNAUTHORIZED, "invalid email or password".into()));
+        return Err(ApiError(
+            StatusCode::UNAUTHORIZED,
+            "invalid email or password".into(),
+        ));
     }
     clear_login_failures(&state, &email);
     Ok(Json(TokenResponse {
@@ -507,40 +727,104 @@ async fn create_workspace(
 
 /// Begins a resumable binary snapshot transfer. Creation and replacement use
 /// the same private staging tables; authorization is repeated at completion.
-async fn start_workspace_upload(headers: HeaderMap, State(state): State<AppState>, Json(input): Json<StartWorkspaceUpload>) -> ApiResult<(StatusCode, Json<WorkspaceUploadSession>)> {
+async fn start_workspace_upload(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(input): Json<StartWorkspaceUpload>,
+) -> ApiResult<(StatusCode, Json<WorkspaceUploadSession>)> {
     let user = authenticated(&headers, &state.jwt_secret)?;
-    if input.total_bytes < 1 || input.total_bytes as usize > MAX_SNAPSHOT_BYTES { return Err(bad("total_bytes must be between 1 byte and 100 MiB")); }
-    match (input.name.as_deref(), input.workspace_id, input.expected_revision) {
-        (Some(name), None, None) => { validate_workspace_name(name)?; }
-        (None, Some(id), Some(revision)) if revision > 0 => { if workspace_role(&state.db, id, user.sub).await? == "viewer" { return Err(forbidden("viewers cannot push a workspace snapshot")); } }
-        _ => return Err(bad("provide name for a new workspace, or workspace_id and expected_revision for a replacement")),
+    if input.total_bytes < 1 || input.total_bytes as usize > MAX_SNAPSHOT_BYTES {
+        return Err(bad("total_bytes must be between 1 byte and 100 MiB"));
+    }
+    match (
+        input.name.as_deref(),
+        input.workspace_id,
+        input.expected_revision,
+    ) {
+        (Some(name), None, None) => {
+            validate_workspace_name(name)?;
+        }
+        (None, Some(id), Some(revision)) if revision > 0 => {
+            if workspace_role(&state.db, id, user.sub).await? == "viewer" {
+                return Err(forbidden("viewers cannot push a workspace snapshot"));
+            }
+        }
+        _ => {
+            return Err(bad(
+                "provide name for a new workspace, or workspace_id and expected_revision for a replacement",
+            ));
+        }
     }
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO shared_workspace_upload (id,user_id,workspace_id,workspace_name,expected_revision,total_bytes) VALUES ($1,$2,$3,$4,$5,$6)")
         .bind(id).bind(user.sub).bind(input.workspace_id).bind(input.name.map(|n| n.trim().to_string())).bind(input.expected_revision).bind(input.total_bytes).execute(&state.db).await
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not start workspace upload".into()))?;
-    Ok((StatusCode::CREATED, Json(WorkspaceUploadSession { id, chunk_bytes: WORKSPACE_UPLOAD_CHUNK_BYTES })))
+    Ok((
+        StatusCode::CREATED,
+        Json(WorkspaceUploadSession {
+            id,
+            chunk_bytes: WORKSPACE_UPLOAD_CHUNK_BYTES,
+        }),
+    ))
 }
 
-async fn upload_workspace_chunk(headers: HeaderMap, State(state): State<AppState>, Path((id, index)): Path<(Uuid, i32)>, body: Bytes) -> ApiResult<StatusCode> {
+async fn upload_workspace_chunk(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path((id, index)): Path<(Uuid, i32)>,
+    body: Bytes,
+) -> ApiResult<StatusCode> {
     let user = authenticated(&headers, &state.jwt_secret)?;
-    if index < 0 || body.is_empty() || body.len() > WORKSPACE_UPLOAD_CHUNK_BYTES { return Err(bad("chunk must be 1 byte through 1 MiB")); }
-    let owner: Option<Uuid> = sqlx::query_scalar("SELECT user_id FROM shared_workspace_upload WHERE id=$1").bind(id).fetch_optional(&state.db).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load workspace upload".into()))?;
-    if owner != Some(user.sub) { return Err(ApiError(StatusCode::NOT_FOUND, "workspace upload not found".into())); }
+    if index < 0 || body.is_empty() || body.len() > WORKSPACE_UPLOAD_CHUNK_BYTES {
+        return Err(bad("chunk must be 1 byte through 1 MiB"));
+    }
+    let owner: Option<Uuid> =
+        sqlx::query_scalar("SELECT user_id FROM shared_workspace_upload WHERE id=$1")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|_| {
+                ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "could not load workspace upload".into(),
+                )
+            })?;
+    if owner != Some(user.sub) {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "workspace upload not found".into(),
+        ));
+    }
     sqlx::query("INSERT INTO shared_workspace_upload_chunk (upload_id,chunk_index,payload) VALUES ($1,$2,$3) ON CONFLICT (upload_id,chunk_index) DO UPDATE SET payload=EXCLUDED.payload")
         .bind(id).bind(index).bind(body.to_vec()).execute(&state.db).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not store workspace upload chunk".into()))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn complete_workspace_upload(headers: HeaderMap, State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<(StatusCode, Json<WorkspaceSummary>)> {
+async fn complete_workspace_upload(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<(StatusCode, Json<WorkspaceSummary>)> {
     let user = authenticated(&headers, &state.jwt_secret)?;
-    let mut tx = state.db.begin().await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not complete workspace upload".into()))?;
+    let mut tx = state.db.begin().await.map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not complete workspace upload".into(),
+        )
+    })?;
     let upload: Option<(Option<Uuid>, Option<String>, Option<i64>, i64)> = sqlx::query_as("SELECT workspace_id,workspace_name,expected_revision,total_bytes FROM shared_workspace_upload WHERE id=$1 AND user_id=$2 FOR UPDATE")
         .bind(id).bind(user.sub).fetch_optional(&mut *tx).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load workspace upload".into()))?;
-    let Some((workspace_id, name, expected_revision, total_bytes)) = upload else { return Err(ApiError(StatusCode::NOT_FOUND, "workspace upload not found".into())); };
+    let Some((workspace_id, name, expected_revision, total_bytes)) = upload else {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "workspace upload not found".into(),
+        ));
+    };
     let (count, max_index, bytes, snapshot): (i64, i32, i64, Option<Vec<u8>>) = sqlx::query_as("SELECT count(*),COALESCE(max(chunk_index),-1),COALESCE(sum(octet_length(payload)),0),string_agg(payload,''::bytea ORDER BY chunk_index) FROM shared_workspace_upload_chunk WHERE upload_id=$1")
         .bind(id).fetch_one(&mut *tx).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not assemble workspace upload".into()))?;
-    if count < 1 || max_index as i64 + 1 != count || bytes != total_bytes { return Err(bad("workspace upload is incomplete")); }
+    if count < 1 || max_index as i64 + 1 != count || bytes != total_bytes {
+        return Err(bad("workspace upload is incomplete"));
+    }
     let snapshot = snapshot.ok_or_else(|| bad("workspace upload is incomplete"))?;
     let result = if let Some(workspace_id) = workspace_id {
         let revision = expected_revision.expect("validated at start");
@@ -549,13 +833,24 @@ async fn complete_workspace_upload(headers: HeaderMap, State(state): State<AppSt
             .bind(snapshot).bind(workspace_id).bind(revision).bind(role).fetch_optional(&mut *tx).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not update workspace snapshot".into()))?
             .ok_or_else(|| ApiError(StatusCode::CONFLICT, "workspace revision changed; pull before pushing".into()))?
     } else {
-        let name = name.expect("validated at start"); let workspace_id = Uuid::new_v4();
+        let name = name.expect("validated at start");
+        let workspace_id = Uuid::new_v4();
         let result = sqlx::query_as::<_, WorkspaceSummary>("INSERT INTO shared_workspace (id,owner_id,name,snapshot) VALUES ($1,$2,$3,$4) RETURNING id,name,revision,'owner'::TEXT AS role,owner_id,created_at,updated_at")
             .bind(workspace_id).bind(user.sub).bind(name).bind(snapshot).fetch_one(&mut *tx).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not create workspace".into()))?;
-        sqlx::query("INSERT INTO shared_workspace_member (workspace_id,user_id,role) VALUES ($1,$2,'owner')").bind(workspace_id).bind(user.sub).execute(&mut *tx).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not create workspace owner membership".into()))?; result
+        sqlx::query("INSERT INTO shared_workspace_member (workspace_id,user_id,role) VALUES ($1,$2,'owner')").bind(workspace_id).bind(user.sub).execute(&mut *tx).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not create workspace owner membership".into()))?;
+        result
     };
-    sqlx::query("DELETE FROM shared_workspace_upload WHERE id=$1").bind(id).execute(&mut *tx).await.ok();
-    tx.commit().await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not finish workspace upload".into()))?;
+    sqlx::query("DELETE FROM shared_workspace_upload WHERE id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .ok();
+    tx.commit().await.map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not finish workspace upload".into(),
+        )
+    })?;
     Ok((StatusCode::CREATED, Json(result)))
 }
 
@@ -615,43 +910,111 @@ async fn get_workspace_snapshot(
 
 /// Read-only board index for Android's shared-workspace mode. The SQLite file
 /// remains authoritative; this deliberately exposes no raw snapshot bytes.
-async fn shared_workspace_boards(headers: HeaderMap, State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Vec<SharedBoard>>> {
+async fn shared_workspace_boards(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Vec<SharedBoard>>> {
     let user = authenticated(&headers, &state.jwt_secret)?;
     workspace_role(&state.db, id, user.sub).await?;
-    let snapshot: Option<Vec<u8>> = sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1").bind(id).fetch_optional(&state.db).await
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load shared workspace".into()))?;
-    let snapshot = snapshot.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "workspace not found".into()))?;
+    let snapshot: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|_| {
+                ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "could not load shared workspace".into(),
+                )
+            })?;
+    let snapshot =
+        snapshot.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "workspace not found".into()))?;
     let temp = std::env::temp_dir().join(format!("taskitty-shared-{id}-{}.sqlite", Uuid::new_v4()));
-    std::fs::write(&temp, snapshot).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not open shared workspace".into()))?;
-    let result = (|| -> Result<Vec<SharedBoard>, rusqlite::Error> { let db = rusqlite::Connection::open(&temp)?; let mut statement = db.prepare("SELECT id,COALESCE(name,'Untitled') FROM board WHERE deleted=0 ORDER BY position,rowid")?; statement.query_map([], |row| Ok(SharedBoard { id: row.get(0)?, name: row.get(1)? }))?.collect() })();
+    std::fs::write(&temp, snapshot).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not open shared workspace".into(),
+        )
+    })?;
+    let result = (|| -> Result<Vec<SharedBoard>, rusqlite::Error> {
+        let db = rusqlite::Connection::open(&temp)?;
+        let mut statement = db.prepare("SELECT id,COALESCE(name,'Untitled') FROM board WHERE deleted=0 ORDER BY position,rowid")?;
+        statement
+            .query_map([], |row| {
+                Ok(SharedBoard {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                })
+            })?
+            .collect()
+    })();
     let _ = std::fs::remove_file(&temp);
-    result.map(Json).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "shared workspace has an invalid Taskitty board database".into()))
+    result.map(Json).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "shared workspace has an invalid Taskitty board database".into(),
+        )
+    })
 }
 
 fn shared_image_mime(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) { Some("image/png") }
-    else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) { Some("image/jpeg") }
-    else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") { Some("image/gif") }
-    else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" { Some("image/webp") }
-    else { None }
+    if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
 }
 
 /// Builds Android's read-only task payload directly from the authoritative
 /// SQLite snapshot. Keep IDs and other routing fields internal, but include
 /// the task metadata people need to understand work away from their desktop.
-fn shared_board_payload(db: &rusqlite::Connection, board_id: i64) -> Result<Value, rusqlite::Error> {
-    let (name, description): (String, Option<String>) = db.query_row("SELECT COALESCE(name,'Untitled'),description FROM board WHERE id=?1 AND deleted=0", [board_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+fn shared_board_payload(
+    db: &rusqlite::Connection,
+    board_id: i64,
+) -> Result<Value, rusqlite::Error> {
+    let (name, description): (String, Option<String>) = db.query_row(
+        "SELECT COALESCE(name,'Untitled'),description FROM board WHERE id=?1 AND deleted=0",
+        [board_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
     let mut lists = Vec::new();
     let mut st = db.prepare("SELECT id,COALESCE(name,'Untitled') FROM list WHERE board_id=?1 AND deleted=0 ORDER BY position,rowid")?;
-    for list in st.query_map([board_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+    for list in st.query_map([board_id], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+    })? {
         let (list_id, list_name) = list?;
         let mut tasks = Vec::new();
         let mut cards = db.prepare("SELECT id,COALESCE(name,'Untitled'),COALESCE(description,''),COALESCE(done,0),COALESCE(doing,0),COALESCE(onhold,0),COALESCE(due_datetime,'') FROM card WHERE list_id=?1 AND deleted=0 ORDER BY position,rowid")?;
-        for card in cards.query_map([list_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?, r.get::<_, bool>(4)?, r.get::<_, bool>(5)?, r.get::<_, String>(6)?)))? {
+        for card in cards.query_map([list_id], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, bool>(3)?,
+                r.get::<_, bool>(4)?,
+                r.get::<_, bool>(5)?,
+                r.get::<_, String>(6)?,
+            ))
+        })? {
             let (card_id, card_name, card_description, done, doing, on_hold, due) = card?;
             let mut tag_query = db.prepare("SELECT COALESCE(t.name,''),COALESCE(t.color,'') FROM tag t JOIN card_tag ct ON ct.tag_id=t.id WHERE ct.card_id=?1 AND COALESCE(ct.deleted,0)=0 AND COALESCE(t.deleted,0)=0 ORDER BY t.rowid")?;
-            let tags: Vec<Value> = tag_query.query_map([card_id], |r| Ok(json!({"name": r.get::<_, String>(0)?, "color": r.get::<_, String>(1)?})))?.collect::<Result<_, _>>()?;
-            let comment_count: i64 = db.query_row("SELECT COUNT(*) FROM comment WHERE card_id=?1 AND COALESCE(deleted,0)=0", [card_id], |r| r.get(0))?;
+            let tags: Vec<Value> = tag_query
+                .query_map([card_id], |r| {
+                    Ok(json!({"name": r.get::<_, String>(0)?, "color": r.get::<_, String>(1)?}))
+                })?
+                .collect::<Result<_, _>>()?;
+            let comment_count: i64 = db.query_row(
+                "SELECT COUNT(*) FROM comment WHERE card_id=?1 AND COALESCE(deleted,0)=0",
+                [card_id],
+                |r| r.get(0),
+            )?;
             let mut attachment_query = db.prepare("SELECT COALESCE(a.name,'Image'),a.file FROM attachment a JOIN card_attachment ca ON ca.attachment_id=a.id WHERE ca.card_id=?1 AND a.file IS NOT NULL ORDER BY CASE WHEN a.id=(SELECT coverAttachmentId FROM card WHERE id=?1) THEN 0 ELSE 1 END,ca.rowid")?;
             let images: Vec<Value> = attachment_query.query_map([card_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?
                 .filter_map(|row| row.ok())
@@ -662,14 +1025,39 @@ fn shared_board_payload(db: &rusqlite::Connection, board_id: i64) -> Result<Valu
         }
         lists.push(json!({"id": list_id, "name": list_name, "tasks": tasks}));
     }
-    Ok(json!({"id": board_id, "name": name, "description": description.unwrap_or_default(), "lists": lists}))
+    Ok(
+        json!({"id": board_id, "name": name, "description": description.unwrap_or_default(), "lists": lists}),
+    )
 }
 
-async fn shared_workspace_board(headers: HeaderMap, State(state): State<AppState>, Path((id, board_id)): Path<(Uuid, i64)>) -> ApiResult<Json<Value>> {
-    let user = authenticated(&headers, &state.jwt_secret)?; workspace_role(&state.db, id, user.sub).await?;
-    let snapshot: Vec<u8> = sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1").bind(id).fetch_optional(&state.db).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load shared workspace".into()))?.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "workspace not found".into()))?;
-    let temp = std::env::temp_dir().join(format!("taskitty-shared-{id}-{}.sqlite", Uuid::new_v4())); std::fs::write(&temp, snapshot).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not open shared workspace".into()))?;
-    let result = (|| -> Result<Value, rusqlite::Error> { shared_board_payload(&rusqlite::Connection::open(&temp)?, board_id) })();
+async fn shared_workspace_board(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path((id, board_id)): Path<(Uuid, i64)>,
+) -> ApiResult<Json<Value>> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    workspace_role(&state.db, id, user.sub).await?;
+    let snapshot: Vec<u8> = sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not load shared workspace".into(),
+            )
+        })?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "workspace not found".into()))?;
+    let temp = std::env::temp_dir().join(format!("taskitty-shared-{id}-{}.sqlite", Uuid::new_v4()));
+    std::fs::write(&temp, snapshot).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not open shared workspace".into(),
+        )
+    })?;
+    let result = (|| -> Result<Value, rusqlite::Error> {
+        shared_board_payload(&rusqlite::Connection::open(&temp)?, board_id)
+    })();
     let _ = std::fs::remove_file(&temp);
     result.map(Json).map_err(|error| {
         // `QueryReturnedNoRows` is the one expected reason a board read is a
@@ -696,79 +1084,231 @@ fn shared_task_payload(db: &rusqlite::Connection, task_id: i64) -> Result<Value,
 
 /// Reads one shared task plus the workspace revision. Android uses this after
 /// a 409 to merge non-overlapping field edits or present a real conflict.
-async fn shared_workspace_task(headers: HeaderMap, State(state): State<AppState>, Path((id, task_id)): Path<(Uuid, i64)>) -> ApiResult<Json<Value>> {
-    let user = authenticated(&headers, &state.jwt_secret)?; workspace_role(&state.db, id, user.sub).await?;
-    let row: Option<(i64, Vec<u8>)> = sqlx::query_as("SELECT revision,snapshot FROM shared_workspace WHERE id=$1").bind(id).fetch_optional(&state.db).await
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load shared workspace".into()))?;
-    let Some((revision, snapshot)) = row else { return Err(ApiError(StatusCode::NOT_FOUND, "workspace not found".into())); };
-    let temp = std::env::temp_dir().join(format!("taskitty-shared-{id}-{task_id}-{}.sqlite", Uuid::new_v4())); std::fs::write(&temp, snapshot).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not open shared workspace".into()))?;
-    let result = (|| -> Result<Value, rusqlite::Error> { Ok(json!({"revision": revision, "task": shared_task_payload(&rusqlite::Connection::open(&temp)?, task_id)?})) })();
+async fn shared_workspace_task(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path((id, task_id)): Path<(Uuid, i64)>,
+) -> ApiResult<Json<Value>> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    workspace_role(&state.db, id, user.sub).await?;
+    let row: Option<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT revision,snapshot FROM shared_workspace WHERE id=$1")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|_| {
+                ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "could not load shared workspace".into(),
+                )
+            })?;
+    let Some((revision, snapshot)) = row else {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "workspace not found".into(),
+        ));
+    };
+    let temp = std::env::temp_dir().join(format!(
+        "taskitty-shared-{id}-{task_id}-{}.sqlite",
+        Uuid::new_v4()
+    ));
+    std::fs::write(&temp, snapshot).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not open shared workspace".into(),
+        )
+    })?;
+    let result = (|| -> Result<Value, rusqlite::Error> {
+        Ok(
+            json!({"revision": revision, "task": shared_task_payload(&rusqlite::Connection::open(&temp)?, task_id)?}),
+        )
+    })();
     let _ = std::fs::remove_file(&temp);
-    result.map(Json).map_err(|_| ApiError(StatusCode::NOT_FOUND, "task not found in shared workspace".into()))
+    result.map(Json).map_err(|_| {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "task not found in shared workspace".into(),
+        )
+    })
 }
 
 /// Applies one shared Android task edit to the authoritative SQLite snapshot.
 /// The PostgreSQL revision condition prevents a stale phone or desktop snapshot
 /// from overwriting a newer change. Fields omitted from the patch are never
 /// written, enabling a client-side three-way merge for disjoint field edits.
-async fn edit_shared_workspace_task(headers: HeaderMap, State(state): State<AppState>, Path((id, task_id)): Path<(Uuid, i64)>, Json(input): Json<SharedTaskPatch>) -> ApiResult<Json<Value>> {
+async fn edit_shared_workspace_task(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path((id, task_id)): Path<(Uuid, i64)>,
+    Json(input): Json<SharedTaskPatch>,
+) -> ApiResult<Json<Value>> {
     let user = authenticated(&headers, &state.jwt_secret)?;
-    if workspace_role(&state.db, id, user.sub).await? == "viewer" { return Err(forbidden("viewers cannot edit shared tasks")); }
-    if input.expected_revision < 1 { return Err(bad("expected_revision must be positive")); }
-    if input.name.as_ref().is_some_and(|name| name.trim().is_empty()) { return Err(bad("task name cannot be empty")); }
-    if input.name.is_none() && input.description.is_none() && input.done.is_none() && input.doing.is_none() && input.on_hold.is_none() && input.due.is_none() { return Err(bad("provide at least one task field")); }
-    let snapshot: Option<Vec<u8>> = sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1").bind(id).fetch_optional(&state.db).await
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load shared workspace".into()))?;
-    let snapshot = snapshot.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "workspace not found".into()))?;
-    let temp = std::env::temp_dir().join(format!("taskitty-shared-edit-{id}-{task_id}-{}.sqlite", Uuid::new_v4())); std::fs::write(&temp, snapshot).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not open shared workspace".into()))?;
+    if workspace_role(&state.db, id, user.sub).await? == "viewer" {
+        return Err(forbidden("viewers cannot edit shared tasks"));
+    }
+    if input.expected_revision < 1 {
+        return Err(bad("expected_revision must be positive"));
+    }
+    if input
+        .name
+        .as_ref()
+        .is_some_and(|name| name.trim().is_empty())
+    {
+        return Err(bad("task name cannot be empty"));
+    }
+    if input.name.is_none()
+        && input.description.is_none()
+        && input.done.is_none()
+        && input.doing.is_none()
+        && input.on_hold.is_none()
+        && input.due.is_none()
+    {
+        return Err(bad("provide at least one task field"));
+    }
+    let snapshot: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|_| {
+                ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "could not load shared workspace".into(),
+                )
+            })?;
+    let snapshot =
+        snapshot.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "workspace not found".into()))?;
+    let temp = std::env::temp_dir().join(format!(
+        "taskitty-shared-edit-{id}-{task_id}-{}.sqlite",
+        Uuid::new_v4()
+    ));
+    std::fs::write(&temp, snapshot).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not open shared workspace".into(),
+        )
+    })?;
     let update = (|| -> Result<(Vec<u8>, Value), rusqlite::Error> {
         let mut db = rusqlite::Connection::open(&temp)?;
         let tx = db.transaction()?;
         let changed = tx.execute("UPDATE card SET name=COALESCE(?1,name),description=COALESCE(?2,description),done=COALESCE(?3,done),doing=COALESCE(?4,doing),onhold=COALESCE(?5,onhold),due_datetime=COALESCE(?6,due_datetime) WHERE id=?7 AND deleted=0",
             rusqlite::params![input.name.as_deref().map(str::trim), input.description.as_deref(), input.done, input.doing, input.on_hold, input.due.as_deref(), task_id])?;
-        if changed != 1 { return Err(rusqlite::Error::QueryReturnedNoRows); }
+        if changed != 1 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
         let task = shared_task_payload(&tx, task_id)?;
         tx.commit()?;
-        Ok((std::fs::read(&temp).map_err(|_| rusqlite::Error::InvalidQuery)?, task))
+        Ok((
+            std::fs::read(&temp).map_err(|_| rusqlite::Error::InvalidQuery)?,
+            task,
+        ))
     })();
     let _ = std::fs::remove_file(&temp);
-    let (bytes, task) = update.map_err(|_| ApiError(StatusCode::NOT_FOUND, "task not found in shared workspace".into()))?;
+    let (bytes, task) = update.map_err(|_| {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "task not found in shared workspace".into(),
+        )
+    })?;
     let revision: Option<i64> = sqlx::query_scalar("UPDATE shared_workspace SET snapshot=$1,revision=revision+1,updated_at=now() WHERE id=$2 AND revision=$3 RETURNING revision")
         .bind(bytes).bind(id).bind(input.expected_revision).fetch_optional(&state.db).await
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not save shared task".into()))?;
-    let Some(revision) = revision else { return Err(ApiError(StatusCode::CONFLICT, "workspace revision changed; the task was not saved. Pull and merge before retrying.".into())); };
+    let Some(revision) = revision else {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "workspace revision changed; the task was not saved. Pull and merge before retrying."
+                .into(),
+        ));
+    };
     Ok(Json(json!({"revision": revision, "task": task})))
 }
 
 /// Creates a shared task in one existing list. Creation is intentionally
 /// title-only in the Android flow; subsequent field-level edits use PATCH and
 /// receive the same revision/merge protection as every other shared edit.
-async fn create_shared_workspace_task(headers: HeaderMap, State(state): State<AppState>, Path(id): Path<Uuid>, Json(input): Json<SharedTaskCreate>) -> ApiResult<(StatusCode, Json<Value>)> {
+async fn create_shared_workspace_task(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<SharedTaskCreate>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
     let user = authenticated(&headers, &state.jwt_secret)?;
-    if workspace_role(&state.db, id, user.sub).await? == "viewer" { return Err(forbidden("viewers cannot create shared tasks")); }
-    if input.expected_revision < 1 { return Err(bad("expected_revision must be positive")); }
-    let name = input.name.trim(); if name.is_empty() { return Err(bad("task name cannot be empty")); }
-    let snapshot: Option<Vec<u8>> = sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1").bind(id).fetch_optional(&state.db).await
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load shared workspace".into()))?;
-    let snapshot = snapshot.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "workspace not found".into()))?;
-    let temp = std::env::temp_dir().join(format!("taskitty-shared-create-{id}-{}.sqlite", Uuid::new_v4())); std::fs::write(&temp, snapshot).map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not open shared workspace".into()))?;
+    if workspace_role(&state.db, id, user.sub).await? == "viewer" {
+        return Err(forbidden("viewers cannot create shared tasks"));
+    }
+    if input.expected_revision < 1 {
+        return Err(bad("expected_revision must be positive"));
+    }
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(bad("task name cannot be empty"));
+    }
+    let snapshot: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|_| {
+                ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "could not load shared workspace".into(),
+                )
+            })?;
+    let snapshot =
+        snapshot.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "workspace not found".into()))?;
+    let temp = std::env::temp_dir().join(format!(
+        "taskitty-shared-create-{id}-{}.sqlite",
+        Uuid::new_v4()
+    ));
+    std::fs::write(&temp, snapshot).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not open shared workspace".into(),
+        )
+    })?;
     let created = (|| -> Result<(Vec<u8>, Value), rusqlite::Error> {
         let mut db = rusqlite::Connection::open(&temp)?;
         let tx = db.transaction()?;
-        tx.query_row("SELECT id FROM list WHERE id=?1 AND deleted=0", [input.list_id], |r| r.get::<_, i64>(0))?;
-        let position: i64 = tx.query_row("SELECT COALESCE(MAX(position),-1)+1 FROM card WHERE list_id=?1", [input.list_id], |r| r.get(0))?;
+        tx.query_row(
+            "SELECT id FROM list WHERE id=?1 AND deleted=0",
+            [input.list_id],
+            |r| r.get::<_, i64>(0),
+        )?;
+        let position: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(position),-1)+1 FROM card WHERE list_id=?1",
+            [input.list_id],
+            |r| r.get(0),
+        )?;
         let now = Utc::now().to_rfc3339();
         tx.execute("INSERT INTO card (list_id,position,name,added_datetime,edited_datetime,last_activity_datetime) VALUES (?1,?2,?3,?4,?4,?4)", rusqlite::params![input.list_id, position, name, now])?;
-        let task_id = tx.last_insert_rowid(); let task = shared_task_payload(&tx, task_id)?; tx.commit()?;
-        Ok((std::fs::read(&temp).map_err(|_| rusqlite::Error::InvalidQuery)?, task))
+        let task_id = tx.last_insert_rowid();
+        let task = shared_task_payload(&tx, task_id)?;
+        tx.commit()?;
+        Ok((
+            std::fs::read(&temp).map_err(|_| rusqlite::Error::InvalidQuery)?,
+            task,
+        ))
     })();
     let _ = std::fs::remove_file(&temp);
-    let (bytes, task) = created.map_err(|_| ApiError(StatusCode::NOT_FOUND, "list not found in shared workspace".into()))?;
+    let (bytes, task) = created.map_err(|_| {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "list not found in shared workspace".into(),
+        )
+    })?;
     let revision: Option<i64> = sqlx::query_scalar("UPDATE shared_workspace SET snapshot=$1,revision=revision+1,updated_at=now() WHERE id=$2 AND revision=$3 RETURNING revision")
         .bind(bytes).bind(id).bind(input.expected_revision).fetch_optional(&state.db).await
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not save shared task".into()))?;
-    let Some(revision) = revision else { return Err(ApiError(StatusCode::CONFLICT, "workspace revision changed; the task was not created. Pull before retrying.".into())); };
-    Ok((StatusCode::CREATED, Json(json!({"revision": revision, "task": task}))))
+    let Some(revision) = revision else {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "workspace revision changed; the task was not created. Pull before retrying.".into(),
+        ));
+    };
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"revision": revision, "task": task})),
+    ))
 }
 
 async fn replace_workspace_snapshot(
@@ -825,13 +1365,32 @@ async fn replace_workspace_snapshot(
 /// Permanently removes an online workspace. Only its owner may do this; foreign
 /// keys cascade memberships and abandoned upload sessions, while every local
 /// SQLite source/cache remains on the user's device as a recoverable backup.
-async fn delete_workspace(headers: HeaderMap, State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+async fn delete_workspace(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
     let user = authenticated(&headers, &state.jwt_secret)?;
     require_workspace_owner(&state.db, id, user.sub).await?;
     let result = sqlx::query("DELETE FROM shared_workspace WHERE id=$1 AND owner_id=$2")
-        .bind(id).bind(user.sub).execute(&state.db).await
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not delete shared workspace".into()))?;
-    if result.rows_affected() == 0 { Err(ApiError(StatusCode::NOT_FOUND, "workspace not found".into())) } else { Ok(StatusCode::NO_CONTENT) }
+        .bind(id)
+        .bind(user.sub)
+        .execute(&state.db)
+        .await
+        .map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not delete shared workspace".into(),
+            )
+        })?;
+    if result.rows_affected() == 0 {
+        Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "workspace not found".into(),
+        ))
+    } else {
+        Ok(StatusCode::NO_CONTENT)
+    }
 }
 
 async fn list_workspace_members(
@@ -941,8 +1500,21 @@ mod tests {
     }
 
     #[test]
+    fn managed_asset_hashes_are_canonical_and_integrity_checked() {
+        let hash = asset_hash(b"taskitty attachment");
+        assert_eq!(hash.len(), 64);
+        assert_eq!(normalized_asset_hash(&hash).unwrap(), hash);
+        assert!(normalized_asset_hash(&hash.to_ascii_uppercase()).is_err());
+        assert!(normalized_asset_hash("../not-a-hash").is_err());
+        assert!(normalized_asset_hash("f00d").is_err());
+    }
+
+    #[test]
     fn shared_task_images_are_limited_to_previewable_formats() {
-        assert_eq!(shared_image_mime(&[0x89, 0x50, 0x4E, 0x47]), Some("image/png"));
+        assert_eq!(
+            shared_image_mime(&[0x89, 0x50, 0x4E, 0x47]),
+            Some("image/png")
+        );
         assert_eq!(shared_image_mime(&[0xFF, 0xD8, 0xFF]), Some("image/jpeg"));
         assert_eq!(shared_image_mime(b"GIF89a"), Some("image/gif"));
         assert_eq!(shared_image_mime(b"not an image"), None);
@@ -952,7 +1524,11 @@ mod tests {
     fn shared_task_payload_keeps_editable_fields_and_routing() {
         let db = rusqlite::Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE card (id INTEGER PRIMARY KEY,list_id INTEGER,name TEXT,description TEXT,done INTEGER,doing INTEGER,onhold INTEGER,due_datetime TEXT,deleted INTEGER)").unwrap();
-        db.execute("INSERT INTO card VALUES (7,3,'Ship','Keep details',1,0,1,'2026-10-01T00:00:00Z',0)", []).unwrap();
+        db.execute(
+            "INSERT INTO card VALUES (7,3,'Ship','Keep details',1,0,1,'2026-10-01T00:00:00Z',0)",
+            [],
+        )
+        .unwrap();
         let task = shared_task_payload(&db, 7).unwrap();
         assert_eq!(task["id"], 7);
         assert_eq!(task["list_id"], 3);
@@ -989,7 +1565,9 @@ async fn main() {
         if command != "reset-password" {
             panic!("unknown command; use reset-password EMAIL");
         }
-        let email = args.next().expect("usage: global-data-service reset-password EMAIL");
+        let email = args
+            .next()
+            .expect("usage: global-data-service reset-password EMAIL");
         if args.next().is_some() {
             panic!("usage: global-data-service reset-password EMAIL");
         }
@@ -1005,13 +1583,30 @@ async fn main() {
         .filter_map(|s| s.trim().parse().ok())
         .collect();
     let cors = CorsLayer::new()
-        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
         .allow_origin(origins);
+    let asset_root = PathBuf::from(
+        env::var("TASKITTY_ASSET_ROOT")
+            .unwrap_or_else(|_| "/var/lib/global-data-service/assets".into()),
+    );
+    std::fs::create_dir_all(&asset_root).unwrap_or_else(|error| {
+        panic!(
+            "could not create attachment storage {}: {error}",
+            asset_root.display()
+        )
+    });
     let state = AppState {
         db,
         jwt_secret: Arc::new(jwt_secret),
         login_failures: Arc::new(Mutex::new(HashMap::new())),
+        asset_root: Arc::new(asset_root),
     };
     let app = Router::new()
         .route("/", get(landing))
@@ -1035,14 +1630,46 @@ async fn main() {
                 .put(replace_workspace_snapshot)
                 .layer(DefaultBodyLimit::max(MAX_WORKSPACE_JSON_BYTES)),
         )
-        .route("/v1/workspaces/{id}", axum::routing::delete(delete_workspace))
-        .route("/v1/shared-workspaces/{id}/boards", get(shared_workspace_boards))
-        .route("/v1/shared-workspaces/{id}/boards/{board_id}", get(shared_workspace_board))
-        .route("/v1/shared-workspaces/{id}/tasks", post(create_shared_workspace_task))
-        .route("/v1/shared-workspaces/{id}/tasks/{task_id}", get(shared_workspace_task).patch(edit_shared_workspace_task))
+        .route(
+            "/v1/workspaces/{id}",
+            axum::routing::delete(delete_workspace),
+        )
+        .route(
+            "/v1/shared-workspaces/{id}/boards",
+            get(shared_workspace_boards),
+        )
+        .route(
+            "/v1/shared-workspaces/{id}/boards/{board_id}",
+            get(shared_workspace_board),
+        )
+        .route(
+            "/v1/shared-workspaces/{id}/tasks",
+            post(create_shared_workspace_task),
+        )
+        .route(
+            "/v1/shared-workspaces/{id}/tasks/{task_id}",
+            get(shared_workspace_task).patch(edit_shared_workspace_task),
+        )
+        .route(
+            "/v1/shared-workspaces/{id}/assets",
+            get(list_shared_workspace_assets),
+        )
+        .route(
+            "/v1/shared-workspaces/{id}/assets/{hash}",
+            get(get_shared_workspace_asset)
+                .put(put_shared_workspace_asset)
+                .layer(DefaultBodyLimit::max(MAX_SHARED_ASSET_BYTES)),
+        )
         .route("/v1/workspace-uploads", post(start_workspace_upload))
-        .route("/v1/workspace-uploads/{id}/chunks/{index}", axum::routing::put(upload_workspace_chunk).layer(DefaultBodyLimit::max(WORKSPACE_UPLOAD_CHUNK_BYTES)))
-        .route("/v1/workspace-uploads/{id}/complete", post(complete_workspace_upload))
+        .route(
+            "/v1/workspace-uploads/{id}/chunks/{index}",
+            axum::routing::put(upload_workspace_chunk)
+                .layer(DefaultBodyLimit::max(WORKSPACE_UPLOAD_CHUNK_BYTES)),
+        )
+        .route(
+            "/v1/workspace-uploads/{id}/complete",
+            post(complete_workspace_upload),
+        )
         .route(
             "/v1/workspaces/{id}/members",
             get(list_workspace_members).post(add_workspace_member),
