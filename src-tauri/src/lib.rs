@@ -1900,6 +1900,14 @@ mod compatibility_tests {
         dbh.with_conn(|c| query::load_board(c, board_id)).unwrap()
     }
 
+    /// Test fixtures opt into a working list explicitly; production board
+    /// creation intentionally leaves new boards empty.
+    fn create_board_with_list(dbh: &db::AppDb, name: &str) -> (i64, i64) {
+        let board_id = dbh.with_conn(|c| mutate::create_board(c, name, None)).unwrap();
+        let list_id = dbh.with_conn(|c| mutate::add_list(c, board_id, "To Do")).unwrap();
+        (board_id, list_id)
+    }
+
     /// Raw row count for a table (FK cascade checks).
     fn count(dbh: &db::AppDb, table: &str) -> i64 {
         let sql = format!("SELECT COUNT(*) FROM {table}");
@@ -1944,27 +1952,24 @@ mod compatibility_tests {
     fn boards_and_lists_lifecycle() {
         let dbh = open_test_db();
 
-        // Create (Unity gives the board a default list).
+        // Creating a board is intentionally list-free.
         let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Work", Some("desc"))).unwrap();
         assert_eq!(dbh.with_conn(|c| query::list_boards(c)).unwrap().len(), 1);
 
-        // Default "To Do" list is present.
+        // No default list is inserted.
         let board = load(&dbh, bid);
-        assert_eq!(board.lists.len(), 1);
-        assert_eq!(board.lists[0].name, "To Do");
-        assert_eq!(board.lists[0].position, 0);
+        assert!(board.lists.is_empty());
 
-        // Add / rename a second list; positions stay dense.
+        // Add / rename an explicit list; positions start at zero and stay dense.
         let l2: i64 = dbh.with_conn(|c| mutate::add_list(c, bid, "Doing")).unwrap();
         dbh.with_conn(|c| mutate::rename_list(c, l2, "In Progress")).unwrap();
         dbh.with_conn(|c| mutate::rename_board(c, bid, "Work 2")).unwrap();
 
         let board = load(&dbh, bid);
         assert_eq!(board.name, "Work 2");
-        assert_eq!(board.lists.len(), 2);
+        assert_eq!(board.lists.len(), 1);
+        assert_eq!(board.lists[0].name, "In Progress");
         assert_eq!(board.lists[0].position, 0);
-        assert_eq!(board.lists[1].name, "In Progress");
-        assert_eq!(board.lists[1].position, 1);
 
         // Removing a board cascades its lists.
         dbh.with_conn(|c| mutate::remove_board(c, bid)).unwrap();
@@ -1975,10 +1980,8 @@ mod compatibility_tests {
     #[test]
     fn board_workflow_routing_requires_a_list_from_the_same_board() {
         let dbh = open_test_db();
-        let board_a = dbh.with_conn(|c| mutate::create_board(c, "A", None)).unwrap();
-        let board_b = dbh.with_conn(|c| mutate::create_board(c, "B", None)).unwrap();
-        let list_a = load(&dbh, board_a).lists[0].id;
-        let list_b = load(&dbh, board_b).lists[0].id;
+        let (board_a, list_a) = create_board_with_list(&dbh, "A");
+        let (_board_b, list_b) = create_board_with_list(&dbh, "B");
 
         dbh.with_conn(|c| mutate::save_board_workflow_rules(c, board_a, true, list_a, false, list_a, false, list_a)).unwrap();
         let board = load(&dbh, board_a);
@@ -2093,8 +2096,7 @@ mod compatibility_tests {
     #[test]
     fn moving_cards_into_workflow_target_lists_updates_their_status() {
         let dbh = open_test_db();
-        let board = dbh.with_conn(|c| mutate::create_board(c, "Flow", None)).unwrap();
-        let source = load(&dbh, board).lists[0].id; // default list
+        let (board, source) = create_board_with_list(&dbh, "Flow");
         let done_list = dbh.with_conn(|c| mutate::add_list(c, board, "Done")).unwrap();
         let doing_list = dbh.with_conn(|c| mutate::add_list(c, board, "Doing")).unwrap();
         let hold_list = dbh.with_conn(|c| mutate::add_list(c, board, "On Hold")).unwrap();
@@ -2136,8 +2138,7 @@ mod compatibility_tests {
     #[test]
     fn bulk_moves_keep_order_and_visibility_is_persisted() {
         let dbh = open_test_db();
-        let board = dbh.with_conn(|c| mutate::create_board(c, "Bulk", None)).unwrap();
-        let source = load(&dbh, board).lists[0].id;
+        let (board, source) = create_board_with_list(&dbh, "Bulk");
         let target = dbh.with_conn(|c| mutate::add_list(c, board, "Target")).unwrap();
         let first = dbh.with_conn(|c| mutate::add_task(c, source, "First")).unwrap();
         let second = dbh.with_conn(|c| mutate::add_task(c, source, "Second")).unwrap();
@@ -2158,8 +2159,7 @@ mod compatibility_tests {
     #[test]
     fn lazy_board_queries_metadata_pages_and_detail() {
         let dbh = open_test_db();
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Lazy", None)).unwrap();
-        let l1: i64 = load(&dbh, bid).lists[0].id; // default list
+        let (bid, l1) = create_board_with_list(&dbh, "Lazy");
         let mut ids = Vec::new();
         for n in 0..7 {
             ids.push(dbh.with_conn(|c| mutate::add_task(c, l1, &format!("task-{n}"))).unwrap());
@@ -2201,8 +2201,7 @@ mod compatibility_tests {
     #[test]
     fn tasks_add_move_save_toggle_delete() {
         let dbh = open_test_db();
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Work", None)).unwrap();
-        let l1: i64 = load(&dbh, bid).lists[0].id; // default list
+        let (bid, l1) = create_board_with_list(&dbh, "Work");
         let l2: i64 = dbh.with_conn(|c| mutate::add_list(c, bid, "Doing")).unwrap();
 
         dbh.with_conn(|c| mutate::add_task(c, l1, "a")).unwrap(); // first card in list 1
@@ -2274,8 +2273,7 @@ mod compatibility_tests {
     #[test]
     fn task_card_color_round_trip() {
         let dbh = open_test_db();
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Colors", None)).unwrap();
-        let l1: i64 = load(&dbh, bid).lists[0].id;
+        let (bid, l1) = create_board_with_list(&dbh, "Colors");
         dbh.with_conn(|c| mutate::add_task(c, l1, "colored card")).unwrap();
 
         // Setting a custom color persists both Unity fields (hasTaskColor + taskColor).
@@ -2309,8 +2307,7 @@ mod compatibility_tests {
     #[test]
     fn list_color_round_trip() {
         let dbh = open_test_db();
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "List colors", None)).unwrap();
-        let l1: i64 = load(&dbh, bid).lists[0].id;
+        let (bid, l1) = create_board_with_list(&dbh, "List colors");
 
         // New lists have no custom color; the schema default hex is present but inactive.
         assert!(!load(&dbh, bid).lists[0].has_color);
@@ -2341,8 +2338,7 @@ mod compatibility_tests {
         let member_id: i64 = dbh.with_conn(|c| mutate::create_member(c, "Rainer", None)).unwrap();
         assert_eq!(dbh.with_conn(|c| mutate::list_members(c)).unwrap().len(), 1);
 
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Work", None)).unwrap();
-        let l1: i64 = load(&dbh, bid).lists[0].id;
+        let (bid, l1) = create_board_with_list(&dbh, "Work");
         let t1: i64 = dbh.with_conn(|c| mutate::add_task(c, l1, "task")).unwrap();
 
         // Checklists + todos (FK cascade on checklist removal).
@@ -2435,8 +2431,7 @@ mod compatibility_tests {
     #[test]
     fn find_task_for_comment_resolves_owner_and_rejects_unknown_ids() {
         let dbh = open_test_db();
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Work", None)).unwrap();
-        let l1: i64 = load(&dbh, bid).lists[0].id;
+        let (_bid, l1) = create_board_with_list(&dbh, "Work");
         let t1: i64 = dbh.with_conn(|c| mutate::add_task(c, l1, "task")).unwrap();
 
         // A comment resolves to the card that owns it.
@@ -2461,8 +2456,7 @@ mod compatibility_tests {
 
         {
             let dbh = db::AppDb::open(&path).unwrap();
-            let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Persist", None)).unwrap();
-            let l1: i64 = load(&dbh, bid).lists[0].id;
+            let (bid, l1) = create_board_with_list(&dbh, "Persist");
             let t1: i64 = dbh.with_conn(|c| mutate::add_task(c, l1, "kept")).unwrap();
             assert!(load(&dbh, bid)
                 .lists[0]
@@ -2490,8 +2484,7 @@ mod compatibility_tests {
     #[test]
     fn move_list_renumbers_positions_densely() {
         let dbh = open_test_db();
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Moves", None)).unwrap();
-        let l1 = load(&dbh, bid).lists[0].id; // default "To Do"
+        let (bid, l1) = create_board_with_list(&dbh, "Moves");
         let l2: i64 = dbh.with_conn(|c| mutate::add_list(c, bid, "Second")).unwrap();
         let l3: i64 = dbh.with_conn(|c| mutate::add_list(c, bid, "Third")).unwrap();
         let order = |dbh: &db::AppDb| -> Vec<i64> {
@@ -2595,9 +2588,8 @@ mod compatibility_tests {
     #[test]
     fn move_list_to_another_board_keeps_cards_and_reindexes_source() {
         let dbh = open_test_db();
-        let source: i64 = dbh.with_conn(|c| mutate::create_board(c, "Source", None)).unwrap();
+        let (source, source_first) = create_board_with_list(&dbh, "Source");
         let target: i64 = dbh.with_conn(|c| mutate::create_board(c, "Target", None)).unwrap();
-        let source_first = load(&dbh, source).lists[0].id;
         let moved: i64 = dbh.with_conn(|c| mutate::add_list(c, source, "Move me")).unwrap();
         let card: i64 = dbh.with_conn(|c| mutate::add_task(c, moved, "Travels with list")).unwrap();
 
@@ -2614,8 +2606,7 @@ mod compatibility_tests {
     #[test]
     fn milestones_crud_counts_and_card_links_cascade() {
         let dbh = open_test_db();
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Mile", None)).unwrap();
-        let lid = load(&dbh, bid).lists[0].id;
+        let (_bid, lid) = create_board_with_list(&dbh, "Mile");
         let t1: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "ship it")).unwrap();
         dbh.with_conn(|c| mutate::toggle_done(c, t1)).unwrap(); // done card counts as done
 
@@ -2671,8 +2662,7 @@ mod compatibility_tests {
     fn calendar_and_report_queries_filter_correctly() {
         use taskitty_model::Task;
         let dbh = open_test_db();
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Calendar", None)).unwrap();
-        let lid = load(&dbh, bid).lists[0].id;
+        let (bid, lid) = create_board_with_list(&dbh, "Calendar");
 
         // t1: due date inside August 2026. t2: start date in July (outside window).
         let t1: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "due-in-aug")).unwrap();
@@ -2740,10 +2730,8 @@ mod compatibility_tests {
     fn calendar_tasks_scope_filters_by_board_tag_member() {
         use taskitty_model::Task;
         let dbh = open_test_db();
-        let bid_a: i64 = dbh.with_conn(|c| mutate::create_board(c, "Alpha", None)).unwrap();
-        let bid_b: i64 = dbh.with_conn(|c| mutate::create_board(c, "Beta", None)).unwrap();
-        let lid_a = load(&dbh, bid_a).lists[0].id;
-        let lid_b = load(&dbh, bid_b).lists[0].id;
+        let (bid_a, lid_a) = create_board_with_list(&dbh, "Alpha");
+        let (bid_b, lid_b) = create_board_with_list(&dbh, "Beta");
 
         // Two cards due in August 2026: one per board.
         let ta: i64 = dbh.with_conn(|c| mutate::add_task(c, lid_a, "alpha-card")).unwrap();
@@ -2788,8 +2776,7 @@ mod compatibility_tests {
     fn calendar_recurring_occurrences_expand_through_sql() {
         use taskitty_model::Task;
         let dbh = open_test_db();
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Recur", None)).unwrap();
-        let lid = load(&dbh, bid).lists[0].id;
+        let (_bid, lid) = create_board_with_list(&dbh, "Recur");
 
         // Weekly card anchored on Wed 2026-07-01 (due date), no end date.
         let t1: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "weekly-report")).unwrap();
@@ -2853,8 +2840,7 @@ mod compatibility_tests {
         use taskitty_model::Task;
         let dbh = open_test_db();
         // A card due in August so we can prove scope filters still narrow cards.
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Mile", None)).unwrap();
-        let lid = load(&dbh, bid).lists[0].id;
+        let (bid, lid) = create_board_with_list(&dbh, "Mile");
         let card_id: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "aug-card")).unwrap();
         let mut t = Task { id: card_id, list_id: lid, name: String::new(), has_due_date: true, ..Default::default() };
         t.due_datetime = Some("2026-08-15T10:30:00.000Z".to_string());
@@ -2906,8 +2892,7 @@ mod compatibility_tests {
     #[test]
     fn report_done_message_follows_completion_note_convention() {
         let dbh = open_test_db();
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Notes", None)).unwrap();
-        let lid = load(&dbh, bid).lists[0].id;
+        let (_bid, lid) = create_board_with_list(&dbh, "Notes");
 
         // t1 (UI flow): note written after done — the post-done comment wins.
         let t1: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "post-done note")).unwrap();
@@ -2956,8 +2941,7 @@ mod compatibility_tests {
     #[test]
     fn attachments_store_append_and_remove() {
         let dbh = open_test_db();
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Attach", None)).unwrap();
-        let lid = load(&dbh, bid).lists[0].id;
+        let (_bid, lid) = create_board_with_list(&dbh, "Attach");
         let tid: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "with file")).unwrap();
 
         // Upload stores the bytes and links them to the card.
@@ -3016,8 +3000,7 @@ mod compatibility_tests {
     #[test]
     fn image_attachments_become_covers_by_default() {
         let dbh = open_test_db();
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "CoverDefault", None)).unwrap();
-        let lid = load(&dbh, bid).lists[0].id;
+        let (_bid, lid) = create_board_with_list(&dbh, "CoverDefault");
         let tid: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "cover default")).unwrap();
 
         // Non-image uploads leave the cover untouched (card 213).
@@ -3047,8 +3030,7 @@ mod compatibility_tests {
     #[test]
     fn media_library_lists_uploads_and_removes_unlinked_images() {
         let dbh = open_test_db();
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Media", None)).unwrap();
-        let lid = load(&dbh, bid).lists[0].id;
+        let (_bid, lid) = create_board_with_list(&dbh, "Media");
         let tid: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "uses a cover")).unwrap();
 
         // Unlinked image rows are the media library (card 71); newest first.
@@ -3093,8 +3075,7 @@ mod compatibility_tests {
     #[test]
     fn comment_attachments_store_list_and_remove() {
         let dbh = open_test_db();
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "CommentAttach", None)).unwrap();
-        let lid = load(&dbh, bid).lists[0].id;
+        let (_bid, lid) = create_board_with_list(&dbh, "CommentAttach");
         let tid: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "with comment file")).unwrap();
         let cid: i64 = dbh.with_conn(|c| mutate::add_comment(c, tid, "review note")).unwrap();
 
@@ -3141,9 +3122,8 @@ mod compatibility_tests {
     #[test]
     fn workflow_flags_toggle_and_auto_move() {
         let dbh = open_test_db();
-        let bid: i64 = dbh.with_conn(|c| mutate::create_board(c, "Flow", None)).unwrap();
+        let (bid, lid) = create_board_with_list(&dbh, "Flow");
         let target: i64 = dbh.with_conn(|c| mutate::add_list(c, bid, "In progress")).unwrap();
-        let lid = load(&dbh, bid).lists[0].id;
 
         // Enable the board's auto-move rule for "doing".
         dbh.with_conn(|c| {

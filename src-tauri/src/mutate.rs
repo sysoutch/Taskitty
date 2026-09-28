@@ -15,21 +15,13 @@ fn next_position(conn: &Connection, sql: &str, param: i64) -> Result<i64, Error>
 
 // --- Boards ------------------------------------------------------------------
 
-/// Creates a board plus its initial "To Do" list (Unity's default).
+/// Creates an empty board. Callers that need a list must add one explicitly.
 pub fn create_board(conn: &Connection, name: &str, description: Option<&str>) -> Result<i64, Error> {
     conn.execute(
         "INSERT INTO board (name, description) VALUES (?1, ?2)",
         params![name, description],
     )?;
-    let board_id = conn.last_insert_rowid();
-
-    // Default list so the board is usable immediately.
-    let pos = next_position(conn, "SELECT COALESCE(MAX(position), -1) FROM list WHERE board_id = ?", board_id)?;
-    conn.execute(
-        "INSERT INTO list (board_id, position, name) VALUES (?, ?, ?)",
-        params![board_id, pos, "To Do"],
-    )?;
-    Ok(board_id)
+    Ok(conn.last_insert_rowid())
 }
 
 pub fn rename_board(conn: &Connection, board_id: i64, name: &str) -> Result<(), Error> {

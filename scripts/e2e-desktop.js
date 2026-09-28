@@ -103,6 +103,7 @@ async function main() {
 
     const suffix = pass.replace(/[^a-z0-9_-]/gi, "-");
     const boardName = `E2E ${suffix} board`;
+    const sourceListName = `E2E ${suffix} intake`;
     const listName = `E2E ${suffix} review`;
     const taskName = `E2E ${suffix} task`;
     const evidence = [];
@@ -361,18 +362,22 @@ async function main() {
     await cdp.eval(`(() => { const i=document.querySelector('.new-board input'); const s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; s.call(i,${quoted(boardName)}); i.dispatchEvent(new Event('input',{bubbles:true})); return true; })()`);
     await sleep(150);
     await cdp.eval("document.querySelector('.new-board-btn').click()");
-    await waitFor(cdp, `document.querySelector('.board-title-row h2')?.textContent === ${quoted(boardName)} && document.querySelectorAll('.list').length === 1`, "created board and default list");
+    await waitFor(cdp, `document.querySelector('.board-title-row h2')?.textContent === ${quoted(boardName)} && document.querySelectorAll('.list').length === 0`, "created empty board");
     evidence.push(await shot(cdp, 2, "board-created"));
+
+    await cdp.eval(`(() => { const i=document.querySelector('.new-list input'); const s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; s.call(i,${quoted(sourceListName)}); i.dispatchEvent(new Event('input',{bubbles:true})); return true; })()`);
+    await sleep(150);
+    await cdp.eval("document.querySelector('.new-list .btn.primary').click()");
+    await waitFor(cdp, `Array.from(document.querySelectorAll('.list .row-name')).some(n => n.textContent === ${quoted(sourceListName)}) && document.querySelectorAll('.list').length === 1`, "added source list");
+    evidence.push(await shot(cdp, 3, "list-added"));
 
     await cdp.eval(`(() => { const i=document.querySelector('.new-list input'); const s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; s.call(i,${quoted(listName)}); i.dispatchEvent(new Event('input',{bubbles:true})); return true; })()`);
     await sleep(150);
     await cdp.eval("document.querySelector('.new-list .btn.primary').click()");
-    await waitFor(cdp, `Array.from(document.querySelectorAll('.list .row-name')).some(n => n.textContent === ${quoted(listName)}) && document.querySelectorAll('.list').length === 2`, "added list");
-    evidence.push(await shot(cdp, 3, "list-added"));
-
-    await cdp.eval(`(() => { const list=Array.from(document.querySelectorAll('.list')).find(n=>n.querySelector('.row-name')?.textContent==='To Do'); const i=list.querySelector('.add-task input'); const s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; s.call(i,${quoted(taskName)}); i.dispatchEvent(new Event('input',{bubbles:true})); return true; })()`);
+    await waitFor(cdp, `Array.from(document.querySelectorAll('.list .row-name')).some(n => n.textContent === ${quoted(listName)}) && document.querySelectorAll('.list').length === 2`, "added target list");
+    await cdp.eval(`(() => { const list=Array.from(document.querySelectorAll('.list')).find(n=>n.querySelector('.row-name')?.textContent===${quoted(sourceListName)}); const i=list.querySelector('.add-task input'); const s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; s.call(i,${quoted(taskName)}); i.dispatchEvent(new Event('input',{bubbles:true})); return true; })()`);
     await sleep(150);
-    await cdp.eval("Array.from(document.querySelectorAll('.list')).find(n=>n.querySelector('.row-name')?.textContent==='To Do').querySelector('.add-card-btn').click()");
+    await cdp.eval(`Array.from(document.querySelectorAll('.list')).find(n=>n.querySelector('.row-name')?.textContent===${quoted(sourceListName)}).querySelector('.add-card-btn').click()`);
     await waitFor(cdp, `document.querySelector('.board-title-row h2')?.textContent === ${quoted(boardName)} && Array.from(document.querySelectorAll('.card-title')).some(n => n.textContent === ${quoted(taskName)}) && document.querySelectorAll('.list').length === 2`, "added task without losing board");
     evidence.push(await shot(cdp, 4, "task-added-board-intact"));
 
@@ -391,7 +396,7 @@ async function main() {
 
     await cdp.eval(`(() => {
         const card=Array.from(document.querySelectorAll('.card')).find(n=>n.querySelector('.card-title')?.textContent===${quoted(taskName)});
-        const target=Array.from(document.querySelectorAll('.list')).find(n=>n.querySelector('.row-name')?.textContent==='To Do').querySelector('.cards');
+        const target=Array.from(document.querySelectorAll('.list')).find(n=>n.querySelector('.row-name')?.textContent===${quoted(sourceListName)}).querySelector('.cards');
         const transfer=new DataTransfer();
         card.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:transfer}));
         target.dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true,dataTransfer:transfer}));
@@ -399,7 +404,7 @@ async function main() {
         card.dispatchEvent(new DragEvent('dragend',{bubbles:true,dataTransfer:transfer}));
         return true;
     })()`);
-    await waitFor(cdp, `Array.from(document.querySelectorAll('.list')).find(n=>n.querySelector('.row-name')?.textContent==='To Do')?.querySelector('.card-title')?.textContent===${quoted(taskName)}`, "task moved back to default list");
+    await waitFor(cdp, `Array.from(document.querySelectorAll('.list')).find(n=>n.querySelector('.row-name')?.textContent===${quoted(sourceListName)})?.querySelector('.card-title')?.textContent===${quoted(taskName)}`, "task moved back to source list");
     evidence.push(await shot(cdp, 6, "task-moved-back"));
 
     await cdp.eval(`Array.from(document.querySelectorAll('.card')).find(n=>n.querySelector('.card-title')?.textContent===${quoted(taskName)}).click()`);
