@@ -33,6 +33,7 @@ rustls = { workspace = true } # opt-in TLS companion endpoint (task 194)
 tokio-rustls = { workspace = true }
 rustls-pemfile = { workspace = true }
 rcgen = { workspace = true } # self-signed cert for the TLS companion endpoint
+sha2 = { workspace = true }
 taskitty-model = { workspace = true }
 
 [dev-dependencies]

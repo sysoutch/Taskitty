@@ -5,6 +5,7 @@
 use keyring::Entry;
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{path::PathBuf, time::Duration};
 
 const KEYRING_SERVICE: &str = "Taskitty shared workspace";
@@ -47,6 +48,18 @@ struct UploadSession { id: String, chunk_bytes: usize }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct CacheMetadata {
     revision: i64,
+    /// Digest of the exact snapshot downloaded or successfully pushed at this
+    /// revision. Old metadata has no digest and is intentionally not assumed
+    /// clean when a pull could discard local work.
+    #[serde(default)]
+    snapshot_sha256: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct OnlineWorkspaceFetch {
+    pub workspace: OnlineWorkspace,
+    pub local_revision: i64,
+    pub remote_changed: bool,
 }
 
 fn settings_path() -> PathBuf {
@@ -138,6 +151,19 @@ pub async fn list_workspaces() -> Result<Vec<OnlineWorkspace>, String> {
     response(client()?.get(format!("{base_url}/v1/workspaces")).bearer_auth(token)).await
 }
 
+/// Fetches only the small workspace index, never the SQLite snapshot. This is
+/// safe to call before a pull and tells the UI whether a download is needed.
+pub async fn fetch_workspace(id: &str) -> Result<OnlineWorkspaceFetch, String> {
+    let workspace = list_workspaces().await?.into_iter().find(|item| item.id == id)
+        .ok_or_else(|| "this online workspace no longer exists or is not shared with this account".to_string())?;
+    let local_revision = cached_revision(id)?;
+    Ok(OnlineWorkspaceFetch {
+        remote_changed: workspace.revision != local_revision,
+        workspace,
+        local_revision,
+    })
+}
+
 /// Permanently removes a remote workspace owned by the signed-in user. This
 /// deliberately does not touch its local cache or source SQLite file.
 pub async fn delete_workspace(id: &str) -> Result<(), String> {
@@ -191,7 +217,7 @@ fn cache_metadata_path(id: &str) -> Result<PathBuf, String> {
     Ok(cache_path(id)?.with_extension("sync.json"))
 }
 
-pub fn cached_revision(id: &str) -> Result<i64, String> {
+fn cached_metadata(id: &str) -> Result<CacheMetadata, String> {
     let path = cache_metadata_path(id)?;
     let metadata: CacheMetadata = std::fs::read_to_string(&path)
         .map_err(|_| "this online cache has no revision metadata; download it again before syncing".to_string())
@@ -199,13 +225,29 @@ pub fn cached_revision(id: &str) -> Result<i64, String> {
     if metadata.revision < 1 {
         return Err("this online cache has an invalid revision; download it again before syncing".into());
     }
-    Ok(metadata.revision)
+    Ok(metadata)
 }
 
-pub fn save_cached_revision(id: &str, revision: i64) -> Result<(), String> {
+pub fn cached_revision(id: &str) -> Result<i64, String> {
+    Ok(cached_metadata(id)?.revision)
+}
+
+fn snapshot_sha256(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+pub fn cache_matches_snapshot(id: &str, bytes: &[u8]) -> Result<bool, String> {
+    let metadata = cached_metadata(id)?;
+    if metadata.snapshot_sha256.is_empty() {
+        return Err("this online cache predates local-change tracking; push it or download it again before pulling remote changes".into());
+    }
+    Ok(metadata.snapshot_sha256 == snapshot_sha256(bytes))
+}
+
+pub fn save_cached_revision(id: &str, revision: i64, bytes: &[u8]) -> Result<(), String> {
     if revision < 1 { return Err("shared service returned an invalid workspace revision".into()); }
     let path = cache_metadata_path(id)?;
-    let bytes = serde_json::to_vec(&CacheMetadata { revision })
+    let bytes = serde_json::to_vec(&CacheMetadata { revision, snapshot_sha256: snapshot_sha256(bytes) })
         .map_err(|error| format!("could not encode online cache revision: {error}"))?;
     std::fs::write(&path, bytes)
         .map_err(|error| format!("could not save online cache revision: {error}"))
@@ -223,6 +265,6 @@ pub fn replace_cache(id: &str, revision: i64, bytes: &[u8]) -> Result<PathBuf, S
         std::fs::rename(&cache, backup).map_err(|error| format!("could not back up local online cache: {error}"))?;
     }
     std::fs::rename(&temp, &cache).map_err(|error| format!("could not activate downloaded workspace: {error}"))?;
-    save_cached_revision(id, revision)?;
+    save_cached_revision(id, revision, bytes)?;
     Ok(cache)
 }

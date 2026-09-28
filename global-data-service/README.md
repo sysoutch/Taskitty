@@ -180,6 +180,14 @@ client reloads its shared board graph only after that revision changes. A proper
 desktop change feed is tracked as follow-up work rather than risking a blind
 snapshot overwrite.
 
+Desktop **Fetch** reads only the current shared-workspace revision. **Pull**
+downloads a newer snapshot only when the active cache still matches the
+snapshot last downloaded or successfully pushed; if both the desktop and the
+service changed, Pull stops with a conflict instead of replacing either copy.
+If an online workspace was deleted elsewhere, its retained desktop cache is
+shown as a deleted online copy and can be selected to create a new online
+workspace after the service confirms the old remote ID is absent.
+
 In Settings > Online workspaces, enter the new shared-workspace name and choose
 one of the registered **local** workspaces as its source. Taskitty uses
 SQLite's backup API to copy that selected database without deleting, moving, or

@@ -11,7 +11,7 @@
 //!   they mirror the SQLite columns.
 
 use js_sys::{Function, Object};
-use serde::de::DeserializeOwned;
+use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{Map, Value};
 use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, FlowChart, List, MediaItem, Member, MindMapThought, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
 use wasm_bindgen::{prelude::*, JsCast};
@@ -1332,6 +1332,25 @@ pub async fn delete_online_workspace(workspace_id: String) -> Result<(), String>
 
 pub async fn push_online_workspace(workspace_id: String) -> Result<OnlineWorkspace, String> {
     invoke("push_online_workspace", one("workspaceId", Value::String(workspace_id))).await
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineWorkspaceFetch {
+    pub workspace: OnlineWorkspace,
+    pub local_revision: i64,
+    pub remote_changed: bool,
+}
+
+/// Reads only the shared service revision; it does not download a snapshot.
+pub async fn fetch_online_workspace(workspace_id: String) -> Result<OnlineWorkspaceFetch, String> {
+    invoke("fetch_online_workspace", one("workspaceId", Value::String(workspace_id))).await
+}
+
+/// Safely downloads a newer snapshot. The backend rejects it if local and
+/// remote changes coexist, rather than silently replacing either copy.
+pub async fn pull_online_workspace(workspace_id: String) -> Result<OnlineWorkspace, String> {
+    invoke("pull_online_workspace", one("workspaceId", Value::String(workspace_id))).await
 }
 
 /// Uploads the active workspace only when it is an online cache. `None` means

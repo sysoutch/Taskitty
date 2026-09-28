@@ -9025,6 +9025,13 @@ select.sr-only {
   gap: 7px;
 }
 
+.online-workspace-sync-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+}
+
 .settings-tasks-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

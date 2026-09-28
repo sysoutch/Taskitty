@@ -1189,13 +1189,13 @@ fn active_workspace_snapshot(state: &State<'_, AppState>) -> Result<Vec<u8>, Str
 /// Takes a safe SQLite backup from a registered *local* workspace. The chosen
 /// source can be inactive, avoiding a surprising workspace switch merely to
 /// publish it online.
-fn local_workspace_snapshot(path: &str, state: &State<'_, AppState>) -> Result<Vec<u8>, String> {
+fn local_workspace_snapshot(path: &str, allow_deleted_online_cache: bool, state: &State<'_, AppState>) -> Result<Vec<u8>, String> {
     let source = std::path::PathBuf::from(path.trim());
     let registry = workspace::Registry::load(&workspace::registry_file());
     if !registry.workspaces.iter().any(|candidate| workspace::same_path_str(candidate, &source.to_string_lossy())) {
         return Err("select a registered local workspace".into());
     }
-    if workspace::is_online_cache_path(&source) {
+    if workspace::is_online_cache_path(&source) && !allow_deleted_online_cache {
         return Err("an online cache cannot be used to create another online workspace".into());
     }
     workspace::validate_taskitty_db(&source)?;
@@ -1217,7 +1217,17 @@ async fn create_online_workspace(
     source_workspace_path: String,
     state: State<'_, AppState>,
 ) -> Result<workspace::WorkspaceEntry, String> {
-    let snapshot = local_workspace_snapshot(&source_workspace_path, &state)?;
+    let source = std::path::Path::new(source_workspace_path.trim());
+    let allow_deleted_online_cache = if workspace::is_online_cache_path(source) {
+        let Some(id) = source.file_stem().and_then(|stem| stem.to_str()) else {
+            return Err("online cache path has an invalid workspace id".into());
+        };
+        if online_workspace::list_workspaces().await?.iter().any(|remote| remote.id == id) {
+            return Err("an existing online cache cannot be used to create another online workspace".into());
+        }
+        true
+    } else { false };
+    let snapshot = local_workspace_snapshot(&source_workspace_path, allow_deleted_online_cache, &state)?;
     let remote = online_workspace::create_workspace(name, snapshot.clone()).await?;
     let cache = online_workspace::replace_cache(&remote.id, remote.revision, &snapshot)?;
     let cache_path = cache.to_string_lossy().into_owned();
@@ -1305,8 +1315,71 @@ async fn push_online_workspace(
     }
     let snapshot = active_workspace_snapshot(&state)?;
     let expected_revision = online_workspace::cached_revision(&workspace_id)?;
-    let remote = online_workspace::push_workspace(&workspace_id, expected_revision, snapshot).await?;
-    online_workspace::save_cached_revision(&workspace_id, remote.revision)?;
+    let remote = online_workspace::push_workspace(&workspace_id, expected_revision, snapshot.clone()).await?;
+    online_workspace::save_cached_revision(&workspace_id, remote.revision, &snapshot)?;
+    Ok(remote)
+}
+
+/// Fetches the remote revision only. It never downloads or writes a snapshot,
+/// so people can inspect whether a pull is needed without risking local work.
+#[tauri::command]
+async fn fetch_online_workspace(
+    workspace_id: String,
+    state: State<'_, AppState>,
+) -> Result<online_workspace::OnlineWorkspaceFetch, String> {
+    let cache = online_workspace::cache_path(&workspace_id)?;
+    let active = { state.db.lock().unwrap_or_else(|e| e.into_inner()).path.clone() };
+    if !workspace::same_path_str(&active.to_string_lossy(), &cache.to_string_lossy()) {
+        return Err("open this online workspace before fetching changes".into());
+    }
+    online_workspace::fetch_workspace(&workspace_id).await
+}
+
+/// Downloads and activates a newer remote snapshot only when this cache is
+/// unchanged since its last download/push. A changed local cache is a real
+/// conflict: replacing it would silently lose desktop work, so the user must
+/// push or resolve that situation first.
+#[tauri::command]
+async fn pull_online_workspace(
+    workspace_id: String,
+    state: State<'_, AppState>,
+) -> Result<online_workspace::OnlineWorkspace, String> {
+    let cache = online_workspace::cache_path(&workspace_id)?;
+    let active = { state.db.lock().unwrap_or_else(|e| e.into_inner()).path.clone() };
+    if !workspace::same_path_str(&active.to_string_lossy(), &cache.to_string_lossy()) {
+        return Err("open this online workspace before pulling changes".into());
+    }
+    let fetched = online_workspace::fetch_workspace(&workspace_id).await?;
+    if !fetched.remote_changed {
+        return Ok(fetched.workspace);
+    }
+    let (remote, snapshot) = online_workspace::download_workspace(&workspace_id).await?;
+    // Check after the network awaits, so an edit made while downloading is
+    // still protected rather than being overwritten by the replacement.
+    let local = active_workspace_snapshot(&state)?;
+    if !online_workspace::cache_matches_snapshot(&workspace_id, &local)? {
+        return Err("pull stopped: this desktop cache has local changes and the remote workspace also changed. Push your changes first, or resolve the conflict without overwriting either copy.".into());
+    }
+
+    // Windows cannot replace a SQLite file while the active connection holds
+    // it open. Detach in-memory state first, then replace the cache and reopen
+    // it through the normal switching path. The old file is backed up by
+    // replace_cache and was proven unchanged above.
+    {
+        let mut db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        if !workspace::same_path_str(&db.path.to_string_lossy(), &cache.to_string_lossy()) {
+            return Err("the active workspace changed while pulling; no files were replaced".into());
+        }
+        *db = AppDb::open(&workspace::default_db_path())
+            .map_err(|error| format!("could not prepare the remote workspace pull: {error}"))?;
+    }
+    let cache = online_workspace::replace_cache(&remote.id, remote.revision, &snapshot)?;
+    let cache_path = cache.to_string_lossy().into_owned();
+    switch_workspace(cache_path.clone(), state.clone())?;
+    let registry_file = workspace::registry_file();
+    let mut registry = workspace::Registry::load(&registry_file);
+    workspace::set_display_name(&mut registry, &cache_path, &remote.name)?;
+    registry.save(&registry_file)?;
     Ok(remote)
 }
 
@@ -1331,8 +1404,8 @@ async fn sync_active_online_workspace(
     }
     let snapshot = active_workspace_snapshot(&state)?;
     let expected_revision = online_workspace::cached_revision(&id)?;
-    let remote = online_workspace::push_workspace(&id, expected_revision, snapshot).await?;
-    online_workspace::save_cached_revision(&id, remote.revision)?;
+    let remote = online_workspace::push_workspace(&id, expected_revision, snapshot.clone()).await?;
+    online_workspace::save_cached_revision(&id, remote.revision, &snapshot)?;
     Ok(Some(remote))
 }
 
@@ -1899,7 +1972,7 @@ pub fn run() {
             link_card_to_milestone, unlink_card_from_milestone,
             calendar_tasks, list_all_tags, get_report_tasks, get_outlook_tasks,
             list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, set_workspace_group_style, delete_workspace_group, assign_workspace_to_group, toggle_workspace_favorite, create_workspaces_from_dir,
-            online_service_settings, save_online_service_settings, list_online_workspaces, create_online_workspace, open_online_workspace, delete_online_workspace, push_online_workspace, sync_active_online_workspace,
+            online_service_settings, save_online_service_settings, list_online_workspaces, create_online_workspace, open_online_workspace, delete_online_workspace, push_online_workspace, fetch_online_workspace, pull_online_workspace, sync_active_online_workspace,
             api_status, api_start, api_stop, api_token,
             companion_status, companion_set_enabled, companion_pairing_start, companion_pairing_cancel, companion_device_revoke,
         ])
