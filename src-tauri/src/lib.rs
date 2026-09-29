@@ -1258,26 +1258,21 @@ async fn create_online_workspace(
         }
         true
     } else { false };
-    let source_has_managed_attachments = if workspace::same_path_str(
+    let source_managed_objects = if workspace::same_path_str(
         &state.db.lock().unwrap_or_else(|e| e.into_inner()).path.to_string_lossy(),
         &source_workspace_path,
     ) {
         let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
-        !db.with_conn(|connection| crate::attachment_store::managed_objects(connection))
+        db.with_conn(|connection| crate::attachment_store::managed_objects(connection))
             .map_err(|error| format!("could not inspect local attachments: {error}"))?
-            .is_empty()
     } else {
         let connection = Connection::open(source)
             .map_err(|error| format!("could not inspect selected local workspace attachments: {error}"))?;
-        !crate::attachment_store::managed_objects(&connection)
+        crate::attachment_store::managed_objects(&connection)
             .map_err(|error| format!("could not inspect local attachments: {error}"))?
-            .is_empty()
     };
-    if source_has_managed_attachments {
-        return Err("this local workspace uses filesystem attachments. Its first online upload needs the pending staged attachment-transfer protocol; keep it local for now.".into());
-    }
     let snapshot = local_workspace_snapshot(&source_workspace_path, allow_deleted_online_cache, &state)?;
-    let remote = online_workspace::create_workspace(name, snapshot.clone()).await?;
+    let remote = online_workspace::create_workspace(name, snapshot.clone(), source_managed_objects).await?;
     let cache = online_workspace::replace_cache(&remote.id, remote.revision, &snapshot)?;
     let cache_path = cache.to_string_lossy().into_owned();
     switch_workspace(cache_path.clone(), state.clone())?;

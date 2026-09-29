@@ -80,13 +80,14 @@ the matching object before rendering it.
   push would create snapshot references to sidecar objects the service has not
   received. For the current single-user testing model, migrate the local source
   first. Desktop push now uploads only missing verified sidecar hashes before
-  committing an *existing* online cache snapshot. The initial conversion of a
-  migrated local source still needs a staged initial-object protocol; desktop
-  now rejects that conversion with an explicit message rather than creating a
-  remotely broken workspace.
+  committing an *existing* online cache snapshot. First-time conversion now
+  stages each local managed object under the private upload ID, verifies every
+  snapshot key at completion, and promotes the objects plus manifest with the
+  new workspace. Direct JSON creation refuses managed attachment keys so it
+  cannot bypass the staged path.
 - Not implemented: managed-object creation for newly attached desktop files,
-  object download during pull, first-time workspace creation with managed
-  objects, Android cache support, browser uploads, and garbage collection.
+  object download during pull, Android cache support, browser uploads, and
+  garbage collection.
 
 ## Security and operations
 

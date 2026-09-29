@@ -199,13 +199,13 @@ pub async fn delete_workspace(id: &str) -> Result<(), String> {
     else { let status = reply.status(); let body = reply.text().await.unwrap_or_default(); Err(format!("shared service returned {status}: {}", body.chars().take(300).collect::<String>())) }
 }
 
-pub async fn create_workspace(name: String, snapshot: Vec<u8>) -> Result<OnlineWorkspace, String> {
+pub async fn create_workspace(name: String, snapshot: Vec<u8>, initial_objects: Vec<(String, Vec<u8>)>) -> Result<OnlineWorkspace, String> {
     if name.trim().is_empty() { return Err("online workspace name cannot be empty".into()); }
-    upload_workspace(snapshot, serde_json::json!({"name": name.trim()})).await
+    upload_workspace(snapshot, serde_json::json!({"name": name.trim()}), initial_objects).await
 }
 
 pub async fn push_workspace(id: &str, expected_revision: i64, snapshot: Vec<u8>) -> Result<OnlineWorkspace, String> {
-    upload_workspace(snapshot, serde_json::json!({"workspace_id": id, "expected_revision": expected_revision})).await
+    upload_workspace(snapshot, serde_json::json!({"workspace_id": id, "expected_revision": expected_revision}), Vec::new()).await
 }
 
 /// Uploads only managed attachment objects which are absent from the service
@@ -244,11 +244,27 @@ pub async fn upload_missing_assets(id: &str, objects: Vec<(String, Vec<u8>)>) ->
     Ok(uploaded)
 }
 
-async fn upload_workspace(snapshot: Vec<u8>, mut details: serde_json::Value) -> Result<OnlineWorkspace, String> {
+async fn upload_workspace(snapshot: Vec<u8>, mut details: serde_json::Value, staged_objects: Vec<(String, Vec<u8>)>) -> Result<OnlineWorkspace, String> {
     if snapshot.is_empty() || snapshot.len() > 100 * 1024 * 1024 { return Err("workspace snapshot is too large (maximum 100 MiB)".into()); }
     let (base_url, token) = configured_token()?;
     details["total_bytes"] = serde_json::json!(snapshot.len());
     let session: UploadSession = response(client()?.post(format!("{base_url}/v1/workspace-uploads")).bearer_auth(&token).json(&details)).await?;
+    for (hash, bytes) in staged_objects {
+        if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+            return Err("managed attachment has an invalid SHA-256 key".into());
+        }
+        let reply = client()?.put(format!("{base_url}/v1/workspace-uploads/{}/assets/{hash}", session.id))
+            .bearer_auth(&token)
+            .body(bytes)
+            .send()
+            .await
+            .map_err(|error| format!("shared service is unreachable while staging an attachment: {error}"))?;
+        if !reply.status().is_success() {
+            let status = reply.status();
+            let body = reply.text().await.unwrap_or_default();
+            return Err(format!("shared service rejected staged attachment with {status}: {}", body.chars().take(300).collect::<String>()));
+        }
+    }
     let chunk_bytes = session.chunk_bytes.min(UPLOAD_CHUNK_BYTES).max(1);
     for (index, chunk) in snapshot.chunks(chunk_bytes).enumerate() {
         let reply = client()?.put(format!("{base_url}/v1/workspace-uploads/{}/chunks/{index}", session.id)).bearer_auth(&token).body(chunk.to_vec()).send().await

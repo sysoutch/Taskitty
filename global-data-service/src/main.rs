@@ -348,6 +348,9 @@ fn asset_path(root: &std::path::Path, workspace_id: Uuid, hash: &str) -> PathBuf
     // influence a filesystem component other than a UUID or canonical digest.
     root.join(workspace_id.to_string()).join(hash)
 }
+fn upload_asset_path(root: &std::path::Path, upload_id: Uuid, hash: &str) -> PathBuf {
+    root.join(".staging").join(upload_id.to_string()).join(hash)
+}
 async fn workspace_role(db: &PgPool, workspace_id: Uuid, user_id: Uuid) -> ApiResult<String> {
     sqlx::query_scalar(
         "SELECT role FROM shared_workspace_member WHERE workspace_id=$1 AND user_id=$2",
@@ -464,6 +467,87 @@ async fn put_shared_workspace_asset(
         .bind(id).bind(&asset.sha256).bind(asset.byte_len).execute(&state.db).await
         .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not save workspace attachment manifest".into()))?;
     Ok((StatusCode::CREATED, Json(asset)))
+}
+
+/// Stages an object for a new workspace upload. It is not visible through the
+/// workspace manifest and cannot be read by another member; completion moves
+/// only the hashes referenced by the submitted snapshot into the new workspace.
+async fn put_workspace_upload_asset(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path((upload_id, hash)): Path<(Uuid, String)>,
+    body: Bytes,
+) -> ApiResult<StatusCode> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    let hash = normalized_asset_hash(&hash)?;
+    if body.is_empty() || body.len() > MAX_SHARED_ASSET_BYTES {
+        return Err(bad("attachment must be between 1 byte and 50 MiB"));
+    }
+    if asset_hash(&body) != hash {
+        return Err(bad("attachment bytes do not match the SHA-256 path"));
+    }
+    let owner: Option<Uuid> =
+        sqlx::query_scalar("SELECT user_id FROM shared_workspace_upload WHERE id=$1")
+            .bind(upload_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|_| {
+                ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "could not load workspace upload".into(),
+                )
+            })?;
+    if owner != Some(user.sub) {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "workspace upload not found".into(),
+        ));
+    }
+    let path = upload_asset_path(&state.asset_root, upload_id, hash);
+    let directory = path.parent().ok_or_else(|| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not prepare attachment staging".into(),
+        )
+    })?;
+    std::fs::create_dir_all(directory).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not create attachment staging".into(),
+        )
+    })?;
+    if path.exists() {
+        let existing = std::fs::read(&path).map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not read staged attachment".into(),
+            )
+        })?;
+        if asset_hash(&existing) != hash {
+            return Err(ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "staged attachment failed its integrity check".into(),
+            ));
+        }
+    } else {
+        let temporary = directory.join(format!(".{hash}.{}.uploading", Uuid::new_v4()));
+        std::fs::write(&temporary, &body).map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not stage workspace attachment".into(),
+            )
+        })?;
+        std::fs::rename(&temporary, &path).map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not finalize staged attachment".into(),
+            )
+        })?;
+    }
+    sqlx::query("INSERT INTO shared_workspace_upload_asset (upload_id,sha256,byte_len) VALUES ($1,$2,$3) ON CONFLICT (upload_id,sha256) DO NOTHING")
+        .bind(upload_id).bind(hash).bind(body.len() as i64).execute(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not save staged attachment manifest".into()))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn get_shared_workspace_asset(
@@ -1018,6 +1102,11 @@ async fn create_workspace(
     let user = authenticated(&headers, &state.jwt_secret)?;
     let name = validate_workspace_name(&input.name)?.to_string();
     let snapshot = decode_snapshot(&input.snapshot_base64)?;
+    if !snapshot_managed_asset_hashes(&snapshot)?.is_empty() {
+        return Err(bad(
+            "workspace snapshots with managed attachments must use the staged upload endpoint",
+        ));
+    }
     let id = Uuid::new_v4();
     let mut tx = state.db.begin().await.map_err(|_| {
         ApiError(
@@ -1174,9 +1263,48 @@ async fn complete_workspace_upload(
     } else {
         let name = name.expect("validated at start");
         let workspace_id = Uuid::new_v4();
+        let asset_hashes = snapshot_managed_asset_hashes(&snapshot)?;
+        for hash in &asset_hashes {
+            let staged: Option<i64> = sqlx::query_scalar(
+                "SELECT byte_len FROM shared_workspace_upload_asset WHERE upload_id=$1 AND sha256=$2",
+            )
+            .bind(id)
+            .bind(hash)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not verify staged attachments".into()))?;
+            let Some(byte_len) = staged else {
+                return Err(bad(
+                    "workspace snapshot references an attachment that was not staged",
+                ));
+            };
+            let bytes = std::fs::read(upload_asset_path(&state.asset_root, id, hash))
+                .map_err(|_| bad("a staged attachment is missing"))?;
+            if bytes.len() as i64 != byte_len || asset_hash(&bytes) != hash.as_str() {
+                return Err(bad("a staged attachment failed its integrity check"));
+            }
+        }
         let result = sqlx::query_as::<_, WorkspaceSummary>("INSERT INTO shared_workspace (id,owner_id,name,snapshot) VALUES ($1,$2,$3,$4) RETURNING id,name,revision,'owner'::TEXT AS role,owner_id,created_at,updated_at")
             .bind(workspace_id).bind(user.sub).bind(name).bind(snapshot).fetch_one(&mut *tx).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not create workspace".into()))?;
         sqlx::query("INSERT INTO shared_workspace_member (workspace_id,user_id,role) VALUES ($1,$2,'owner')").bind(workspace_id).bind(user.sub).execute(&mut *tx).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not create workspace owner membership".into()))?;
+        for hash in &asset_hashes {
+            let byte_len: i64 = sqlx::query_scalar("SELECT byte_len FROM shared_workspace_upload_asset WHERE upload_id=$1 AND sha256=$2")
+                .bind(id).bind(hash).fetch_one(&mut *tx).await
+                .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not save workspace attachment manifest".into()))?;
+            sqlx::query("INSERT INTO shared_workspace_asset (workspace_id,sha256,byte_len) VALUES ($1,$2,$3)")
+                .bind(workspace_id).bind(hash).bind(byte_len).execute(&mut *tx).await
+                .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not save workspace attachment manifest".into()))?;
+        }
+        if !asset_hashes.is_empty() {
+            let staging = state.asset_root.join(".staging").join(id.to_string());
+            let destination = state.asset_root.join(workspace_id.to_string());
+            std::fs::rename(&staging, &destination).map_err(|_| {
+                ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "could not promote staged workspace attachments".into(),
+                )
+            })?;
+        }
         result
     };
     sqlx::query("DELETE FROM shared_workspace_upload WHERE id=$1")
@@ -2072,6 +2200,11 @@ async fn main() {
             "/v1/workspace-uploads/{id}/chunks/{index}",
             axum::routing::put(upload_workspace_chunk)
                 .layer(DefaultBodyLimit::max(WORKSPACE_UPLOAD_CHUNK_BYTES)),
+        )
+        .route(
+            "/v1/workspace-uploads/{id}/assets/{hash}",
+            axum::routing::put(put_workspace_upload_asset)
+                .layer(DefaultBodyLimit::max(MAX_SHARED_ASSET_BYTES)),
         )
         .route(
             "/v1/workspace-uploads/{id}/complete",
