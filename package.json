@@ -77,7 +77,7 @@
     "urage-blog:publish": "node .agents/skills/urage-blog/scripts/urage-blog-launcher.cjs publish",
     "urage-blog:list": "node .agents/skills/urage-blog/scripts/urage-blog-launcher.cjs list",
     "big-files": "node scripts/big-files.mjs",
-    "global-data:password": "node global-data-service/scripts/generate-password.mjs"
+    "taskitty-server:password": "node ../taskitty-server/scripts/generate-password.mjs"
   },
   "devDependencies": {
     "sass": "^1.103.1",

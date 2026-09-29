@@ -1,3 +1,7 @@
+> **Repository move note (2026-09-30):** The former in-tree `global-data-service/` is now the independent sibling repository `../taskitty-server/` inside `taskitty-suite/`. Older entries below retain the former path as historical context; do not use it for current commands.
+
+> **Workspace selector grouping (2026-09-30):** The desktop sidebar now retains the visual hierarchical group filter and adds titled, alphabetically sorted workspace sections in the switcher. Favourites are first within their own group, with ungrouped workspaces last. Targeted selector tests pass; desktop WebView visual acceptance remains pending.
+
 # Active Context — Taskitty (Rust)
 
 _Last updated: 2026-09-29_

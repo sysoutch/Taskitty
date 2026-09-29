@@ -613,7 +613,12 @@ pub fn workspace_group_picker_entries(
         seen: &mut HashSet<i64>,
         out: &mut Vec<(crate::ipc::WorkspaceGroup, usize)>,
     ) {
-        for group in groups.iter().filter(|group| group.parent_id == parent_id) {
+        let mut siblings: Vec<_> = groups
+            .iter()
+            .filter(|group| group.parent_id == parent_id)
+            .collect();
+        siblings.sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+        for group in siblings {
             if !seen.insert(group.id) {
                 continue;
             }
@@ -627,7 +632,12 @@ pub fn workspace_group_picker_entries(
     visit(groups, None, 0, &mut seen, &mut out);
     // Registry writes reject cycles, but keep the selector recoverable if an
     // older hand-edited registry contains one or a missing parent id.
-    for group in groups {
+    let mut orphans: Vec<_> = groups
+        .iter()
+        .filter(|group| !seen.contains(&group.id))
+        .collect();
+    orphans.sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+    for group in orphans {
         if seen.insert(group.id) {
             out.push((group.clone(), 0));
         }
@@ -641,6 +651,58 @@ pub fn favorites_first(list: Vec<crate::ipc::WorkspaceEntry>) -> Vec<crate::ipc:
     let mut out = list;
     out.sort_by_key(|w| !w.favorite); // false (favorites) sorts before true
     out
+}
+
+/// Builds the actual workspace switcher's titled sections. Native `<optgroup>`
+/// labels work with keyboard navigation and screen readers while avoiding the
+/// lossy slash-prefixed flat list. Folder titles are full paths, so identically
+/// named child folders remain distinguishable.
+pub fn workspace_select_groups(
+    list: Vec<crate::ipc::WorkspaceEntry>,
+    groups: &[crate::ipc::WorkspaceGroup],
+) -> Vec<(String, Vec<crate::ipc::WorkspaceEntry>)> {
+    let mut buckets: Vec<(Option<i64>, String, Vec<crate::ipc::WorkspaceEntry>)> = Vec::new();
+    for workspace in list {
+        let (group_id, label) = match workspace.group_id {
+            None => (None, "Ungrouped workspaces".to_string()),
+            Some(id) => {
+                let path = crate::workspace::group_path(groups, id);
+                let label = if path.is_empty() {
+                    format!("Unavailable group #{id}")
+                } else {
+                    path
+                };
+                (Some(id), label)
+            }
+        };
+        if let Some((_, _, entries)) = buckets.iter_mut().find(|(id, _, _)| *id == group_id) {
+            entries.push(workspace);
+        } else {
+            buckets.push((group_id, label, vec![workspace]));
+        }
+    }
+
+    // Named folders first, alphabetized by their visible path; ungrouped is a
+    // deliberate final catch-all so it does not split related project folders.
+    buckets.sort_by(|(left_id, left_label, _), (right_id, right_label, _)| {
+        left_id
+            .is_none()
+            .cmp(&right_id.is_none())
+            .then_with(|| left_label.to_lowercase().cmp(&right_label.to_lowercase()))
+    });
+    for (_, _, entries) in &mut buckets {
+        entries.sort_by(|left, right| {
+            right
+                .favorite
+                .cmp(&left.favorite)
+                .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+                .then_with(|| left.path.to_lowercase().cmp(&right.path.to_lowercase()))
+        });
+    }
+    buckets
+        .into_iter()
+        .map(|(_, label, entries)| (label, entries))
+        .collect()
 }
 
 /// Reloads the list of known workspaces, their named groups and the active workspace's name.
@@ -4635,39 +4697,42 @@ fn Sidebar(m: AppModel) -> impl IntoView {
                             let m2 = m.clone();
                             leptos::task::spawn_local(async move { switch_to_workspace(m2, path).await });
                         }>
-                        // Card 171: keyed by workspace path so each <option> node survives group-filter
-                        // changes. The browser's native selection state lives on the option element, so a
-                        // surviving (possibly moved) node keeps the active workspace visibly selected;
-                        // positional node reuse would instead leave a stale selection on an option that
-                        // now carries different data.
-                        <For
-                            each=move || {
-                                let list = m.workspaces.get();
-                                let groups = m.workspace_groups.get();
-                                let mut entries = workspaces_for_group_filter(&list, &groups, effective_group_filter(&groups, ws_group_filter.get()));
-                                // Keep the active workspace selectable even when the group filter excludes it.
-                                if let Some(active) = list.iter().find(|w| w.active).cloned() {
-                                    if !entries.iter().any(|e| e.path == active.path) { entries.push(active); }
+                        // Grouped native options preserve keyboard behavior while showing each
+                        // workspace beneath a titled, full-path folder section.
+                        {move || {
+                            let list = m.workspaces.get();
+                            let groups = m.workspace_groups.get();
+                            let mut entries = workspaces_for_group_filter(
+                                &list,
+                                &groups,
+                                effective_group_filter(&groups, ws_group_filter.get()),
+                            );
+                            // Keep the active workspace available when a temporary folder filter
+                            // excludes it; its own titled section makes that exception explicit.
+                            if let Some(active) = list.iter().find(|w| w.active).cloned() {
+                                if !entries.iter().any(|entry| entry.path == active.path) {
+                                    entries.push(active);
                                 }
-                                // Card 189: favorited workspaces are pinned at the top.
-                                favorites_first(entries)
                             }
-                            key=move |w: &crate::ipc::WorkspaceEntry| w.path.clone()
-                            children=move |w: crate::ipc::WorkspaceEntry| {
-                                // Card 189: a keyed For memoizes each option node per path, so the label
-                                // must not trust the captured `w` — re-read the current entry reactively,
-                                // otherwise a favorite flip moves the (stale) node without updating its text.
-                                let value_path = w.path.clone();
-                                let lookup_path = w.path.clone();
-                                let fallback_name = w.name;
-                                view! { <option value=value_path>
-                                    { move || m.workspaces.get().iter()
-                                        .find(|e| e.path == lookup_path)
-                                        .map(|e| if e.favorite { format!("★ {}", e.name) } else { e.name.clone() })
-                                        .unwrap_or_else(|| fallback_name.clone()) }
-                                </option> }
-                            }
-                        />
+                            workspace_select_groups(entries, &groups)
+                                .into_iter()
+                                .map(|(label, entries)| {
+                                    view! {
+                                        <optgroup label=label>
+                                            {entries.into_iter().map(|entry| {
+                                                let path = entry.path;
+                                                let name = if entry.favorite {
+                                                    format!("\u{2605} {}", entry.name)
+                                                } else {
+                                                    entry.name
+                                                };
+                                                view! { <option value=path>{name}</option> }
+                                            }).collect::<Vec<_>>()}
+                                        </optgroup>
+                                    }
+                                })
+                                .collect::<Vec<_>>()
+                        }}
                     </select>
                 </div>
                 <button class="icon-btn" title="Manage workspaces" on:click=move |_| m.active_view.set(MainView::Workspaces)>{ "•••" }</button>
@@ -4995,10 +5060,10 @@ mod tests {
         assert_eq!(
             rows,
             [
+                ("Personal".into(), 0),
                 ("URage".into(), 0),
                 ("Assets".into(), 1),
-                ("Unity".into(), 2),
-                ("Personal".into(), 0)
+                ("Unity".into(), 2)
             ]
         );
     }
@@ -5059,6 +5124,57 @@ mod tests {
         // A deleted group (id 9) must not hide every workspace.
         assert_eq!(effective_group_filter(&groups, Some(9)), None);
         assert_eq!(effective_group_filter(&[], None), None);
+    }
+
+    #[test]
+    fn workspace_select_groups_title_folders_and_sort_members() {
+        let groups = vec![
+            crate::ipc::WorkspaceGroup {
+                id: 1,
+                name: "Work".into(),
+                alias: "work".into(),
+                parent_id: None,
+                icon: None,
+                color: None,
+            },
+            crate::ipc::WorkspaceGroup {
+                id: 2,
+                name: "Clients".into(),
+                alias: "clients".into(),
+                parent_id: Some(1),
+                icon: None,
+                color: None,
+            },
+            crate::ipc::WorkspaceGroup {
+                id: 3,
+                name: "Archive".into(),
+                alias: "archive".into(),
+                parent_id: None,
+                icon: None,
+                color: None,
+            },
+        ];
+        let grouped = workspace_select_groups(
+            vec![
+                ws_entry("Zulu", Some(1), false),
+                ws_entry_fav("beta", Some(1), false),
+                ws_entry("Client portal", Some(2), false),
+                ws_entry("Scratch", None, false),
+                ws_entry("Old plan", Some(3), false),
+            ],
+            &groups,
+        );
+        let labels: Vec<_> = grouped.iter().map(|(label, _)| label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["Archive", "Work", "Work / Clients", "Ungrouped workspaces"]
+        );
+        let work_names: Vec<_> = grouped[1]
+            .1
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(work_names, ["beta", "Zulu"]);
     }
 
     #[test]
