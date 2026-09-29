@@ -96,8 +96,11 @@ The independently built TypeScript browser client stores its bearer token in
 `sessionStorage` only, so it is cleared when the browser session ends. A signed-in
 visitor sees an **Open Backstage** button on the public site; visitors without a
 session do not see it. The welcome and private screens use the Taskitty
-yellow/orange/blue palette and paw background. Backstage deliberately offers
-sign-in only: it never exposes a self-service account-creation button.
+yellow/orange/blue palette, paw background, wordmark, browser favicon, and
+social preview cover. The private board screen reuses the compiled Rust
+Taskitty theme/font assets and mirrors its board/list/card layout. Backstage
+deliberately offers sign-in only: it never exposes a self-service account-
+creation button.
 
 Taskitty is a workspace for planning projects and managing everyday tasks. Its
 boards and lists make work visible, while task details, due dates, tags, and
@@ -110,8 +113,8 @@ settings are validated against the current shared SQLite snapshot so stale list
 IDs cannot silently expose a different board after a sync.
 
 The browser console is deliberately not yet full desktop parity. It cannot
-create or reorder boards/lists, edit tags, add comments, or manage attachments,
-because the shared API has no revision-safe endpoints for those operations.
+create or reorder boards/lists, edit tags, or manage attachments, because the
+shared API has no revision-safe endpoints for those operations.
 Those must be added to the service first; writing raw SQLite snapshots from the
 browser would bypass the desktop/Android conflict model and is unsafe.
 

@@ -38,6 +38,7 @@ export async function renderPublicHome(root: HTMLElement, api: ServiceApi) {
     <section class="hero">
       <div class="hero-copy">
         <p class="eyebrow"><span class="eyebrow-dot"></span> YOUR WORK, IN GOOD ORDER</p>
+        <img class="hero-logo" src="/taskitty-text.png" alt="Taskitty">
         <h1>Make room<br>for <em>good work.</em></h1>
         <p class="hero-lede">Taskitty is a friendly workspace for planning projects, keeping everyday tasks moving, and seeing what matters next.</p>
         <a class="hero-link" href="#public-boards">Explore public boards <span aria-hidden="true">↓</span></a>
@@ -74,7 +75,7 @@ export async function renderPublicHome(root: HTMLElement, api: ServiceApi) {
     const items: PublicBoard[] = await api.publicBoards();
     boards.replaceChildren(...items.map(item => {
       const card = document.createElement("a");
-      card.className = "board";
+      card.className = "public-board-card";
       card.href = "/?board=" + encodeURIComponent(item.public_id);
       card.innerHTML = '<span class="board-kicker">PUBLIC BOARD</span><strong></strong><small></small><span class="board-arrow" aria-hidden="true">↗</span>';
       card.querySelector("strong")!.textContent = item.name;

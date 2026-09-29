@@ -94,15 +94,55 @@ async function openTask(root: HTMLElement, api: ServiceApi, workspace: Workspace
 }
 
 function renderTaskBrowser(root: HTMLElement, api: ServiceApi, workspace: Workspace, graph: PrivateBoardGraph) {
-  const panel = make("section"); panel.className = "task-browser"; panel.append(make("h2", graph.name));
-  for (const list of graph.lists) {
-    const column = make("section"); column.className = "task-column"; column.append(make("h3", list.name));
-    for (const task of list.tasks) {
-      const card = make("button", task.name) as HTMLButtonElement; card.className = "task-choice";
-      card.onclick = () => void openTask(root, api, workspace, task); column.append(card);
-    }
-    panel.append(column);
-  }
+  const panel = make("section"); panel.className = "task-browser desktop-board";
+  const header = make("header"); header.className = "board-header";
+  const titleBlock = make("div"); titleBlock.className = "board-title-block";
+  const titleRow = make("div"); titleRow.className = "board-title-row"; titleRow.append(make("h2", graph.name));
+  titleBlock.append(titleRow, make("p", graph.description || "Plan, prioritise, and ship the work that matters."));
+  const summary = make("div"); summary.className = "board-summary";
+  const taskTotal = graph.lists.reduce((count, list) => count + list.tasks.length, 0);
+  summary.append(make("span", `${graph.lists.length} lists`), make("span", `${taskTotal} tasks`));
+  const actions = make("div"); actions.className = "board-actions";
+  const search = document.createElement("input"); search.className = "board-search"; search.type = "search"; search.placeholder = "Search tasks…"; search.setAttribute("aria-label", "Search tasks on this board");
+  actions.append(search); header.append(titleBlock, summary, actions);
+  const columns = make("div"); columns.className = "lists";
+  const renderColumns = (query = "") => {
+    const needle = query.trim().toLocaleLowerCase();
+    const visibleLists = graph.lists.map(list => ({ ...list, tasks: list.tasks.filter(task => !needle || `${task.name} ${task.description} ${(task.tags || []).map(tag => tag.name).join(" ")}`.toLocaleLowerCase().includes(needle)) }));
+    columns.replaceChildren(...visibleLists.map(list => {
+      const column = make("section"); column.className = "list";
+      const listHeader = make("header"); listHeader.className = "list-head";
+      const dot = make("span"); dot.className = "list-title-dot";
+      listHeader.append(dot, make("span", list.name), make("span", String(list.tasks.length)));
+      listHeader.lastElementChild!.className = "count";
+      const cards = make("div"); cards.className = "cards";
+      for (const task of list.tasks) {
+        const card = make("button") as HTMLButtonElement; card.type = "button"; card.className = `card task-choice${task.done ? " done" : ""}`;
+        const top = make("div"); top.className = "card-top"; const cardTitle = make("span", task.name); cardTitle.className = "card-title"; top.append(cardTitle); card.append(top);
+        if (task.description.trim()) { const description = make("p", task.description); description.className = "task-description"; card.append(description); }
+        if (task.tags?.length) {
+          const tags = make("div"); tags.className = "task-tags";
+          for (const tag of task.tags.slice(0, 3)) { const label = make("span", tag.name); label.className = "task-tag"; label.style.setProperty("--tag-color", tag.color || "#f97316"); tags.append(label); }
+          card.append(tags);
+        }
+        const meta = make("div"); meta.className = "card-meta";
+        const state = task.done ? "Done" : task.doing ? "Doing" : task.on_hold ? "On hold" : "";
+        if (state) meta.append(make("span", state));
+        if (task.due) { const due = make("span", `Due ${task.due.slice(0, 10)}`); due.className = "badge due"; meta.append(due); }
+        if (task.comment_count) { const comments = make("span", `▱ ${task.comment_count}`); comments.className = "meta-item"; meta.append(comments); }
+        if (meta.childElementCount) card.append(meta);
+        card.onclick = () => void openTask(root, api, workspace, task);
+        cards.append(card);
+      }
+      column.append(listHeader, cards);
+      if (needle && !list.tasks.length) column.hidden = true;
+      return column;
+    }));
+    if (!graph.lists.length) columns.innerHTML = '<div class="empty-state"><div><strong>This board has no lists yet</strong><p>Lists will appear here when they are added in Taskitty.</p></div></div>';
+    else if (needle && !visibleLists.some(list => list.tasks.length)) columns.innerHTML = '<div class="empty-state"><div><strong>No matching tasks</strong><p>Try a different word or clear the search field.</p></div></div>';
+  };
+  search.oninput = () => renderColumns(search.value);
+  renderColumns(); panel.append(header, columns);
   root.querySelector<HTMLElement>("#content")?.append(panel);
 }
 

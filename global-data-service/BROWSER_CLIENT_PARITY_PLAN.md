@@ -41,13 +41,14 @@ the caller's expected revision still matches.
 
 ## Client milestones
 
-1. **In progress:** replace the compact script with the standalone
-  `web/` TypeScript/Vite application. It now has distinct API, public-board,
-  and backstage publishing modules, is built inside the service Docker image,
-  and is served same-origin directly at `/`; `/backstage` is its private entry.
-  The public welcome page explains Taskitty and only shows the Backstage switch
-  to browsers with a sign-in session. Continue splitting features by domain; it
-  must never import source from the desktop repository.
+1. **Transitional:** the standalone `web/` TypeScript/Vite client is split into
+   API, public-board, and Backstage modules and builds inside the service image.
+   It is served at `/`, with `/backstage` as its private entry. Its board screen
+   now uses the Rust Taskitty theme stylesheet, typography, board header, list
+   columns, and card layout. Keep this client focused on the service-specific
+   public landing page and safety-critical features while the shared Rust UI
+   path below is evaluated; do not grow a second implementation of the entire
+   desktop feature set.
 2. Add task detail, comments, tags, checklist, and attachment panels first;
    these make the board usable without changing board topology.
 3. Add board/list administration and drag/drop only after revision-safe move
@@ -75,6 +76,38 @@ service assets; they never import Taskitty Rust source.
 - Browser build/static checks do not prove deployed HTTPS, authentication,
   WebView/browser rendering, or real concurrent edits.
 
+## Reusing the Rust Taskitty UI
+
+The desktop UI is the right long-term source for browser parity, but its Leptos
+views cannot currently be served unchanged by this service. The frontend entry
+point describes itself as Tauri-backed, and `frontend/src/ipc.rs` dispatches
+operations through `window.__TAURI__.core.invoke`; the board UI also depends on
+local database commands and workspace-specific behavior. The server's revision-
+fenced HTTP API is a different backend contract. Loading the existing desktop
+WASM bundle on the server would therefore fail on data access and writes even
+though both clients run in a browser engine.
+
+Recommended path:
+
+1. Extract a frontend-facing backend interface for board/list/task reads and
+   writes, comments, settings, and attachments. Keep view state and components
+   in the Leptos frontend; move Tauri command calls behind one adapter.
+2. Implement a Tauri adapter that preserves local workspace behavior and an
+   authenticated HTTP adapter that maps the service's revisioned endpoints.
+   Carry expected revisions through every server mutation and keep conflict
+   responses visible in the shared UI.
+3. Build the Leptos frontend as a standalone WASM/static artifact that does not
+   require `window.__TAURI__`. Publish that versioned artifact separately and
+   let the service deploy/serve it without importing Taskitty repository source.
+4. Move browser screens in phases, beginning with public landing/Backstage and
+   board browsing, then task editing and comments, then only operations for
+   which revision-safe HTTP endpoints exist. Keep unsupported local-only
+   features unavailable in HTTP mode rather than changing their semantics.
+
+This keeps the two source repositories independent while allowing them to ship
+the same Rust/Leptos interface as a built artifact. The current TypeScript
+board is a visual bridge, not a claim that the full clients are identical.
+
 ## Audit after the current implementation (2026-09-29)
 
 - Done: public-dashboard/backstage routing, owner-controlled publication and
@@ -86,6 +119,9 @@ service assets; they never import Taskitty Rust source.
 - Fixed: shared-board detail queries now follow Taskitty's actual `comment`
   schema (which has no soft-delete column); previously the comment count query
   made populated boards fail to load.
+- Done: copied Taskitty's text logo, cat favicon, social preview cover, and
+  compiled Rust theme CSS/font into the service's static public assets. The
+  shared board browser now follows the Rust board/list/card visual structure.
 - Still required for browser parity: task creation, tag, checklist, member,
   board/list, and attachment APIs plus their UI; keyboard/mobile/browser smoke
   coverage.
