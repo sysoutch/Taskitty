@@ -8,8 +8,9 @@ from replacing another client's work.
 
 ## Shipped baseline
 
-- Account registration and sign-in, with the access token held only in browser
-  `sessionStorage`.
+- Sign-in only, with the access token held only in browser `sessionStorage`.
+  Browser self-registration is intentionally absent; account provisioning stays
+  under the server administrator's explicit registration policy.
 - Workspace discovery, member management, and owner-only workspace deletion.
 - Board/list/task browsing with descriptions, tags, image previews, workflow
   flags, dates, and comment counts.
@@ -76,7 +77,8 @@ service assets; they never import Taskitty Rust source.
 
 - Done: public-dashboard/backstage routing, owner-controlled publication and
   response redaction, modular TypeScript client foundation, login/session
-  handling, workspace discovery, public settings forms, private board/task
+  handling, restored Taskitty paw/palette styling across the welcome and
+  Backstage screens, workspace discovery, public settings forms, private board/task
   browsing, revision-fenced task editing, and revision-fenced comment creation.
 - Still required for browser parity: task creation, tag, checklist, member,
   board/list, and attachment APIs plus their UI; keyboard/mobile/browser smoke

@@ -94,7 +94,9 @@ and workspace administration live at `https://taskitty.urage.net/backstage`.
 The independently built TypeScript browser client is served same-origin under
 `/web/` (the root and backstage routes redirect there) and stores its issued
 bearer token in `sessionStorage` only, so it is cleared when the browser session
-ends.
+ends. The public welcome, board dashboard, and Backstage use the Taskitty
+yellow/orange/blue palette and paw background. Backstage deliberately offers
+sign-in only: it never exposes a self-service account-creation button.
 
 An owner can publish a board, choose its public title, hide individual lists,
 and choose whether descriptions, tags, images, and due dates are visible. These
@@ -168,10 +170,11 @@ ALLOW_REGISTRATION=true
 ```
 
 Typical first-run flow: deploy with `ALLOW_REGISTRATION=true`, create your owner
-account (via the console or the generated `curl`), then set it back to `false` and
-redeploy so only you can add further accounts. When disabled, the console hides the
-**Create account** button; when enabled it is shown again. The flag is read at
-startup, so changing it requires a restart/redeploy.
+account with the generated `curl`, then set it back to `false` and redeploy so
+only an administrator using the server-side provisioning flow can add further
+accounts. The browser console does not show a **Create account** button, even
+when registration is temporarily enabled. The flag is read at startup, so
+changing it requires a restart/redeploy.
 
 The console reads this flag from the public `GET /v1/settings` endpoint before
 sign-in (it returns `{ "registration_enabled": true|false }` and no secrets).

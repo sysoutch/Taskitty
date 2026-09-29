@@ -16,12 +16,12 @@ function showNotice(root: HTMLElement, message: string, error = false) {
   }
 }
 
-async function authenticate(root: HTMLElement, api: ServiceApi, register: boolean) {
+async function authenticate(root: HTMLElement, api: ServiceApi) {
   const email = root.querySelector<HTMLInputElement>("#email")?.value.trim() || "";
   const password = root.querySelector<HTMLInputElement>("#password")?.value || "";
   if (!email || !password) return showNotice(root, "Enter your email and password.", true);
   try {
-    const result = register ? await api.register(email, password) : await api.login(email, password);
+    const result = await api.login(email, password);
     sessionStorage.setItem(tokenKey, result.token);
     await renderBackstage(root, api);
   } catch (error) {
@@ -30,9 +30,8 @@ async function authenticate(root: HTMLElement, api: ServiceApi, register: boolea
 }
 
 function renderAuth(root: HTMLElement, api: ServiceApi) {
-  root.innerHTML = `<main class="backstage-page"><a class="backstage" href="/web/">← Public boards</a><p class="eyebrow">PRIVATE WORKSPACE ADMINISTRATION</p><h1>Taskitty backstage</h1><section class="auth-card"><label>Email<input id="email" type="email" autocomplete="username"></label><label>Password<input id="password" type="password" autocomplete="current-password"></label><div><button id="login">Sign in</button><button id="register" class="secondary">Create account</button></div><p id="notice" class="notice"></p></section></main>`;
-  root.querySelector<HTMLButtonElement>("#login")!.onclick = () => void authenticate(root, api, false);
-  root.querySelector<HTMLButtonElement>("#register")!.onclick = () => void authenticate(root, api, true);
+  root.innerHTML = `<main class="backstage-page"><a class="backstage" href="/web/">← Public boards</a><p class="eyebrow">PRIVATE WORKSPACE ADMINISTRATION</p><h1>Taskitty backstage</h1><section class="auth-card"><label>Email<input id="email" type="email" autocomplete="username"></label><label>Password<input id="password" type="password" autocomplete="current-password"></label><div><button id="login">Sign in</button></div><p class="muted">Accounts are created only by this server's administrator.</p><p id="notice" class="notice"></p></section></main>`;
+  root.querySelector<HTMLButtonElement>("#login")!.onclick = () => void authenticate(root, api);
 }
 
 async function saveBoardSettings(root: HTMLElement, api: ServiceApi, workspace: Workspace, board: SharedBoard, form: HTMLFormElement) {
