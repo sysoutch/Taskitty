@@ -3,7 +3,10 @@ export type SharedBoard = { id: number; name: string };
 export type PublicBoard = { public_id: string; name: string; workspace_name: string };
 export type PublicTask = { name: string; description?: string; done?: boolean; doing?: boolean; on_hold?: boolean; due?: string };
 export type PublicBoardGraph = { name: string; description?: string; lists: { name: string; tasks: PublicTask[] }[] };
-export type PrivateBoardGraph = { id: number; name: string; lists: { id: number; name: string }[] };
+export type SharedTask = { id: number; list_id: number; name: string; description: string; done: boolean; doing: boolean; on_hold: boolean; due: string; comment_count?: number; tags?: { name: string; color: string }[] };
+export type PrivateBoardGraph = { id: number; name: string; description?: string; lists: { id: number; name: string; tasks: SharedTask[] }[] };
+export type SharedComment = { id: number; message: string; added_at: string };
+export type TaskPatch = Partial<Pick<SharedTask, "name" | "description" | "done" | "doing" | "on_hold" | "due">> & { expected_revision: number };
 export type PublicBoardSettings = {
   public_id: string; workspace_id: string; board_id: number; public_label: string;
   hidden_list_ids: number[]; show_descriptions: boolean; show_tags: boolean;
@@ -25,6 +28,9 @@ export class ServiceApi {
   workspaces() { return this.request<Workspace[]>("/v1/workspaces"); }
   sharedBoards(workspaceId: string) { return this.request<SharedBoard[]>(`/v1/shared-workspaces/${encodeURIComponent(workspaceId)}/boards`); }
   sharedBoard(workspaceId: string, boardId: number) { return this.request<PrivateBoardGraph>(`/v1/shared-workspaces/${encodeURIComponent(workspaceId)}/boards/${boardId}`); }
+  updateTask(workspaceId: string, taskId: number, patch: TaskPatch) { return this.request<{ revision: number; task: SharedTask }>(`/v1/shared-workspaces/${encodeURIComponent(workspaceId)}/tasks/${taskId}`, { method: "PATCH", body: JSON.stringify(patch) }); }
+  taskComments(workspaceId: string, taskId: number) { return this.request<{ revision: number; comments: SharedComment[] }>(`/v1/shared-workspaces/${encodeURIComponent(workspaceId)}/tasks/${taskId}/comments`); }
+  addTaskComment(workspaceId: string, taskId: number, expected_revision: number, message: string) { return this.request<{ revision: number; comment: SharedComment }>(`/v1/shared-workspaces/${encodeURIComponent(workspaceId)}/tasks/${taskId}/comments`, { method: "POST", body: JSON.stringify({ expected_revision, message }) }); }
   publicBoardSettings(workspaceId: string) { return this.request<PublicBoardSettings[]>(`/v1/workspaces/${encodeURIComponent(workspaceId)}/public-boards`); }
   savePublicBoardSettings(workspaceId: string, update: PublicBoardUpdate) {
     return this.request<PublicBoardSettings | { published: false }>(`/v1/workspaces/${encodeURIComponent(workspaceId)}/public-boards`, { method: "PUT", body: JSON.stringify(update) });

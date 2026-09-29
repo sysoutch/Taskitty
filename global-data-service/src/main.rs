@@ -111,6 +111,11 @@ struct SharedTaskCreate {
     name: String,
 }
 #[derive(Deserialize)]
+struct SharedCommentCreate {
+    expected_revision: i64,
+    message: String,
+}
+#[derive(Deserialize)]
 struct StartWorkspaceUpload {
     name: Option<String>,
     workspace_id: Option<Uuid>,
@@ -1549,6 +1554,150 @@ fn shared_task_payload(db: &rusqlite::Connection, task_id: i64) -> Result<Value,
     )
 }
 
+fn shared_task_comments(
+    db: &rusqlite::Connection,
+    task_id: i64,
+) -> Result<Vec<Value>, rusqlite::Error> {
+    let mut statement = db.prepare(
+        "SELECT id,COALESCE(message,''),COALESCE(added_datetime,'') FROM comment WHERE card_id=?1 AND COALESCE(deleted,0)=0 ORDER BY added_datetime,rowid",
+    )?;
+    statement
+        .query_map([task_id], |row| {
+            Ok(json!({"id": row.get::<_, i64>(0)?, "message": row.get::<_, String>(1)?, "added_at": row.get::<_, String>(2)?}))
+        })?
+        .collect()
+}
+
+async fn shared_workspace_task_comments(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path((id, task_id)): Path<(Uuid, i64)>,
+) -> ApiResult<Json<Value>> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    workspace_role(&state.db, id, user.sub).await?;
+    let row: Option<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT revision,snapshot FROM shared_workspace WHERE id=$1")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|_| {
+                ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "could not load shared workspace".into(),
+                )
+            })?;
+    let Some((revision, snapshot)) = row else {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "workspace not found".into(),
+        ));
+    };
+    let temporary = std::env::temp_dir().join(format!(
+        "taskitty-comments-{id}-{task_id}-{}.sqlite",
+        Uuid::new_v4()
+    ));
+    std::fs::write(&temporary, snapshot).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not open shared workspace".into(),
+        )
+    })?;
+    let result = (|| -> Result<Vec<Value>, rusqlite::Error> {
+        let db = rusqlite::Connection::open(&temporary)?;
+        db.query_row(
+            "SELECT id FROM card WHERE id=?1 AND deleted=0",
+            [task_id],
+            |_| Ok(()),
+        )?;
+        shared_task_comments(&db, task_id)
+    })();
+    let _ = std::fs::remove_file(&temporary);
+    let comments = result.map_err(|_| {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "task not found in shared workspace".into(),
+        )
+    })?;
+    Ok(Json(json!({"revision": revision, "comments": comments})))
+}
+
+async fn create_shared_workspace_task_comment(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path((id, task_id)): Path<(Uuid, i64)>,
+    Json(input): Json<SharedCommentCreate>,
+) -> ApiResult<Json<Value>> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    if workspace_role(&state.db, id, user.sub).await? == "viewer" {
+        return Err(forbidden("viewers cannot add shared task comments"));
+    }
+    let message = input.message.trim();
+    if input.expected_revision < 1 || message.is_empty() || message.len() > 5_000 {
+        return Err(bad(
+            "comment must be between 1 and 5000 characters and include expected_revision",
+        ));
+    }
+    let snapshot: Vec<u8> = sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not load shared workspace".into(),
+            )
+        })?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "workspace not found".into()))?;
+    let temporary = std::env::temp_dir().join(format!(
+        "taskitty-comment-create-{id}-{task_id}-{}.sqlite",
+        Uuid::new_v4()
+    ));
+    std::fs::write(&temporary, snapshot).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not open shared workspace".into(),
+        )
+    })?;
+    let created = (|| -> Result<(Vec<u8>, Value), rusqlite::Error> {
+        let mut db = rusqlite::Connection::open(&temporary)?;
+        let tx = db.transaction()?;
+        tx.query_row(
+            "SELECT id FROM card WHERE id=?1 AND deleted=0",
+            [task_id],
+            |_| Ok(()),
+        )?;
+        let added_at = Utc::now().to_rfc3339();
+        tx.execute(
+            "INSERT INTO comment (card_id,message,added_datetime) VALUES (?1,?2,?3)",
+            rusqlite::params![task_id, message, added_at],
+        )?;
+        let comment_id = tx.last_insert_rowid();
+        let comment = json!({"id": comment_id, "message": message, "added_at": added_at});
+        tx.commit()?;
+        Ok((
+            std::fs::read(&temporary).map_err(|_| rusqlite::Error::InvalidQuery)?,
+            comment,
+        ))
+    })();
+    let _ = std::fs::remove_file(&temporary);
+    let (bytes, comment) = created.map_err(|_| {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "task not found in shared workspace".into(),
+        )
+    })?;
+    let revision: Option<i64> = sqlx::query_scalar("UPDATE shared_workspace SET snapshot=$1,revision=revision+1,updated_at=now() WHERE id=$2 AND revision=$3 RETURNING revision")
+        .bind(bytes).bind(id).bind(input.expected_revision).fetch_optional(&state.db).await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not save shared task comment".into()))?;
+    let Some(revision) = revision else {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "workspace revision changed; reload comments before retrying".into(),
+        ));
+    };
+    Ok(Json(json!({"revision": revision, "comment": comment})))
+}
+
 /// Reads one shared task plus the workspace revision. Android uses this after
 /// a 409 to merge non-overlapping field edits or present a real conflict.
 async fn shared_workspace_task(
@@ -2008,6 +2157,16 @@ mod tests {
     }
 
     #[test]
+    fn shared_task_comments_return_only_active_comments_in_order() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE comment (id INTEGER PRIMARY KEY,card_id INTEGER,message TEXT,added_datetime TEXT,deleted INTEGER); INSERT INTO comment VALUES (1,7,'First','2026-09-01T00:00:00Z',0),(2,7,'Hidden','2026-09-02T00:00:00Z',1),(3,7,'Second','2026-09-03T00:00:00Z',0);").unwrap();
+        let comments = shared_task_comments(&db, 7).unwrap();
+        assert_eq!(comments.len(), 2);
+        assert_eq!(comments[0]["message"], "First");
+        assert_eq!(comments[1]["message"], "Second");
+    }
+
+    #[test]
     fn public_graph_removes_hidden_lists_and_disabled_fields() {
         let board = PublicBoard {
             public_id: Uuid::new_v4(),
@@ -2184,6 +2343,10 @@ async fn main() {
         .route(
             "/v1/shared-workspaces/{id}/tasks/{task_id}",
             get(shared_workspace_task).patch(edit_shared_workspace_task),
+        )
+        .route(
+            "/v1/shared-workspaces/{id}/tasks/{task_id}/comments",
+            get(shared_workspace_task_comments).post(create_shared_workspace_task_comment),
         )
         .route(
             "/v1/shared-workspaces/{id}/assets",

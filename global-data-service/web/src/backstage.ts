@@ -1,4 +1,4 @@
-import type { PublicBoardSettings, PublicBoardUpdate, ServiceApi, SharedBoard, Workspace } from "./api";
+import type { PrivateBoardGraph, PublicBoardSettings, PublicBoardUpdate, ServiceApi, SharedBoard, SharedTask, Workspace } from "./api";
 
 const tokenKey = "taskitty-console-token";
 
@@ -55,12 +55,67 @@ async function saveBoardSettings(root: HTMLElement, api: ServiceApi, workspace: 
   }
 }
 
+async function openTask(root: HTMLElement, api: ServiceApi, workspace: Workspace, task: SharedTask) {
+  const dialog = make("section"); dialog.className = "task-editor";
+  const title = document.createElement("input"); title.value = task.name;
+  const description = document.createElement("textarea"); description.value = task.description || "";
+  const done = document.createElement("input"); done.type = "checkbox"; done.checked = task.done;
+  const doing = document.createElement("input"); doing.type = "checkbox"; doing.checked = task.doing;
+  const hold = document.createElement("input"); hold.type = "checkbox"; hold.checked = task.on_hold;
+  const due = document.createElement("input"); due.value = task.due || ""; due.placeholder = "Due date";
+  const save = make("button", "Save task") as HTMLButtonElement;
+  const close = make("button", "Close") as HTMLButtonElement; close.className = "secondary";
+  const commentInput = document.createElement("textarea"); commentInput.placeholder = "Write a comment";
+  const commentSave = make("button", "Add comment") as HTMLButtonElement;
+  const comments = make("div"); comments.className = "comments";
+  const readOnly = workspace.role === "viewer";
+  for (const field of [title, description, done, doing, hold, due, save, commentInput, commentSave]) field.disabled = readOnly;
+  dialog.append(close, make("h2", task.name), make("label", "Title"), title, make("label", "Description"), description);
+  const flags = make("div"); flags.className = "options";
+  for (const [label, input] of [["Done", done], ["Doing", doing], ["On hold", hold]] as const) { const row = make("label"); row.append(input, document.createTextNode(` ${label}`)); flags.append(row); }
+  dialog.append(flags, make("label", "Due date"), due, save, make("h3", "Comments"), comments, commentInput, commentSave);
+  close.onclick = () => dialog.remove(); root.append(dialog);
+  let revision = workspace.revision;
+  const loadComments = async () => {
+    const result = await api.taskComments(workspace.id, task.id); revision = result.revision;
+    comments.replaceChildren(...result.comments.map(comment => { const row = make("article"); row.className = "comment"; row.append(make("p", comment.message), make("small", comment.added_at)); return row; }));
+  };
+  try { await loadComments(); } catch (error) { comments.textContent = error instanceof Error ? error.message : "Could not load comments."; }
+  save.onclick = async () => {
+    try {
+      const result = await api.updateTask(workspace.id, task.id, { expected_revision: revision, name: title.value.trim(), description: description.value, done: done.checked, doing: doing.checked, on_hold: hold.checked, due: due.value });
+      workspace.revision = result.revision; revision = result.revision; showNotice(root, "Task saved."); await renderWorkspace(root, api, workspace);
+    } catch (error) { showNotice(root, error instanceof Error ? error.message : "Could not save task", true); }
+  };
+  commentSave.onclick = async () => {
+    if (!commentInput.value.trim()) return;
+    try { const result = await api.addTaskComment(workspace.id, task.id, revision, commentInput.value); workspace.revision = result.revision; revision = result.revision; commentInput.value = ""; await loadComments(); showNotice(root, "Comment added."); }
+    catch (error) { showNotice(root, error instanceof Error ? error.message : "Could not add comment", true); }
+  };
+}
+
+function renderTaskBrowser(root: HTMLElement, api: ServiceApi, workspace: Workspace, graph: PrivateBoardGraph) {
+  const panel = make("section"); panel.className = "task-browser"; panel.append(make("h2", graph.name));
+  for (const list of graph.lists) {
+    const column = make("section"); column.className = "task-column"; column.append(make("h3", list.name));
+    for (const task of list.tasks) {
+      const card = make("button", task.name) as HTMLButtonElement; card.className = "task-choice";
+      card.onclick = () => void openTask(root, api, workspace, task); column.append(card);
+    }
+    panel.append(column);
+  }
+  root.querySelector<HTMLElement>("#content")?.append(panel);
+}
+
 async function renderWorkspace(root: HTMLElement, api: ServiceApi, workspace: Workspace) {
   const content = root.querySelector<HTMLElement>("#content");
   if (!content) return;
   content.textContent = "Loading boards…";
   if (workspace.role !== "owner") {
-    content.textContent = "Only this workspace owner can publish boards or choose what public visitors may see.";
+    try {
+      const boards = await api.sharedBoards(workspace.id); content.replaceChildren();
+      for (const board of boards) renderTaskBrowser(root, api, workspace, await api.sharedBoard(workspace.id, board.id));
+    } catch (error) { content.textContent = error instanceof Error ? error.message : "Could not load workspace boards."; }
     return;
   }
   try {
@@ -97,6 +152,7 @@ async function renderWorkspace(root: HTMLElement, api: ServiceApi, workspace: Wo
       form.append(optionList); const save = make("button", "Save publishing settings") as HTMLButtonElement; save.type = "submit"; form.append(save);
       form.onsubmit = event => { event.preventDefault(); void saveBoardSettings(root, api, workspace, board, form); };
       content.append(form);
+      renderTaskBrowser(root, api, workspace, graph);
     }
     if (!boards.length) content.textContent = "This workspace has no boards yet.";
   } catch (error) {

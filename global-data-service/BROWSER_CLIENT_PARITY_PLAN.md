@@ -76,10 +76,11 @@ service assets; they never import Taskitty Rust source.
 
 - Done: public-dashboard/backstage routing, owner-controlled publication and
   response redaction, modular TypeScript client foundation, login/session
-  handling, workspace discovery, and public settings forms.
-- Still required for browser parity: task detail editing in the TypeScript
-  client; revision-safe comment, tag, checklist, member, board/list, and
-  attachment APIs plus their UI; keyboard/mobile/browser smoke coverage.
+  handling, workspace discovery, public settings forms, private board/task
+  browsing, revision-fenced task editing, and revision-fenced comment creation.
+- Still required for browser parity: task creation, tag, checklist, member,
+  board/list, and attachment APIs plus their UI; keyboard/mobile/browser smoke
+  coverage.
 - Attachment sync now protects existing desktop shared-workspace pushes by
   uploading missing managed hashes first and rejecting unmanifested snapshot
   keys server-side. Pull/download, Android support, and browser uploads remain
