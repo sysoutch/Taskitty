@@ -44,6 +44,25 @@ pub fn read(conn: &Connection, embedded: Option<Vec<u8>>, key: &str) -> Result<O
     Ok(Some(bytes))
 }
 
+/// Reads every migrated object currently referenced by this SQLite workspace.
+/// The returned digest is derived from the managed key and each file is
+/// re-verified before a caller uploads it to a shared service.
+pub fn managed_objects(conn: &Connection) -> Result<Vec<(String, Vec<u8>)>, Error> {
+    let keys: Vec<String> = conn
+        .prepare("SELECT filePath FROM attachment WHERE file IS NULL AND filePath LIKE 'taskitty-assets/%'")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut objects = Vec::with_capacity(keys.len());
+    for key in keys {
+        let hash = managed_hash(&key).ok_or(Error::InvalidQuery)?;
+        let bytes = read(conn, None, &key)?.ok_or(Error::InvalidQuery)?;
+        objects.push((hash.to_string(), bytes));
+    }
+    objects.sort_by(|left, right| left.0.cmp(&right.0));
+    objects.dedup_by(|left, right| left.0 == right.0);
+    Ok(objects)
+}
+
 /// Explicitly moves embedded bytes into atomic SHA-256 objects and only then
 /// clears each BLOB. Callers must make a database backup before this operation.
 pub fn migrate_embedded_blobs(conn: &mut Connection) -> Result<usize, Error> {
@@ -70,6 +89,7 @@ mod tests {
         let (bytes, key):(Option<Vec<u8>>,String)=db.query_row("SELECT file,filePath FROM attachment WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
         assert!(bytes.is_none());
         assert_eq!(read(&db, None, &key).unwrap().unwrap(), vec![0x89,0x50,0x4e,0x47]);
+        assert_eq!(managed_objects(&db).unwrap(), vec![(hash(&[0x89,0x50,0x4e,0x47]), vec![0x89,0x50,0x4e,0x47])]);
         drop(db);
         let _=std::fs::remove_file(&path);
         let _=std::fs::remove_dir_all(path.parent().unwrap().join(".taskitty-assets"));

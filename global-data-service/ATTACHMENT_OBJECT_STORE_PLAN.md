@@ -69,18 +69,24 @@ the matching object before rendering it.
 ## Implementation status (2026-09-29)
 
 - Server object volume, manifest migration, authenticated SHA-256 upload/list/
-  download routes, atomic writes, and integrity reads are implemented.
+  download routes, atomic writes, integrity reads, and snapshot-manifest
+  validation for existing shared workspaces are implemented. A push that names
+  a managed key now fails before its revision advances if the object has not
+  reached that workspace manifest.
 - Desktop has the managed-key helper, legacy-BLOB-compatible card attachment
   reads, and an explicit backup-producing migration action in Settings. The
   action is intentionally available only for a registered local source
   workspace. An online cache is not a safe migration target yet: a subsequent
   push would create snapshot references to sidecar objects the service has not
   received. For the current single-user testing model, migrate the local source
-  first and keep it local until managed-object upload is implemented; no object
-  download is needed before that migration.
-- Not implemented: managed-object creation for new desktop uploads, shared
-  push/pull manifest transfer, Android cache support, browser uploads,
-  snapshot-manifest validation, and garbage collection.
+  first. Desktop push now uploads only missing verified sidecar hashes before
+  committing an *existing* online cache snapshot. The initial conversion of a
+  migrated local source still needs a staged initial-object protocol; desktop
+  now rejects that conversion with an explicit message rather than creating a
+  remotely broken workspace.
+- Not implemented: managed-object creation for newly attached desktop files,
+  object download during pull, first-time workspace creation with managed
+  objects, Android cache support, browser uploads, and garbage collection.
 
 ## Security and operations
 

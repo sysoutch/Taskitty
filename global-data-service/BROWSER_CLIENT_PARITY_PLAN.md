@@ -69,3 +69,16 @@ service assets; they never import Taskitty Rust source.
 - No direct SQLite download/edit/upload from a browser.
 - Browser build/static checks do not prove deployed HTTPS, authentication,
   WebView/browser rendering, or real concurrent edits.
+
+## Audit after the current implementation (2026-09-29)
+
+- Done: public-dashboard/backstage routing, owner-controlled publication and
+  response redaction, modular TypeScript client foundation, login/session
+  handling, workspace discovery, and public settings forms.
+- Still required for browser parity: task detail editing in the TypeScript
+  client; revision-safe comment, tag, checklist, member, board/list, and
+  attachment APIs plus their UI; keyboard/mobile/browser smoke coverage.
+- Attachment sync now protects existing desktop shared-workspace pushes by
+  uploading missing managed hashes first and rejecting unmanifested snapshot
+  keys server-side. Pull/download, Android support, and browser uploads remain
+  separate unimplemented phases.

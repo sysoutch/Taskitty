@@ -264,6 +264,71 @@ fn decode_snapshot(encoded: &str) -> ApiResult<Vec<u8>> {
     }
     Ok(snapshot)
 }
+
+/// Extracts content-addressed attachment keys from a proposed SQLite snapshot.
+/// A managed key is a promise that the matching object is already present in
+/// this workspace's server manifest; accepting the snapshot without checking
+/// that promise would make its attachments unreadable after another client
+/// pulls it.
+fn snapshot_managed_asset_hashes(snapshot: &[u8]) -> ApiResult<HashSet<String>> {
+    let temporary = std::env::temp_dir().join(format!(
+        "taskitty-snapshot-assets-{}.sqlite",
+        Uuid::new_v4()
+    ));
+    std::fs::write(&temporary, snapshot).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not inspect workspace attachments".into(),
+        )
+    })?;
+    let result = (|| -> Result<HashSet<String>, rusqlite::Error> {
+        let sqlite = rusqlite::Connection::open(&temporary)?;
+        let keys: Vec<String> = sqlite
+            .prepare("SELECT COALESCE(filePath,'') FROM attachment WHERE file IS NULL AND filePath LIKE 'taskitty-assets/%'")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let mut hashes = HashSet::with_capacity(keys.len());
+        for key in keys {
+            let hash = key
+                .strip_prefix("taskitty-assets/")
+                .ok_or(rusqlite::Error::InvalidQuery)?;
+            if hash.len() != 64
+                || !hash
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            hashes.insert(hash.to_string());
+        }
+        Ok(hashes)
+    })();
+    let _ = std::fs::remove_file(&temporary);
+    result.map_err(|_| bad("workspace snapshot has invalid managed attachment keys"))
+}
+
+async fn validate_snapshot_assets(
+    db: &PgPool,
+    workspace_id: Uuid,
+    snapshot: &[u8],
+) -> ApiResult<()> {
+    for hash in snapshot_managed_asset_hashes(snapshot)? {
+        let present: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM shared_workspace_asset WHERE workspace_id=$1 AND sha256=$2)",
+        )
+        .bind(workspace_id)
+        .bind(&hash)
+        .fetch_one(db)
+        .await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not verify workspace attachment manifest".into()))?;
+        if !present {
+            return Err(bad(
+                "workspace snapshot references an attachment that has not been uploaded",
+            ));
+        }
+    }
+    Ok(())
+}
 fn normalized_asset_hash(value: &str) -> ApiResult<&str> {
     let value = value.trim();
     if value.len() != 64
@@ -1100,6 +1165,7 @@ async fn complete_workspace_upload(
     }
     let snapshot = snapshot.ok_or_else(|| bad("workspace upload is incomplete"))?;
     let result = if let Some(workspace_id) = workspace_id {
+        validate_snapshot_assets(&state.db, workspace_id, &snapshot).await?;
         let revision = expected_revision.expect("validated at start");
         let role = workspace_role(&state.db, workspace_id, user.sub).await?;
         sqlx::query_as::<_, WorkspaceSummary>("UPDATE shared_workspace w SET snapshot=$1,revision=revision+1,updated_at=now() WHERE id=$2 AND revision=$3 RETURNING w.id,w.name,w.revision,$4::TEXT AS role,w.owner_id,w.created_at,w.updated_at")
@@ -1602,6 +1668,7 @@ async fn replace_workspace_snapshot(
         return Err(forbidden("only a workspace owner can force-push"));
     }
     let snapshot = decode_snapshot(&input.snapshot_base64)?;
+    validate_snapshot_assets(&state.db, id, &snapshot).await?;
     let query = if input.force {
         "UPDATE shared_workspace w SET snapshot=$1,revision=revision+1,updated_at=now() WHERE id=$2 \
          RETURNING w.id,w.name,w.revision,$3::TEXT AS role,w.owner_id,w.created_at,w.updated_at"
@@ -1845,6 +1912,18 @@ mod tests {
         assert!(task.get("images").is_none());
         assert!(task.get("due").is_none());
         assert!(task.get("comment_count").is_none());
+    }
+
+    #[test]
+    fn snapshot_asset_keys_reject_malformed_managed_reference() {
+        let path =
+            std::env::temp_dir().join(format!("taskitty-asset-key-{}.sqlite", Uuid::new_v4()));
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE attachment (file BLOB,filePath TEXT); INSERT INTO attachment VALUES (NULL,'taskitty-assets/not-a-hash');").unwrap();
+        drop(db);
+        let snapshot = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(snapshot_managed_asset_hashes(&snapshot).is_err());
     }
 }
 

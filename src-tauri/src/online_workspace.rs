@@ -64,6 +64,11 @@ pub struct OnlineWorkspaceFetch {
     pub remote_changed: bool,
 }
 
+#[derive(Deserialize)]
+struct SharedAsset {
+    sha256: String,
+}
+
 fn settings_path() -> PathBuf {
     crate::workspace::data_dir().join("online-service.json")
 }
@@ -201,6 +206,42 @@ pub async fn create_workspace(name: String, snapshot: Vec<u8>) -> Result<OnlineW
 
 pub async fn push_workspace(id: &str, expected_revision: i64, snapshot: Vec<u8>) -> Result<OnlineWorkspace, String> {
     upload_workspace(snapshot, serde_json::json!({"workspace_id": id, "expected_revision": expected_revision})).await
+}
+
+/// Uploads only managed attachment objects which are absent from the service
+/// manifest. The snapshot commit that follows is validated server-side, so a
+/// failed upload can never leave a published snapshot referring to a missing
+/// object.
+pub async fn upload_missing_assets(id: &str, objects: Vec<(String, Vec<u8>)>) -> Result<usize, String> {
+    if objects.is_empty() { return Ok(0); }
+    let (base_url, token) = configured_token()?;
+    let existing: Vec<SharedAsset> = response(
+        client()?.get(format!("{base_url}/v1/shared-workspaces/{id}/assets")).bearer_auth(&token),
+    ).await?;
+    let present = existing.into_iter().map(|asset| asset.sha256).collect::<std::collections::HashSet<_>>();
+    let mut uploaded = 0;
+    for (hash, bytes) in objects {
+        if present.contains(&hash) { continue; }
+        if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+            return Err("managed attachment has an invalid SHA-256 key".into());
+        }
+        if bytes.is_empty() || bytes.len() > 50 * 1024 * 1024 {
+            return Err("managed attachment must be between 1 byte and 50 MiB".into());
+        }
+        let reply = client()?.put(format!("{base_url}/v1/shared-workspaces/{id}/assets/{hash}"))
+            .bearer_auth(&token)
+            .body(bytes)
+            .send()
+            .await
+            .map_err(|error| format!("shared service is unreachable while uploading an attachment: {error}"))?;
+        if !reply.status().is_success() {
+            let status = reply.status();
+            let body = reply.text().await.unwrap_or_default();
+            return Err(format!("shared service rejected attachment upload with {status}: {}", body.chars().take(300).collect::<String>()));
+        }
+        uploaded += 1;
+    }
+    Ok(uploaded)
 }
 
 async fn upload_workspace(snapshot: Vec<u8>, mut details: serde_json::Value) -> Result<OnlineWorkspace, String> {

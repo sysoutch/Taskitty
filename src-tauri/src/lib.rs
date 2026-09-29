@@ -1258,6 +1258,24 @@ async fn create_online_workspace(
         }
         true
     } else { false };
+    let source_has_managed_attachments = if workspace::same_path_str(
+        &state.db.lock().unwrap_or_else(|e| e.into_inner()).path.to_string_lossy(),
+        &source_workspace_path,
+    ) {
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        !db.with_conn(|connection| crate::attachment_store::managed_objects(connection))
+            .map_err(|error| format!("could not inspect local attachments: {error}"))?
+            .is_empty()
+    } else {
+        let connection = Connection::open(source)
+            .map_err(|error| format!("could not inspect selected local workspace attachments: {error}"))?;
+        !crate::attachment_store::managed_objects(&connection)
+            .map_err(|error| format!("could not inspect local attachments: {error}"))?
+            .is_empty()
+    };
+    if source_has_managed_attachments {
+        return Err("this local workspace uses filesystem attachments. Its first online upload needs the pending staged attachment-transfer protocol; keep it local for now.".into());
+    }
     let snapshot = local_workspace_snapshot(&source_workspace_path, allow_deleted_online_cache, &state)?;
     let remote = online_workspace::create_workspace(name, snapshot.clone()).await?;
     let cache = online_workspace::replace_cache(&remote.id, remote.revision, &snapshot)?;
@@ -1344,8 +1362,17 @@ async fn push_online_workspace(
             return Err("open this online workspace before pushing its cache".into());
         }
     }
+    let managed_objects = {
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        db.with_conn(|connection| crate::attachment_store::managed_objects(connection))
+            .map_err(|error| format!("could not read managed attachments before push: {error}"))?
+    };
     let snapshot = active_workspace_snapshot(&state)?;
     let expected_revision = online_workspace::cached_revision(&workspace_id)?;
+    // Objects are uploaded first. They are harmless if the revision-fenced
+    // snapshot push later conflicts; the service only permits a snapshot once
+    // every managed key has a manifest entry.
+    online_workspace::upload_missing_assets(&workspace_id, managed_objects).await?;
     let remote = online_workspace::push_workspace(&workspace_id, expected_revision, snapshot.clone()).await?;
     online_workspace::save_cached_revision(&workspace_id, remote.revision, &snapshot)?;
     Ok(remote)
