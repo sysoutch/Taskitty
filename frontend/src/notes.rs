@@ -47,9 +47,15 @@ fn save_state_label(
     saved_content: RwSignal<String>,
     saving: RwSignal<bool>,
 ) -> String {
-    if saving.get() { return "Saving…".to_string(); }
-    if is_dirty(title, content, saved_title, saved_content) { return "Unsaved changes".to_string(); }
-    if selected.get().is_none() && title.get().trim().is_empty() { return "Not saved yet".to_string(); }
+    if saving.get() {
+        return "Saving…".to_string();
+    }
+    if is_dirty(title, content, saved_title, saved_content) {
+        return "Unsaved changes".to_string();
+    }
+    if selected.get().is_none() && title.get().trim().is_empty() {
+        return "Not saved yet".to_string();
+    }
     "Saved".to_string()
 }
 
@@ -80,7 +86,9 @@ fn edit_is_dirty(edit: &PendingEdit) -> bool {
 
 /// Cancel any pending debounce timer.
 fn cancel_autosave(timer_handle: &Arc<Mutex<Option<i32>>>) {
-    let Some(handle) = lock(timer_handle).take() else { return; };
+    let Some(handle) = lock(timer_handle).take() else {
+        return;
+    };
     if let Some(window) = web_sys::window() {
         let _ = window.clear_timeout_with_handle(handle);
     }
@@ -102,20 +110,42 @@ fn persist_edit(
     pending: Arc<Mutex<Option<PendingEdit>>>,
 ) {
     let note_title = edit.title.trim().to_string();
-    if note_title.is_empty() || !edit_is_dirty(&edit) { return; }
+    if note_title.is_empty() || !edit_is_dirty(&edit) {
+        return;
+    }
     let stored_content = edit.content.trim().to_string();
     let note_content = (!stored_content.is_empty()).then_some(stored_content.clone());
     let _ = saving.try_set(true);
     leptos::task::spawn_local(async move {
         let result: Result<Option<i64>, String> = match edit.target {
-            Some(id) => crate::ipc::save_note(id, note_title.clone(), note_content).await.map(|_| None),
-            None => crate::ipc::create_note(note_title.clone(), note_content).await.map(Some),
+            Some(id) => crate::ipc::save_note(id, note_title.clone(), note_content)
+                .await
+                .map(|_| None),
+            None => crate::ipc::create_note(note_title.clone(), note_content)
+                .await
+                .map(Some),
         };
         match result {
             Ok(created_id) => {
                 let snap_title = edit.title.clone();
                 let snap_content = edit.content.clone();
-                finish_save(m, selected, edit.target, created_id, note_title, stored_content, snap_title, snap_content, title, content, saved_title, saved_content, saving, Some((pending, edit))).await;
+                finish_save(
+                    m,
+                    selected,
+                    edit.target,
+                    created_id,
+                    note_title,
+                    stored_content,
+                    snap_title,
+                    snap_content,
+                    title,
+                    content,
+                    saved_title,
+                    saved_content,
+                    saving,
+                    Some((pending, edit)),
+                )
+                .await;
             }
             Err(e) => {
                 let _ = saving.try_set(false);
@@ -144,16 +174,39 @@ fn schedule_autosave(
     let Some(window) = web_sys::window() else {
         // No JS timers available — persist immediately from the snapshot.
         if let Some(edit) = lock(&pending).clone() {
-            persist_edit(m, selected, edit, title, content, saved_title, saved_content, saving, Arc::clone(&pending));
+            persist_edit(
+                m,
+                selected,
+                edit,
+                title,
+                content,
+                saved_title,
+                saved_content,
+                saving,
+                Arc::clone(&pending),
+            );
         }
         return;
     };
     let callback = Closure::once_into_js(move || {
         if let Some(edit) = lock(&pending).clone() {
-            persist_edit(m, selected, edit, title, content, saved_title, saved_content, saving, Arc::clone(&pending));
+            persist_edit(
+                m,
+                selected,
+                edit,
+                title,
+                content,
+                saved_title,
+                saved_content,
+                saving,
+                Arc::clone(&pending),
+            );
         }
     });
-    if let Ok(handle) = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), AUTOSAVE_DELAY_MS) {
+    if let Ok(handle) = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+        callback.unchecked_ref(),
+        AUTOSAVE_DELAY_MS,
+    ) {
         *lock(&timer_handle) = Some(handle);
     }
 }
@@ -170,7 +223,17 @@ fn flush_pending(
     timer_handle: &Arc<Mutex<Option<i32>>>,
 ) {
     cancel_autosave(timer_handle);
-    perform_save(m, selected, selected.get(), title, content, saved_title, saved_content, saving, false);
+    perform_save(
+        m,
+        selected,
+        selected.get(),
+        title,
+        content,
+        saved_title,
+        saved_content,
+        saving,
+        false,
+    );
 }
 
 /// Save the current editor state against `target` (`None` creates a new note).
@@ -191,11 +254,15 @@ fn perform_save(
 ) {
     let note_title = title.get().trim().to_string();
     if note_title.is_empty() {
-        if notify { set_status(m, "Note title cannot be empty"); }
+        if notify {
+            set_status(m, "Note title cannot be empty");
+        }
         return;
     }
     // Nothing changed since the last save — skip the round-trip.
-    if !is_dirty(title, content, saved_title, saved_content) { return; }
+    if !is_dirty(title, content, saved_title, saved_content) {
+        return;
+    }
     let stored_content = content.get().trim().to_string();
     let note_content = (!stored_content.is_empty()).then_some(stored_content.clone());
     saving.set(true);
@@ -205,13 +272,35 @@ fn perform_save(
     let snap_content = content.get();
     leptos::task::spawn_local(async move {
         let result: Result<Option<i64>, String> = match target {
-            Some(id) => crate::ipc::save_note(id, note_title.clone(), note_content).await.map(|_| None),
-            None => crate::ipc::create_note(note_title.clone(), note_content).await.map(Some),
+            Some(id) => crate::ipc::save_note(id, note_title.clone(), note_content)
+                .await
+                .map(|_| None),
+            None => crate::ipc::create_note(note_title.clone(), note_content)
+                .await
+                .map(Some),
         };
         match result {
             Ok(created_id) => {
-                finish_save(m, selected, target, created_id, note_title, stored_content, snap_title, snap_content, title, content, saved_title, saved_content, saving, None).await;
-                if notify { set_status(m, "Note saved"); }
+                finish_save(
+                    m,
+                    selected,
+                    target,
+                    created_id,
+                    note_title,
+                    stored_content,
+                    snap_title,
+                    snap_content,
+                    title,
+                    content,
+                    saved_title,
+                    saved_content,
+                    saving,
+                    None,
+                )
+                .await;
+                if notify {
+                    set_status(m, "Note saved");
+                }
             }
             Err(e) => {
                 let _ = saving.try_set(false);
@@ -244,20 +333,28 @@ async fn finish_save(
     if selected.get() == target {
         // App-level selection survives unmount, so a note created by an unmount
         // flush is still selected when the user returns to Notes.
-        if let Some(new_id) = created_id { selected.set(Some(new_id)); }
+        if let Some(new_id) = created_id {
+            selected.set(Some(new_id));
+        }
         if !title.is_disposed() {
             saved_title.set(note_title.clone());
             saved_content.set(stored_content.clone());
             // Normalise the editor to the trimmed form we just stored.
-            if title.get() == snap_title { title.set(note_title); }
-            if content.get() == snap_content { content.set(stored_content); }
+            if title.get() == snap_title {
+                title.set(note_title);
+            }
+            if content.get() == snap_content {
+                content.set(stored_content);
+            }
         }
     }
     refresh(m).await;
     // Drop the snapshot only when nothing newer was typed in the meantime, so a
     // later keystroke's autosave is never silently discarded.
     if let Some((pending, edit)) = snapshot {
-        if lock(&pending).as_ref() == Some(&edit) { *lock(&pending) = None; }
+        if lock(&pending).as_ref() == Some(&edit) {
+            *lock(&pending) = None;
+        }
     }
 }
 
@@ -306,7 +403,9 @@ pub fn NotesArea(m: AppModel) -> impl IntoView {
         if loaded_for.get() == Some(id) {
             if let Some(note) = m.notes.get().iter().find(|note| note.id == id) {
                 let body = note.content.clone().unwrap_or_default();
-                if (note.title != saved_title.get() || body != saved_content.get()) && !is_dirty(title, content, saved_title, saved_content) {
+                if (note.title != saved_title.get() || body != saved_content.get())
+                    && !is_dirty(title, content, saved_title, saved_content)
+                {
                     title.set(note.title.clone());
                     content.set(body.clone());
                     saved_title.set(note.title.clone());
@@ -321,7 +420,17 @@ pub fn NotesArea(m: AppModel) -> impl IntoView {
         // which flushes itself), persist them against that note first so they
         // cannot be lost or saved into the wrong place.
         if is_dirty(title, content, saved_title, saved_content) {
-            perform_save(m, selected, loaded_for.get(), title, content, saved_title, saved_content, saving, false);
+            perform_save(
+                m,
+                selected,
+                loaded_for.get(),
+                title,
+                content,
+                saved_title,
+                saved_content,
+                saving,
+                false,
+            );
         }
         let Some(note) = m.notes.get().into_iter().find(|note| note.id == id) else {
             return; // list not fetched yet — retry on the next refresh
@@ -342,7 +451,17 @@ pub fn NotesArea(m: AppModel) -> impl IntoView {
     on_cleanup(move || {
         cancel_autosave(&timer_cleanup);
         if let Some(edit) = lock(&pending_cleanup).take() {
-            persist_edit(m, selected, edit, title, content, saved_title, saved_content, saving, Arc::clone(&pending_cleanup));
+            persist_edit(
+                m,
+                selected,
+                edit,
+                title,
+                content,
+                saved_title,
+                saved_content,
+                saving,
+                Arc::clone(&pending_cleanup),
+            );
         }
     });
     // Each closure below moves its own copy of the plain state slots (Arcs are
@@ -419,8 +538,16 @@ fn note_button(
     let id = note.id;
     let raw_title = note.title;
     let body = note.content.unwrap_or_default();
-    let display = if raw_title.is_empty() { "Untitled note".to_string() } else { raw_title.clone() };
-    let snippet = body.split_whitespace().take(15).collect::<Vec<_>>().join(" ");
+    let display = if raw_title.is_empty() {
+        "Untitled note".to_string()
+    } else {
+        raw_title.clone()
+    };
+    let snippet = body
+        .split_whitespace()
+        .take(15)
+        .collect::<Vec<_>>()
+        .join(" ");
     view! { <button class="note-item" class:active=move || selected.get() == Some(id) on:click=move |_| {
         // Flush edits to the previously open note before switching so nothing is lost.
         flush_pending(m, selected, title, content, saved_title, saved_content, saving, &timer_handle);
@@ -433,7 +560,14 @@ fn note_button(
     }><strong>{display.clone()}</strong><span>{if snippet.is_empty() { "Empty note".to_string() } else { snippet }}</span><small>"Workspace note"</small></button> }
 }
 
-fn delete_button(m: AppModel, selected: RwSignal<Option<i64>>, title: RwSignal<String>, content: RwSignal<String>) -> AnyView {
-    let Some(id) = selected.get() else { return view! {}.into_any(); };
+fn delete_button(
+    m: AppModel,
+    selected: RwSignal<Option<i64>>,
+    title: RwSignal<String>,
+    content: RwSignal<String>,
+) -> AnyView {
+    let Some(id) = selected.get() else {
+        return view! {}.into_any();
+    };
     view! { <button class="btn danger" type="button" on:click=move |_| if confirm("Delete this note?") { leptos::task::spawn_local(async move { match crate::ipc::remove_note(id).await { Ok(()) => { selected.set(None); if !title.is_disposed() { title.set(String::new()); content.set(String::new()); } refresh(m).await; }, Err(e) => set_status(m, format!("could not delete note: {e}")) } }); }>"Delete"</button> }.into_any()
 }

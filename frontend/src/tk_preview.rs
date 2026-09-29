@@ -117,14 +117,27 @@ fn cache_put<T>(cache: &Mutex<HashMap<i64, T>>, key: i64, value: T) {
 /// anchor. Moving between two anchors directly is handled by the paired
 /// `pointerout`, which skips hiding while the related target is another ref.
 pub fn pointer_over(m: AppModel, ev: &web_sys::MouseEvent) {
-    let Some(anchor) = tk_anchor_from_event(ev) else { return };
-    let Some(ref_) = crate::app::tk_ref_from_element(&anchor) else { return };
+    let Some(anchor) = tk_anchor_from_event(ev) else {
+        return;
+    };
+    let Some(ref_) = crate::app::tk_ref_from_element(&anchor) else {
+        return;
+    };
     // Already previewing this exact target → keep it.
-    if m.tk_preview.get_untracked().as_ref().is_some_and(|p| p.ref_ == ref_) {
+    if m.tk_preview
+        .get_untracked()
+        .as_ref()
+        .is_some_and(|p| p.ref_ == ref_)
+    {
         return;
     }
     // A show for this same target is already armed → do not restart the delay.
-    if pending().lock().unwrap().as_ref().is_some_and(|p| p.1 == ref_) {
+    if pending()
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|p| p.1 == ref_)
+    {
         return;
     }
     cancel_pending();
@@ -133,17 +146,26 @@ pub fn pointer_over(m: AppModel, ev: &web_sys::MouseEvent) {
     *pending().lock().unwrap() = Some((token, ref_.clone()));
     if let Some(window) = web_sys::window() {
         let cb = Closure::once_into_js(move || show_preview(m, ref_, &rect, token));
-        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(cb.unchecked_ref(), HOVER_DELAY_MS as i32);
+        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+            cb.unchecked_ref(),
+            HOVER_DELAY_MS as i32,
+        );
     }
 }
 
 /// `pointerout`: cancels the pending preview and hides the visible one when the
 /// pointer leaves an `.tk-ref` anchor (unless it moves straight to another ref).
 pub fn pointer_out(m: AppModel, ev: &web_sys::MouseEvent) {
-    let Some(_) = tk_anchor_from_event(ev) else { return };
+    let Some(_) = tk_anchor_from_event(ev) else {
+        return;
+    };
     if let Some(node) = ev.related_target() {
         if let Ok(element) = node.dyn_into::<web_sys::Element>() {
-            if element.closest("a.tk-ref").ok().is_some_and(|anchor| anchor.is_some()) {
+            if element
+                .closest("a.tk-ref")
+                .ok()
+                .is_some_and(|anchor| anchor.is_some())
+            {
                 return; // the next anchor's pointerover takes over.
             }
         }
@@ -186,16 +208,32 @@ fn tk_anchor_from_event(ev: &web_sys::MouseEvent) -> Option<web_sys::HtmlElement
 /// content (possibly fetching) and publishes it — unless a newer hover or an
 /// explicit hide superseded this one in the meantime.
 fn show_preview(m: AppModel, ref_: TkRef, rect: &web_sys::DomRect, token: u32) {
-    if pending().lock().unwrap().clone().map(|p| p.0 != token).unwrap_or(true) {
+    if pending()
+        .lock()
+        .unwrap()
+        .clone()
+        .map(|p| p.0 != token)
+        .unwrap_or(true)
+    {
         return; // cancelled or superseded while the delay ran.
     }
     let (x, y, below) = position_for(rect);
     leptos::task::spawn_local(async move {
         let content = build_content(m, ref_.clone()).await;
-        if pending().lock().unwrap().clone().map(|p| p.0 != token || p.1 != ref_).unwrap_or(true) {
+        if pending()
+            .lock()
+            .unwrap()
+            .clone()
+            .map(|p| p.0 != token || p.1 != ref_)
+            .unwrap_or(true)
+        {
             return; // a newer hover (or hide) won the race.
         }
-        if m.tk_preview.get_untracked().as_ref().is_some_and(|p| p.ref_ == ref_) {
+        if m.tk_preview
+            .get_untracked()
+            .as_ref()
+            .is_some_and(|p| p.ref_ == ref_)
+        {
             return; // already showing this target.
         }
         m.tk_preview.set(Some(TkPreview {
@@ -219,15 +257,25 @@ fn show_preview(m: AppModel, ref_: TkRef, rect: &web_sys::DomRect, token: u32) {
 /// estimate only drives the flip decision — the overlay itself is capped with a
 /// max-height and scrolls internally.
 fn position_for(rect: &web_sys::DomRect) -> (f64, f64, bool) {
-    let vw = web_sys::window().and_then(|w| w.inner_width().ok()).and_then(|v| v.as_f64()).unwrap_or(1280.0);
-    let vh = web_sys::window().and_then(|w| w.inner_height().ok()).and_then(|v| v.as_f64()).unwrap_or(800.0);
+    let vw = web_sys::window()
+        .and_then(|w| w.inner_width().ok())
+        .and_then(|v| v.as_f64())
+        .unwrap_or(1280.0);
+    let vh = web_sys::window()
+        .and_then(|w| w.inner_height().ok())
+        .and_then(|v| v.as_f64())
+        .unwrap_or(800.0);
     const MAX_W: f64 = 340.0;
     const EST_H: f64 = 210.0;
     // Clamp against the overlay's maximum width (not the anchor's): a short
     // anchor near the right edge would otherwise let the wide panel overflow.
     let x = rect.left().clamp(8.0, (vw - MAX_W - 8.0).max(8.0));
     let below = rect.bottom() + EST_H + 16.0 <= vh;
-    let y = if below { rect.bottom() + 8.0 } else { (rect.top() - 8.0).max(8.0) };
+    let y = if below {
+        rect.bottom() + 8.0
+    } else {
+        (rect.top() - 8.0).max(8.0)
+    };
     (x, y, below)
 }
 
@@ -269,10 +317,18 @@ async fn task_content(m: AppModel, id: i64) -> PreviewContent {
 
 fn task_preview(m: AppModel, t: &Task) -> PreviewContent {
     let mut badges = Vec::new();
-    if t.doing { badges.push("Doing".to_string()); }
-    if t.on_hold { badges.push("On hold".to_string()); }
-    if t.done { badges.push("Done".to_string()); }
-    if t.released { badges.push("Released".to_string()); }
+    if t.doing {
+        badges.push("Doing".to_string());
+    }
+    if t.on_hold {
+        badges.push("On hold".to_string());
+    }
+    if t.done {
+        badges.push("Done".to_string());
+    }
+    if t.released {
+        badges.push("Released".to_string());
+    }
     PreviewContent {
         kind_label: "Task",
         title: display_name(&t.name, &format!("#tk:task:{}", t.id)),
@@ -284,16 +340,25 @@ fn task_preview(m: AppModel, t: &Task) -> PreviewContent {
     }
 }
 
-
 async fn list_content(m: AppModel, id: i64) -> PreviewContent {
     // Open board graph first: authoritative total plus resident card names.
     if let Some(board) = m.board.get_untracked() {
         if let Some(list) = board.lists.iter().find(|l| l.id == id) {
-            let mut items: Vec<String> = list.tasks.iter().map(|t| t.name.clone()).take(MAX_ITEMS).collect();
+            let mut items: Vec<String> = list
+                .tasks
+                .iter()
+                .map(|t| t.name.clone())
+                .take(MAX_ITEMS)
+                .collect();
             if items.is_empty() && list.task_total > 0 {
                 // Metadata-only load (no resident page yet) — fetch a small page.
                 if let Ok(page) = ipc::list_page(id, 0, MAX_ITEMS as i64).await {
-                    items = page.tasks.iter().map(|t| t.name.clone()).take(MAX_ITEMS).collect();
+                    items = page
+                        .tasks
+                        .iter()
+                        .map(|t| t.name.clone())
+                        .take(MAX_ITEMS)
+                        .collect();
                 }
             }
             let more_count = list.task_total.saturating_sub(items.len() as i64);
@@ -301,7 +366,11 @@ async fn list_content(m: AppModel, id: i64) -> PreviewContent {
                 kind_label: "List",
                 title: display_name(&list.name, &format!("#tk:list:{id}")),
                 badges: vec![card_count_badge(list.task_total)],
-                meta: if board.name.is_empty() { None } else { Some(board.name.clone()) },
+                meta: if board.name.is_empty() {
+                    None
+                } else {
+                    Some(board.name.clone())
+                },
                 excerpt: None,
                 items,
                 more_count,
@@ -323,9 +392,18 @@ async fn list_content(m: AppModel, id: i64) -> PreviewContent {
     }
     match ipc::list_page(id, 0, MAX_ITEMS as i64).await {
         Ok(page) => {
-            let items: Vec<String> = page.tasks.iter().map(|t| t.name.clone()).take(MAX_ITEMS).collect();
+            let items: Vec<String> = page
+                .tasks
+                .iter()
+                .map(|t| t.name.clone())
+                .take(MAX_ITEMS)
+                .collect();
             let more_count = page.task_total.saturating_sub(items.len() as i64);
-            cache_put(list_cache(), id, (page.name.clone(), page.task_total, items.clone()));
+            cache_put(
+                list_cache(),
+                id,
+                (page.name.clone(), page.task_total, items.clone()),
+            );
             PreviewContent {
                 kind_label: "List",
                 title: display_name(&page.name, &format!("#tk:list:{id}")),
@@ -392,19 +470,32 @@ fn board_preview(board: &Board) -> PreviewContent {
     }
 }
 
-
 fn workspace_content(m: &AppModel, path: &str) -> PreviewContent {
     let workspaces = m.workspaces.get_untracked();
     // `data-tk-path` is the canonical registry path; alias/name fallbacks keep
     // previews working for hand-written tokens.
-    let ws = workspaces.iter().find(|w| w.path == path)
-        .or_else(|| workspaces.iter().find(|w| !w.alias.is_empty() && w.alias.eq_ignore_ascii_case(path)))
-        .or_else(|| workspaces.iter().find(|w| w.name.eq_ignore_ascii_case(path)));
+    let ws = workspaces
+        .iter()
+        .find(|w| w.path == path)
+        .or_else(|| {
+            workspaces
+                .iter()
+                .find(|w| !w.alias.is_empty() && w.alias.eq_ignore_ascii_case(path))
+        })
+        .or_else(|| {
+            workspaces
+                .iter()
+                .find(|w| w.name.eq_ignore_ascii_case(path))
+        });
     match ws {
         Some(ws) => {
             let mut badges = Vec::new();
-            if ws.active { badges.push("Active".to_string()); }
-            if ws.default { badges.push("Default".to_string()); }
+            if ws.active {
+                badges.push("Active".to_string());
+            }
+            if ws.default {
+                badges.push("Default".to_string());
+            }
             let groups = m.workspace_groups.get_untracked();
             if let Some(gid) = ws.group_id {
                 let mut path = Vec::new();
@@ -429,7 +520,11 @@ fn workspace_content(m: &AppModel, path: &str) -> PreviewContent {
             // Board rows exist in memory only for the active workspace.
             let (items, more_count) = if ws.active {
                 let boards = m.boards.get_untracked();
-                let items: Vec<String> = boards.iter().map(|b| b.name.clone()).take(MAX_ITEMS).collect();
+                let items: Vec<String> = boards
+                    .iter()
+                    .map(|b| b.name.clone())
+                    .take(MAX_ITEMS)
+                    .collect();
                 let more_count = (boards.len() as i64).saturating_sub(items.len() as i64);
                 (items, more_count)
             } else {
@@ -461,8 +556,14 @@ fn group_content(m: &AppModel, key: &str) -> PreviewContent {
     let groups = m.workspace_groups.get_untracked();
     // Stable alias first (unique by construction), then a legacy numeric id —
     // mirrors the markdown token resolution.
-    let group = groups.iter().find(|g| !g.alias.is_empty() && g.alias.eq_ignore_ascii_case(key))
-        .or_else(|| key.parse::<i64>().ok().and_then(|id| groups.iter().find(|g| g.id == id)));
+    let group = groups
+        .iter()
+        .find(|g| !g.alias.is_empty() && g.alias.eq_ignore_ascii_case(key))
+        .or_else(|| {
+            key.parse::<i64>()
+                .ok()
+                .and_then(|id| groups.iter().find(|g| g.id == id))
+        });
     match group {
         Some(g) => {
             let members: Vec<String> = m
@@ -476,8 +577,16 @@ fn group_content(m: &AppModel, key: &str) -> PreviewContent {
             PreviewContent {
                 kind_label: "Group",
                 title: g.name.clone(),
-                badges: vec![format!("{} workspace{}", members.len(), if members.len() == 1 { "" } else { "s" })],
-                meta: if g.alias.is_empty() || g.alias.eq_ignore_ascii_case(key) { None } else { Some(g.alias.clone()) },
+                badges: vec![format!(
+                    "{} workspace{}",
+                    members.len(),
+                    if members.len() == 1 { "" } else { "s" }
+                )],
+                meta: if g.alias.is_empty() || g.alias.eq_ignore_ascii_case(key) {
+                    None
+                } else {
+                    Some(g.alias.clone())
+                },
                 excerpt: None,
                 items: members.iter().take(shown).cloned().collect(),
                 more_count: (members.len() as i64).saturating_sub(shown as i64),
@@ -495,7 +604,6 @@ fn group_content(m: &AppModel, key: &str) -> PreviewContent {
     }
 }
 
-
 // --- Shared helpers --------------------------------------------------------------
 
 /// Finds a task in the shared detail cache first (freshest), then in the open
@@ -504,21 +612,33 @@ fn find_task(m: AppModel, id: i64) -> Option<Task> {
     if let Some(task) = m.task_details.get_untracked().get(&id) {
         return Some(task.clone());
     }
-    m.board
-        .get_untracked()
-        .and_then(|board| board.lists.iter().find_map(|l| l.tasks.iter().find(|t| t.id == id)).cloned())
+    m.board.get_untracked().and_then(|board| {
+        board
+            .lists
+            .iter()
+            .find_map(|l| l.tasks.iter().find(|t| t.id == id))
+            .cloned()
+    })
 }
 
 /// The owning list's display name when it is known from the open board graph
 /// (sidebar summaries are header-only rows and carry no lists).
 fn list_name_for(m: AppModel, list_id: i64) -> Option<String> {
     let board = m.board.get_untracked()?;
-    board.lists.iter().find(|l| l.id == list_id).map(|l| l.name.clone())
+    board
+        .lists
+        .iter()
+        .find(|l| l.id == list_id)
+        .map(|l| l.name.clone())
 }
 
 /// Display name with a raw-token fallback for empty names.
 fn display_name(name: &str, fallback: &str) -> String {
-    if name.trim().is_empty() { fallback.to_string() } else { name.to_string() }
+    if name.trim().is_empty() {
+        fallback.to_string()
+    } else {
+        name.to_string()
+    }
 }
 
 fn card_count_badge(total: i64) -> String {
@@ -561,7 +681,6 @@ fn plain_excerpt(text: Option<&str>, max_chars: usize) -> Option<String> {
     Some(format!("{}…", &flat[..end]))
 }
 
-
 // --- Overlay view ------------------------------------------------------------------
 
 /// The floating preview overlay (fixed position, pointer-transparent). Rendered
@@ -577,7 +696,11 @@ pub fn TkPreviewOverlay(m: AppModel) -> impl IntoView {
 fn render_preview(p: &TkPreview) -> impl IntoView {
     let transform = if p.below { "none" } else { "translateY(-100%)" };
     let style = format!("left:{:.0}px;top:{:.0}px;transform:{transform};", p.x, p.y);
-    let badges_view: Vec<_> = p.badges.iter().map(|badge| view! { <span class="tk-preview-badge">{badge.clone()}</span> }).collect();
+    let badges_view: Vec<_> = p
+        .badges
+        .iter()
+        .map(|badge| view! { <span class="tk-preview-badge">{badge.clone()}</span> })
+        .collect();
     let meta_view = if let Some(meta) = &p.meta {
         view! { <div class="tk-preview-meta">{meta.clone()}</div> }.into_any()
     } else {
@@ -591,9 +714,16 @@ fn render_preview(p: &TkPreview) -> impl IntoView {
     let items_view = if p.items.is_empty() && p.more_count == 0 {
         view! {}.into_any()
     } else {
-        let mut rows: Vec<_> = p.items.iter().map(|item| view! { <li>{item.clone()}</li> }.into_any()).collect();
+        let mut rows: Vec<_> = p
+            .items
+            .iter()
+            .map(|item| view! { <li>{item.clone()}</li> }.into_any())
+            .collect();
         if p.more_count > 0 {
-            rows.push(view! { <li class="tk-preview-more">{format!("+{} more", p.more_count)}</li> }.into_any());
+            rows.push(
+                view! { <li class="tk-preview-more">{format!("+{} more", p.more_count)}</li> }
+                    .into_any(),
+            );
         }
         view! { <ul class="tk-preview-items">{rows}</ul> }.into_any()
     };
@@ -659,4 +789,3 @@ mod tests {
         assert_eq!(card_count_badge(42), "42 cards");
     }
 }
-

@@ -13,139 +13,448 @@ use crate::app::{event_target_value, set_status};
 const LEGACY_STORAGE_KEY: &str = "taskitty.flow-chart.v1";
 
 #[derive(Clone, Serialize, Deserialize)]
-struct FlowNode { id:u32, x:f64, y:f64, title:String, subtitle:String, details:String, kind:String, color:String, icon:String }
+struct FlowNode {
+    id: u32,
+    x: f64,
+    y: f64,
+    title: String,
+    subtitle: String,
+    details: String,
+    kind: String,
+    color: String,
+    icon: String,
+}
 #[derive(Clone, Serialize, Deserialize)]
-struct FlowEdge { id:u32, from:u32, to:u32, label:String, route:String }
+struct FlowEdge {
+    id: u32,
+    from: u32,
+    to: u32,
+    label: String,
+    route: String,
+}
 #[derive(Clone, Serialize, Deserialize)]
-struct FlowGroup { id:u32, x:f64, y:f64, w:f64, h:f64, title:String, color:String }
+struct FlowGroup {
+    id: u32,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    title: String,
+    color: String,
+}
 #[derive(Clone, Serialize, Deserialize)]
-struct FlowDocument { title:String, nodes:Vec<FlowNode>, edges:Vec<FlowEdge>, groups:Vec<FlowGroup> }
+struct FlowDocument {
+    title: String,
+    nodes: Vec<FlowNode>,
+    edges: Vec<FlowEdge>,
+    groups: Vec<FlowGroup>,
+}
 /// The `{nodes, edges, groups}` payload stored in the `flow_chart.document` column.
 #[derive(Serialize, Deserialize)]
-struct FlowPayload { nodes:Vec<FlowNode>, edges:Vec<FlowEdge>, groups:Vec<FlowGroup> }
+struct FlowPayload {
+    nodes: Vec<FlowNode>,
+    edges: Vec<FlowEdge>,
+    groups: Vec<FlowGroup>,
+}
 #[derive(Clone, Copy, PartialEq)]
-enum Selection { Node(u32), Edge(u32), Group(u32) }
+enum Selection {
+    Node(u32),
+    Edge(u32),
+    Group(u32),
+}
 #[derive(Clone, Copy, PartialEq)]
-enum Tool { Select, Connect }
+enum Tool {
+    Select,
+    Connect,
+}
 #[derive(Clone, Copy)]
-struct DragState { id:u32, pointer_x:f64, pointer_y:f64, node_x:f64, node_y:f64 }
+struct DragState {
+    id: u32,
+    pointer_x: f64,
+    pointer_y: f64,
+    node_x: f64,
+    node_y: f64,
+}
 
 fn demo_document() -> FlowDocument {
     FlowDocument {
-        title:"Product delivery architecture".into(),
-        groups:vec![
-            FlowGroup{id:1,x:70.,y:105.,w:570.,h:350.,title:"CLIENT EXPERIENCE".into(),color:"#8c78ff".into()},
-            FlowGroup{id:2,x:710.,y:105.,w:570.,h:350.,title:"PLATFORM SERVICES".into(),color:"#35c8dd".into()},
+        title: "Product delivery architecture".into(),
+        groups: vec![
+            FlowGroup {
+                id: 1,
+                x: 70.,
+                y: 105.,
+                w: 570.,
+                h: 350.,
+                title: "CLIENT EXPERIENCE".into(),
+                color: "#8c78ff".into(),
+            },
+            FlowGroup {
+                id: 2,
+                x: 710.,
+                y: 105.,
+                w: 570.,
+                h: 350.,
+                title: "PLATFORM SERVICES".into(),
+                color: "#35c8dd".into(),
+            },
         ],
-        nodes:vec![
-            FlowNode{id:1,x:115.,y:175.,title:"Customer portal".into(),subtitle:"Web application".into(),details:"The primary product surface for customers and collaborators.".into(),kind:"Interface".into(),color:"#8c78ff".into(),icon:"◫".into()},
-            FlowNode{id:2,x:390.,y:175.,title:"Design system".into(),subtitle:"Shared components".into(),details:"Reusable visual language, tokens, and interaction patterns.".into(),kind:"Library".into(),color:"#c17cff".into(),icon:"◇".into()},
-            FlowNode{id:3,x:750.,y:175.,title:"Gateway API".into(),subtitle:"Edge service".into(),details:"Validates requests and routes work to platform services.".into(),kind:"API".into(),color:"#35c8dd".into(),icon:"⌘".into()},
-            FlowNode{id:4,x:1015.,y:175.,title:"Event worker".into(),subtitle:"Background jobs".into(),details:"Processes queued events and long-running operations.".into(),kind:"Worker".into(),color:"#43c998".into(),icon:"⚙".into()},
-            FlowNode{id:5,x:750.,y:325.,title:"Product data".into(),subtitle:"Primary database".into(),details:"Durable application state with audited changes.".into(),kind:"Database".into(),color:"#f4bc5b".into(),icon:"▱".into()},
-            FlowNode{id:6,x:1015.,y:325.,title:"Event stream".into(),subtitle:"Message queue".into(),details:"Decouples real-time product events from workers.".into(),kind:"Queue".into(),color:"#ff7f72".into(),icon:"⇢".into()},
+        nodes: vec![
+            FlowNode {
+                id: 1,
+                x: 115.,
+                y: 175.,
+                title: "Customer portal".into(),
+                subtitle: "Web application".into(),
+                details: "The primary product surface for customers and collaborators.".into(),
+                kind: "Interface".into(),
+                color: "#8c78ff".into(),
+                icon: "◫".into(),
+            },
+            FlowNode {
+                id: 2,
+                x: 390.,
+                y: 175.,
+                title: "Design system".into(),
+                subtitle: "Shared components".into(),
+                details: "Reusable visual language, tokens, and interaction patterns.".into(),
+                kind: "Library".into(),
+                color: "#c17cff".into(),
+                icon: "◇".into(),
+            },
+            FlowNode {
+                id: 3,
+                x: 750.,
+                y: 175.,
+                title: "Gateway API".into(),
+                subtitle: "Edge service".into(),
+                details: "Validates requests and routes work to platform services.".into(),
+                kind: "API".into(),
+                color: "#35c8dd".into(),
+                icon: "⌘".into(),
+            },
+            FlowNode {
+                id: 4,
+                x: 1015.,
+                y: 175.,
+                title: "Event worker".into(),
+                subtitle: "Background jobs".into(),
+                details: "Processes queued events and long-running operations.".into(),
+                kind: "Worker".into(),
+                color: "#43c998".into(),
+                icon: "⚙".into(),
+            },
+            FlowNode {
+                id: 5,
+                x: 750.,
+                y: 325.,
+                title: "Product data".into(),
+                subtitle: "Primary database".into(),
+                details: "Durable application state with audited changes.".into(),
+                kind: "Database".into(),
+                color: "#f4bc5b".into(),
+                icon: "▱".into(),
+            },
+            FlowNode {
+                id: 6,
+                x: 1015.,
+                y: 325.,
+                title: "Event stream".into(),
+                subtitle: "Message queue".into(),
+                details: "Decouples real-time product events from workers.".into(),
+                kind: "Queue".into(),
+                color: "#ff7f72".into(),
+                icon: "⇢".into(),
+            },
         ],
-        edges:vec![
-            FlowEdge{id:1,from:1,to:2,label:"uses".into(),route:"curve".into()},
-            FlowEdge{id:2,from:2,to:3,label:"requests".into(),route:"curve".into()},
-            FlowEdge{id:3,from:3,to:4,label:"dispatch".into(),route:"curve".into()},
-            FlowEdge{id:4,from:3,to:5,label:"read / write".into(),route:"orthogonal".into()},
-            FlowEdge{id:5,from:4,to:6,label:"publish".into(),route:"orthogonal".into()},
+        edges: vec![
+            FlowEdge {
+                id: 1,
+                from: 1,
+                to: 2,
+                label: "uses".into(),
+                route: "curve".into(),
+            },
+            FlowEdge {
+                id: 2,
+                from: 2,
+                to: 3,
+                label: "requests".into(),
+                route: "curve".into(),
+            },
+            FlowEdge {
+                id: 3,
+                from: 3,
+                to: 4,
+                label: "dispatch".into(),
+                route: "curve".into(),
+            },
+            FlowEdge {
+                id: 4,
+                from: 3,
+                to: 5,
+                label: "read / write".into(),
+                route: "orthogonal".into(),
+            },
+            FlowEdge {
+                id: 5,
+                from: 4,
+                to: 6,
+                label: "publish".into(),
+                route: "orthogonal".into(),
+            },
         ],
     }
 }
 
 /// Reads the legacy localStorage document (pre-card-64) for one-time migration.
-fn read_legacy_document()->Option<FlowDocument> {
-    web_sys::window().and_then(|w|w.local_storage().ok().flatten())
-        .and_then(|s|s.get_item(LEGACY_STORAGE_KEY).ok().flatten())
-        .and_then(|raw|serde_json::from_str(&raw).ok())
+fn read_legacy_document() -> Option<FlowDocument> {
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item(LEGACY_STORAGE_KEY).ok().flatten())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
 }
 fn clear_legacy_document() {
-    if let Some(s)=web_sys::window().and_then(|w|w.local_storage().ok().flatten()){let _=s.remove_item(LEGACY_STORAGE_KEY);}
+    if let Some(s) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+        let _ = s.remove_item(LEGACY_STORAGE_KEY);
+    }
 }
 /// Writes the document to legacy localStorage (browser preview fallback only).
-fn save_legacy(document:&FlowDocument)->bool {
-    let Ok(raw)=serde_json::to_string(document) else{return false};
-    web_sys::window().and_then(|w|w.local_storage().ok().flatten())
-        .map(|s|s.set_item(LEGACY_STORAGE_KEY,&raw).is_ok()).unwrap_or(false)
+fn save_legacy(document: &FlowDocument) -> bool {
+    let Ok(raw) = serde_json::to_string(document) else {
+        return false;
+    };
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .map(|s| s.set_item(LEGACY_STORAGE_KEY, &raw).is_ok())
+        .unwrap_or(false)
 }
 
 /// Serializes the canvas parts of a document into the stored payload JSON.
-fn payload_json(document:&FlowDocument)->Option<String> {
-    serde_json::to_string(&FlowPayload{nodes:document.nodes.clone(),edges:document.edges.clone(),groups:document.groups.clone()}).ok()
+fn payload_json(document: &FlowDocument) -> Option<String> {
+    serde_json::to_string(&FlowPayload {
+        nodes: document.nodes.clone(),
+        edges: document.edges.clone(),
+        groups: document.groups.clone(),
+    })
+    .ok()
 }
 
 /// Applies a document to the view signals and re-derives selection + id counters.
-fn apply_document(title:&RwSignal<String>,nodes:&RwSignal<Vec<FlowNode>>,edges:&RwSignal<Vec<FlowEdge>>,groups:&RwSignal<Vec<FlowGroup>>,selected:&RwSignal<Option<Selection>>,next_node:&RwSignal<u32>,next_edge:&RwSignal<u32>,next_group:&RwSignal<u32>,doc:FlowDocument) {
-    title.set(doc.title);nodes.set(doc.nodes.clone());edges.set(doc.edges.clone());groups.set(doc.groups.clone());
-    selected.set(doc.nodes.first().map(|n|Selection::Node(n.id)));
-    next_node.set(doc.nodes.iter().map(|n|n.id).max().unwrap_or(0)+1);
-    next_edge.set(doc.edges.iter().map(|e|e.id).max().unwrap_or(0)+1);
-    next_group.set(doc.groups.iter().map(|g|g.id).max().unwrap_or(0)+1);
+fn apply_document(
+    title: &RwSignal<String>,
+    nodes: &RwSignal<Vec<FlowNode>>,
+    edges: &RwSignal<Vec<FlowEdge>>,
+    groups: &RwSignal<Vec<FlowGroup>>,
+    selected: &RwSignal<Option<Selection>>,
+    next_node: &RwSignal<u32>,
+    next_edge: &RwSignal<u32>,
+    next_group: &RwSignal<u32>,
+    doc: FlowDocument,
+) {
+    title.set(doc.title);
+    nodes.set(doc.nodes.clone());
+    edges.set(doc.edges.clone());
+    groups.set(doc.groups.clone());
+    selected.set(doc.nodes.first().map(|n| Selection::Node(n.id)));
+    next_node.set(doc.nodes.iter().map(|n| n.id).max().unwrap_or(0) + 1);
+    next_edge.set(doc.edges.iter().map(|e| e.id).max().unwrap_or(0) + 1);
+    next_group.set(doc.groups.iter().map(|g| g.id).max().unwrap_or(0) + 1);
 }
 
 /// Persists the current document in the workspace database (card 64). Outside the
 /// Tauri shell it falls back to legacy localStorage so browser preview keeps working.
-fn persist_document(m:crate::app::AppModel,title:&RwSignal<String>,nodes:&RwSignal<Vec<FlowNode>>,edges:&RwSignal<Vec<FlowEdge>>,groups:&RwSignal<Vec<FlowGroup>>,saved:&RwSignal<bool>) {
-    let document=FlowDocument{title:title.get(),nodes:nodes.get(),edges:edges.get(),groups:groups.get()};
-    if !crate::ipc::is_tauri(){saved.set(save_legacy(&document));return;}
-    let FlowDocument{title,nodes,edges,groups}=document;
-    let Ok(raw)=serde_json::to_string(&FlowPayload{nodes,edges,groups}) else{set_status(m,"could not serialize the flow chart");return};
-    let saved_signal=*saved; // RwSignal is Copy — the async block needs an owned handle
+fn persist_document(
+    m: crate::app::AppModel,
+    title: &RwSignal<String>,
+    nodes: &RwSignal<Vec<FlowNode>>,
+    edges: &RwSignal<Vec<FlowEdge>>,
+    groups: &RwSignal<Vec<FlowGroup>>,
+    saved: &RwSignal<bool>,
+) {
+    let document = FlowDocument {
+        title: title.get(),
+        nodes: nodes.get(),
+        edges: edges.get(),
+        groups: groups.get(),
+    };
+    if !crate::ipc::is_tauri() {
+        saved.set(save_legacy(&document));
+        return;
+    }
+    let FlowDocument {
+        title,
+        nodes,
+        edges,
+        groups,
+    } = document;
+    let Ok(raw) = serde_json::to_string(&FlowPayload {
+        nodes,
+        edges,
+        groups,
+    }) else {
+        set_status(m, "could not serialize the flow chart");
+        return;
+    };
+    let saved_signal = *saved; // RwSignal is Copy — the async block needs an owned handle
     spawn_local(async move {
-        match crate::ipc::save_flow_chart(title,Some(raw)).await {
-            Ok(_)=>{saved_signal.set(true);set_status(m,"Flow chart saved")},
-            Err(e)=>set_status(m,format!("could not save the flow chart: {e}")),
+        match crate::ipc::save_flow_chart(title, Some(raw)).await {
+            Ok(_) => {
+                saved_signal.set(true);
+                set_status(m, "Flow chart saved")
+            }
+            Err(e) => set_status(m, format!("could not save the flow chart: {e}")),
         }
     });
 }
-fn edge_geometry(edge:&FlowEdge,nodes:&[FlowNode])->Option<(String,f64,f64)> {
-    let from=nodes.iter().find(|n|n.id==edge.from)?; let to=nodes.iter().find(|n|n.id==edge.to)?;
-    let (x1,y1)=(from.x+210.,from.y+54.); let (x2,y2)=(to.x,to.y+54.);
-    let d=if edge.route=="orthogonal" {let mid=(x1+x2)/2.;format!("M {x1} {y1} L {mid} {y1} L {mid} {y2} L {x2} {y2}")} else {let bend=((x2-x1).abs()*0.48).max(55.);format!("M {x1} {y1} C {} {y1}, {} {y2}, {x2} {y2}",x1+bend,x2-bend)};
-    Some((d,(x1+x2)/2.,(y1+y2)/2.))
+fn edge_geometry(edge: &FlowEdge, nodes: &[FlowNode]) -> Option<(String, f64, f64)> {
+    let from = nodes.iter().find(|n| n.id == edge.from)?;
+    let to = nodes.iter().find(|n| n.id == edge.to)?;
+    let (x1, y1) = (from.x + 210., from.y + 54.);
+    let (x2, y2) = (to.x, to.y + 54.);
+    let d = if edge.route == "orthogonal" {
+        let mid = (x1 + x2) / 2.;
+        format!("M {x1} {y1} L {mid} {y1} L {mid} {y2} L {x2} {y2}")
+    } else {
+        let bend = ((x2 - x1).abs() * 0.48).max(55.);
+        format!(
+            "M {x1} {y1} C {} {y1}, {} {y2}, {x2} {y2}",
+            x1 + bend,
+            x2 - bend
+        )
+    };
+    Some((d, (x1 + x2) / 2., (y1 + y2) / 2.))
 }
 
-pub fn FlowchartArea(m:crate::app::AppModel)->impl IntoView {
-    let title=RwSignal::new(String::new()); let nodes=RwSignal::new(Vec::new()); let edges=RwSignal::new(Vec::new()); let groups=RwSignal::new(Vec::new());
-    let selected=RwSignal::new(None::<Selection>); let tool=RwSignal::new(Tool::Select); let connect_from=RwSignal::new(None::<u32>); let drag=RwSignal::new(None::<DragState>);
-    let zoom=RwSignal::new(0.82_f64); let grid=RwSignal::new(true); let saved=RwSignal::new(false);
-    let next_node=RwSignal::new(1u32); let next_edge=RwSignal::new(1u32); let next_group=RwSignal::new(1u32);
+pub fn FlowchartArea(m: crate::app::AppModel) -> impl IntoView {
+    let title = RwSignal::new(String::new());
+    let nodes = RwSignal::new(Vec::new());
+    let edges = RwSignal::new(Vec::new());
+    let groups = RwSignal::new(Vec::new());
+    let selected = RwSignal::new(None::<Selection>);
+    let tool = RwSignal::new(Tool::Select);
+    let connect_from = RwSignal::new(None::<u32>);
+    let drag = RwSignal::new(None::<DragState>);
+    let zoom = RwSignal::new(0.82_f64);
+    let grid = RwSignal::new(true);
+    let saved = RwSignal::new(false);
+    let next_node = RwSignal::new(1u32);
+    let next_edge = RwSignal::new(1u32);
+    let next_group = RwSignal::new(1u32);
 
     // Load the persisted document on mount (card 64): workspace database first,
     // one-time migration of a legacy localStorage document, demo as fallback.
     {
-        let m_load=m.clone();let load_title=title;let load_nodes=nodes;let load_edges=edges;let load_groups=groups;let load_selected=selected;let load_next_node=next_node;let load_next_edge=next_edge;let load_next_group=next_group;
+        let m_load = m.clone();
+        let load_title = title;
+        let load_nodes = nodes;
+        let load_edges = edges;
+        let load_groups = groups;
+        let load_selected = selected;
+        let load_next_node = next_node;
+        let load_next_edge = next_edge;
+        let load_next_group = next_group;
         spawn_local(async move {
-            let apply=move |doc:FlowDocument|apply_document(&load_title,&load_nodes,&load_edges,&load_groups,&load_selected,&load_next_node,&load_next_edge,&load_next_group,doc);
+            let apply = move |doc: FlowDocument| {
+                apply_document(
+                    &load_title,
+                    &load_nodes,
+                    &load_edges,
+                    &load_groups,
+                    &load_selected,
+                    &load_next_node,
+                    &load_next_edge,
+                    &load_next_group,
+                    doc,
+                )
+            };
             match crate::ipc::load_flow_chart().await {
-                Ok(Some(row))=>{
+                Ok(Some(row)) => {
                     clear_legacy_document();
-                    match row.document.as_deref().and_then(|raw|serde_json::from_str::<FlowPayload>(raw).ok()) {
-                        Some(payload)=>apply(FlowDocument{title:row.title,nodes:payload.nodes,edges:payload.edges,groups:payload.groups}),
-                        None=>apply(demo_document()),
+                    match row
+                        .document
+                        .as_deref()
+                        .and_then(|raw| serde_json::from_str::<FlowPayload>(raw).ok())
+                    {
+                        Some(payload) => apply(FlowDocument {
+                            title: row.title,
+                            nodes: payload.nodes,
+                            edges: payload.edges,
+                            groups: payload.groups,
+                        }),
+                        None => apply(demo_document()),
                     }
                 }
-                Ok(None)=>{
-                    if let Some(legacy)=read_legacy_document(){
+                Ok(None) => {
+                    if let Some(legacy) = read_legacy_document() {
                         // One-time migration of a pre-card-64 localStorage document.
-                        match crate::ipc::save_flow_chart(legacy.title.clone(),payload_json(&legacy)).await {
-                            Ok(_)=>{clear_legacy_document();apply(legacy);}
-                            Err(e)=>set_status(m_load,format!("could not move the flow chart into this workspace: {e}")),
+                        match crate::ipc::save_flow_chart(
+                            legacy.title.clone(),
+                            payload_json(&legacy),
+                        )
+                        .await
+                        {
+                            Ok(_) => {
+                                clear_legacy_document();
+                                apply(legacy);
+                            }
+                            Err(e) => set_status(
+                                m_load,
+                                format!("could not move the flow chart into this workspace: {e}"),
+                            ),
                         }
                     } else {
                         apply(demo_document()); // first-run fallback; persisted on first save
                     }
                 }
-                Err(_)=>{
-                    if let Some(legacy)=read_legacy_document(){apply(legacy);}else{apply(demo_document());}
+                Err(_) => {
+                    if let Some(legacy) = read_legacy_document() {
+                        apply(legacy);
+                    } else {
+                        apply(demo_document());
+                    }
                 }
             }
         });
     }
-    let add_node=move |kind:&'static str,icon:&'static str,color:&'static str| {let id=next_node.get();next_node.set(id+1);let offset=((id.saturating_sub(1)%4)as f64)*36.;nodes.update(|items|items.push(FlowNode{id,x:360.+offset,y:500.+offset,title:format!("New {kind}"),subtitle:"Describe its role".into(),details:"Use the inspector to shape this component.".into(),kind:kind.into(),color:color.into(),icon:icon.into()}));selected.set(Some(Selection::Node(id)));tool.set(Tool::Select);saved.set(false);};
-    let add_group=move |_| {let id=next_group.get();next_group.set(id+1);groups.update(|items|items.push(FlowGroup{id,x:210.,y:485.,w:560.,h:250.,title:"NEW SYSTEM BOUNDARY".into(),color:"#8c78ff".into()}));selected.set(Some(Selection::Group(id)));saved.set(false);};
+    let add_node = move |kind: &'static str, icon: &'static str, color: &'static str| {
+        let id = next_node.get();
+        next_node.set(id + 1);
+        let offset = ((id.saturating_sub(1) % 4) as f64) * 36.;
+        nodes.update(|items| {
+            items.push(FlowNode {
+                id,
+                x: 360. + offset,
+                y: 500. + offset,
+                title: format!("New {kind}"),
+                subtitle: "Describe its role".into(),
+                details: "Use the inspector to shape this component.".into(),
+                kind: kind.into(),
+                color: color.into(),
+                icon: icon.into(),
+            })
+        });
+        selected.set(Some(Selection::Node(id)));
+        tool.set(Tool::Select);
+        saved.set(false);
+    };
+    let add_group = move |_| {
+        let id = next_group.get();
+        next_group.set(id + 1);
+        groups.update(|items| {
+            items.push(FlowGroup {
+                id,
+                x: 210.,
+                y: 485.,
+                w: 560.,
+                h: 250.,
+                title: "NEW SYSTEM BOUNDARY".into(),
+                color: "#8c78ff".into(),
+            })
+        });
+        selected.set(Some(Selection::Group(id)));
+        saved.set(false);
+    };
 
     view! {
       <main class="flowchart-view">

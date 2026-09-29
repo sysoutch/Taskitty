@@ -13,9 +13,17 @@
 use js_sys::{Function, Object};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{Map, Value};
-use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, FlowChart, List, MediaItem, Member, MindMapThought, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
+use taskitty_model::{
+    Attachment, Board, CalendarTask, CardFilter, FlowChart, List, MediaItem, Member, Milestone,
+    MilestoneCategory, MindMapThought, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory,
+};
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_futures::JsFuture;
+
+pub use crate::backend::is_tauri;
+use crate::backend::{
+    delete as browser_delete, get as browser_get, post as browser_post, put as browser_put,
+};
 
 /// Converts a `serde_json` value into the matching JS value. Tauri's invoke
 /// expects its arguments as a plain JSON object in the payload.
@@ -42,11 +50,8 @@ fn to_js(v: &Value) -> JsValue {
         Value::Object(map) => {
             let obj = Object::new();
             for (k, v) in map {
-                let _ = js_sys::Reflect::set(
-                    &JsValue::from(&obj),
-                    &JsValue::from_str(k),
-                    &to_js(v),
-                );
+                let _ =
+                    js_sys::Reflect::set(&JsValue::from(&obj), &JsValue::from_str(k), &to_js(v));
             }
             JsValue::from(obj)
         }
@@ -68,7 +73,9 @@ async fn call_raw(cmd: &str, args: Map<String, Value>) -> Result<JsValue, String
         .map_err(|e| format!("not running inside Tauri ({})", js_err_brief(&e)))?;
     if tauri.is_undefined() || tauri.is_null() {
         // Browser preview: the local server is managed by the desktop shell only.
-        return Err("not running inside Tauri — local server controls are desktop-only".to_string());
+        return Err(
+            "not running inside Tauri — local server controls are desktop-only".to_string(),
+        );
     }
     let core = js_sys::Reflect::get(&tauri, &"core".into())
         .map_err(|e| format!("Tauri IPC unavailable: {}", js_err_brief(&e)))?;
@@ -143,7 +150,9 @@ fn js_err_brief(e: &JsValue) -> String {
 
 /// `list_boards()` → sidebar summaries.
 pub async fn list_boards() -> Result<Vec<Board>, String> {
-    if !is_tauri() { return browser_get("/browser-api/boards").await; }
+    if !is_tauri() {
+        return browser_get("/browser-api/boards").await;
+    }
     invoke("list_boards", Map::new()).await
 }
 
@@ -153,21 +162,30 @@ pub async fn list_boards() -> Result<Vec<Board>, String> {
 /// members, auto-assign flag), just without task rows, which is all its only
 /// caller (the Board settings overlay) reads.
 pub async fn open_board(board_id: i64) -> Result<Board, String> {
-    if !is_tauri() { return browser_get(&format!("/browser-api/boards/{board_id}/lists")).await; }
+    if !is_tauri() {
+        return browser_get(&format!("/browser-api/boards/{board_id}/lists")).await;
+    }
     invoke("open_board", one("boardId", serde_json::json!(board_id))).await
 }
 
 /// `board_lists(boardId)` → layout metadata only (lists + authoritative task
 /// counts + tags, no tasks). The first fetch of a lazy board open.
 pub async fn board_lists(board_id: i64) -> Result<Board, String> {
-    if !is_tauri() { return browser_get(&format!("/browser-api/boards/{board_id}/lists")).await; }
+    if !is_tauri() {
+        return browser_get(&format!("/browser-api/boards/{board_id}/lists")).await;
+    }
     invoke("board_lists", one("boardId", serde_json::json!(board_id))).await
 }
 
 /// `list_page(listId, offset, limit)` → one dense-position page of a list's
 /// tasks (fully detailed). The returned list carries the authoritative total.
 pub async fn list_page(list_id: i64, offset: i64, limit: i64) -> Result<List, String> {
-    if !is_tauri() { return browser_get(&format!("/browser-api/lists/{list_id}/page?offset={offset}&limit={limit}")).await; }
+    if !is_tauri() {
+        return browser_get(&format!(
+            "/browser-api/lists/{list_id}/page?offset={offset}&limit={limit}"
+        ))
+        .await;
+    }
     let mut args = Map::new();
     args.insert("listId".into(), serde_json::json!(list_id));
     args.insert("offset".into(), serde_json::json!(offset));
@@ -177,15 +195,23 @@ pub async fn list_page(list_id: i64, offset: i64, limit: i64) -> Result<List, St
 
 /// `task_detail(taskId)` → a single card with all nested data attached.
 pub async fn task_detail(task_id: i64) -> Result<Task, String> {
-    if !is_tauri() { return browser_get(&format!("/browser-api/tasks/{task_id}")).await; }
+    if !is_tauri() {
+        return browser_get(&format!("/browser-api/tasks/{task_id}")).await;
+    }
     invoke("task_detail", one("taskId", serde_json::json!(task_id))).await
 }
 
 /// `task_for_comment(commentId)` → the card that owns a comment (Ctrl+G "Go to"
 /// comment targets). Errors when the id is unknown.
 pub async fn task_for_comment(comment_id: i64) -> Result<i64, String> {
-    if !is_tauri() { return browser_get(&format!("/browser-api/comments/{comment_id}/task")).await; }
-    invoke("task_for_comment", one("commentId", serde_json::json!(comment_id))).await
+    if !is_tauri() {
+        return browser_get(&format!("/browser-api/comments/{comment_id}/task")).await;
+    }
+    invoke(
+        "task_for_comment",
+        one("commentId", serde_json::json!(comment_id)),
+    )
+    .await
 }
 
 /// One file from a Markdown export: its suggested filename plus rendered text.
@@ -200,24 +226,48 @@ pub struct ExportFile {
 /// board graph from SQLite (never the lazy-loaded UI state) and applies the same
 /// [`CardFilter`] as the GUI, so exports match what the filters show. `format`
 /// is `"single"` (one combined file) or `"lists"` (one per visible list).
-pub async fn export_markdown(board_id: i64, scope: &str, format: &str, list_id: Option<i64>, task_id: Option<i64>, filter: &CardFilter) -> Result<Vec<ExportFile>, String> {
+pub async fn export_markdown(
+    board_id: i64,
+    scope: &str,
+    format: &str,
+    list_id: Option<i64>,
+    task_id: Option<i64>,
+    filter: &CardFilter,
+) -> Result<Vec<ExportFile>, String> {
     if !is_tauri() {
         let mut body = serde_json::json!({ "scope": scope, "format": format });
-        if let Some(id) = list_id { body["list_id"] = serde_json::json!(id); }
-        if let Some(id) = task_id { body["task_id"] = serde_json::json!(id); }
+        if let Some(id) = list_id {
+            body["list_id"] = serde_json::json!(id);
+        }
+        if let Some(id) = task_id {
+            body["task_id"] = serde_json::json!(id);
+        }
         body["filter"] = serde_json::to_value(filter).map_err(|e| e.to_string())?;
         #[derive(serde::Deserialize)]
-        struct ExportResponse { files: Vec<ExportFile> }
-        return browser_post::<ExportResponse>(&format!("/browser-api/boards/{board_id}/export-markdown"), body)
-            .await.map(|res| res.files);
+        struct ExportResponse {
+            files: Vec<ExportFile>,
+        }
+        return browser_post::<ExportResponse>(
+            &format!("/browser-api/boards/{board_id}/export-markdown"),
+            body,
+        )
+        .await
+        .map(|res| res.files);
     }
     let mut args = Map::new();
     args.insert("boardId".into(), serde_json::json!(board_id));
     args.insert("scope".into(), Value::String(scope.to_string()));
     args.insert("format".into(), Value::String(format.to_string()));
-    if let Some(id) = list_id { args.insert("listId".into(), serde_json::json!(id)); }
-    if let Some(id) = task_id { args.insert("taskId".into(), serde_json::json!(id)); }
-    args.insert("filter".into(), serde_json::to_value(filter).map_err(|e| e.to_string())?);
+    if let Some(id) = list_id {
+        args.insert("listId".into(), serde_json::json!(id));
+    }
+    if let Some(id) = task_id {
+        args.insert("taskId".into(), serde_json::json!(id));
+    }
+    args.insert(
+        "filter".into(),
+        serde_json::to_value(filter).map_err(|e| e.to_string())?,
+    );
     invoke::<Vec<ExportFile>>("export_markdown", args).await
 }
 
@@ -234,8 +284,14 @@ pub async fn export_workspace_markdown(workspace_path: &str) -> Result<Vec<Expor
     args.insert("scope".into(), Value::String("workspace".to_string()));
     args.insert("format".into(), Value::String("single".to_string()));
     let filter = crate::board::CardFilter::default();
-    args.insert("filter".into(), serde_json::to_value(&filter).map_err(|e| e.to_string())?);
-    args.insert("workspace".into(), Value::String(workspace_path.to_string()));
+    args.insert(
+        "filter".into(),
+        serde_json::to_value(&filter).map_err(|e| e.to_string())?,
+    );
+    args.insert(
+        "workspace".into(),
+        Value::String(workspace_path.to_string()),
+    );
     invoke::<Vec<ExportFile>>("export_markdown", args).await
 }
 
@@ -244,7 +300,8 @@ pub async fn create_board(name: String, description: Option<String>) -> Result<i
         return browser_post(
             "/browser-api/boards",
             serde_json::json!({ "name": name, "description": description }),
-        ).await;
+        )
+        .await;
     }
     let mut args = Map::new();
     args.insert("name".into(), Value::String(name));
@@ -256,7 +313,13 @@ pub async fn create_board(name: String, description: Option<String>) -> Result<i
 
 /// `rename_board(boardId, name)`; browser mode goes through /browser-api (card 186).
 pub async fn rename_board(board_id: i64, name: String) -> Result<(), String> {
-    if !is_tauri() { return browser_post::<()>(&format!("/browser-api/boards/{board_id}/rename"), serde_json::json!({ "name": name })).await; }
+    if !is_tauri() {
+        return browser_post::<()>(
+            &format!("/browser-api/boards/{board_id}/rename"),
+            serde_json::json!({ "name": name }),
+        )
+        .await;
+    }
     let mut args = Map::new();
     args.insert("boardId".into(), serde_json::json!(board_id));
     args.insert("name".into(), Value::String(name));
@@ -273,7 +336,8 @@ pub async fn add_list(board_id: i64, name: String) -> Result<i64, String> {
         return browser_post(
             "/browser-api/lists",
             serde_json::json!({ "board_id": board_id, "name": name }),
-        ).await;
+        )
+        .await;
     }
     let mut args = Map::new();
     args.insert("boardId".into(), serde_json::json!(board_id));
@@ -283,7 +347,13 @@ pub async fn add_list(board_id: i64, name: String) -> Result<i64, String> {
 
 /// `rename_list(listId, name)`; browser mode goes through /browser-api (card 185).
 pub async fn rename_list(list_id: i64, name: String) -> Result<(), String> {
-    if !is_tauri() { return browser_post::<()>(&format!("/browser-api/lists/{list_id}/rename"), serde_json::json!({ "name": name })).await; }
+    if !is_tauri() {
+        return browser_post::<()>(
+            &format!("/browser-api/lists/{list_id}/rename"),
+            serde_json::json!({ "name": name }),
+        )
+        .await;
+    }
     let mut args = Map::new();
     args.insert("listId".into(), serde_json::json!(list_id));
     args.insert("name".into(), Value::String(name));
@@ -292,89 +362,63 @@ pub async fn rename_list(list_id: i64, name: String) -> Result<(), String> {
 
 /// `remove_list(listId)` → list (and its cards, via FK cascade) removed; browser mode goes through /browser-api (card 186).
 pub async fn remove_list(list_id: i64) -> Result<(), String> {
-    if !is_tauri() { return browser_delete::<()>(&format!("/browser-api/lists/{list_id}")).await; }
+    if !is_tauri() {
+        return browser_delete::<()>(&format!("/browser-api/lists/{list_id}")).await;
+    }
     invoke::<()>("remove_list", one("listId", serde_json::json!(list_id))).await
 }
 
-/// Whether this bundle is hosted by the desktop shell rather than the local
-/// browser server. Browser-only callers use this to avoid desktop-only IPC.
-pub fn is_tauri() -> bool {
-    web_sys::window().and_then(|window| js_sys::Reflect::get(&JsValue::from(window), &JsValue::from_str("__TAURI__")).ok()).map(|value| !value.is_undefined() && !value.is_null()).unwrap_or(false)
-}
-
-async fn browser_get<T: DeserializeOwned>(path: &str) -> Result<T, String> {
-    let window = web_sys::window().ok_or_else(|| "no browser window available".to_string())?;
-    let response = JsFuture::from(window.fetch_with_str(path)).await.map_err(|error| err_to_msg(&error))?;
-    let response: web_sys::Response = response.dyn_into().map_err(|_| "invalid browser API response".to_string())?;
-    if !response.ok() { return Err(format!("browser API request failed ({})", response.status())); }
-    let body = JsFuture::from(response.json().map_err(|error| err_to_msg(&error))?).await.map_err(|error| err_to_msg(&error))?;
-    serde_wasm_bindgen::from_value(body).map_err(|error| format!("bad browser API response: {error}"))
-}
-
-/// Sends one intentionally narrow browser mutation to the same-origin local
-/// server. The server separately enforces the localhost Origin header; this
-/// client never receives the desktop automation bearer token.
-async fn browser_post<T: DeserializeOwned>(path: &str, body: Value) -> Result<T, String> {
-    let window = web_sys::window().ok_or_else(|| "no browser window available".to_string())?;
-    let init = web_sys::RequestInit::new();
-    init.set_method("POST");
-    init.set_body(&JsValue::from_str(&serde_json::to_string(&body).map_err(|error| error.to_string())?));
-    let request = web_sys::Request::new_with_str_and_init(path, &init)
-        .map_err(|error| err_to_msg(&error))?;
-    request.headers().set("Content-Type", "application/json").map_err(|error| err_to_msg(&error))?;
-    let response = JsFuture::from(window.fetch_with_request(&request)).await.map_err(|error| err_to_msg(&error))?;
-    let response: web_sys::Response = response.dyn_into().map_err(|_| "invalid browser API response".to_string())?;
-    if !response.ok() { return Err(format!("browser API request failed ({})", response.status())); }
-    let body = JsFuture::from(response.json().map_err(|error| err_to_msg(&error))?).await.map_err(|error| err_to_msg(&error))?;
-    serde_wasm_bindgen::from_value(body).map_err(|error| format!("bad browser API response: {error}"))
-}
-
-/// PUT variant of `browser_post` for full-resource updates (e.g. save_task in
-/// browser mode). The server separately enforces the localhost Origin header.
-async fn browser_put<T: DeserializeOwned>(path: &str, body: Value) -> Result<T, String> {
-    let window = web_sys::window().ok_or_else(|| "no browser window available".to_string())?;
-    let init = web_sys::RequestInit::new();
-    init.set_method("PUT");
-    init.set_body(&JsValue::from_str(&serde_json::to_string(&body).map_err(|error| error.to_string())?));
-    let request = web_sys::Request::new_with_str_and_init(path, &init)
-        .map_err(|error| err_to_msg(&error))?;
-    request.headers().set("Content-Type", "application/json").map_err(|error| err_to_msg(&error))?;
-    let response = JsFuture::from(window.fetch_with_request(&request)).await.map_err(|error| err_to_msg(&error))?;
-    let response: web_sys::Response = response.dyn_into().map_err(|_| "invalid browser API response".to_string())?;
-    if !response.ok() { return Err(format!("browser API request failed ({})", response.status())); }
-    let body = JsFuture::from(response.json().map_err(|error| err_to_msg(&error))?).await.map_err(|error| err_to_msg(&error))?;
-    serde_wasm_bindgen::from_value(body).map_err(|error| format!("bad browser API response: {error}"))
-}
-
-/// Bodyless variant of `browser_post` for DELETE mutations (e.g. task delete).
-async fn browser_delete<T: DeserializeOwned>(path: &str) -> Result<T, String> {
-    let window = web_sys::window().ok_or_else(|| "no browser window available".to_string())?;
-    let init = web_sys::RequestInit::new();
-    init.set_method("DELETE");
-    let request = web_sys::Request::new_with_str_and_init(path, &init)
-        .map_err(|error| err_to_msg(&error))?;
-    let response = JsFuture::from(window.fetch_with_request(&request)).await.map_err(|error| err_to_msg(&error))?;
-    let response: web_sys::Response = response.dyn_into().map_err(|_| "invalid browser API response".to_string())?;
-    if !response.ok() { return Err(format!("browser API request failed ({})", response.status())); }
-    let body = JsFuture::from(response.json().map_err(|error| err_to_msg(&error))?).await.map_err(|error| err_to_msg(&error))?;
-    serde_wasm_bindgen::from_value(body).map_err(|error| format!("bad browser API response: {error}"))
-}
+// Typed desktop/local-preview operations. Browser transport and Tauri host
+// detection live in `backend`; the hosted service requires a distinct
+// revision-aware adapter.
 
 /// `set_list_hidden(listId, hidden)` → toggles the list's board visibility; browser mode goes through /browser-api (card 186).
 pub async fn set_list_hidden(list_id: i64, hidden: bool) -> Result<(), String> {
-    if !is_tauri() { return browser_post::<()>(&format!("/browser-api/lists/{list_id}/hidden"), serde_json::json!({ "hidden": hidden })).await; }
-    let mut args = Map::new(); args.insert("listId".into(), serde_json::json!(list_id)); args.insert("hidden".into(), serde_json::json!(hidden)); invoke::<()>("set_list_hidden", args).await
+    if !is_tauri() {
+        return browser_post::<()>(
+            &format!("/browser-api/lists/{list_id}/hidden"),
+            serde_json::json!({ "hidden": hidden }),
+        )
+        .await;
+    }
+    let mut args = Map::new();
+    args.insert("listId".into(), serde_json::json!(list_id));
+    args.insert("hidden".into(), serde_json::json!(hidden));
+    invoke::<()>("set_list_hidden", args).await
 }
 
 /// `set_list_color(listId, hasColor, color)` → the list's custom top border color (card 149); browser mode goes through /browser-api.
-pub async fn set_list_color(list_id: i64, has_color: bool, color: Option<String>) -> Result<(), String> {
-    if !is_tauri() { return browser_post::<()>(&format!("/browser-api/lists/{list_id}/color"), serde_json::json!({ "has_color": has_color, "color": color })).await; }
-    let mut args = Map::new(); args.insert("listId".into(), serde_json::json!(list_id)); args.insert("hasColor".into(), serde_json::json!(has_color)); args.insert("color".into(), serde_json::json!(color)); invoke::<()>("set_list_color", args).await
+pub async fn set_list_color(
+    list_id: i64,
+    has_color: bool,
+    color: Option<String>,
+) -> Result<(), String> {
+    if !is_tauri() {
+        return browser_post::<()>(
+            &format!("/browser-api/lists/{list_id}/color"),
+            serde_json::json!({ "has_color": has_color, "color": color }),
+        )
+        .await;
+    }
+    let mut args = Map::new();
+    args.insert("listId".into(), serde_json::json!(list_id));
+    args.insert("hasColor".into(), serde_json::json!(has_color));
+    args.insert("color".into(), serde_json::json!(color));
+    invoke::<()>("set_list_color", args).await
 }
 /// `move_all_tasks(fromListId, toListId)` → moved count; browser mode goes through /browser-api (card 186).
 pub async fn move_all_tasks(from_list_id: i64, to_list_id: i64) -> Result<usize, String> {
-    if !is_tauri() { return browser_post::<usize>(&format!("/browser-api/lists/{from_list_id}/move-all-tasks"), serde_json::json!({ "to_list_id": to_list_id })).await; }
-    let mut args = Map::new(); args.insert("fromListId".into(), serde_json::json!(from_list_id)); args.insert("toListId".into(), serde_json::json!(to_list_id)); invoke("move_all_tasks", args).await
+    if !is_tauri() {
+        return browser_post::<usize>(
+            &format!("/browser-api/lists/{from_list_id}/move-all-tasks"),
+            serde_json::json!({ "to_list_id": to_list_id }),
+        )
+        .await;
+    }
+    let mut args = Map::new();
+    args.insert("fromListId".into(), serde_json::json!(from_list_id));
+    args.insert("toListId".into(), serde_json::json!(to_list_id));
+    invoke("move_all_tasks", args).await
 }
 
 /// `add_task(listId, name)` → new task id.
@@ -383,7 +427,8 @@ pub async fn add_task(list_id: i64, name: String) -> Result<i64, String> {
         return browser_post(
             "/browser-api/tasks",
             serde_json::json!({ "list_id": list_id, "name": name }),
-        ).await;
+        )
+        .await;
     }
     let mut args = Map::new();
     args.insert("listId".into(), serde_json::json!(list_id));
@@ -396,7 +441,9 @@ pub async fn add_task(list_id: i64, name: String) -> Result<i64, String> {
 /// mode this hits the local dev server's PUT route so card edits work there too.
 pub async fn save_task(task: &Task) -> Result<(), String> {
     let v = serde_json::to_value(task).map_err(|e| e.to_string())?;
-    if !is_tauri() { return browser_put::<()>(&format!("/browser-api/tasks/{}", task.id), v).await; }
+    if !is_tauri() {
+        return browser_put::<()>(&format!("/browser-api/tasks/{}", task.id), v).await;
+    }
     invoke::<()>("save_task", one("task", v)).await
 }
 
@@ -421,21 +468,49 @@ pub async fn set_card_date(task_id: i64, field: &str, value: String) -> Result<(
 /// `delete_task(taskId)` — soft-deletes the card. In browser mode this hits the
 /// local dev server's DELETE route (the Tauri command is unavailable there).
 pub async fn delete_task(task_id: i64) -> Result<(), String> {
-    if !is_tauri() { return browser_delete(&format!("/browser-api/tasks/{task_id}")).await; }
+    if !is_tauri() {
+        return browser_delete(&format!("/browser-api/tasks/{task_id}")).await;
+    }
     invoke::<()>("delete_task", one("taskId", serde_json::json!(task_id))).await
 }
-pub async fn copy_task(task_id: i64) -> Result<i64, String> { invoke("copy_task", one("taskId", serde_json::json!(task_id))).await }
-pub async fn remove_all_checklists(task_id: i64) -> Result<usize, String> { invoke("remove_all_checklists", one("taskId", serde_json::json!(task_id))).await }
-pub async fn remove_all_tags_from_card(task_id: i64) -> Result<usize, String> { invoke("remove_all_tags_from_card", one("taskId", serde_json::json!(task_id))).await }
+pub async fn copy_task(task_id: i64) -> Result<i64, String> {
+    invoke("copy_task", one("taskId", serde_json::json!(task_id))).await
+}
+pub async fn remove_all_checklists(task_id: i64) -> Result<usize, String> {
+    invoke(
+        "remove_all_checklists",
+        one("taskId", serde_json::json!(task_id)),
+    )
+    .await
+}
+pub async fn remove_all_tags_from_card(task_id: i64) -> Result<usize, String> {
+    invoke(
+        "remove_all_tags_from_card",
+        one("taskId", serde_json::json!(task_id)),
+    )
+    .await
+}
 
-pub async fn minimize_window() -> Result<(), String> { invoke("minimize_window", Map::new()).await }
-pub async fn start_window_drag() -> Result<(), String> { invoke("start_window_drag", Map::new()).await }
-pub async fn toggle_window_maximized() -> Result<bool, String> { invoke("toggle_window_maximized", Map::new()).await }
-pub async fn window_is_maximized() -> Result<bool, String> { invoke("window_is_maximized", Map::new()).await }
-pub async fn close_window() -> Result<(), String> { invoke("close_window", Map::new()).await }
+pub async fn minimize_window() -> Result<(), String> {
+    invoke("minimize_window", Map::new()).await
+}
+pub async fn start_window_drag() -> Result<(), String> {
+    invoke("start_window_drag", Map::new()).await
+}
+pub async fn toggle_window_maximized() -> Result<bool, String> {
+    invoke("toggle_window_maximized", Map::new()).await
+}
+pub async fn window_is_maximized() -> Result<bool, String> {
+    invoke("window_is_maximized", Map::new()).await
+}
+pub async fn close_window() -> Result<(), String> {
+    invoke("close_window", Map::new()).await
+}
 
 /// `open_external_url(url)` → opens a validated http(s) link in the system browser.
-pub async fn open_external(url: String) -> Result<(), String> { invoke("open_external_url", one("url", Value::String(url))).await }
+pub async fn open_external(url: String) -> Result<(), String> {
+    invoke("open_external_url", one("url", Value::String(url))).await
+}
 
 // ---------------------------------------------------------------------------
 // Local automation API (settings overlay)
@@ -449,12 +524,20 @@ pub struct ApiStatus {
     pub pid: Option<u32>,
 }
 
-pub async fn api_status() -> Result<ApiStatus, String> { invoke("api_status", Map::new()).await }
-pub async fn api_start() -> Result<ApiStatus, String> { invoke("api_start", Map::new()).await }
-pub async fn api_stop() -> Result<ApiStatus, String> { invoke("api_stop", Map::new()).await }
+pub async fn api_status() -> Result<ApiStatus, String> {
+    invoke("api_status", Map::new()).await
+}
+pub async fn api_start() -> Result<ApiStatus, String> {
+    invoke("api_start", Map::new()).await
+}
+pub async fn api_stop() -> Result<ApiStatus, String> {
+    invoke("api_stop", Map::new()).await
+}
 
 /// The persisted bearer token (generated on first use) shown in settings.
-pub async fn api_token() -> Result<String, String> { invoke("api_token", Map::new()).await }
+pub async fn api_token() -> Result<String, String> {
+    invoke("api_token", Map::new()).await
+}
 
 // ---------------------------------------------------------------------------
 // Android companion endpoint: pairing + offline sync (task 194)
@@ -495,29 +578,52 @@ pub struct CompanionStatus {
     pub devices: Vec<CompanionDeviceView>,
 }
 
-pub async fn companion_status() -> Result<CompanionStatus, String> { invoke("companion_status", Map::new()).await }
+pub async fn companion_status() -> Result<CompanionStatus, String> {
+    invoke("companion_status", Map::new()).await
+}
 /// `mode` selects the transport: `"lan"` (plain HTTP) or `"tls"` (self-signed certificate).
 pub async fn companion_set_enabled(enabled: bool, mode: &str) -> Result<CompanionStatus, String> {
     let mut args = one("enabled", serde_json::json!(enabled));
     args.insert("mode".to_string(), Value::String(mode.to_string()));
     invoke("companion_set_enabled", args).await
 }
-pub async fn companion_pairing_start() -> Result<CompanionStatus, String> { invoke("companion_pairing_start", Map::new()).await }
-pub async fn companion_pairing_cancel() -> Result<CompanionStatus, String> { invoke("companion_pairing_cancel", Map::new()).await }
-pub async fn companion_device_revoke(device_id: &str) -> Result<CompanionStatus, String> { invoke("companion_device_revoke", one("deviceId", Value::String(device_id.to_string()))).await }
+pub async fn companion_pairing_start() -> Result<CompanionStatus, String> {
+    invoke("companion_pairing_start", Map::new()).await
+}
+pub async fn companion_pairing_cancel() -> Result<CompanionStatus, String> {
+    invoke("companion_pairing_cancel", Map::new()).await
+}
+pub async fn companion_device_revoke(device_id: &str) -> Result<CompanionStatus, String> {
+    invoke(
+        "companion_device_revoke",
+        one("deviceId", Value::String(device_id.to_string())),
+    )
+    .await
+}
 
 /// Copies text to the system clipboard via `navigator.clipboard` (the WebView2/
 /// Chromium shell provides it without an extra permission prompt).
 pub async fn copy_to_clipboard(text: &str) -> Result<(), String> {
     let window = web_sys::window().ok_or_else(|| "no window available".to_string())?;
     let clipboard = window.navigator().clipboard();
-    JsFuture::from(clipboard.write_text(text)).await.map_err(|e| format!("could not copy to clipboard ({e:?})"))?;
+    JsFuture::from(clipboard.write_text(text))
+        .await
+        .map_err(|e| format!("could not copy to clipboard ({e:?})"))?;
     Ok(())
 }
 
 pub async fn set_task_hidden(task_id: i64, hidden: bool) -> Result<(), String> {
-    if !is_tauri() { return browser_post::<()>(&format!("/browser-api/tasks/{task_id}/hidden"), serde_json::json!({ "hidden": hidden })).await; }
-    let mut args = Map::new(); args.insert("taskId".into(), serde_json::json!(task_id)); args.insert("hidden".into(), serde_json::json!(hidden)); invoke::<()>("set_task_hidden", args).await
+    if !is_tauri() {
+        return browser_post::<()>(
+            &format!("/browser-api/tasks/{task_id}/hidden"),
+            serde_json::json!({ "hidden": hidden }),
+        )
+        .await;
+    }
+    let mut args = Map::new();
+    args.insert("taskId".into(), serde_json::json!(task_id));
+    args.insert("hidden".into(), serde_json::json!(hidden));
+    invoke::<()>("set_task_hidden", args).await
 }
 
 /// `toggle_done(taskId)` → new done state.
@@ -530,7 +636,10 @@ pub async fn move_task(task_id: i64, to_list_id: i64, position: Option<i64>) -> 
     let mut args = Map::new();
     args.insert("taskId".into(), serde_json::json!(task_id));
     args.insert("toListId".into(), serde_json::json!(to_list_id));
-    args.insert("position".into(), position.map_or(Value::Null, |p| serde_json::json!(p)));
+    args.insert(
+        "position".into(),
+        position.map_or(Value::Null, |p| serde_json::json!(p)),
+    );
     invoke::<()>("move_task", args).await
 }
 
@@ -543,7 +652,11 @@ pub async fn add_checklist(card_id: i64, name: String) -> Result<i64, String> {
 }
 
 pub async fn remove_checklist(checklist_id: i64) -> Result<(), String> {
-    invoke::<()>("remove_checklist", one("checklistId", serde_json::json!(checklist_id))).await
+    invoke::<()>(
+        "remove_checklist",
+        one("checklistId", serde_json::json!(checklist_id)),
+    )
+    .await
 }
 
 /// `rename_checklist(checklistId, name)`.
@@ -588,7 +701,11 @@ pub async fn add_comment(card_id: i64, message: String) -> Result<i64, String> {
 }
 
 pub async fn delete_comment(comment_id: i64) -> Result<(), String> {
-    invoke::<()>("delete_comment", one("commentId", serde_json::json!(comment_id))).await
+    invoke::<()>(
+        "delete_comment",
+        one("commentId", serde_json::json!(comment_id)),
+    )
+    .await
 }
 
 pub async fn edit_comment(comment_id: i64, message: String) -> Result<(), String> {
@@ -610,7 +727,9 @@ pub async fn create_tag(board_id: i64, name: String, color: Option<String>) -> R
     let mut args = Map::new();
     args.insert("boardId".into(), serde_json::json!(board_id));
     args.insert("name".into(), Value::String(name));
-    if let Some(color) = color { args.insert("color".into(), Value::String(color)); }
+    if let Some(color) = color {
+        args.insert("color".into(), Value::String(color));
+    }
     invoke("create_tag", args).await
 }
 
@@ -621,7 +740,11 @@ pub async fn remove_tag(tag_id: i64) -> Result<(), String> {
 /// `add_tag_to_card(cardId, tagId)`.
 pub async fn add_tag_to_card(card_id: i64, tag_id: i64) -> Result<(), String> {
     if !is_tauri() {
-        return browser_post::<()>(&format!("/browser-api/tasks/{card_id}/tags"), serde_json::json!({ "tag_id": tag_id })).await;
+        return browser_post::<()>(
+            &format!("/browser-api/tasks/{card_id}/tags"),
+            serde_json::json!({ "tag_id": tag_id }),
+        )
+        .await;
     }
     let mut args = Map::new();
     args.insert("cardId".into(), serde_json::json!(card_id));
@@ -646,11 +769,18 @@ pub async fn create_member(name: String) -> Result<i64, String> {
     invoke("create_member", one("name", Value::String(name))).await
 }
 
-pub async fn save_member(id: i64, name: String, description: Option<String>) -> Result<usize, String> {
+pub async fn save_member(
+    id: i64,
+    name: String,
+    description: Option<String>,
+) -> Result<usize, String> {
     let mut args = Map::new();
     args.insert("id".into(), serde_json::json!(id));
     args.insert("name".into(), Value::String(name));
-    args.insert("description".into(), description.map_or(Value::Null, Value::String));
+    args.insert(
+        "description".into(),
+        description.map_or(Value::Null, Value::String),
+    );
     invoke("save_member", args).await
 }
 
@@ -661,7 +791,10 @@ pub async fn remove_member(id: i64) -> Result<usize, String> {
 pub async fn save_member_avatar(id: i64, avatar: Option<Vec<u8>>) -> Result<usize, String> {
     let mut args = Map::new();
     args.insert("id".into(), serde_json::json!(id));
-    args.insert("avatar".into(), avatar.map_or(Value::Null, |bytes| serde_json::json!(bytes)));
+    args.insert(
+        "avatar".into(),
+        avatar.map_or(Value::Null, |bytes| serde_json::json!(bytes)),
+    );
     invoke("save_member_avatar", args).await
 }
 
@@ -726,7 +859,11 @@ pub async fn save_board_description(board_id: i64, description: String) -> Resul
 /// text-suggested tags when tasks are saved (card 121).
 pub async fn save_board_auto_assign_tags(board_id: i64, enabled: bool) -> Result<(), String> {
     if !is_tauri() {
-        return browser_post::<()>(&format!("/browser-api/boards/{board_id}/auto-assign-tags"), serde_json::json!({ "enabled": enabled })).await;
+        return browser_post::<()>(
+            &format!("/browser-api/boards/{board_id}/auto-assign-tags"),
+            serde_json::json!({ "enabled": enabled }),
+        )
+        .await;
     }
     let mut args = Map::new();
     args.insert("boardId".into(), serde_json::json!(board_id));
@@ -736,9 +873,16 @@ pub async fn save_board_auto_assign_tags(board_id: i64, enabled: bool) -> Result
 
 /// `save_board_color_cards_by_first_tag(boardId, enabled)` — per-board toggle for coloring
 /// cards by their first assigned tag (card 191).
-pub async fn save_board_color_cards_by_first_tag(board_id: i64, enabled: bool) -> Result<(), String> {
+pub async fn save_board_color_cards_by_first_tag(
+    board_id: i64,
+    enabled: bool,
+) -> Result<(), String> {
     if !is_tauri() {
-        return browser_post::<()>(&format!("/browser-api/boards/{board_id}/color-cards-by-first-tag"), serde_json::json!({ "enabled": enabled })).await;
+        return browser_post::<()>(
+            &format!("/browser-api/boards/{board_id}/color-cards-by-first-tag"),
+            serde_json::json!({ "enabled": enabled }),
+        )
+        .await;
     }
     let mut args = Map::new();
     args.insert("boardId".into(), serde_json::json!(board_id));
@@ -752,7 +896,10 @@ pub async fn save_board_color_cards_by_first_tag(board_id: i64, enabled: bool) -
 pub async fn move_list(list_id: i64, before_list_id: Option<i64>) -> Result<(), String> {
     let mut args = Map::new();
     args.insert("listId".into(), serde_json::json!(list_id));
-    args.insert("beforeListId".into(), before_list_id.map_or(Value::Null, |v| serde_json::json!(v)));
+    args.insert(
+        "beforeListId".into(),
+        before_list_id.map_or(Value::Null, |v| serde_json::json!(v)),
+    );
     invoke::<()>("move_list", args).await
 }
 
@@ -768,7 +915,11 @@ pub async fn add_milestone_category(name: String) -> Result<i64, String> {
     invoke("add_milestone_category", one("name", Value::String(name))).await
 }
 
-pub async fn rename_milestone_category(category_id: i64, name: String, color: Option<String>) -> Result<(), String> {
+pub async fn rename_milestone_category(
+    category_id: i64,
+    name: String,
+    color: Option<String>,
+) -> Result<(), String> {
     let mut args = Map::new();
     args.insert("categoryId".into(), serde_json::json!(category_id));
     args.insert("name".into(), Value::String(name));
@@ -777,7 +928,11 @@ pub async fn rename_milestone_category(category_id: i64, name: String, color: Op
 }
 
 pub async fn remove_milestone_category(category_id: i64) -> Result<(), String> {
-    invoke::<()>("remove_milestone_category", one("categoryId", serde_json::json!(category_id))).await
+    invoke::<()>(
+        "remove_milestone_category",
+        one("categoryId", serde_json::json!(category_id)),
+    )
+    .await
 }
 
 /// `add_milestone(categoryId, name)` → new milestone id (Unity default: "New Milestone").
@@ -796,11 +951,19 @@ pub async fn save_milestone(m: &Milestone) -> Result<(), String> {
 
 /// `toggle_milestone_done(id)` → new done state.
 pub async fn toggle_milestone_done(milestone_id: i64) -> Result<bool, String> {
-    invoke("toggle_milestone_done", one("milestoneId", serde_json::json!(milestone_id))).await
+    invoke(
+        "toggle_milestone_done",
+        one("milestoneId", serde_json::json!(milestone_id)),
+    )
+    .await
 }
 
 pub async fn remove_milestone(milestone_id: i64) -> Result<(), String> {
-    invoke::<()>("remove_milestone", one("milestoneId", serde_json::json!(milestone_id))).await
+    invoke::<()>(
+        "remove_milestone",
+        one("milestoneId", serde_json::json!(milestone_id)),
+    )
+    .await
 }
 
 /// `import_milestones(categories)` → number of created milestones (default-template import).
@@ -839,11 +1002,20 @@ pub async fn calendar_tasks(
     if !is_tauri() {
         // Browser preview: the local server mirrors this command over HTTP. The ISO
         // bounds only contain `[0-9TZ:.]`, all legal in a query string, so no encoding.
-        let ids = |values: &Vec<i64>| values.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",");
+        let ids = |values: &Vec<i64>| {
+            values
+                .iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        };
         return browser_get(&format!(
             "/browser-api/calendar-tasks?from={from}&to={to}&boardIds={}&tagIds={}&memberIds={}",
-            ids(&board_ids), ids(&tag_ids), ids(&member_ids)
-        )).await;
+            ids(&board_ids),
+            ids(&tag_ids),
+            ids(&member_ids)
+        ))
+        .await;
     }
     let mut args = Map::new();
     args.insert("from".into(), Value::String(from));
@@ -856,20 +1028,28 @@ pub async fn calendar_tasks(
 
 /// `list_all_tags()` → every non-deleted tag across all boards (calendar scope filter options).
 pub async fn list_all_tags() -> Result<Vec<Tag>, String> {
-    if !is_tauri() { return browser_get("/browser-api/tags").await; }
+    if !is_tauri() {
+        return browser_get("/browser-api/tags").await;
+    }
     invoke("list_all_tags", Map::new()).await
 }
 
 /// `get_report_tasks()` → every card (with board/list names, tags and linked
 /// milestones) for report generation; browser preview goes through /browser-api.
 pub async fn get_report_tasks() -> Result<Vec<ReportTask>, String> {
-    if !is_tauri() { return browser_get("/browser-api/report-tasks").await; }
+    if !is_tauri() {
+        return browser_get("/browser-api/report-tasks").await;
+    }
     invoke("get_report_tasks", Map::new()).await
 }
 
 /// Persists a board tag's display and estimated-completion settings.
 pub async fn save_tag(tag: &Tag) -> Result<(), String> {
-    invoke("save_tag", one("tag", serde_json::to_value(tag).map_err(|e| e.to_string())?)).await
+    invoke(
+        "save_tag",
+        one("tag", serde_json::to_value(tag).map_err(|e| e.to_string())?),
+    )
+    .await
 }
 
 /// `get_outlook_tasks()` → compact workspace-wide data for Project Outlook.
@@ -883,19 +1063,35 @@ pub async fn get_outlook_tasks() -> Result<Vec<OutlookTask>, String> {
 /// Attachments are managed by the desktop shell; browser preview has no Tauri
 /// IPC, so return an empty list there instead of erroring on every modal open.
 pub async fn card_attachments(task_id: i64) -> Result<Vec<Attachment>, String> {
-    if !is_tauri() { return Ok(Vec::new()); }
-    invoke("card_attachments", one("taskId", serde_json::json!(task_id))).await
+    if !is_tauri() {
+        return Ok(Vec::new());
+    }
+    invoke(
+        "card_attachments",
+        one("taskId", serde_json::json!(task_id)),
+    )
+    .await
 }
 
 /// `task_comment_attachments(taskId)` → `(comment_id, attachment)` pairs with full file
 /// bytes for every comment on the card. Same browser rule as [`card_attachments`].
 pub async fn task_comment_attachments(task_id: i64) -> Result<Vec<(i64, Attachment)>, String> {
-    if !is_tauri() { return Ok(Vec::new()); }
-    invoke("task_comment_attachments", one("taskId", serde_json::json!(task_id))).await
+    if !is_tauri() {
+        return Ok(Vec::new());
+    }
+    invoke(
+        "task_comment_attachments",
+        one("taskId", serde_json::json!(task_id)),
+    )
+    .await
 }
 
 /// `add_comment_attachment(commentId, name, dataB64)` → new attachment id (accumulates).
-pub async fn add_comment_attachment(comment_id: i64, name: String, data_b64: String) -> Result<i64, String> {
+pub async fn add_comment_attachment(
+    comment_id: i64,
+    name: String,
+    data_b64: String,
+) -> Result<i64, String> {
     let mut args = Map::new();
     args.insert("commentId".into(), serde_json::json!(comment_id));
     args.insert("name".into(), Value::String(name));
@@ -909,14 +1105,18 @@ pub async fn add_comment_attachment(comment_id: i64, name: String, data_b64: Str
 /// The media library lives in the desktop SQLite database; browser preview has no
 /// Tauri IPC, so return an empty list there instead of erroring on every open.
 pub async fn list_media() -> Result<Vec<MediaItem>, String> {
-    if !is_tauri() { return Ok(Vec::new()); }
+    if !is_tauri() {
+        return Ok(Vec::new());
+    }
     invoke("list_media", Map::new()).await
 }
 
 /// `upload_media(name, dataB64)` → new media-library id. Desktop only: the bytes
 /// are stored in the workspace database next to the boards.
 pub async fn upload_media(name: String, data_b64: String) -> Result<i64, String> {
-    if !is_tauri() { return Err("the media library is available in the desktop app".into()); }
+    if !is_tauri() {
+        return Err("the media library is available in the desktop app".into());
+    }
     let mut args = Map::new();
     args.insert("name".into(), Value::String(name));
     args.insert("dataB64".into(), Value::String(data_b64));
@@ -926,14 +1126,26 @@ pub async fn upload_media(name: String, data_b64: String) -> Result<i64, String>
 /// `media_preview(attachmentId)` → data URL for thumbnail previews and inline
 /// publishing; `None` when the item is gone. Desktop only (see [`list_media`]).
 pub async fn media_preview(attachment_id: i64) -> Result<Option<String>, String> {
-    if !is_tauri() { return Ok(None); }
-    invoke("media_preview", one("attachmentId", serde_json::json!(attachment_id))).await
+    if !is_tauri() {
+        return Ok(None);
+    }
+    invoke(
+        "media_preview",
+        one("attachmentId", serde_json::json!(attachment_id)),
+    )
+    .await
 }
 
 /// `remove_media(attachmentId)` → deletes a media-library item. Desktop only.
 pub async fn remove_media(attachment_id: i64) -> Result<(), String> {
-    if !is_tauri() { return Err("the media library is available in the desktop app".into()); }
-    invoke::<()>("remove_media", one("attachmentId", serde_json::json!(attachment_id))).await
+    if !is_tauri() {
+        return Err("the media library is available in the desktop app".into());
+    }
+    invoke::<()>(
+        "remove_media",
+        one("attachmentId", serde_json::json!(attachment_id)),
+    )
+    .await
 }
 
 /// Moves a list, including all of its cards, to the end of another board.
@@ -977,15 +1189,28 @@ pub struct NativeTranscriptionStatus {
     pub progress: Option<i32>,
 }
 
-pub async fn native_transcription_status(operation_id: String) -> Result<Option<NativeTranscriptionStatus>, String> {
-    invoke("native_transcription_status", one("operationId", Value::String(operation_id))).await
+pub async fn native_transcription_status(
+    operation_id: String,
+) -> Result<Option<NativeTranscriptionStatus>, String> {
+    invoke(
+        "native_transcription_status",
+        one("operationId", Value::String(operation_id)),
+    )
+    .await
 }
 
 pub async fn cancel_native_transcription(operation_id: String) -> Result<bool, String> {
-    invoke("cancel_native_transcription", one("operationId", Value::String(operation_id))).await
+    invoke(
+        "cancel_native_transcription",
+        one("operationId", Value::String(operation_id)),
+    )
+    .await
 }
 
-pub async fn transcribe_audio_native(data_b64: String, operation_id: String) -> Result<String, String> {
+pub async fn transcribe_audio_native(
+    data_b64: String,
+    operation_id: String,
+) -> Result<String, String> {
     let mut args = Map::new();
     args.insert("dataB64".into(), Value::String(data_b64));
     args.insert("operationId".into(), Value::String(operation_id));
@@ -1047,17 +1272,28 @@ pub async fn interpret_voice_command(text: String) -> Result<VoiceCommandInterpr
 }
 
 pub async fn scan_comfyui_instances(subnet_prefix: String) -> Result<Vec<String>, String> {
-    invoke("scan_comfyui_instances", one("subnetPrefix", Value::String(subnet_prefix))).await
+    invoke(
+        "scan_comfyui_instances",
+        one("subnetPrefix", Value::String(subnet_prefix)),
+    )
+    .await
 }
 
 /// move_board(boardId, beforeBoardId?) - insert before that board / end when None (sidebar reorder).
 pub async fn move_board(board_id: i64, before_board_id: Option<i64>) -> Result<(), String> {
     if !is_tauri() {
-        return browser_post::<()>(&format!("/browser-api/boards/{board_id}/move"), serde_json::json!({ "before_board_id": before_board_id })).await;
+        return browser_post::<()>(
+            &format!("/browser-api/boards/{board_id}/move"),
+            serde_json::json!({ "before_board_id": before_board_id }),
+        )
+        .await;
     }
     let mut args = Map::new();
     args.insert("boardId".into(), serde_json::json!(board_id));
-    args.insert("beforeBoardId".into(), before_board_id.map_or(Value::Null, |v| serde_json::json!(v)));
+    args.insert(
+        "beforeBoardId".into(),
+        before_board_id.map_or(Value::Null, |v| serde_json::json!(v)),
+    );
     invoke::<()>("move_board", args).await
 }
 
@@ -1079,7 +1315,11 @@ pub async fn add_attachment(card_id: i64, name: String, data_b64: String) -> Res
 }
 
 pub async fn remove_attachment(attachment_id: i64) -> Result<(), String> {
-    invoke::<()>("remove_attachment", one("attachmentId", serde_json::json!(attachment_id))).await
+    invoke::<()>(
+        "remove_attachment",
+        one("attachmentId", serde_json::json!(attachment_id)),
+    )
+    .await
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -1102,7 +1342,15 @@ pub async fn save_attachment_metadata(attachment: &Attachment) -> Result<(), Str
     let value = serde_json::to_value(attachment).map_err(|e| e.to_string())?;
     invoke("save_attachment_metadata", one("attachment", value)).await
 }
-pub async fn set_card_cover(task_id: i64, attachment_id: Option<i64>) -> Result<(), String> { let mut args = Map::new(); args.insert("taskId".into(), serde_json::json!(task_id)); args.insert("attachmentId".into(), attachment_id.map_or(Value::Null, |id| serde_json::json!(id))); invoke::<()>("set_card_cover", args).await }
+pub async fn set_card_cover(task_id: i64, attachment_id: Option<i64>) -> Result<(), String> {
+    let mut args = Map::new();
+    args.insert("taskId".into(), serde_json::json!(task_id));
+    args.insert(
+        "attachmentId".into(),
+        attachment_id.map_or(Value::Null, |id| serde_json::json!(id)),
+    );
+    invoke::<()>("set_card_cover", args).await
+}
 
 // --- Workflow flags -----------------------------------------------------------------
 
@@ -1116,7 +1364,15 @@ pub async fn toggle_on_hold(task_id: i64) -> Result<bool, String> {
     invoke("toggle_on_hold", one("taskId", serde_json::json!(task_id))).await
 }
 
-pub async fn save_board_workflow_rules(board_id: i64, move_done: bool, done_list_id: i64, move_doing: bool, doing_list_id: i64, move_on_hold: bool, on_hold_list_id: i64) -> Result<(), String> {
+pub async fn save_board_workflow_rules(
+    board_id: i64,
+    move_done: bool,
+    done_list_id: i64,
+    move_doing: bool,
+    doing_list_id: i64,
+    move_on_hold: bool,
+    on_hold_list_id: i64,
+) -> Result<(), String> {
     let mut args = Map::new();
     args.insert("boardId".into(), serde_json::json!(board_id));
     args.insert("moveDone".into(), serde_json::json!(move_done));
@@ -1130,26 +1386,43 @@ pub async fn save_board_workflow_rules(board_id: i64, move_done: bool, done_list
 
 /// `list_notes()` → workspace notes; browser mode goes through /browser-api.
 pub async fn list_notes() -> Result<Vec<Note>, String> {
-    if !is_tauri() { return browser_get("/browser-api/notes").await; }
+    if !is_tauri() {
+        return browser_get("/browser-api/notes").await;
+    }
     invoke("list_notes", Map::new()).await
 }
 /// `create_note(title, content)` → new note id; browser mode goes through /browser-api.
 pub async fn create_note(title: String, content: Option<String>) -> Result<i64, String> {
-    if !is_tauri() { return browser_post::<i64>("/browser-api/notes", serde_json::json!({ "title": title, "content": content })).await; }
+    if !is_tauri() {
+        return browser_post::<i64>(
+            "/browser-api/notes",
+            serde_json::json!({ "title": title, "content": content }),
+        )
+        .await;
+    }
     let mut args = one("title", Value::String(title));
     args.insert("content".into(), content.map_or(Value::Null, Value::String));
     invoke("create_note", args).await
 }
 /// `save_note(noteId, title, content)` → updates a note; browser mode goes through /browser-api.
 pub async fn save_note(note_id: i64, title: String, content: Option<String>) -> Result<(), String> {
-    if !is_tauri() { return browser_put::<()>(&format!("/browser-api/notes/{note_id}"), serde_json::json!({ "title": title, "content": content })).await; }
+    if !is_tauri() {
+        return browser_put::<()>(
+            &format!("/browser-api/notes/{note_id}"),
+            serde_json::json!({ "title": title, "content": content }),
+        )
+        .await;
+    }
     let mut args = one("noteId", serde_json::json!(note_id));
-    args.insert("title".into(), Value::String(title)); args.insert("content".into(), content.map_or(Value::Null, Value::String));
+    args.insert("title".into(), Value::String(title));
+    args.insert("content".into(), content.map_or(Value::Null, Value::String));
     invoke("save_note", args).await
 }
 /// `remove_note(noteId)` → deletes a note; browser mode goes through /browser-api.
 pub async fn remove_note(note_id: i64) -> Result<(), String> {
-    if !is_tauri() { return browser_delete::<()>(&format!("/browser-api/notes/{note_id}")).await; }
+    if !is_tauri() {
+        return browser_delete::<()>(&format!("/browser-api/notes/{note_id}")).await;
+    }
     invoke("remove_note", one("noteId", serde_json::json!(note_id))).await
 }
 
@@ -1157,27 +1430,45 @@ pub async fn remove_note(note_id: i64) -> Result<(), String> {
 
 /// Thoughts live in the workspace database (`mindmap_thought` table), so they
 /// survive reloads and restarts — unlike the old in-memory signal.
-pub async fn list_mindmap_thoughts() -> Result<Vec<MindMapThought>, String> { invoke("list_mindmap_thoughts", Map::new()).await }
+pub async fn list_mindmap_thoughts() -> Result<Vec<MindMapThought>, String> {
+    invoke("list_mindmap_thoughts", Map::new()).await
+}
 pub async fn create_mindmap_thought(title: String, body: Option<String>) -> Result<i64, String> {
     let mut args = one("title", Value::String(title));
     args.insert("body".into(), body.map_or(Value::Null, Value::String));
     invoke("create_mindmap_thought", args).await
 }
-pub async fn save_mindmap_thought(thought_id: i64, title: String, body: Option<String>) -> Result<(), String> {
+pub async fn save_mindmap_thought(
+    thought_id: i64,
+    title: String,
+    body: Option<String>,
+) -> Result<(), String> {
     let mut args = one("thoughtId", serde_json::json!(thought_id));
-    args.insert("title".into(), Value::String(title)); args.insert("body".into(), body.map_or(Value::Null, Value::String));
+    args.insert("title".into(), Value::String(title));
+    args.insert("body".into(), body.map_or(Value::Null, Value::String));
     invoke("save_mindmap_thought", args).await
 }
-pub async fn remove_mindmap_thought(thought_id: i64) -> Result<(), String> { invoke("remove_mindmap_thought", one("thoughtId", serde_json::json!(thought_id))).await }
+pub async fn remove_mindmap_thought(thought_id: i64) -> Result<(), String> {
+    invoke(
+        "remove_mindmap_thought",
+        one("thoughtId", serde_json::json!(thought_id)),
+    )
+    .await
+}
 
 // --- Flow chart -------------------------------------------------------------------
 
 /// The flow chart document lives in the workspace database (`flow_chart` table),
 /// so it travels with the workspace across machines and profiles (card 64).
-pub async fn load_flow_chart() -> Result<Option<FlowChart>, String> { invoke("load_flow_chart", Map::new()).await }
+pub async fn load_flow_chart() -> Result<Option<FlowChart>, String> {
+    invoke("load_flow_chart", Map::new()).await
+}
 pub async fn save_flow_chart(title: String, document: Option<String>) -> Result<i64, String> {
     let mut args = one("title", Value::String(title));
-    args.insert("document".into(), document.map_or(Value::Null, Value::String));
+    args.insert(
+        "document".into(),
+        document.map_or(Value::Null, Value::String),
+    );
     invoke("save_flow_chart", args).await
 }
 
@@ -1281,7 +1572,9 @@ pub struct OnlineWorkspace {
 
 /// `list_workspaces()` → known databases; the default is first, `active` = open now.
 pub async fn list_workspaces() -> Result<Vec<WorkspaceEntry>, String> {
-    if !is_tauri() { return browser_get("/browser-api/workspaces").await; }
+    if !is_tauri() {
+        return browser_get("/browser-api/workspaces").await;
+    }
     invoke("list_workspaces", Map::new()).await
 }
 
@@ -1320,16 +1613,25 @@ pub async fn online_service_settings() -> Result<OnlineServiceSettings, String> 
     invoke("online_service_settings", Map::new()).await
 }
 
-pub async fn save_online_service_settings(base_url: String, token: Option<String>) -> Result<OnlineServiceSettings, String> {
+pub async fn save_online_service_settings(
+    base_url: String,
+    token: Option<String>,
+) -> Result<OnlineServiceSettings, String> {
     let mut args = Map::new();
     args.insert("baseUrl".into(), Value::String(base_url));
-    if let Some(token) = token { args.insert("token".into(), Value::String(token)); }
+    if let Some(token) = token {
+        args.insert("token".into(), Value::String(token));
+    }
     invoke("save_online_service_settings", args).await
 }
 
 /// Signs in with the account email/password over HTTPS. Desktop persists only
 /// the returned short-lived token in the operating-system credential vault.
-pub async fn login_online_service(base_url: String, email: String, password: String) -> Result<OnlineServiceSettings, String> {
+pub async fn login_online_service(
+    base_url: String,
+    email: String,
+    password: String,
+) -> Result<OnlineServiceSettings, String> {
     let mut args = Map::new();
     args.insert("baseUrl".into(), Value::String(base_url));
     args.insert("email".into(), Value::String(email));
@@ -1341,23 +1643,41 @@ pub async fn list_online_workspaces() -> Result<Vec<OnlineWorkspace>, String> {
     invoke("list_online_workspaces", Map::new()).await
 }
 
-pub async fn create_online_workspace(name: String, source_workspace_path: String) -> Result<WorkspaceEntry, String> {
+pub async fn create_online_workspace(
+    name: String,
+    source_workspace_path: String,
+) -> Result<WorkspaceEntry, String> {
     let mut args = Map::new();
     args.insert("name".into(), Value::String(name));
-    args.insert("sourceWorkspacePath".into(), Value::String(source_workspace_path));
+    args.insert(
+        "sourceWorkspacePath".into(),
+        Value::String(source_workspace_path),
+    );
     invoke("create_online_workspace", args).await
 }
 
 pub async fn open_online_workspace(workspace_id: String) -> Result<WorkspaceEntry, String> {
-    invoke("open_online_workspace", one("workspaceId", Value::String(workspace_id))).await
+    invoke(
+        "open_online_workspace",
+        one("workspaceId", Value::String(workspace_id)),
+    )
+    .await
 }
 
 pub async fn delete_online_workspace(workspace_id: String) -> Result<(), String> {
-    invoke("delete_online_workspace", one("workspaceId", Value::String(workspace_id))).await
+    invoke(
+        "delete_online_workspace",
+        one("workspaceId", Value::String(workspace_id)),
+    )
+    .await
 }
 
 pub async fn push_online_workspace(workspace_id: String) -> Result<OnlineWorkspace, String> {
-    invoke("push_online_workspace", one("workspaceId", Value::String(workspace_id))).await
+    invoke(
+        "push_online_workspace",
+        one("workspaceId", Value::String(workspace_id)),
+    )
+    .await
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1370,13 +1690,21 @@ pub struct OnlineWorkspaceFetch {
 
 /// Reads only the shared service revision; it does not download a snapshot.
 pub async fn fetch_online_workspace(workspace_id: String) -> Result<OnlineWorkspaceFetch, String> {
-    invoke("fetch_online_workspace", one("workspaceId", Value::String(workspace_id))).await
+    invoke(
+        "fetch_online_workspace",
+        one("workspaceId", Value::String(workspace_id)),
+    )
+    .await
 }
 
 /// Safely downloads a newer snapshot. The backend rejects it if local and
 /// remote changes coexist, rather than silently replacing either copy.
 pub async fn pull_online_workspace(workspace_id: String) -> Result<OnlineWorkspace, String> {
-    invoke("pull_online_workspace", one("workspaceId", Value::String(workspace_id))).await
+    invoke(
+        "pull_online_workspace",
+        one("workspaceId", Value::String(workspace_id)),
+    )
+    .await
 }
 
 /// Uploads the active workspace only when it is an online cache. `None` means
@@ -1386,18 +1714,24 @@ pub async fn sync_active_online_workspace() -> Result<Option<OnlineWorkspace>, S
 }
 
 pub async fn list_workspace_groups() -> Result<Vec<WorkspaceGroup>, String> {
-    if !is_tauri() { return browser_get("/browser-api/workspace-groups").await; }
+    if !is_tauri() {
+        return browser_get("/browser-api/workspace-groups").await;
+    }
     invoke("list_workspace_groups", Map::new()).await
 }
 
 /// `create_workspace_group(name, parentId)` → new group (empty/duplicate names
 /// are rejected). `parentId` null = top-level folder.
-pub async fn create_workspace_group(name: String, parent_id: Option<i64>) -> Result<WorkspaceGroup, String> {
+pub async fn create_workspace_group(
+    name: String,
+    parent_id: Option<i64>,
+) -> Result<WorkspaceGroup, String> {
     if !is_tauri() {
         return browser_post(
             "/browser-api/workspace-groups",
             serde_json::json!({ "name": name, "parent_id": parent_id }),
-        ).await;
+        )
+        .await;
     }
     let mut args = Map::new();
     args.insert("name".into(), Value::String(name));
@@ -1409,12 +1743,16 @@ pub async fn create_workspace_group(name: String, parent_id: Option<i64>) -> Res
 
 /// `move_workspace_group(id, parentId)` → move a group to a new parent folder
 /// (null = top-level). The group's workspaces keep their assignment.
-pub async fn move_workspace_group(id: i64, parent_id: Option<i64>) -> Result<WorkspaceGroup, String> {
+pub async fn move_workspace_group(
+    id: i64,
+    parent_id: Option<i64>,
+) -> Result<WorkspaceGroup, String> {
     if !is_tauri() {
         return browser_post(
             &format!("/browser-api/workspace-groups/{id}/move"),
             serde_json::json!({ "parent_id": parent_id }),
-        ).await;
+        )
+        .await;
     }
     let mut args = Map::new();
     args.insert("id".into(), Value::from(id));
@@ -1430,7 +1768,8 @@ pub async fn rename_workspace_group(id: i64, name: String) -> Result<WorkspaceGr
         return browser_post(
             &format!("/browser-api/workspace-groups/{id}/rename"),
             serde_json::json!({ "name": name }),
-        ).await;
+        )
+        .await;
     }
     let mut args = Map::new();
     args.insert("id".into(), Value::from(id));
@@ -1441,17 +1780,26 @@ pub async fn rename_workspace_group(id: i64, name: String) -> Result<WorkspaceGr
 /// `set_workspace_group_style(id, icon?, color?)` → restyled group. Each argument is
 /// tri-state: `None` leaves that field untouched, an empty string clears it, anything
 /// else sets it (icon = short text/emoji, color = `#rrggbb`).
-pub async fn set_workspace_group_style(id: i64, icon: Option<String>, color: Option<String>) -> Result<WorkspaceGroup, String> {
+pub async fn set_workspace_group_style(
+    id: i64,
+    icon: Option<String>,
+    color: Option<String>,
+) -> Result<WorkspaceGroup, String> {
     if !is_tauri() {
         return browser_post(
             &format!("/browser-api/workspace-groups/{id}/style"),
             serde_json::json!({ "icon": icon, "color": color }),
-        ).await;
+        )
+        .await;
     }
     let mut args = Map::new();
     args.insert("id".into(), Value::from(id));
-    if let Some(icon) = icon { args.insert("icon".into(), Value::String(icon)); }
-    if let Some(color) = color { args.insert("color".into(), Value::String(color)); }
+    if let Some(icon) = icon {
+        args.insert("icon".into(), Value::String(icon));
+    }
+    if let Some(color) = color {
+        args.insert("color".into(), Value::String(color));
+    }
     invoke("set_workspace_group_style", args).await
 }
 
@@ -1469,7 +1817,8 @@ pub async fn assign_workspace_to_group(path: String, group_id: Option<i64>) -> R
         return browser_post(
             "/browser-api/workspace-groups/assign",
             serde_json::json!({ "path": path, "group_id": group_id }),
-        ).await;
+        )
+        .await;
     }
     let mut args = Map::new();
     args.insert("path".into(), Value::String(path));
@@ -1486,15 +1835,23 @@ pub async fn toggle_workspace_favorite(path: String) -> Result<WorkspaceEntry, S
         return browser_post(
             "/browser-api/workspaces/favorite",
             serde_json::json!({ "path": path }),
-        ).await;
+        )
+        .await;
     }
-    invoke("toggle_workspace_favorite", one("path", Value::String(path))).await
+    invoke(
+        "toggle_workspace_favorite",
+        one("path", Value::String(path)),
+    )
+    .await
 }
 
 /// `create_workspaces_from_dir(dirPath, groupId?)` → one new workspace per immediate
 /// subfolder of the directory (existing workspaces are skipped). Desktop only —
 /// there is no browser-mode equivalent because it writes into the app data dir.
-pub async fn create_workspaces_from_dir(dir_path: String, group_id: Option<i64>) -> Result<Vec<BatchOutcome>, String> {
+pub async fn create_workspaces_from_dir(
+    dir_path: String,
+    group_id: Option<i64>,
+) -> Result<Vec<BatchOutcome>, String> {
     let mut args = Map::new();
     args.insert("dirPath".into(), Value::String(dir_path));
     if let Some(gid) = group_id {
@@ -1504,7 +1861,13 @@ pub async fn create_workspaces_from_dir(dir_path: String, group_id: Option<i64>)
 }
 
 /// Writes `taskitty.json` in a user-selected project folder for a registered workspace.
-pub async fn write_project_config(dir_path: String, workspace_path: String, replace: bool, author_id: Option<i64>, author_name: Option<String>) -> Result<String, String> {
+pub async fn write_project_config(
+    dir_path: String,
+    workspace_path: String,
+    replace: bool,
+    author_id: Option<i64>,
+    author_name: Option<String>,
+) -> Result<String, String> {
     let mut args = Map::new();
     args.insert("dirPath".into(), Value::String(dir_path));
     args.insert("workspacePath".into(), Value::String(workspace_path));

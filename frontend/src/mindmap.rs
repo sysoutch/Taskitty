@@ -27,9 +27,18 @@ pub fn MindMapArea(m: crate::app::AppModel) -> impl IntoView {
                     load_selected.set(items.first().map(|t| t.id));
                     load_thoughts.set(items);
                 }
-                Ok(_) => match crate::ipc::create_mindmap_thought(DEMO_TITLE.into(), Some(DEMO_BODY.into())).await {
+                Ok(_) => match crate::ipc::create_mindmap_thought(
+                    DEMO_TITLE.into(),
+                    Some(DEMO_BODY.into()),
+                )
+                .await
+                {
                     Ok(id) => {
-                        load_thoughts.set(vec![MindMapThought { id, title: DEMO_TITLE.into(), body: Some(DEMO_BODY.into()) }]);
+                        load_thoughts.set(vec![MindMapThought {
+                            id,
+                            title: DEMO_TITLE.into(),
+                            body: Some(DEMO_BODY.into()),
+                        }]);
                         load_selected.set(Some(id));
                     }
                     Err(e) => set_status(m, format!("could not load mind map: {e}")),
@@ -98,11 +107,22 @@ pub fn MindMapArea(m: crate::app::AppModel) -> impl IntoView {
 }
 
 /// Persists a new "New thought" row in the workspace database and selects it (card 61).
-fn add_thought(m: crate::app::AppModel, thoughts: RwSignal<Vec<MindMapThought>>, selected: RwSignal<Option<i64>>, set_dirty: WriteSignal<bool>) {
+fn add_thought(
+    m: crate::app::AppModel,
+    thoughts: RwSignal<Vec<MindMapThought>>,
+    selected: RwSignal<Option<i64>>,
+    set_dirty: WriteSignal<bool>,
+) {
     spawn_local(async move {
         match crate::ipc::create_mindmap_thought("New thought".into(), None).await {
             Ok(id) => {
-                thoughts.update(|items| items.push(MindMapThought { id, title: "New thought".into(), body: None }));
+                thoughts.update(|items| {
+                    items.push(MindMapThought {
+                        id,
+                        title: "New thought".into(),
+                        body: None,
+                    })
+                });
                 selected.set(Some(id));
                 set_dirty.set(false);
             }
@@ -113,20 +133,46 @@ fn add_thought(m: crate::app::AppModel, thoughts: RwSignal<Vec<MindMapThought>>,
 
 /// Persists the edited title/body of the selected thought (card 61). An empty
 /// body is stored as NULL, matching the note flow.
-fn save_thought(m: crate::app::AppModel, thoughts: RwSignal<Vec<MindMapThought>>, selected: RwSignal<Option<i64>>, set_dirty: WriteSignal<bool>) {
-    let Some(t) = selected.get().and_then(|id| thoughts.with(|v| v.iter().find(|x| x.id == id).cloned())) else { return };
+fn save_thought(
+    m: crate::app::AppModel,
+    thoughts: RwSignal<Vec<MindMapThought>>,
+    selected: RwSignal<Option<i64>>,
+    set_dirty: WriteSignal<bool>,
+) {
+    let Some(t) = selected
+        .get()
+        .and_then(|id| thoughts.with(|v| v.iter().find(|x| x.id == id).cloned()))
+    else {
+        return;
+    };
     spawn_local(async move {
-        match crate::ipc::save_mindmap_thought(t.id, t.title.clone(), t.body.filter(|b| !b.is_empty())).await {
-            Ok(()) => { set_dirty.set(false); set_status(m, "Thought saved"); }
+        match crate::ipc::save_mindmap_thought(
+            t.id,
+            t.title.clone(),
+            t.body.filter(|b| !b.is_empty()),
+        )
+        .await
+        {
+            Ok(()) => {
+                set_dirty.set(false);
+                set_status(m, "Thought saved");
+            }
             Err(e) => set_status(m, format!("could not save thought: {e}")),
         }
     });
 }
 
 /// Deletes the selected thought after confirmation (card 61).
-fn delete_thought(m: crate::app::AppModel, thoughts: RwSignal<Vec<MindMapThought>>, selected: RwSignal<Option<i64>>, set_dirty: WriteSignal<bool>) {
+fn delete_thought(
+    m: crate::app::AppModel,
+    thoughts: RwSignal<Vec<MindMapThought>>,
+    selected: RwSignal<Option<i64>>,
+    set_dirty: WriteSignal<bool>,
+) {
     let Some(id) = selected.get() else { return };
-    if !confirm("Delete this thought?") { return; }
+    if !confirm("Delete this thought?") {
+        return;
+    }
     spawn_local(async move {
         match crate::ipc::remove_mindmap_thought(id).await {
             Ok(()) => {
@@ -139,4 +185,3 @@ fn delete_thought(m: crate::app::AppModel, thoughts: RwSignal<Vec<MindMapThought
         }
     });
 }
-

@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use leptos::prelude::*;
-use lucide_leptos::{ChevronRight, Download, Folder, Pencil, Palette, Star, Trash2, X};
+use lucide_leptos::{ChevronRight, Download, Folder, Palette, Pencil, Star, Trash2, X};
 use wasm_bindgen::JsCast;
 
 use crate::app::{self, AppModel};
@@ -110,18 +110,35 @@ async fn submit_new_group(m: AppModel, name_input: RwSignal<String>) {
 /// confirmation. The active registered workspace is the source of truth; the
 /// folder comes from the same user-navigated browser used for database import.
 async fn write_project_config_flow(m: AppModel, dir: String, author: Option<(i64, String)>) {
-    let Some(workspace) = m.workspaces.get_untracked().into_iter().find(|entry| entry.active) else {
+    let Some(workspace) = m
+        .workspaces
+        .get_untracked()
+        .into_iter()
+        .find(|entry| entry.active)
+    else {
         app::set_status(m, "choose a workspace before creating project config");
         return;
     };
-    let target = format!("{}{}taskitty.json", dir.trim_end_matches(['/', '\\']), std::path::MAIN_SEPARATOR);
-    let author_note = match &author { Some((_, name)) => format!(" and record “{name}” as the default author"), None => String::new() };
+    let target = format!(
+        "{}{}taskitty.json",
+        dir.trim_end_matches(['/', '\\']),
+        std::path::MAIN_SEPARATOR
+    );
+    let author_note = match &author {
+        Some((_, name)) => format!(" and record “{name}” as the default author"),
+        None => String::new(),
+    };
 
     let confirmed = web_sys::window()
         .and_then(|window| window.confirm_with_message(&format!("Create or replace {target}? It will point this project at workspace “{}”{author_note}.", workspace.name)).ok())
         .unwrap_or(false);
-    if !confirmed { return; }
-    let (author_id, author_name) = match &author { Some((id, name)) => (Some(*id), Some(name.clone())), None => (None, None) };
+    if !confirmed {
+        return;
+    }
+    let (author_id, author_name) = match &author {
+        Some((id, name)) => (Some(*id), Some(name.clone())),
+        None => (None, None),
+    };
     match ipc::write_project_config(dir, workspace.path, true, author_id, author_name).await {
         Ok(path) => app::set_status(m, format!("project config saved: {path}")),
         Err(error) => app::set_status(m, format!("cannot save project config: {error}")),
@@ -131,7 +148,12 @@ async fn write_project_config_flow(m: AppModel, dir: String, author: Option<(i64
 /// Creates one workspace per immediate subfolder of `dir` and stores the
 /// structured outcomes in `results`; refreshes the lists afterwards so the new
 /// rows (and their group assignment) appear right away.
-async fn run_batch_create(m: AppModel, dir: String, group_id: Option<i64>, results: RwSignal<Option<Vec<ipc::BatchOutcome>>>) {
+async fn run_batch_create(
+    m: AppModel,
+    dir: String,
+    group_id: Option<i64>,
+    results: RwSignal<Option<Vec<ipc::BatchOutcome>>>,
+) {
     match ipc::create_workspaces_from_dir(dir.clone(), group_id).await {
         Ok(outcomes) => {
             let created = outcomes.iter().filter(|o| o.status == "created").count();
@@ -139,13 +161,22 @@ async fn run_batch_create(m: AppModel, dir: String, group_id: Option<i64>, resul
             app::refresh_workspaces(m).await;
             results.set(Some(outcomes));
             if created > 0 && failed == 0 {
-                app::set_status(m, format!("created {created} workspace(s) from subfolders of {dir}"));
+                app::set_status(
+                    m,
+                    format!("created {created} workspace(s) from subfolders of {dir}"),
+                );
             } else if created > 0 {
                 app::set_status(m, format!("created {created}, {failed} failed — see the results below the folder browser"));
             } else if failed == 0 {
-                app::set_status(m, "no new workspaces to create — every subfolder is already registered");
+                app::set_status(
+                    m,
+                    "no new workspaces to create — every subfolder is already registered",
+                );
             } else {
-                app::set_status(m, format!("batch create failed for {failed} subfolder(s) of {dir}"));
+                app::set_status(
+                    m,
+                    format!("batch create failed for {failed} subfolder(s) of {dir}"),
+                );
             }
         }
         Err(e) => app::set_status(m, format!("cannot batch-create workspaces: {e}")),
@@ -333,7 +364,12 @@ fn remove_button(m: AppModel, name: String, path: String) -> impl IntoView {
 /// offers an expand/collapse chevron, "N workspaces" / "M subgroups" badges and
 /// rename/delete/new-subgroup/move actions; children (workspace cards + nested
 /// groups) sit in a dashed-connector container that is hidden while collapsed.
-fn ws_group_tree(m: AppModel, g: ipc::WorkspaceGroup, list: Vec<ipc::WorkspaceEntry>, groups: Vec<ipc::WorkspaceGroup>) -> impl IntoView {
+fn ws_group_tree(
+    m: AppModel,
+    g: ipc::WorkspaceGroup,
+    list: Vec<ipc::WorkspaceEntry>,
+    groups: Vec<ipc::WorkspaceGroup>,
+) -> impl IntoView {
     let name = g.name.clone(); // consumed by the header text below
     let rename_name = name.clone(); // captured by the rename handler
     let delete_name = name.clone(); // captured by the delete handler
@@ -353,11 +389,16 @@ fn ws_group_tree(m: AppModel, g: ipc::WorkspaceGroup, list: Vec<ipc::WorkspaceEn
     // back to the theme accent when it is absent).
     let icon = g.icon.clone();
     let color = g.color.clone();
-    let mark_style = color.as_deref().map(|c| format!("--ws-mark-color:{c}")).unwrap_or_default();
+    let mark_style = color
+        .as_deref()
+        .map(|c| format!("--ws-mark-color:{c}"))
+        .unwrap_or_default();
     let group_mark: AnyView = if let Some(text) = icon {
-        view! { <span class="ws-group-icon ws-group-icon-custom" style=mark_style>{text}</span> }.into_any()
+        view! { <span class="ws-group-icon ws-group-icon-custom" style=mark_style>{text}</span> }
+            .into_any()
     } else {
-        view! { <span class="ws-group-icon" style=mark_style.clone()><Folder size=15 /></span> }.into_any()
+        view! { <span class="ws-group-icon" style=mark_style.clone()><Folder size=15 /></span> }
+            .into_any()
     };
     // Card 180: per-group "customize" popover for the icon + color above. The
     // drafts start from the current values; Apply sends both fields (empty =
@@ -368,15 +409,40 @@ fn ws_group_tree(m: AppModel, g: ipc::WorkspaceGroup, list: Vec<ipc::WorkspaceEn
     let open_icon = g.icon.clone().unwrap_or_default(); // re-seeds the drafts when the popover opens
     let open_color = g.color.clone().unwrap_or_default();
     // Card 189: favorited workspaces are pinned at the top of each folder.
-    let members: Vec<ipc::WorkspaceEntry> = app::favorites_first(list.iter().filter(|w| w.group_id == Some(id)).cloned().collect());
-    let subgroups: Vec<ipc::WorkspaceGroup> = groups.iter().filter(|x| x.parent_id == Some(id)).cloned().collect();
+    let members: Vec<ipc::WorkspaceEntry> = app::favorites_first(
+        list.iter()
+            .filter(|w| w.group_id == Some(id))
+            .cloned()
+            .collect(),
+    );
+    let subgroups: Vec<ipc::WorkspaceGroup> = groups
+        .iter()
+        .filter(|x| x.parent_id == Some(id))
+        .cloned()
+        .collect();
     // Count badges shown on the head row ("N workspaces" / "M subgroups").
-    let ws_badge = format!("{} {}", members.len(), if members.len() == 1 { "workspace" } else { "workspaces" });
+    let ws_badge = format!(
+        "{} {}",
+        members.len(),
+        if members.len() == 1 {
+            "workspace"
+        } else {
+            "workspaces"
+        }
+    );
     let sg_count = subgroups.len();
     let sg_badge: AnyView = if sg_count == 0 {
         view! {}.into_any()
     } else {
-        let text = format!("{} {}", sg_count, if sg_count == 1 { "subgroup" } else { "subgroups" });
+        let text = format!(
+            "{} {}",
+            sg_count,
+            if sg_count == 1 {
+                "subgroup"
+            } else {
+                "subgroups"
+            }
+        );
         view! { <span class="ws-badge">{text}</span> }.into_any()
     };
     // Move-to-folder picker: top level plus every folder that is not this
@@ -499,11 +565,18 @@ fn ws_group_tree(m: AppModel, g: ipc::WorkspaceGroup, list: Vec<ipc::WorkspaceEn
 /// Client-side mirror of the backend's group color rule (`#rrggbb`).
 fn valid_group_color(s: &str) -> bool {
     let hex = s.strip_prefix('#').unwrap_or("");
-    hex.len() == 6 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F'))
+    hex.len() == 6
+        && hex
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F'))
 }
 
 /// The "Ungrouped" block: workspaces not assigned to any group.
-fn ws_ungrouped_block(m: AppModel, members: Vec<ipc::WorkspaceEntry>, groups: Vec<ipc::WorkspaceGroup>) -> impl IntoView {
+fn ws_ungrouped_block(
+    m: AppModel,
+    members: Vec<ipc::WorkspaceEntry>,
+    groups: Vec<ipc::WorkspaceGroup>,
+) -> impl IntoView {
     // Card 189: favorited workspaces are pinned at the top of this block.
     let members = app::favorites_first(members);
     view! {
@@ -519,12 +592,24 @@ fn ws_ungrouped_block(m: AppModel, members: Vec<ipc::WorkspaceEntry>, groups: Ve
 
 /// Scrolls the workspace group block into view and flashes it — the landing target for `#tk:workspacegroup:<alias>` clicks. Tries the stable alias attribute first, then a legacy numeric id (cards written before aliases existed). Returns false when the block is not mounted yet (the caller retries).
 pub fn center_on_workspace_group(key: &str) -> bool {
-    let Some(window) = web_sys::window() else { return false };
-    let Some(doc) = window.document() else { return false };
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let Some(doc) = window.document() else {
+        return false;
+    };
     // Stable alias first; legacy numeric ids from cards written before aliases.
-    let el = match doc.query_selector(&format!(".ws-group[data-tk-group-alias=\"{key}\"]")).ok().flatten() {
+    let el = match doc
+        .query_selector(&format!(".ws-group[data-tk-group-alias=\"{key}\"]"))
+        .ok()
+        .flatten()
+    {
         Some(el) => el,
-        None if key.parse::<i64>().is_ok() => match doc.query_selector(&format!(".ws-group[data-tk-group-id=\"{key}\"]")).ok().flatten() {
+        None if key.parse::<i64>().is_ok() => match doc
+            .query_selector(&format!(".ws-group[data-tk-group-id=\"{key}\"]"))
+            .ok()
+            .flatten()
+        {
             Some(el) => el,
             None => return false,
         },
@@ -532,12 +617,21 @@ pub fn center_on_workspace_group(key: &str) -> bool {
     };
     let _ = el.scroll_into_view();
     // Drop the class first so a second click on the same ref restarts the animation.
-    let _ = el.class_list().remove(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str("tk-flash")));
+    let _ = el
+        .class_list()
+        .remove(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str(
+            "tk-flash",
+        )));
     if let Some(window) = web_sys::window() {
         let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
-            let _ = el.class_list().add(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str("tk-flash")));
+            let _ = el
+                .class_list()
+                .add(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str(
+                    "tk-flash",
+                )));
         });
-        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(cb.unchecked_ref(), 50);
+        let _ =
+            window.set_timeout_with_callback_and_timeout_and_arguments_0(cb.unchecked_ref(), 50);
     }
     true
 }
@@ -562,7 +656,11 @@ fn entry_row(
             }><Folder size=17 /><span class="ws-entry-label">{label}</span></button>
         }.into_any()
     } else if is_db_file(&e.name) {
-        let row_class = if selected { "ws-entry selected" } else { "ws-entry" };
+        let row_class = if selected {
+            "ws-entry selected"
+        } else {
+            "ws-entry"
+        };
         let file_path = e.path;
         view! {
             <button class=row_class on:click=move |_| {
@@ -571,11 +669,13 @@ fn entry_row(
             }>
                 <span class="ws-entry-label">{label}</span>
             </button>
-        }.into_any()
+        }
+        .into_any()
     } else {
         view! {
             <div class="ws-entry other"><span class="ws-entry-label">{label}</span></div>
-        }.into_any()
+        }
+        .into_any()
     }
 }
 
@@ -591,7 +691,8 @@ fn scan_row(m: AppModel, p: String) -> impl IntoView {
                 leptos::task::spawn_local(async move { app::add_existing_workspace(m, p2).await });
             }>{ "Add" }</button>
         </div>
-    }.into_any()
+    }
+    .into_any()
 }
 
 /// The confirmation bar shown after picking a database file in the browser.
@@ -849,4 +950,3 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
         </div>
     }
 }
-

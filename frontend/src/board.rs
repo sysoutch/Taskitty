@@ -9,24 +9,43 @@
 //! from fresh snapshots, and [`ListView`] applies the active filter at build
 //! time — cards keep their original positions so DnD targets stay valid.
 
-use either_of::Either;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use leptos::prelude::*;
-use lucide_leptos::{Check, Copy, Download, EllipsisVertical, Eye, FileText, GitMerge, ListX, MessageSquare, Mic, Pause, Play, Search, Send, SquareCheckBig, Star, Tags, Trash2, X};
+use either_of::Either;
 use js_sys::{Array, Float32Array, Function, Object, Promise, Reflect};
+use leptos::prelude::*;
+use lucide_leptos::{
+    Check, Copy, Download, EllipsisVertical, Eye, FileText, GitMerge, ListX, MessageSquare, Mic,
+    Pause, Play, Search, Send, SquareCheckBig, Star, Tags, Trash2, X,
+};
 use std::sync::Arc;
 use taskitty_model::{Board, Tag, Task};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 
-use crate::app::{confirm, event_target_value, now_ms, refresh_board, refresh_boards, set_busy_status, set_error_status, set_status, stop_propagation, AppModel, PointerDrag, RenameTarget};
+use crate::app::{
+    confirm, event_target_value, now_ms, refresh_board, refresh_boards, set_busy_status,
+    set_error_status, set_status, stop_propagation, AppModel, PointerDrag, RenameTarget,
+};
 
 /// Opens the stable app-root surface context menu for a board or list column (task 6), anchored at the cursor. Board and list options used to be inline `<details>` in the header/column; they now render outside every keyed subtree, driven by [`AppModel::surface_context_menu`]. Exactly one context surface is visible: peers are swept before this opens, and a previously open surface overlay of its own is deliberately NOT swept so a Some→Some state change patches it in place instead of desyncing model/DOM.
-pub fn open_surface_context_menu(m: AppModel, menu: crate::app::SurfaceContextMenu, ev: &web_sys::MouseEvent) {
+pub fn open_surface_context_menu(
+    m: AppModel,
+    menu: crate::app::SurfaceContextMenu,
+    ev: &web_sys::MouseEvent,
+) {
     ev.prevent_default();
     // Close any other open <details> context menu so exactly one is visible at a time (same rule as before). The surface overlay itself is excluded from the sweep and closed through model state below.
     if let Some(document) = web_sys::window().and_then(|window| window.document()) {
-        if let Ok(open) = document.query_selector_all("details.dismiss-on-outside[open]:not(.task-context):not(.surface-context)") {
-            for index in 0..open.length() { if let Some(el) = open.item(index).and_then(|node| node.dyn_into::<web_sys::Element>().ok()) { let _ = el.remove_attribute("open"); } }
+        if let Ok(open) = document.query_selector_all(
+            "details.dismiss-on-outside[open]:not(.task-context):not(.surface-context)",
+        ) {
+            for index in 0..open.length() {
+                if let Some(el) = open
+                    .item(index)
+                    .and_then(|node| node.dyn_into::<web_sys::Element>().ok())
+                {
+                    let _ = el.remove_attribute("open");
+                }
+            }
         }
     }
     // The card overlay is a model-driven sibling: close it through state so its DOM node unmounts cleanly.
@@ -38,7 +57,9 @@ pub fn open_surface_context_menu(m: AppModel, menu: crate::app::SurfaceContextMe
     if let Some(window) = web_sys::window() {
         let frame_window = window.clone();
         let frame = Closure::once(move |_ts: f64| {
-            let Some(document) = frame_window.document() else { return };
+            let Some(document) = frame_window.document() else {
+                return;
+            };
             if let Ok(Some(menu)) = document.query_selector(".surface-context-overlay") {
                 clamp_context_menu_to_viewport(&menu, x as f64, y as f64);
             }
@@ -56,20 +77,35 @@ pub fn open_surface_context_menu(m: AppModel, menu: crate::app::SurfaceContextMe
 /// layout on the next frame — once the popover has its final height — re-anchor it upward so its
 /// bottom edge stays 8px above the viewport's bottom edge.
 fn clamp_context_menu_to_viewport(menu: &web_sys::Element, x: f64, y: f64) {
-    let Some(window) = web_sys::window() else { return };
+    let Some(window) = web_sys::window() else {
+        return;
+    };
     let menu = menu.clone();
     // A once-closure that consumes itself when invoked.
     let frame_window = window.clone();
     let frame = Closure::once(move |_ts: f64| {
-        let Ok(Some(popover)) = menu.query_selector(".context-popover") else { return };
+        let Ok(Some(popover)) = menu.query_selector(".context-popover") else {
+            return;
+        };
         // The popover is a plain `<div>`; HtmlElement carries the geometry accessors we need.
-        let Ok(html) = popover.dyn_into::<web_sys::HtmlElement>() else { return };
+        let Ok(html) = popover.dyn_into::<web_sys::HtmlElement>() else {
+            return;
+        };
         let height = html.get_bounding_client_rect().height();
-        let viewport_height = frame_window.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
-        if height <= 0.0 || viewport_height <= 16.0 { return; }
+        let viewport_height = frame_window
+            .inner_height()
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        if height <= 0.0 || viewport_height <= 16.0 {
+            return;
+        }
         let max_top = (viewport_height - height - 8.0).max(8.0);
         if y > max_top {
-            let _ = menu.set_attribute("style", &format!("--context-x:{x}px;--context-y:{max_top:.1}px"));
+            let _ = menu.set_attribute(
+                "style",
+                &format!("--context-x:{x}px;--context-y:{max_top:.1}px"),
+            );
         }
     });
     let _ = window.request_animation_frame(frame.as_ref().unchecked_ref());
@@ -87,20 +123,36 @@ pub fn open_task_context_menu(m: AppModel, task: Task, list_id: i64, ev: &web_sy
     // patches it in place instead of desyncing model and DOM. The surface overlay is a
     // model-driven sibling too, so it closes through state below rather than an attribute sweep.
     if let Some(document) = web_sys::window().and_then(|window| window.document()) {
-        if let Ok(open) = document.query_selector_all("details.dismiss-on-outside[open]:not(.task-context):not(.surface-context)") {
-            for index in 0..open.length() { if let Some(el) = open.item(index).and_then(|node| node.dyn_into::<web_sys::Element>().ok()) { let _ = el.remove_attribute("open"); } }
+        if let Ok(open) = document.query_selector_all(
+            "details.dismiss-on-outside[open]:not(.task-context):not(.surface-context)",
+        ) {
+            for index in 0..open.length() {
+                if let Some(el) = open
+                    .item(index)
+                    .and_then(|node| node.dyn_into::<web_sys::Element>().ok())
+                {
+                    let _ = el.remove_attribute("open");
+                }
+            }
         }
     }
     crate::app::close_surface_context(m);
     let x = ev.client_x();
     let y = ev.client_y();
-    m.task_context_menu.set(Some(crate::app::TaskContextMenu { task, list_id, x: x as f64, y: y as f64 }));
+    m.task_context_menu.set(Some(crate::app::TaskContextMenu {
+        task,
+        list_id,
+        x: x as f64,
+        y: y as f64,
+    }));
     // The overlay commits with this signal set (Leptos flushes before the next frame), so a
     // rAF clamp finds it — same bottom-edge re-anchoring every other context menu gets.
     if let Some(window) = web_sys::window() {
         let frame_window = window.clone();
         let frame = Closure::once(move |_ts: f64| {
-            let Some(document) = frame_window.document() else { return };
+            let Some(document) = frame_window.document() else {
+                return;
+            };
             if let Ok(Some(menu)) = document.query_selector(".task-context-overlay") {
                 clamp_context_menu_to_viewport(&menu, x as f64, y as f64);
             }
@@ -121,19 +173,26 @@ fn browser_method(target: &JsValue, name: &str, args: &Array) -> Result<JsValue,
         .map_err(|_| format!("{name} is unavailable"))?
         .dyn_into::<Function>()
         .map_err(|_| format!("{name} is unavailable"))?;
-    method.apply(target, args).map_err(|_| format!("{name} failed"))
+    method
+        .apply(target, args)
+        .map_err(|_| format!("{name} failed"))
 }
 
 fn stop_media_stream(stream: &JsValue) {
-    let Ok(tracks) = browser_method(stream, "getTracks", &Array::new()) else { return };
+    let Ok(tracks) = browser_method(stream, "getTracks", &Array::new()) else {
+        return;
+    };
     for track in Array::from(&tracks).iter() {
         let _ = browser_method(&track, "stop", &Array::new());
     }
 }
 
 async fn recorded_blob_base64(blob: JsValue) -> Result<String, String> {
-    let blob = blob.dyn_into::<web_sys::Blob>().map_err(|_| "recorded audio is unavailable")?;
-    let buffer = wasm_bindgen_futures::JsFuture::from(blob.array_buffer()).await
+    let blob = blob
+        .dyn_into::<web_sys::Blob>()
+        .map_err(|_| "recorded audio is unavailable")?;
+    let buffer = wasm_bindgen_futures::JsFuture::from(blob.array_buffer())
+        .await
         .map_err(|_| "could not read the recorded audio")?;
     Ok(STANDARD.encode(js_sys::Uint8Array::new(&buffer).to_vec()))
 }
@@ -142,7 +201,9 @@ async fn recorded_blob_base64(blob: JsValue) -> Result<String, String> {
 /// 16 kHz mono WAV contract the native Whisper command expects. This avoids
 /// asking WebView2 to decode its own WebM/Opus recording after the fact.
 fn microphone_pcm_wav_base64(source: &[f32], source_rate: f64) -> Option<String> {
-    if source.is_empty() || source_rate <= 0.0 { return None; }
+    if source.is_empty() || source_rate <= 0.0 {
+        return None;
+    }
     let frames = ((source.len() as f64 * 16_000.0 / source_rate).round() as usize).max(1);
     let data_bytes = (frames * 2) as u32;
     let mut wav = Vec::with_capacity(44 + data_bytes as usize);
@@ -164,7 +225,9 @@ fn microphone_pcm_wav_base64(source: &[f32], source_rate: f64) -> Option<String>
         let right = (left + 1).min(source.len() - 1);
         let fraction = (position - left as f64) as f32;
         let sample = source[left] * (1.0 - fraction) + source[right] * fraction;
-        wav.extend_from_slice(&((sample.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16).to_le_bytes());
+        wav.extend_from_slice(
+            &((sample.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16).to_le_bytes(),
+        );
     }
     Some(STANDARD.encode(wav))
 }
@@ -174,17 +237,24 @@ fn microphone_pcm_wav_base64(source: &[f32], source_rate: f64) -> Option<String>
 /// keeps codec/container handling in Chromium while native inference receives
 /// a small, stable WAV contract rather than WebM/Opus.
 async fn voice_progress_delay() {
-    let Some(window) = web_sys::window() else { return };
+    let Some(window) = web_sys::window() else {
+        return;
+    };
     let promise = Promise::new(&mut |resolve: Function, _reject: Function| {
         let callback = Closure::<dyn FnMut()>::once_into_js(move || {
             let _ = resolve.call0(&JsValue::NULL);
         });
-        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 250);
+        let _ = window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 250);
     });
     let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
 }
 
-fn native_transcription_message(phase: &str, progress: Option<i32>, elapsed_seconds: f64) -> String {
+fn native_transcription_message(
+    phase: &str,
+    progress: Option<i32>,
+    elapsed_seconds: f64,
+) -> String {
     let elapsed = format!("{elapsed_seconds:.0}s");
     match phase {
         "queued" => format!("Starting local Whisper… {elapsed}"),
@@ -200,19 +270,35 @@ fn native_transcription_message(phase: &str, progress: Option<i32>, elapsed_seco
 fn voice_task_title(transcript: &str) -> String {
     let text = transcript.trim().trim_end_matches(['.', '!', '?']).trim();
     let lower = text.to_ascii_lowercase();
-    for prefix in ["create a card called ", "create a task called ", "add a card called ", "add a task called ", "create card ", "create task ", "add card ", "add task "] {
+    for prefix in [
+        "create a card called ",
+        "create a task called ",
+        "add a card called ",
+        "add a task called ",
+        "create card ",
+        "create task ",
+        "add card ",
+        "add task ",
+    ] {
         if lower.starts_with(prefix) {
-            return text[prefix.len()..].trim_matches(['\"', '\'', ' ']).to_string();
+            return text[prefix.len()..]
+                .trim_matches(['\"', '\'', ' '])
+                .to_string();
         }
     }
     text.to_string()
 }
 
-async fn speak_voice_confirmation(text: String, player: RwSignal<Option<web_sys::HtmlAudioElement>>) -> Result<(), String> {
+async fn speak_voice_confirmation(
+    text: String,
+    player: RwSignal<Option<web_sys::HtmlAudioElement>>,
+) -> Result<(), String> {
     let wav = crate::ipc::synthesize_speech_native(format!("Ready to create {text}")).await?;
     let audio = web_sys::HtmlAudioElement::new_with_src(&format!("data:audio/wav;base64,{wav}"))
         .map_err(|_| "could not create the speech player")?;
-    let _ = audio.play().map_err(|_| "could not play the spoken confirmation")?;
+    let _ = audio
+        .play()
+        .map_err(|_| "could not play the spoken confirmation")?;
     player.set(Some(audio));
     Ok(())
 }
@@ -224,46 +310,87 @@ async fn discover_microphones() -> Result<Vec<(String, String)>, String> {
     let navigator = web_sys::window().ok_or("window unavailable")?.navigator();
     let media_devices = Reflect::get(navigator.as_ref(), &JsValue::from_str("mediaDevices"))
         .map_err(|_| "microphone access is unavailable")?;
-    if media_devices.is_null() || media_devices.is_undefined() { return Err("microphone access is unavailable".into()) }
+    if media_devices.is_null() || media_devices.is_undefined() {
+        return Err("microphone access is unavailable".into());
+    }
     let constraints = Object::new();
-    Reflect::set(&constraints, &JsValue::from_str("audio"), &JsValue::TRUE).map_err(|_| "could not request microphone permission")?;
+    Reflect::set(&constraints, &JsValue::from_str("audio"), &JsValue::TRUE)
+        .map_err(|_| "could not request microphone permission")?;
     let stream_promise = browser_method(&media_devices, "getUserMedia", &Array::of1(&constraints))?
-        .dyn_into::<Promise>().map_err(|_| "could not request microphone permission")?;
+        .dyn_into::<Promise>()
+        .map_err(|_| "could not request microphone permission")?;
     let stream = wasm_bindgen_futures::JsFuture::from(stream_promise)
-        .await.map_err(|_| "microphone permission was not granted")?;
+        .await
+        .map_err(|_| "microphone permission was not granted")?;
     stop_media_stream(&stream);
     let devices_promise = browser_method(&media_devices, "enumerateDevices", &Array::new())?
-        .dyn_into::<Promise>().map_err(|_| "could not list microphone inputs")?;
+        .dyn_into::<Promise>()
+        .map_err(|_| "could not list microphone inputs")?;
     let devices = wasm_bindgen_futures::JsFuture::from(devices_promise)
-        .await.map_err(|_| "could not list microphone inputs")?;
-    Ok(Array::from(&devices).iter().filter_map(|device| {
-        let kind = Reflect::get(&device, &JsValue::from_str("kind")).ok()?.as_string()?;
-        if kind != "audioinput" { return None }
-        let id = Reflect::get(&device, &JsValue::from_str("deviceId")).ok()?.as_string()?;
-        let label = Reflect::get(&device, &JsValue::from_str("label")).ok()?.as_string()?;
-        Some((id, if label.trim().is_empty() { "Microphone".into() } else { label }))
-    }).collect())
+        .await
+        .map_err(|_| "could not list microphone inputs")?;
+    Ok(Array::from(&devices)
+        .iter()
+        .filter_map(|device| {
+            let kind = Reflect::get(&device, &JsValue::from_str("kind"))
+                .ok()?
+                .as_string()?;
+            if kind != "audioinput" {
+                return None;
+            }
+            let id = Reflect::get(&device, &JsValue::from_str("deviceId"))
+                .ok()?
+                .as_string()?;
+            let label = Reflect::get(&device, &JsValue::from_str("label"))
+                .ok()?
+                .as_string()?;
+            Some((
+                id,
+                if label.trim().is_empty() {
+                    "Microphone".into()
+                } else {
+                    label
+                },
+            ))
+        })
+        .collect())
 }
 
 #[allow(dead_code)] // Retained for a future browser-only fallback; recording now precedes transcription.
 async fn begin_dictation(m: AppModel, list_id: i64, device_id: String) {
-    let Some(window) = web_sys::window() else { set_status(m, "voice input is unavailable outside the desktop window"); return };
+    let Some(window) = web_sys::window() else {
+        set_status(m, "voice input is unavailable outside the desktop window");
+        return;
+    };
     let navigator = window.navigator();
-    let Ok(media_devices) = Reflect::get(navigator.as_ref(), &JsValue::from_str("mediaDevices")) else { set_status(m, "microphone access is unavailable"); return };
+    let Ok(media_devices) = Reflect::get(navigator.as_ref(), &JsValue::from_str("mediaDevices"))
+    else {
+        set_status(m, "microphone access is unavailable");
+        return;
+    };
     let audio = Object::new();
     let device = Object::new();
-    let _ = Reflect::set(&device, &JsValue::from_str("exact"), &JsValue::from_str(&device_id));
+    let _ = Reflect::set(
+        &device,
+        &JsValue::from_str("exact"),
+        &JsValue::from_str(&device_id),
+    );
     let _ = Reflect::set(&audio, &JsValue::from_str("deviceId"), &device);
     let constraints = Object::new();
     let _ = Reflect::set(&constraints, &JsValue::from_str("audio"), &audio);
     let stream_promise = browser_method(&media_devices, "getUserMedia", &Array::of1(&constraints))
-        .ok().and_then(|value| value.dyn_into::<Promise>().ok());
+        .ok()
+        .and_then(|value| value.dyn_into::<Promise>().ok());
     let stream = match stream_promise {
         Some(promise) => wasm_bindgen_futures::JsFuture::from(promise).await.ok(),
         None => None,
     };
-    let Some(stream) = stream else { set_status(m, "could not start the selected microphone"); return; };
-    let recognition_ctor = ["SpeechRecognition", "webkitSpeechRecognition"].iter()
+    let Some(stream) = stream else {
+        set_status(m, "could not start the selected microphone");
+        return;
+    };
+    let recognition_ctor = ["SpeechRecognition", "webkitSpeechRecognition"]
+        .iter()
         .find_map(|name| Reflect::get(window.as_ref(), &JsValue::from_str(name)).ok())
         .filter(|value| !value.is_undefined());
     let Some(ctor) = recognition_ctor.and_then(|value| value.dyn_into::<Function>().ok()) else {
@@ -272,10 +399,20 @@ async fn begin_dictation(m: AppModel, list_id: i64, device_id: String) {
         return;
     };
     let Ok(recognition) = Reflect::construct(&ctor, &Array::new()) else {
-        stop_media_stream(&stream); set_status(m, "could not start voice transcription"); return;
+        stop_media_stream(&stream);
+        set_status(m, "could not start voice transcription");
+        return;
     };
-    let _ = Reflect::set(&recognition, &JsValue::from_str("lang"), &JsValue::from_str("en-US"));
-    let _ = Reflect::set(&recognition, &JsValue::from_str("interimResults"), &JsValue::TRUE);
+    let _ = Reflect::set(
+        &recognition,
+        &JsValue::from_str("lang"),
+        &JsValue::from_str("en-US"),
+    );
+    let _ = Reflect::set(
+        &recognition,
+        &JsValue::from_str("interimResults"),
+        &JsValue::TRUE,
+    );
     // `onend` fires after every recognition session, including errors and
     // silence timeouts. Keep explicit outcome state so it never masquerades as
     // a successful transcription (the previous misleading toast).
@@ -284,25 +421,38 @@ async fn begin_dictation(m: AppModel, list_id: i64, device_id: String) {
     let m_result = m.clone();
     let received_result = received_transcript;
     let on_result = Closure::<dyn FnMut(JsValue)>::new(move |event| {
-        let transcript = Reflect::get(&event, &JsValue::from_str("results")).ok()
+        let transcript = Reflect::get(&event, &JsValue::from_str("results"))
+            .ok()
             .and_then(|results| Reflect::get(&results, &JsValue::from_f64(0.0)).ok())
             .and_then(|first| Reflect::get(&first, &JsValue::from_f64(0.0)).ok())
             .and_then(|result| Reflect::get(&result, &JsValue::from_str("transcript")).ok())
             .and_then(|text| text.as_string());
         if let Some(text) = transcript.filter(|text| !text.trim().is_empty()) {
             received_result.set(true);
-            m_result.drafts.update(|drafts| { drafts.insert(list_id, text.trim().to_string()); });
+            m_result.drafts.update(|drafts| {
+                drafts.insert(list_id, text.trim().to_string());
+            });
         }
     });
-    let _ = Reflect::set(&recognition, &JsValue::from_str("onresult"), on_result.as_ref().unchecked_ref());
+    let _ = Reflect::set(
+        &recognition,
+        &JsValue::from_str("onresult"),
+        on_result.as_ref().unchecked_ref(),
+    );
     on_result.forget();
     let error_state = recognition_error;
     let on_error = Closure::<dyn FnMut(JsValue)>::new(move |event| {
-        let reason = Reflect::get(&event, &JsValue::from_str("error")).ok().and_then(|value| value.as_string())
+        let reason = Reflect::get(&event, &JsValue::from_str("error"))
+            .ok()
+            .and_then(|value| value.as_string())
             .unwrap_or_else(|| "unknown recognition error".into());
         error_state.set(Some(reason));
     });
-    let _ = Reflect::set(&recognition, &JsValue::from_str("onerror"), on_error.as_ref().unchecked_ref());
+    let _ = Reflect::set(
+        &recognition,
+        &JsValue::from_str("onerror"),
+        on_error.as_ref().unchecked_ref(),
+    );
     on_error.forget();
     let stream_on_end = stream.clone();
     let m_end = m.clone();
@@ -313,13 +463,26 @@ async fn begin_dictation(m: AppModel, list_id: i64, device_id: String) {
         } else if received_transcript.get_untracked() {
             set_status(m_end, "Voice transcription ready to send");
         } else {
-            set_status(m_end, "No speech was transcribed from the selected microphone");
+            set_status(
+                m_end,
+                "No speech was transcribed from the selected microphone",
+            );
         }
     });
-    let _ = Reflect::set(&recognition, &JsValue::from_str("onend"), on_end.as_ref().unchecked_ref());
+    let _ = Reflect::set(
+        &recognition,
+        &JsValue::from_str("onend"),
+        on_end.as_ref().unchecked_ref(),
+    );
     on_end.forget();
-    let track = browser_method(&stream, "getAudioTracks", &Array::new()).ok().and_then(|tracks| Some(Array::from(&tracks).get(0)));
-    let Some(track) = track else { stop_media_stream(&stream); set_status(m, "the selected microphone has no audio track"); return };
+    let track = browser_method(&stream, "getAudioTracks", &Array::new())
+        .ok()
+        .and_then(|tracks| Some(Array::from(&tracks).get(0)));
+    let Some(track) = track else {
+        stop_media_stream(&stream);
+        set_status(m, "the selected microphone has no audio track");
+        return;
+    };
     // Passing the captured track is what preserves the user's explicit device
     // choice. Do not fall back to recognition.start() — that would silently use
     // the operating system default microphone instead.
@@ -344,37 +507,67 @@ async fn begin_recording(
     recording_blob: RwSignal<Option<JsValue>>,
     recording_pcm: RwSignal<Option<String>>,
 ) {
-    let Some(window) = web_sys::window() else { set_status(m, "voice recording is unavailable outside the desktop window"); return };
+    let Some(window) = web_sys::window() else {
+        set_status(
+            m,
+            "voice recording is unavailable outside the desktop window",
+        );
+        return;
+    };
     // Construct and resume this before the first await.  WebView2 only allows
     // an AudioContext to start from the click that began recording; creating it
     // after the microphone-permission promise resolves leaves it suspended.
     let pcm_context = Reflect::get(window.as_ref(), &JsValue::from_str("AudioContext"))
         .or_else(|_| Reflect::get(window.as_ref(), &JsValue::from_str("webkitAudioContext")))
-        .ok().and_then(|ctor| ctor.dyn_into::<Function>().ok())
+        .ok()
+        .and_then(|ctor| ctor.dyn_into::<Function>().ok())
         .and_then(|ctor| Reflect::construct(&ctor, &Array::new()).ok());
     if let Some(context) = pcm_context.as_ref() {
         let _ = browser_method(context, "resume", &Array::new());
     }
     let navigator = window.navigator();
-    let Ok(media_devices) = Reflect::get(navigator.as_ref(), &JsValue::from_str("mediaDevices")) else { set_status(m, "microphone access is unavailable"); return };
+    let Ok(media_devices) = Reflect::get(navigator.as_ref(), &JsValue::from_str("mediaDevices"))
+    else {
+        set_status(m, "microphone access is unavailable");
+        return;
+    };
     let audio = Object::new();
     let device = Object::new();
-    let _ = Reflect::set(&device, &JsValue::from_str("exact"), &JsValue::from_str(&device_id));
+    let _ = Reflect::set(
+        &device,
+        &JsValue::from_str("exact"),
+        &JsValue::from_str(&device_id),
+    );
     let _ = Reflect::set(&audio, &JsValue::from_str("deviceId"), &device);
     let constraints = Object::new();
     let _ = Reflect::set(&constraints, &JsValue::from_str("audio"), &audio);
     let stream_promise = browser_method(&media_devices, "getUserMedia", &Array::of1(&constraints))
-        .ok().and_then(|value| value.dyn_into::<Promise>().ok());
-    let stream = match stream_promise { Some(promise) => wasm_bindgen_futures::JsFuture::from(promise).await.ok(), None => None };
-    let Some(stream) = stream else { set_status(m, "could not start the selected microphone"); return };
-    let Ok(ctor) = Reflect::get(window.as_ref(), &JsValue::from_str("MediaRecorder")).and_then(|value| value.dyn_into::<Function>().map_err(Into::into)) else {
-        stop_media_stream(&stream); set_status(m, "this WebView cannot record audio"); return;
+        .ok()
+        .and_then(|value| value.dyn_into::<Promise>().ok());
+    let stream = match stream_promise {
+        Some(promise) => wasm_bindgen_futures::JsFuture::from(promise).await.ok(),
+        None => None,
+    };
+    let Some(stream) = stream else {
+        set_status(m, "could not start the selected microphone");
+        return;
+    };
+    let Ok(ctor) = Reflect::get(window.as_ref(), &JsValue::from_str("MediaRecorder"))
+        .and_then(|value| value.dyn_into::<Function>().map_err(Into::into))
+    else {
+        stop_media_stream(&stream);
+        set_status(m, "this WebView cannot record audio");
+        return;
     };
     let Ok(recorder) = Reflect::construct(&ctor, &Array::of1(&stream)) else {
-        stop_media_stream(&stream); set_status(m, "could not create an audio recording"); return;
+        stop_media_stream(&stream);
+        set_status(m, "could not create an audio recording");
+        return;
     };
     let old_url = recording_url.get_untracked();
-    if let Some(url) = old_url { let _ = web_sys::Url::revoke_object_url(&url); }
+    if let Some(url) = old_url {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    }
     recording_url.set(None);
     recording_blob.set(None);
     recording_pcm.set(None);
@@ -383,40 +576,101 @@ async fn begin_recording(
     let blob_slot = recording_blob;
     let url_slot = recording_url;
     let on_data = Closure::<dyn FnMut(JsValue)>::new(move |event| {
-        let Some(blob) = Reflect::get(&event, &JsValue::from_str("data")).ok() else { return };
-        if Reflect::get(&blob, &JsValue::from_str("size")).ok().and_then(|size| size.as_f64()).unwrap_or(0.0) <= 0.0 { return }
-        let Ok(blob_ref) = blob.clone().dyn_into::<web_sys::Blob>() else { return };
+        let Some(blob) = Reflect::get(&event, &JsValue::from_str("data")).ok() else {
+            return;
+        };
+        if Reflect::get(&blob, &JsValue::from_str("size"))
+            .ok()
+            .and_then(|size| size.as_f64())
+            .unwrap_or(0.0)
+            <= 0.0
+        {
+            return;
+        }
+        let Ok(blob_ref) = blob.clone().dyn_into::<web_sys::Blob>() else {
+            return;
+        };
         if let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob_ref) {
             blob_slot.set(Some(blob));
             url_slot.set(Some(url));
         }
     });
-    let _ = Reflect::set(&recorder, &JsValue::from_str("ondataavailable"), on_data.as_ref().unchecked_ref());
+    let _ = Reflect::set(
+        &recorder,
+        &JsValue::from_str("ondataavailable"),
+        on_data.as_ref().unchecked_ref(),
+    );
     on_data.forget();
     // Capture PCM while recording. MediaRecorder remains responsible for the
     // playable preview, but native transcription no longer depends on decoding
     // that WebM preview back into PCM after recording stops.
     if let Some(context) = pcm_context {
         let source = browser_method(&context, "createMediaStreamSource", &Array::of1(&stream)).ok();
-        let processor = browser_method(&context, "createScriptProcessor", &Array::of3(&JsValue::from_f64(4096.0), &JsValue::from_f64(1.0), &JsValue::from_f64(1.0))).ok();
+        let processor = browser_method(
+            &context,
+            "createScriptProcessor",
+            &Array::of3(
+                &JsValue::from_f64(4096.0),
+                &JsValue::from_f64(1.0),
+                &JsValue::from_f64(1.0),
+            ),
+        )
+        .ok();
         let gain = browser_method(&context, "createGain", &Array::new()).ok();
         if let (Some(source), Some(processor), Some(gain)) = (source, processor, gain) {
-            let sample_rate = Reflect::get(&context, &JsValue::from_str("sampleRate")).ok().and_then(|value| value.as_f64()).unwrap_or(48_000.0);
+            let sample_rate = Reflect::get(&context, &JsValue::from_str("sampleRate"))
+                .ok()
+                .and_then(|value| value.as_f64())
+                .unwrap_or(48_000.0);
             pcm_sample_rate.set(sample_rate);
             let samples_on_audio = pcm_samples;
             let on_audio = Closure::<dyn FnMut(JsValue)>::new(move |event| {
-                let Ok(input) = Reflect::get(&event, &JsValue::from_str("inputBuffer")) else { return };
-                let Ok(channel) = browser_method(&input, "getChannelData", &Array::of1(&JsValue::from_f64(0.0))) else { return };
-                samples_on_audio.update(|captured| captured.extend(Float32Array::new(&channel).to_vec()));
+                let Ok(input) = Reflect::get(&event, &JsValue::from_str("inputBuffer")) else {
+                    return;
+                };
+                let Ok(channel) = browser_method(
+                    &input,
+                    "getChannelData",
+                    &Array::of1(&JsValue::from_f64(0.0)),
+                ) else {
+                    return;
+                };
+                samples_on_audio
+                    .update(|captured| captured.extend(Float32Array::new(&channel).to_vec()));
             });
-            let _ = Reflect::set(&processor, &JsValue::from_str("onaudioprocess"), on_audio.as_ref().unchecked_ref());
+            let _ = Reflect::set(
+                &processor,
+                &JsValue::from_str("onaudioprocess"),
+                on_audio.as_ref().unchecked_ref(),
+            );
             on_audio.forget();
-            if let Ok(gain_value) = Reflect::get(&gain, &JsValue::from_str("gain")) { let _ = Reflect::set(&gain_value, &JsValue::from_str("value"), &JsValue::from_f64(0.0)); }
+            if let Ok(gain_value) = Reflect::get(&gain, &JsValue::from_str("gain")) {
+                let _ = Reflect::set(
+                    &gain_value,
+                    &JsValue::from_str("value"),
+                    &JsValue::from_f64(0.0),
+                );
+            }
             let _ = browser_method(&source, "connect", &Array::of1(&processor));
             let _ = browser_method(&processor, "connect", &Array::of1(&gain));
-            let _ = browser_method(&gain, "connect", &Array::of1(&Reflect::get(&context, &JsValue::from_str("destination")).unwrap_or(JsValue::NULL)));
-            let _ = Reflect::set(&recorder, &JsValue::from_str("__taskitty_pcm_context"), &context);
-            let _ = Reflect::set(&recorder, &JsValue::from_str("__taskitty_pcm_processor"), &processor);
+            let _ = browser_method(
+                &gain,
+                "connect",
+                &Array::of1(
+                    &Reflect::get(&context, &JsValue::from_str("destination"))
+                        .unwrap_or(JsValue::NULL),
+                ),
+            );
+            let _ = Reflect::set(
+                &recorder,
+                &JsValue::from_str("__taskitty_pcm_context"),
+                &context,
+            );
+            let _ = Reflect::set(
+                &recorder,
+                &JsValue::from_str("__taskitty_pcm_processor"),
+                &processor,
+            );
         }
     }
     let stream_on_stop = stream.clone();
@@ -424,23 +678,53 @@ async fn begin_recording(
     let recorder_on_stop = recorder.clone();
     let pcm_on_stop = recording_pcm;
     let on_stop = Closure::<dyn FnMut()>::new(move || {
-        let has_pcm = if let Some(wav) = microphone_pcm_wav_base64(&pcm_samples.get_untracked(), pcm_sample_rate.get_untracked()) {
+        let has_pcm = if let Some(wav) = microphone_pcm_wav_base64(
+            &pcm_samples.get_untracked(),
+            pcm_sample_rate.get_untracked(),
+        ) {
             pcm_on_stop.set(Some(wav));
             true
-        } else { false };
-        if let Ok(processor) = Reflect::get(&recorder_on_stop, &JsValue::from_str("__taskitty_pcm_processor")) { let _ = Reflect::set(&processor, &JsValue::from_str("onaudioprocess"), &JsValue::NULL); }
-        if let Ok(context) = Reflect::get(&recorder_on_stop, &JsValue::from_str("__taskitty_pcm_context")) { let _ = browser_method(&context, "close", &Array::new()); }
-        stop_media_stream(&stream_on_stop); recording.set(false); recorder_slot.set(None);
-        set_status(m_stop, if has_pcm {
-            "Audio recording attached — select Transcribe when ready"
         } else {
-            "Microphone capture produced no PCM; record again (local transcription is unavailable for this clip)"
-        });
+            false
+        };
+        if let Ok(processor) = Reflect::get(
+            &recorder_on_stop,
+            &JsValue::from_str("__taskitty_pcm_processor"),
+        ) {
+            let _ = Reflect::set(
+                &processor,
+                &JsValue::from_str("onaudioprocess"),
+                &JsValue::NULL,
+            );
+        }
+        if let Ok(context) = Reflect::get(
+            &recorder_on_stop,
+            &JsValue::from_str("__taskitty_pcm_context"),
+        ) {
+            let _ = browser_method(&context, "close", &Array::new());
+        }
+        stop_media_stream(&stream_on_stop);
+        recording.set(false);
+        recorder_slot.set(None);
+        set_status(
+            m_stop,
+            if has_pcm {
+                "Audio recording attached — select Transcribe when ready"
+            } else {
+                "Microphone capture produced no PCM; record again (local transcription is unavailable for this clip)"
+            },
+        );
     });
-    let _ = Reflect::set(&recorder, &JsValue::from_str("onstop"), on_stop.as_ref().unchecked_ref());
+    let _ = Reflect::set(
+        &recorder,
+        &JsValue::from_str("onstop"),
+        on_stop.as_ref().unchecked_ref(),
+    );
     on_stop.forget();
     if browser_method(&recorder, "start", &Array::new()).is_err() {
-        stop_media_stream(&stream); set_status(m, "could not start audio recording"); return;
+        stop_media_stream(&stream);
+        set_status(m, "could not start audio recording");
+        return;
     }
     recorder_slot.set(Some(recorder));
     recording.set(true);
@@ -472,12 +756,19 @@ fn has_task_or_list_drag(ev: &web_sys::DragEvent, m: AppModel) -> bool {
 }
 
 fn element_id(element: &web_sys::Element, selector: &str, attr: &str) -> Option<i64> {
-    element.closest(selector).ok().flatten()?
-        .get_attribute(attr)?.parse().ok()
+    element
+        .closest(selector)
+        .ok()
+        .flatten()?
+        .get_attribute(attr)?
+        .parse()
+        .ok()
 }
 
 fn pointer_target(x: i32, y: i32) -> Option<web_sys::Element> {
-    web_sys::window()?.document()?.element_from_point(x as f32, y as f32)
+    web_sys::window()?
+        .document()?
+        .element_from_point(x as f32, y as f32)
 }
 
 /// How long a hovered sidebar board stays active after the pointer leaves its row, so a drag
@@ -489,7 +780,8 @@ const BOARD_HOVER_GRACE: std::time::Duration = std::time::Duration::from_millis(
 /// initiation in WebView2 while retaining the same move flows on release.
 pub fn pointer_drag_move(m: AppModel, x: i32, y: i32) {
     if let Some((list_id, pointer_id, _last_y, grab_offset)) = m.list_scroll_drag.get_untracked() {
-        m.list_scroll_drag.set(Some((list_id, pointer_id, y, grab_offset)));
+        m.list_scroll_drag
+            .set(Some((list_id, pointer_id, y, grab_offset)));
         set_list_scroll_from_pointer(m, list_id, y, grab_offset, true);
         schedule_card_window_update(m);
         return;
@@ -500,9 +792,15 @@ pub fn pointer_drag_move(m: AppModel, x: i32, y: i32) {
         }
         return;
     }
-    let Some((start_x, start_y)) = m.pointer_drag_origin.get_untracked() else { return };
-    let Some(kind) = m.pointer_drag.get_untracked() else { return };
-    if m.dragging_task.get_untracked().is_none() && m.dragging_list.get_untracked().is_none() && m.dragging_board.get_untracked().is_none()
+    let Some((start_x, start_y)) = m.pointer_drag_origin.get_untracked() else {
+        return;
+    };
+    let Some(kind) = m.pointer_drag.get_untracked() else {
+        return;
+    };
+    if m.dragging_task.get_untracked().is_none()
+        && m.dragging_list.get_untracked().is_none()
+        && m.dragging_board.get_untracked().is_none()
         && (x - start_x).abs() + (y - start_y).abs() >= 8
     {
         match kind {
@@ -511,11 +809,18 @@ pub fn pointer_drag_move(m: AppModel, x: i32, y: i32) {
             PointerDrag::Board(id) => m.dragging_board.set(Some(id)),
         }
     }
-    if m.dragging_task.get_untracked().is_none() && m.dragging_list.get_untracked().is_none() && m.dragging_board.get_untracked().is_none() { return; }
+    if m.dragging_task.get_untracked().is_none()
+        && m.dragging_list.get_untracked().is_none()
+        && m.dragging_board.get_untracked().is_none()
+    {
+        return;
+    }
     m.pointer_drag_position.set(Some((x, y)));
     if let Some(target) = pointer_target(x, y) {
-        m.drag_hover_task.set(element_id(&target, ".card", "data-task-id"));
-        m.drag_hover_list.set(element_id(&target, ".list", "data-list-id"));
+        m.drag_hover_task
+            .set(element_id(&target, ".card", "data-task-id"));
+        m.drag_hover_list
+            .set(element_id(&target, ".list", "data-list-id"));
         // While the pointer is over the cross-board list picker itself, keep the
         // hovered board sticky so the overlay stays open and can receive the drop.
         match element_id(&target, ".board-row", "data-board-id") {
@@ -523,21 +828,32 @@ pub fn pointer_drag_move(m: AppModel, x: i32, y: i32) {
                 m.drag_hover_match_at.set(now_ms());
                 m.drag_hover_board.set(Some(board_id));
             }
-            None if target.closest(".task-move-overlay").ok().flatten().is_some() => {
+            None if target
+                .closest(".task-move-overlay")
+                .ok()
+                .flatten()
+                .is_some() =>
+            {
                 m.drag_hover_match_at.set(now_ms());
             }
             // Grace period: keep the hovered board (and its overlay) briefly after the
             // pointer leaves the row so a drag can cross the gap onto the panel without
             // it unmounting mid-approach.
             None if m.drag_hover_board.get_untracked().is_some()
-                && std::time::Duration::from_millis(now_ms().saturating_sub(m.drag_hover_match_at.get_untracked())) <= BOARD_HOVER_GRACE => {}
+                && std::time::Duration::from_millis(
+                    now_ms().saturating_sub(m.drag_hover_match_at.get_untracked()),
+                ) <= BOARD_HOVER_GRACE => {}
             None => m.drag_hover_board.set(None),
         }
     }
-        // Sidebar reordering has no horizontal viewport to edge-scroll; the sidebar
+    // Sidebar reordering has no horizontal viewport to edge-scroll; the sidebar
     // itself scrolls natively while the pointer stays inside it.
-    if matches!(kind, PointerDrag::Board(_)) { return; }
-let Some(viewport) = current_lists_viewport() else { return };
+    if matches!(kind, PointerDrag::Board(_)) {
+        return;
+    }
+    let Some(viewport) = current_lists_viewport() else {
+        return;
+    };
     let rect = viewport.get_bounding_client_rect();
     let edge = 96.0;
     if (x as f64) < rect.left() + edge {
@@ -567,30 +883,77 @@ pub fn pointer_drag_cancel(m: AppModel) {
 /// Start grab-to-pan only from empty board canvas. Card/list controls retain
 /// their own pointer gestures and never accidentally pan the whole board.
 fn begin_board_pan(m: AppModel, ev: &web_sys::PointerEvent) {
-    if ev.button() != 0 { return; }
-    let Some(target) = ev.target().and_then(|node| node.dyn_into::<web_sys::Element>().ok()) else { return };
-    if target.closest(".card, .list-drag-handle, .cards-scrollbar, input, button, summary, .context-menu").ok().flatten().is_some() { return; }
-    let Some(viewport) = ev.current_target().and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok()) else { return };
+    if ev.button() != 0 {
+        return;
+    }
+    let Some(target) = ev
+        .target()
+        .and_then(|node| node.dyn_into::<web_sys::Element>().ok())
+    else {
+        return;
+    };
+    if target
+        .closest(
+            ".card, .list-drag-handle, .cards-scrollbar, input, button, summary, .context-menu",
+        )
+        .ok()
+        .flatten()
+        .is_some()
+    {
+        return;
+    }
+    let Some(viewport) = ev
+        .current_target()
+        .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
+    else {
+        return;
+    };
     let max_left = (viewport.scroll_width() - viewport.client_width()).max(0);
     m.board_pan_viewport.set(Some(viewport.clone()));
-    m.board_pan.set(Some((ev.client_x(), viewport.scroll_left(), max_left)));
+    m.board_pan
+        .set(Some((ev.client_x(), viewport.scroll_left(), max_left)));
 }
 
 /// A pointer-following label makes the operation legible before persistence
 /// returns, rather than leaving the source card/list to fade in place.
 pub fn DragGhost(m: AppModel) -> impl IntoView {
     move || {
-        let Some((x, y)) = m.pointer_drag_position.get() else { return view! {}.into_any() };
+        let Some((x, y)) = m.pointer_drag_position.get() else {
+            return view! {}.into_any();
+        };
         let label = if let Some(id) = m.dragging_task.get() {
-            m.board.get().and_then(|board| board.lists.into_iter().flat_map(|list| list.tasks).find(|task| task.id == id).map(|task| task.name))
+            m.board
+                .get()
+                .and_then(|board| {
+                    board
+                        .lists
+                        .into_iter()
+                        .flat_map(|list| list.tasks)
+                        .find(|task| task.id == id)
+                        .map(|task| task.name)
+                })
                 .unwrap_or_else(|| "Moving task".to_string())
         } else if let Some(id) = m.dragging_list.get() {
-            m.board.get().and_then(|board| board.lists.into_iter().find(|list| list.id == id).map(|list| list.name))
+            m.board
+                .get()
+                .and_then(|board| {
+                    board
+                        .lists
+                        .into_iter()
+                        .find(|list| list.id == id)
+                        .map(|list| list.name)
+                })
                 .unwrap_or_else(|| "Moving list".to_string())
         } else if let Some(id) = m.dragging_board.get() {
-            m.boards.get().into_iter().find(|board| board.id == id).map(|board| board.name)
+            m.boards
+                .get()
+                .into_iter()
+                .find(|board| board.id == id)
+                .map(|board| board.name)
                 .unwrap_or_else(|| "Moving board".to_string())
-        } else { return view! {}.into_any() };
+        } else {
+            return view! {}.into_any();
+        };
         let style = format!("left:{}px;top:{}px", x + 14, y + 14);
         view! { <div class="drag-ghost" style=style>{label}</div> }.into_any()
     }
@@ -609,7 +972,8 @@ async fn cross_board_task_move(m: AppModel, task_id: i64, list_id: i64, board_id
             // Offer a "Go there…" jump to the card's new home (card 110). Set after
             // `set_status` because any fresh status clears a pending action.
             if let Some(board_id) = board_id {
-                m.move_notice.set(Some(crate::app::MoveNotice { board_id, list_id }));
+                m.move_notice
+                    .set(Some(crate::app::MoveNotice { board_id, list_id }));
             }
         }
         Err(e) => {
@@ -634,8 +998,13 @@ pub fn TaskMoveOverlay(m: AppModel) -> impl IntoView {
             }
             return;
         }
-        let Some(board_id) = m.drag_hover_board.get() else { return };
-        if fetched.try_with(|f| f.as_ref().is_some_and(|(b, _)| *b == board_id)).unwrap_or(false) {
+        let Some(board_id) = m.drag_hover_board.get() else {
+            return;
+        };
+        if fetched
+            .try_with(|f| f.as_ref().is_some_and(|(b, _)| *b == board_id))
+            .unwrap_or(false)
+        {
             return; // already have this board's lists for the current drag
         }
         let m2 = m.clone();
@@ -643,7 +1012,9 @@ pub fn TaskMoveOverlay(m: AppModel) -> impl IntoView {
             match crate::ipc::board_lists(board_id).await {
                 Ok(board) => {
                     // Apply only if the pointer still hovers this board mid-drag.
-                    if m2.dragging_task.get_untracked().is_some() && m2.drag_hover_board.get_untracked() == Some(board_id) {
+                    if m2.dragging_task.get_untracked().is_some()
+                        && m2.drag_hover_board.get_untracked() == Some(board_id)
+                    {
                         fetched.set(Some((board_id, board.lists)));
                     }
                 }
@@ -652,15 +1023,26 @@ pub fn TaskMoveOverlay(m: AppModel) -> impl IntoView {
         });
     });
     move || {
-        let Some(board_id) = m.drag_hover_board.get() else { return view! {}.into_any() };
-        if m.dragging_task.get().is_none() { return view! {}.into_any(); }
+        let Some(board_id) = m.drag_hover_board.get() else {
+            return view! {}.into_any();
+        };
+        if m.dragging_task.get().is_none() {
+            return view! {}.into_any();
+        }
         // Anchor the panel to the right of the hovered sidebar row so it never
         // sits under the pointer (which would break board-row hover hit-testing).
         let mut anchor: Option<(f64, f64)> = None;
-        if let Some(nodes) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.query_selector_all(".boards .board-row").ok()) {
+        if let Some(nodes) = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.query_selector_all(".boards .board-row").ok())
+        {
             for index in 0..nodes.length() {
-                let Some(node) = nodes.item(index) else { continue };
-                let Ok(row) = node.dyn_into::<web_sys::Element>() else { continue };
+                let Some(node) = nodes.item(index) else {
+                    continue;
+                };
+                let Ok(row) = node.dyn_into::<web_sys::Element>() else {
+                    continue;
+                };
                 if row.get_attribute("data-board-id").as_deref() == Some(&board_id.to_string()) {
                     let rect = row.get_bounding_client_rect();
                     anchor = Some((rect.right(), rect.top()));
@@ -671,11 +1053,19 @@ pub fn TaskMoveOverlay(m: AppModel) -> impl IntoView {
         let (right, top) = anchor.unwrap_or((240.0, 120.0));
         let list_count = fetched.with(|f| f.as_ref().map(|(_, lists)| lists.len()).unwrap_or(0));
         let est_height = (64.0 + list_count as f64 * 34.0).min(380.0);
-        let inner_h = web_sys::window().and_then(|w| w.inner_height().ok()).and_then(|v| v.as_f64()).unwrap_or(900.0);
+        let inner_h = web_sys::window()
+            .and_then(|w| w.inner_height().ok())
+            .and_then(|v| v.as_f64())
+            .unwrap_or(900.0);
         let left = (right + 10.0).max(8.0);
         let top = (top - 6.0).clamp(8.0, (inner_h - est_height - 8.0).max(8.0));
         let style = format!("left:{left}px;top:{top}px");
-        let board_name = m.boards.get().into_iter().find(|b| b.id == board_id).map(|b| b.name);
+        let board_name = m
+            .boards
+            .get()
+            .into_iter()
+            .find(|b| b.id == board_id)
+            .map(|b| b.name);
         view! {
             <div class="task-move-overlay" style=style data-board-id=board_id.to_string()>
                 <span class="eyebrow">{"Move task to"}</span>
@@ -723,14 +1113,22 @@ pub fn pointer_drag_finish(m: AppModel, x: i32, y: i32) {
         return;
     }
     let kind = m.pointer_drag.get_untracked();
-    let moved = m.dragging_task.get_untracked().is_some() || m.dragging_list.get_untracked().is_some() || m.dragging_board.get_untracked().is_some();
+    let moved = m.dragging_task.get_untracked().is_some()
+        || m.dragging_list.get_untracked().is_some()
+        || m.dragging_board.get_untracked().is_some();
     pointer_drag_cancel(m);
-    if moved { m.suppress_card_click.set(true); }
+    if moved {
+        m.suppress_card_click.set(true);
+    }
     // A plain click (release under the 8px drag threshold) never became a drag:
     // skip the move flows entirely so it doesn't fire a no-op "move" that flashes
     // "Card moved"/"List moved". The card's own on:click then opens the editor.
-    if !moved { return; }
-    let (Some(kind), Some(target)) = (kind, pointer_target(x, y)) else { return };
+    if !moved {
+        return;
+    }
+    let (Some(kind), Some(target)) = (kind, pointer_target(x, y)) else {
+        return;
+    };
     match kind {
         PointerDrag::Task(task_id) => {
             // Cross-board move: the sidebar list picker overlay sits above every
@@ -739,13 +1137,19 @@ pub fn pointer_drag_finish(m: AppModel, x: i32, y: i32) {
             if let Some(list_id) = element_id(&target, ".task-move-target", "data-list-id") {
                 let board_id = element_id(&target, ".task-move-overlay", "data-board-id");
                 let m2 = m;
-                leptos::task::spawn_local(async move { cross_board_task_move(m2, task_id, list_id, board_id).await });
+                leptos::task::spawn_local(async move {
+                    cross_board_task_move(m2, task_id, list_id, board_id).await
+                });
                 return;
             }
-            let Some(list_id) = element_id(&target, ".list", "data-list-id") else { return };
+            let Some(list_id) = element_id(&target, ".list", "data-list-id") else {
+                return;
+            };
             let before = element_id(&target, ".card", "data-task-position");
             let m2 = m;
-            leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, before).await });
+            leptos::task::spawn_local(
+                async move { move_task_flow(m2, task_id, list_id, before).await },
+            );
         }
         PointerDrag::List(list_id) => {
             if let Some(board_id) = element_id(&target, ".board-row", "data-board-id") {
@@ -757,14 +1161,19 @@ pub fn pointer_drag_finish(m: AppModel, x: i32, y: i32) {
                             refresh_board(m2.clone()).await;
                             set_status(m2.clone(), "List moved to board");
                             // The list keeps its id on the new board — offer a jump to it (card 110).
-                            m2.move_notice.set(Some(crate::app::MoveNotice { board_id, list_id }));
+                            m2.move_notice
+                                .set(Some(crate::app::MoveNotice { board_id, list_id }));
                         }
-                        Err(error) => set_status(m2, format!("could not move list to board: {error}")),
+                        Err(error) => {
+                            set_status(m2, format!("could not move list to board: {error}"))
+                        }
                     }
                 });
             } else if let Some(before_list_id) = element_id(&target, ".list", "data-list-id") {
                 let m2 = m;
-                leptos::task::spawn_local(async move { move_list_flow(m2, list_id, Some(before_list_id)).await });
+                leptos::task::spawn_local(async move {
+                    move_list_flow(m2, list_id, Some(before_list_id)).await
+                });
             } else if target.closest(".lists").ok().flatten().is_some() {
                 let m2 = m;
                 leptos::task::spawn_local(async move { move_list_flow(m2, list_id, None).await });
@@ -774,7 +1183,12 @@ pub fn pointer_drag_finish(m: AppModel, x: i32, y: i32) {
             // Reorder sidebar rows: dropping on a row inserts before/after it by the
             // pointer's vertical position; empty sidebar space appends to the end.
             if let Some(row) = target.closest(".board-row").ok().flatten() {
-                let Some(target_board_id) = row.get_attribute("data-board-id").and_then(|v| v.parse::<i64>().ok()) else { return };
+                let Some(target_board_id) = row
+                    .get_attribute("data-board-id")
+                    .and_then(|v| v.parse::<i64>().ok())
+                else {
+                    return;
+                };
                 if target_board_id != board_id {
                     let rect = row.get_bounding_client_rect();
                     let insert_before = (y as f64) < (rect.top() + rect.bottom()) / 2.0;
@@ -783,16 +1197,29 @@ pub fn pointer_drag_finish(m: AppModel, x: i32, y: i32) {
                     let before: Option<i64> = if insert_before {
                         Some(target_board_id)
                     } else {
-                        boards.iter().position(|b| b.id == target_board_id).and_then(|i2| boards.get(i2 + 1)).map(|b| b.id)
+                        boards
+                            .iter()
+                            .position(|b| b.id == target_board_id)
+                            .and_then(|i2| boards.get(i2 + 1))
+                            .map(|b| b.id)
                     };
                     let m2 = m;
-                    leptos::task::spawn_local(async move { reorder_board_flow(m2, board_id, before).await });
+                    leptos::task::spawn_local(async move {
+                        reorder_board_flow(m2, board_id, before).await
+                    });
                 }
-            } else if target.closest(".boards, .new-board").ok().flatten().is_some() {
+            } else if target
+                .closest(".boards, .new-board")
+                .ok()
+                .flatten()
+                .is_some()
+            {
                 // `.new-board` sits directly under the scroller and overlaps its lower
                 // edge when rows overflow — dropping there means "end of the list".
                 let m2 = m;
-                leptos::task::spawn_local(async move { reorder_board_flow(m2, board_id, None).await });
+                leptos::task::spawn_local(
+                    async move { reorder_board_flow(m2, board_id, None).await },
+                );
             }
         }
     }
@@ -800,7 +1227,8 @@ pub fn pointer_drag_finish(m: AppModel, x: i32, y: i32) {
 
 /// The live `.lists` scroller of the open board, if one is rendered right now.
 pub(crate) fn current_lists_viewport() -> Option<web_sys::HtmlElement> {
-    web_sys::window().and_then(|w| w.document())
+    web_sys::window()
+        .and_then(|w| w.document())
         .and_then(|d| d.query_selector(".lists").ok().flatten())
         .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
 }
@@ -809,9 +1237,12 @@ pub(crate) fn current_lists_viewport() -> Option<web_sys::HtmlElement> {
 /// "Go there…" action of a card-move notification). Returns false when the
 /// scroller or the list shell is not mounted yet — callers retry on a timer.
 pub fn center_on_list(list_id: i64) -> bool {
-    let Some(viewport) = current_lists_viewport() else { return false };
+    let Some(viewport) = current_lists_viewport() else {
+        return false;
+    };
     let selector = format!(".list[data-list-id=\"{list_id}\"]");
-    let Some(el) = web_sys::window().and_then(|w| w.document())
+    let Some(el) = web_sys::window()
+        .and_then(|w| w.document())
         .and_then(|d| d.query_selector(&selector).ok().flatten())
     else {
         return false;
@@ -834,7 +1265,9 @@ pub fn center_on_list(list_id: i64) -> bool {
 /// order (card 89: pasting an image into the editor or a quick-add input; card
 /// 122: a multi-image paste returns every file instead of just the first).
 pub fn pasted_image_files(ev: &web_sys::ClipboardEvent) -> Vec<web_sys::File> {
-    let Some(files) = ev.clipboard_data().and_then(|dt| dt.files()) else { return Vec::new() };
+    let Some(files) = ev.clipboard_data().and_then(|dt| dt.files()) else {
+        return Vec::new();
+    };
     (0..files.length())
         .filter_map(|i| files.item(i))
         .filter(|file| file.type_().starts_with("image/"))
@@ -850,7 +1283,11 @@ fn update_visible_lists(m: AppModel, viewport: &web_sys::HtmlElement) {
     // scheduled and now. Detached geometry reads as all zeros and would mark
     // every column visible (loading the whole board), so re-resolve against the
     // live document before measuring anything.
-    let live = if viewport.is_connected() { Some(viewport.clone()) } else { current_lists_viewport() };
+    let live = if viewport.is_connected() {
+        Some(viewport.clone())
+    } else {
+        current_lists_viewport()
+    };
     let Some(viewport) = live else { return };
     let viewport_rect = viewport.get_bounding_client_rect();
     let left = viewport_rect.left() - 260.0;
@@ -858,11 +1295,18 @@ fn update_visible_lists(m: AppModel, viewport: &web_sys::HtmlElement) {
     let mut ids = Vec::new();
     if let Ok(nodes) = viewport.query_selector_all(".list") {
         for index in 0..nodes.length() {
-            let Some(node) = nodes.item(index) else { continue };
-            let Ok(element) = node.dyn_into::<web_sys::Element>() else { continue };
+            let Some(node) = nodes.item(index) else {
+                continue;
+            };
+            let Ok(element) = node.dyn_into::<web_sys::Element>() else {
+                continue;
+            };
             let rect = element.get_bounding_client_rect();
             if rect.right() >= left && rect.left() <= right {
-                if let Some(id) = element.get_attribute("data-list-id").and_then(|id| id.parse().ok()) {
+                if let Some(id) = element
+                    .get_attribute("data-list-id")
+                    .and_then(|id| id.parse().ok())
+                {
                     ids.push(id);
                 }
             }
@@ -871,7 +1315,9 @@ fn update_visible_lists(m: AppModel, viewport: &web_sys::HtmlElement) {
     // A transient DOM rebuild can briefly leave the scroller without children.
     // Keep the current cache in that frame instead of falsely treating every
     // column as off-screen.
-    if ids.is_empty() { return; }
+    if ids.is_empty() {
+        return;
+    }
     crate::app::set_visible_lists(m, ids);
 }
 
@@ -880,8 +1326,11 @@ fn update_visible_lists(m: AppModel, viewport: &web_sys::HtmlElement) {
 /// and start page requests; doing that synchronously inside `scroll` made wide
 /// boards hitch once per crossed column.
 fn schedule_visible_lists_update(m: AppModel, viewport: web_sys::HtmlElement) {
-    m.visible_lists_scroll_gen.update(|generation| *generation = generation.wrapping_add(1));
-    if m.visible_lists_timer_pending.get_untracked() { return; }
+    m.visible_lists_scroll_gen
+        .update(|generation| *generation = generation.wrapping_add(1));
+    if m.visible_lists_timer_pending.get_untracked() {
+        return;
+    }
     m.visible_lists_timer_pending.set(true);
     schedule_visible_lists_settle(m, viewport, m.visible_lists_scroll_gen.get_untracked());
 }
@@ -902,7 +1351,10 @@ fn schedule_visible_lists_settle(m: AppModel, viewport: web_sys::HtmlElement, ge
             schedule_visible_lists_settle(m, callback_viewport, current_generation);
         }
     });
-    if window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 110).is_err() {
+    if window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 110)
+        .is_err()
+    {
         m.visible_lists_timer_pending.set(false);
         update_visible_lists(m, &viewport);
     }
@@ -918,12 +1370,23 @@ fn schedule_visible_lists_settle(m: AppModel, viewport: web_sys::HtmlElement, ge
 /// every time it swaps in a fresh `.lists`. The existing settle debounce keeps
 /// rapid triggers from rebuilding mid-motion.
 pub fn schedule_board_viewport_recompute(m: AppModel) {
-    let Some(window) = web_sys::window() else { return };
+    let Some(window) = web_sys::window() else {
+        return;
+    };
     let callback = Closure::once_into_js(move || {
-        let Some(viewport) = current_lists_viewport() else { return };
+        let Some(viewport) = current_lists_viewport() else {
+            return;
+        };
         if let Some(board_id) = m.board.get_untracked().map(|b| b.id) {
-            if let Some(saved) = m.board_scroll_positions.get_untracked().get(&board_id).copied() {
-                let max_left = viewport.scroll_width().saturating_sub(viewport.client_width());
+            if let Some(saved) = m
+                .board_scroll_positions
+                .get_untracked()
+                .get(&board_id)
+                .copied()
+            {
+                let max_left = viewport
+                    .scroll_width()
+                    .saturating_sub(viewport.client_width());
                 let target = saved.clamp(0, max_left);
                 if viewport.scroll_left() != target {
                     viewport.set_scroll_left(target);
@@ -934,7 +1397,9 @@ pub fn schedule_board_viewport_recompute(m: AppModel) {
         // new content), then let the windowed-card pass recompute mounted ranges against it.
         for (list_id, top) in m.list_scroll_positions.get_untracked().iter() {
             if let Some(scroller) = current_cards_scroller(*list_id).filter(|s| s.is_connected()) {
-                let max_top = scroller.scroll_height().saturating_sub(scroller.client_height());
+                let max_top = scroller
+                    .scroll_height()
+                    .saturating_sub(scroller.client_height());
                 let target = (*top as i32).clamp(0, max_top);
                 if scroller.scroll_top() != target {
                     scroller.set_scroll_top(target);
@@ -954,19 +1419,41 @@ pub fn schedule_board_viewport_recompute(m: AppModel) {
 pub fn schedule_list_scroll_restore(m: AppModel, list_id: i64) {
     // Capture now, before reactive row replacement can produce a geometry-
     // generated scroll event and mutate the remembered position.
-    let saved = m.list_scroll_positions.get_untracked().get(&list_id).copied();
-    let Some(window) = web_sys::window() else { return };
+    let saved = m
+        .list_scroll_positions
+        .get_untracked()
+        .get(&list_id)
+        .copied();
+    let Some(window) = web_sys::window() else {
+        return;
+    };
     let callback = Closure::once_into_js(move || {
-        let Some(scroller) = current_cards_scroller(list_id).filter(|element| element.is_connected()) else { return };
-        if let Some((drag_list, _pointer_id, pointer_y, grab_offset)) = m.list_scroll_drag.get_untracked()
-            .filter(|(drag_list, _, _, _)| *drag_list == list_id) {
+        let Some(scroller) =
+            current_cards_scroller(list_id).filter(|element| element.is_connected())
+        else {
+            return;
+        };
+        if let Some((drag_list, _pointer_id, pointer_y, grab_offset)) = m
+            .list_scroll_drag
+            .get_untracked()
+            .filter(|(drag_list, _, _, _)| *drag_list == list_id)
+        {
             set_list_scroll_from_pointer(m, drag_list, pointer_y, grab_offset, false);
-        } else if let Some(progress) = m.list_scroll_progress.get_untracked().get(&list_id).copied() {
+        } else if let Some(progress) = m
+            .list_scroll_progress
+            .get_untracked()
+            .get(&list_id)
+            .copied()
+        {
             set_list_scroll_from_progress(m, list_id, progress, false);
         } else if let Some(saved) = saved {
-            let max_top = scroller.scroll_height().saturating_sub(scroller.client_height());
+            let max_top = scroller
+                .scroll_height()
+                .saturating_sub(scroller.client_height());
             let target = (saved as i32).clamp(0, max_top);
-            if scroller.scroll_top() != target { scroller.set_scroll_top(target); }
+            if scroller.scroll_top() != target {
+                scroller.set_scroll_top(target);
+            }
         }
         schedule_card_window_update(m);
     });
@@ -1009,7 +1496,11 @@ const CARD_GAP_PX: f32 = 8.0;
 /// active filter occupy no space at all and are excluded upstream (`heights` holds visible rows
 /// only); unmounted rows become spacers. Empty when nothing intersects. Shared with the report
 /// roadmap lanes (see `crate::report::RoadmapView`).
-pub(crate) fn compute_card_window(heights: &[f32], scroll_top: f32, view_h: f32) -> std::ops::Range<usize> {
+pub(crate) fn compute_card_window(
+    heights: &[f32],
+    scroll_top: f32,
+    view_h: f32,
+) -> std::ops::Range<usize> {
     let top = (scroll_top - CARD_WINDOW_OVERSCAN).max(0.0);
     let bottom = scroll_top + view_h + CARD_WINDOW_OVERSCAN;
     let mut offset = 0.0f32;
@@ -1017,8 +1508,12 @@ pub(crate) fn compute_card_window(heights: &[f32], scroll_top: f32, view_h: f32)
     let mut end = 0usize;
     for (i, h) in heights.iter().enumerate() {
         let row_end = offset + *h;
-        if start.is_none() && row_end > top { start = Some(i); }
-        if offset < bottom { end = i + 1; }
+        if start.is_none() && row_end > top {
+            start = Some(i);
+        }
+        if offset < bottom {
+            end = i + 1;
+        }
         offset = row_end;
     }
     start.unwrap_or(0)..end
@@ -1027,8 +1522,13 @@ pub(crate) fn compute_card_window(heights: &[f32], scroll_top: f32, view_h: f32)
 /// The live `.cards` scroller of list `list_id`, if one is rendered right now (re-resolved
 /// against the document — a lazy-load rebuild can replace it between scheduling and run).
 fn current_cards_scroller(list_id: i64) -> Option<web_sys::HtmlElement> {
-    web_sys::window().and_then(|w| w.document())
-        .and_then(|d| d.query_selector(&format!(".list[data-list-id=\"{list_id}\"] > .cards")).ok()).flatten()
+    web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| {
+            d.query_selector(&format!(".list[data-list-id=\"{list_id}\"] > .cards"))
+                .ok()
+        })
+        .flatten()
         .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
 }
 
@@ -1049,24 +1549,38 @@ fn tail_preview_window(
     scroll_top: f32,
     view_h: f32,
 ) -> (f32, usize, f32) {
-    if tail_height <= 1.5 { return (0.0, 0, 0.0); }
+    if tail_height <= 1.5 {
+        return (0.0, 0, 0.0);
+    }
     let tail_end = tail_start + tail_height;
     let preview_start = (scroll_top - CARD_WINDOW_OVERSCAN).clamp(tail_start, tail_end);
-    let first_slot = ((preview_start - tail_start) / CARD_EST_HEIGHT).floor().max(0.0) as usize;
+    let first_slot = ((preview_start - tail_start) / CARD_EST_HEIGHT)
+        .floor()
+        .max(0.0) as usize;
     let available = (tail_height / CARD_EST_HEIGHT).ceil().max(0.0) as usize;
     let remaining_slots = available.saturating_sub(first_slot);
-    let coverage = (scroll_top + view_h + CARD_WINDOW_OVERSCAN - (tail_start + first_slot as f32 * CARD_EST_HEIGHT))
+    let coverage = (scroll_top + view_h + CARD_WINDOW_OVERSCAN
+        - (tail_start + first_slot as f32 * CARD_EST_HEIGHT))
         .max(CARD_EST_HEIGHT);
     let preview_rows = (coverage / CARD_EST_HEIGHT).ceil() as usize;
-    let preview_rows = preview_rows.clamp(1, CARD_TAIL_PREVIEW_MAX_ROWS).min(remaining_slots);
+    let preview_rows = preview_rows
+        .clamp(1, CARD_TAIL_PREVIEW_MAX_ROWS)
+        .min(remaining_slots);
     let leading = first_slot as f32 * CARD_EST_HEIGHT;
     let consumed = leading + preview_rows as f32 * CARD_EST_HEIGHT;
     (leading, preview_rows, (tail_height - consumed).max(0.0))
 }
 
 fn current_cards_scrollbar(list_id: i64) -> Option<web_sys::HtmlElement> {
-    web_sys::window().and_then(|w| w.document())
-        .and_then(|d| d.query_selector(&format!(".list[data-list-id=\"{list_id}\"] > .cards-scrollbar")).ok()).flatten()
+    web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| {
+            d.query_selector(&format!(
+                ".list[data-list-id=\"{list_id}\"] > .cards-scrollbar"
+            ))
+            .ok()
+        })
+        .flatten()
         .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
 }
 
@@ -1097,12 +1611,15 @@ fn scroll_target_for_pointer(
         grab_offset,
         track_height,
         thumb_height,
-    ) * max_scroll.max(0) as f32).round() as i32
+    ) * max_scroll.max(0) as f32)
+        .round() as i32
 }
 
 fn logical_to_actual_scroll(logical_y: f32, page_start: usize, heights: &[f32]) -> f32 {
     let page_top = page_start as f32 * CARD_EST_HEIGHT;
-    if logical_y <= page_top || heights.is_empty() { return logical_y; }
+    if logical_y <= page_top || heights.is_empty() {
+        return logical_y;
+    }
     let page_logical_height = heights.len() as f32 * CARD_EST_HEIGHT;
     if logical_y >= page_top + page_logical_height {
         let measured_delta = heights.iter().sum::<f32>() - page_logical_height;
@@ -1120,7 +1637,9 @@ fn logical_to_actual_scroll(logical_y: f32, page_start: usize, heights: &[f32]) 
 /// all use [`CARD_EST_HEIGHT`]. This is the anchor retained across page swaps.
 fn actual_to_logical_scroll(actual_y: f32, page_start: usize, heights: &[f32]) -> f32 {
     let page_top = page_start as f32 * CARD_EST_HEIGHT;
-    if actual_y <= page_top || heights.is_empty() { return actual_y; }
+    if actual_y <= page_top || heights.is_empty() {
+        return actual_y;
+    }
     let measured_height = heights.iter().sum::<f32>();
     let page_logical_height = heights.len() as f32 * CARD_EST_HEIGHT;
     if actual_y >= page_top + measured_height {
@@ -1142,11 +1661,15 @@ fn actual_to_logical_scroll(actual_y: f32, page_start: usize, heights: &[f32]) -
 fn resident_page_heights(m: AppModel, list_id: i64) -> Vec<f32> {
     m.board.with_untracked(|board| {
         m.card_heights.with_untracked(|heights_map| {
-            board.as_ref()
+            board
+                .as_ref()
                 .and_then(|board| board.lists.iter().find(|list| list.id == list_id))
-                .map(|list| list.tasks.iter()
-                    .map(|task| *heights_map.get(&task.id).unwrap_or(&CARD_EST_HEIGHT))
-                    .collect())
+                .map(|list| {
+                    list.tasks
+                        .iter()
+                        .map(|task| *heights_map.get(&task.id).unwrap_or(&CARD_EST_HEIGHT))
+                        .collect()
+                })
                 .unwrap_or_default()
         })
     })
@@ -1165,42 +1688,57 @@ fn logical_progress_from_actual(
     let Some(state) = m.list_state.get_untracked().get(&list_id).cloned() else {
         return (actual_y / actual_max.max(1.0)).clamp(0.0, 1.0);
     };
-    let logical_max = (state.total as f32 * CARD_EST_HEIGHT
-        - scroller.client_height() as f32).max(0.0);
-    let logical_y = actual_to_logical_scroll(actual_y, state.start, &resident_page_heights(m, list_id));
+    let logical_max =
+        (state.total as f32 * CARD_EST_HEIGHT - scroller.client_height() as f32).max(0.0);
+    let logical_y =
+        actual_to_logical_scroll(actual_y, state.start, &resident_page_heights(m, list_id));
     (logical_y / logical_max.max(1.0)).clamp(0.0, 1.0)
 }
 
-fn set_list_scroll_from_progress(
-    m: AppModel,
-    list_id: i64,
-    progress: f32,
-    user_movement: bool,
-) {
-    let Some(scroller) = current_cards_scroller(list_id) else { return };
+fn set_list_scroll_from_progress(m: AppModel, list_id: i64, progress: f32, user_movement: bool) {
+    let Some(scroller) = current_cards_scroller(list_id) else {
+        return;
+    };
     let progress = progress.clamp(0.0, 1.0);
     let actual_max = (scroller.scroll_height() - scroller.client_height()).max(0);
     let next = if m.card_filter.get_untracked().active_count() == 0 {
-        m.list_state.get_untracked().get(&list_id).map(|state| {
-            let logical_max = (state.total as f32 * CARD_EST_HEIGHT
-                - scroller.client_height() as f32).max(0.0);
-            logical_to_actual_scroll(
-                progress * logical_max,
-                state.start,
-                &resident_page_heights(m, list_id),
-            ).round() as i32
-        }).unwrap_or_else(|| (progress * actual_max as f32).round() as i32)
+        m.list_state
+            .get_untracked()
+            .get(&list_id)
+            .map(|state| {
+                let logical_max = (state.total as f32 * CARD_EST_HEIGHT
+                    - scroller.client_height() as f32)
+                    .max(0.0);
+                logical_to_actual_scroll(
+                    progress * logical_max,
+                    state.start,
+                    &resident_page_heights(m, list_id),
+                )
+                .round() as i32
+            })
+            .unwrap_or_else(|| (progress * actual_max as f32).round() as i32)
     } else {
         (progress * actual_max as f32).round() as i32
-    }.clamp(0, actual_max);
-    let moved = m.list_scroll_positions.get_untracked().get(&list_id)
-        .map_or(true, |previous| (*previous - next as f32).abs() > 1.0);
-    m.list_scroll_progress.update(|positions| { positions.insert(list_id, progress); });
-    m.list_scroll_positions.update(|positions| { positions.insert(list_id, next as f32); });
-    if user_movement && moved {
-        m.list_scroll_gen.update(|generation| *generation = generation.wrapping_add(1));
     }
-    if scroller.scroll_top() != next { scroller.set_scroll_top(next); }
+    .clamp(0, actual_max);
+    let moved = m
+        .list_scroll_positions
+        .get_untracked()
+        .get(&list_id)
+        .map_or(true, |previous| (*previous - next as f32).abs() > 1.0);
+    m.list_scroll_progress.update(|positions| {
+        positions.insert(list_id, progress);
+    });
+    m.list_scroll_positions.update(|positions| {
+        positions.insert(list_id, next as f32);
+    });
+    if user_movement && moved {
+        m.list_scroll_gen
+            .update(|generation| *generation = generation.wrapping_add(1));
+    }
+    if scroller.scroll_top() != next {
+        scroller.set_scroll_top(next);
+    }
 }
 
 /// Convert a captured pointer position to normalized track progress using the
@@ -1214,10 +1752,16 @@ fn set_list_scroll_from_pointer(
     grab_offset: i32,
     user_movement: bool,
 ) {
-    let Some(track) = current_cards_scrollbar(list_id) else { return };
-    let thumb_height = track.query_selector(".cards-scrollbar-thumb").ok().flatten()
+    let Some(track) = current_cards_scrollbar(list_id) else {
+        return;
+    };
+    let thumb_height = track
+        .query_selector(".cards-scrollbar-thumb")
+        .ok()
+        .flatten()
         .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
-        .map(|thumb| thumb.client_height()).unwrap_or(28);
+        .map(|thumb| thumb.client_height())
+        .unwrap_or(28);
     let progress_target = scroll_progress_for_pointer(
         pointer_y as f64,
         track.get_bounding_client_rect().top(),
@@ -1232,27 +1776,38 @@ fn set_list_scroll_from_pointer(
 /// virtualized card rows. Explicit pointer capture lets the user pause and
 /// resume the same held gesture even when a lazy database page is applied.
 fn begin_list_scroll_drag(m: AppModel, list_id: i64, ev: &web_sys::PointerEvent) {
-    if ev.button() != 0 { return; }
-    let Some(thumb) = ev.current_target()
-        .and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok()) else { return };
-    let Some(scroller) = current_cards_scroller(list_id) else { return };
+    if ev.button() != 0 {
+        return;
+    }
+    let Some(thumb) = ev
+        .current_target()
+        .and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok())
+    else {
+        return;
+    };
+    let Some(scroller) = current_cards_scroller(list_id) else {
+        return;
+    };
     let max_scroll = (scroller.scroll_height() - scroller.client_height()).max(0);
-    if max_scroll == 0 { return; }
+    if max_scroll == 0 {
+        return;
+    }
 
     let _ = thumb.set_pointer_capture(ev.pointer_id());
     let _ = scroller.focus();
     let start_top = scroller.scroll_top();
     let grab_offset = (ev.client_y() as f64 - thumb.get_bounding_client_rect().top())
-        .round().clamp(0.0, thumb.client_height() as f64) as i32;
-    m.list_scroll_positions.update(|positions| { positions.insert(list_id, start_top as f32); });
+        .round()
+        .clamp(0.0, thumb.client_height() as f64) as i32;
+    m.list_scroll_positions.update(|positions| {
+        positions.insert(list_id, start_top as f32);
+    });
     let progress = logical_progress_from_actual(m, list_id, &scroller, start_top as f32);
-    m.list_scroll_progress.update(|positions| { positions.insert(list_id, progress); });
-    m.list_scroll_drag.set(Some((
-        list_id,
-        ev.pointer_id(),
-        ev.client_y(),
-        grab_offset,
-    )));
+    m.list_scroll_progress.update(|positions| {
+        positions.insert(list_id, progress);
+    });
+    m.list_scroll_drag
+        .set(Some((list_id, ev.pointer_id(), ev.client_y(), grab_offset)));
     m.active_list_scroll.set(Some(list_id));
     ev.prevent_default();
     ev.stop_propagation();
@@ -1261,25 +1816,35 @@ fn begin_list_scroll_drag(m: AppModel, list_id: i64, ev: &web_sys::PointerEvent)
 /// Clicking the track repositions the thumb under the pointer and immediately
 /// turns into the same captured drag, matching familiar native scrollbar UX.
 fn begin_list_scroll_track_drag(m: AppModel, list_id: i64, ev: &web_sys::PointerEvent) {
-    if ev.button() != 0 { return; }
-    let Some(track) = ev.current_target()
-        .and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok()) else { return };
-    let Some(scroller) = current_cards_scroller(list_id) else { return };
-    let thumb_height = track.query_selector(".cards-scrollbar-thumb").ok().flatten()
+    if ev.button() != 0 {
+        return;
+    }
+    let Some(track) = ev
+        .current_target()
+        .and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok())
+    else {
+        return;
+    };
+    let Some(scroller) = current_cards_scroller(list_id) else {
+        return;
+    };
+    let thumb_height = track
+        .query_selector(".cards-scrollbar-thumb")
+        .ok()
+        .flatten()
         .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
-        .map(|thumb| thumb.client_height()).unwrap_or(28);
+        .map(|thumb| thumb.client_height())
+        .unwrap_or(28);
     let max_scroll = (scroller.scroll_height() - scroller.client_height()).max(0);
-    if max_scroll == 0 { return; }
+    if max_scroll == 0 {
+        return;
+    }
 
     let grab_offset = thumb_height / 2;
     let _ = track.set_pointer_capture(ev.pointer_id());
     let _ = scroller.focus();
-    m.list_scroll_drag.set(Some((
-        list_id,
-        ev.pointer_id(),
-        ev.client_y(),
-        grab_offset,
-    )));
+    m.list_scroll_drag
+        .set(Some((list_id, ev.pointer_id(), ev.client_y(), grab_offset)));
     m.active_list_scroll.set(Some(list_id));
     set_list_scroll_from_pointer(m, list_id, ev.client_y(), grab_offset, true);
     schedule_card_window_update(m);
@@ -1295,23 +1860,34 @@ fn list_scrollbar_thumb_style(m: AppModel, list_id: i64) -> String {
     let _ = m.column_space.get();
     let _ = m.list_state.get();
     let drag = m.list_scroll_drag.get();
-    let Some(scroller) = current_cards_scroller(list_id) else { return "display:none".into() };
-    let Some(track_element) = current_cards_scrollbar(list_id) else { return "display:none".into() };
+    let Some(scroller) = current_cards_scroller(list_id) else {
+        return "display:none".into();
+    };
+    let Some(track_element) = current_cards_scrollbar(list_id) else {
+        return "display:none".into();
+    };
     let viewport = scroller.client_height().max(1) as f32;
     let actual_content = scroller.scroll_height().max(1) as f32;
     let content = if m.card_filter.get_untracked().active_count() == 0 {
-        m.list_state.get_untracked().get(&list_id)
+        m.list_state
+            .get_untracked()
+            .get(&list_id)
             .map(|state| (state.total as f32 * CARD_EST_HEIGHT).max(viewport))
             .unwrap_or(actual_content)
-    } else { actual_content };
-    if content <= viewport + 1.0 { return "display:none".into(); }
+    } else {
+        actual_content
+    };
+    if content <= viewport + 1.0 {
+        return "display:none".into();
+    }
     let track = track_element.client_height().max(1) as f32;
     // A freshly mounted or collapsed list can report a 1px scrollbar track.
     // Keep the minimum thumb size within that track; `f32::clamp(28, 1)`
     // panics because its lower bound exceeds its upper bound.
     let thumb = (viewport / content * track).clamp(28.0_f32.min(track), track);
-    let top = if let Some((_list, _pointer_id, pointer_y, grab_offset)) = drag
-        .filter(|(drag_list, _, _, _)| *drag_list == list_id) {
+    let top = if let Some((_list, _pointer_id, pointer_y, grab_offset)) =
+        drag.filter(|(drag_list, _, _, _)| *drag_list == list_id)
+    {
         (pointer_y as f64 - track_element.get_bounding_client_rect().top() - grab_offset as f64)
             .clamp(0.0, (track - thumb) as f64) as f32
     } else {
@@ -1325,25 +1901,43 @@ fn list_scrollbar_thumb_style(m: AppModel, list_id: i64) -> String {
 
 fn keyboard_scroll_target(key: &str, current: i32, viewport: i32, max_scroll: i32) -> Option<i32> {
     let page = (viewport as f32 * 0.9).round() as i32;
-    Some(match key {
-        "PageDown" => current.saturating_add(page),
-        "PageUp" => current.saturating_sub(page),
-        "Home" => 0,
-        "End" => max_scroll,
-        _ => return None,
-    }.clamp(0, max_scroll.max(0)))
+    Some(
+        match key {
+            "PageDown" => current.saturating_add(page),
+            "PageUp" => current.saturating_sub(page),
+            "Home" => 0,
+            "End" => max_scroll,
+            _ => return None,
+        }
+        .clamp(0, max_scroll.max(0)),
+    )
 }
 
 fn list_keyboard_scroll(m: AppModel, list_id: i64, ev: &web_sys::KeyboardEvent) {
-    let direct_target = ev.target().and_then(|target| target.dyn_into::<web_sys::Node>().ok());
-    let current_target = ev.current_target().and_then(|target| target.dyn_into::<web_sys::Node>().ok());
-    if !direct_target.zip(current_target)
-        .is_some_and(|(target, current)| target.is_same_node(Some(&current))) { return; }
-    let Some(scroller) = current_cards_scroller(list_id) else { return };
+    let direct_target = ev
+        .target()
+        .and_then(|target| target.dyn_into::<web_sys::Node>().ok());
+    let current_target = ev
+        .current_target()
+        .and_then(|target| target.dyn_into::<web_sys::Node>().ok());
+    if !direct_target
+        .zip(current_target)
+        .is_some_and(|(target, current)| target.is_same_node(Some(&current)))
+    {
+        return;
+    }
+    let Some(scroller) = current_cards_scroller(list_id) else {
+        return;
+    };
     let max_scroll = (scroller.scroll_height() - scroller.client_height()).max(0);
     let Some(target) = keyboard_scroll_target(
-        &ev.key(), scroller.scroll_top(), scroller.client_height(), max_scroll,
-    ) else { return };
+        &ev.key(),
+        scroller.scroll_top(),
+        scroller.client_height(),
+        max_scroll,
+    ) else {
+        return;
+    };
     ev.prevent_default();
     ev.stop_propagation();
     let progress = logical_progress_from_actual(m, list_id, &scroller, target as f32);
@@ -1355,8 +1949,11 @@ fn list_keyboard_scroll(m: AppModel, list_id: i64, ev: &web_sys::KeyboardEvent) 
 /// post-rebuild frames and cover arrivals all funnel through here (same settle pattern as the
 /// horizontal column visibility); a superseded pass re-arms on the latest generation.
 pub fn schedule_card_window_update(m: AppModel) {
-    m.card_window_scroll_gen.update(|generation| *generation = generation.wrapping_add(1));
-    if m.card_window_timer_pending.get_untracked() { return; } // an in-flight pass picks up the newer generation.
+    m.card_window_scroll_gen
+        .update(|generation| *generation = generation.wrapping_add(1));
+    if m.card_window_timer_pending.get_untracked() {
+        return;
+    } // an in-flight pass picks up the newer generation.
     m.card_window_timer_pending.set(true);
     card_window_pass(m, m.card_window_scroll_gen.get_untracked());
 }
@@ -1372,9 +1969,13 @@ fn card_window_pass(m: AppModel, generation: u32) {
             m.card_window_timer_pending.set(false);
             recompute_card_windows(m);
             // One frame later: measure the (possibly newly mounted) rows so spacer sums use exact heights.
-            let Some(next) = web_sys::window() else { return };
+            let Some(next) = web_sys::window() else {
+                return;
+            };
             let callback2 = Closure::once_into_js(move || {
-                if measure_card_heights(m) { schedule_card_window_update(m); } // material change → one settle pass with exact sizes.
+                if measure_card_heights(m) {
+                    schedule_card_window_update(m);
+                } // material change → one settle pass with exact sizes.
             });
             let _ = next.request_animation_frame(callback2.unchecked_ref());
         } else {
@@ -1395,19 +1996,24 @@ enum DeferredListLoad {
 /// gesture may pause for loading and then continue without requiring release.
 fn schedule_list_load_after_scroll(m: AppModel, list_id: i64, action: DeferredListLoad) {
     let observed = m.list_scroll_gen.get_untracked();
-    let Some(window) = web_sys::window() else { return };
+    let Some(window) = web_sys::window() else {
+        return;
+    };
     let callback = Closure::once_into_js(move || {
         if m.list_scroll_gen.get_untracked() != observed {
             return; // the newest scroll recompute schedules the right page.
         }
         leptos::task::spawn_local(async move {
             match action {
-                DeferredListLoad::Jump(start) => crate::app::jump_to_list_window(m, list_id, start).await,
+                DeferredListLoad::Jump(start) => {
+                    crate::app::jump_to_list_window(m, list_id, start).await
+                }
                 DeferredListLoad::More => crate::app::load_more(m, list_id).await,
             }
         });
     });
-    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 220);
+    let _ =
+        window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 220);
 }
 
 /// Recompute every visible column's mounted-card window from live scroller geometry and cached/
@@ -1415,17 +2021,25 @@ fn schedule_list_load_after_scroll(m: AppModel, list_id: i64, action: DeferredLi
 /// viewport is close to the resident window's end.
 /// Deliberately cheap — it runs on every scroll frame.
 fn recompute_card_windows(m: AppModel) {
-    let Some(board) = m.board.get_untracked() else { return };
+    let Some(board) = m.board.get_untracked() else {
+        return;
+    };
     let visible = m.visible_lists.get_untracked();
-    if visible.is_empty() { return; } // nothing to window yet (open_board_lazy seeds this).
+    if visible.is_empty() {
+        return;
+    } // nothing to window yet (open_board_lazy seeds this).
     let filter = m.card_filter.get_untracked();
     let now_iso = crate::app::now_utc();
     let heights_map = m.card_heights.get_untracked();
     let list_states = m.list_state.get_untracked();
     let mut next = m.card_windows.get_untracked(); // keep recent ranges for lists this pass skips.
     for list in &board.lists {
-        if !visible.contains(&list.id) { continue; }
-        let Some(scroller) = current_cards_scroller(list.id).filter(|s| s.is_connected()) else { continue };
+        if !visible.contains(&list.id) {
+            continue;
+        }
+        let Some(scroller) = current_cards_scroller(list.id).filter(|s| s.is_connected()) else {
+            continue;
+        };
         let scroll_top = scroller.scroll_top() as f32;
         let view_h = scroller.client_height().max(1) as f32;
         let list_id = list.id;
@@ -1433,8 +2047,14 @@ fn recompute_card_windows(m: AppModel) {
             if let Some(state) = list_states.get(&list_id) {
                 if !state.loading && state.total > 0 && filter.active_count() == 0 {
                     let target = (actual_to_logical_scroll(scroll_top, state.start, &[])
-                        / CARD_EST_HEIGHT).floor().max(0.0) as usize;
-                    schedule_list_load_after_scroll(m, list_id, DeferredListLoad::Jump(target.saturating_sub(8)));
+                        / CARD_EST_HEIGHT)
+                        .floor()
+                        .max(0.0) as usize;
+                    schedule_list_load_after_scroll(
+                        m,
+                        list_id,
+                        DeferredListLoad::Jump(target.saturating_sub(8)),
+                    );
                 }
             }
             continue;
@@ -1455,13 +2075,18 @@ fn recompute_card_windows(m: AppModel) {
             let resident_start = st.start as f32 * CARD_EST_HEIGHT;
             let resident_end = resident_start + content_h;
             let local_scroll_top = (scroll_top - resident_start).max(0.0);
-            next.insert(list_id, compute_card_window(&heights, local_scroll_top, view_h));
+            next.insert(
+                list_id,
+                compute_card_window(&heights, local_scroll_top, view_h),
+            );
 
             // The scrollbar includes estimated space for unloaded rows. If its viewport has
             // moved beyond this resident page, fetch the page around the actual visible index
             // rather than sequentially loading everything before it.
-            if !st.loading && filter.active_count() == 0
-                && (scroll_top + view_h < resident_start || scroll_top > resident_end) {
+            if !st.loading
+                && filter.active_count() == 0
+                && (scroll_top + view_h < resident_start || scroll_top > resident_end)
+            {
                 let logical_scroll = actual_to_logical_scroll(scroll_top, st.start, &heights);
                 let target = (logical_scroll / CARD_EST_HEIGHT).floor().max(0.0) as usize;
                 let start = target.saturating_sub(8);
@@ -1473,15 +2098,20 @@ fn recompute_card_windows(m: AppModel) {
             // auto-loading while some visible row exists, so a strict filter does not chew
             // through every page hunting for matches the user cannot see.
             let worth_loading = content_h > 0.0 || filter.active_count() == 0;
-            if ((st.start + st.loaded) as i64) < st.total && !st.loading && worth_loading
-                && should_prefetch_next_page(scroll_top, view_h, resident_end) {
+            if ((st.start + st.loaded) as i64) < st.total
+                && !st.loading
+                && worth_loading
+                && should_prefetch_next_page(scroll_top, view_h, resident_end)
+            {
                 schedule_list_load_after_scroll(m, list_id, DeferredListLoad::More);
             }
         } else {
             next.insert(list_id, compute_card_window(&heights, scroll_top, view_h));
         }
     }
-    if m.card_windows.get_untracked() != next { m.card_windows.set(next); }
+    if m.card_windows.get_untracked() != next {
+        m.card_windows.set(next);
+    }
 }
 
 /// Measure every rendered card's outer height (content + border + column gap) into
@@ -1489,32 +2119,61 @@ fn recompute_card_windows(m: AppModel) {
 /// estimate until they mount. Returns true when any height moved by more than a pixel; the caller
 /// then runs one more window pass so ranges and spacers settle on exact sizes.
 fn measure_card_heights(m: AppModel) -> bool {
-    let Some(board) = m.board.get_untracked() else { return false };
+    let Some(board) = m.board.get_untracked() else {
+        return false;
+    };
     let visible = m.visible_lists.get_untracked();
-    if visible.is_empty() { return false; }
+    if visible.is_empty() {
+        return false;
+    }
     let mut material = false;
     let mut changed_lists = Vec::new();
     for list in &board.lists {
-        if list.tasks.is_empty() || !visible.contains(&list.id) { continue; }
-        let Some(scroller) = current_cards_scroller(list.id).filter(|s| s.is_connected()) else { continue };
-        let Ok(nodes) = scroller.query_selector_all(".card") else { continue };
+        if list.tasks.is_empty() || !visible.contains(&list.id) {
+            continue;
+        }
+        let Some(scroller) = current_cards_scroller(list.id).filter(|s| s.is_connected()) else {
+            continue;
+        };
+        let Ok(nodes) = scroller.query_selector_all(".card") else {
+            continue;
+        };
         for i in 0..nodes.length() {
             let Some(node) = nodes.item(i) else { continue };
             // Cards are plain `<div>`s; HtmlElement carries the geometry accessors we need.
-            let Ok(el) = node.dyn_into::<web_sys::HtmlElement>() else { continue };
+            let Ok(el) = node.dyn_into::<web_sys::HtmlElement>() else {
+                continue;
+            };
             // Skeleton cards match `.card` but carry no task id — skip them.
-            let Some(task_id) = el.get_attribute("data-task-id").and_then(|id| id.parse().ok()) else { continue };
+            let Some(task_id) = el
+                .get_attribute("data-task-id")
+                .and_then(|id| id.parse().ok())
+            else {
+                continue;
+            };
             let outer = el.offset_height() as f32 + CARD_GAP_PX;
-            if m.card_heights.get_untracked().get(&task_id).is_some_and(|prev| (prev - outer).abs() <= 1.0) { continue; }
+            if m.card_heights
+                .get_untracked()
+                .get(&task_id)
+                .is_some_and(|prev| (prev - outer).abs() <= 1.0)
+            {
+                continue;
+            }
             material = true;
-            if !changed_lists.contains(&list.id) { changed_lists.push(list.id); }
-            m.card_heights.update(|map| { map.insert(task_id, outer); });
+            if !changed_lists.contains(&list.id) {
+                changed_lists.push(list.id);
+            }
+            m.card_heights.update(|map| {
+                map.insert(task_id, outer);
+            });
         }
     }
     // Every scroller retains a logical full-list coordinate, not a raw pixel.
     // Reapply it after estimates become real row heights, including after the
     // user has released the thumb and a direct-jump page finishes rendering.
-    for list_id in changed_lists { schedule_list_scroll_restore(m, list_id); }
+    for list_id in changed_lists {
+        schedule_list_scroll_restore(m, list_id);
+    }
     material
 }
 
@@ -1528,24 +2187,39 @@ fn measure_card_heights(m: AppModel) -> bool {
 
 pub use taskitty_model::{CardFilter, DueMode, FilterSection, SearchFields};
 
-fn filter_storage_key(board_id: i64) -> String { format!("taskitty.board-filter.{board_id}") }
+fn filter_storage_key(board_id: i64) -> String {
+    format!("taskitty.board-filter.{board_id}")
+}
 
 /// Per-board filter persistence is browser-local so it does not alter the
 /// Unity-compatible SQLite schema.
 pub fn load_saved_filter(board_id: i64) -> CardFilter {
-    web_sys::window().and_then(|window| window.local_storage().ok().flatten())
-        .and_then(|storage| storage.get_item(&filter_storage_key(board_id)).ok().flatten())
-        .and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+    web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| {
+            storage
+                .get_item(&filter_storage_key(board_id))
+                .ok()
+                .flatten()
+        })
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
 }
 
 pub fn save_filter(board_id: i64, filter: &CardFilter) {
     if let (Some(window), Ok(json)) = (web_sys::window(), serde_json::to_string(filter)) {
-        if let Ok(Some(storage)) = window.local_storage() { let _ = storage.set_item(&filter_storage_key(board_id), &json); }
+        if let Ok(Some(storage)) = window.local_storage() {
+            let _ = storage.set_item(&filter_storage_key(board_id), &json);
+        }
     }
 }
 
 pub fn clear_saved_filter(board_id: i64) {
-    if let Some(window) = web_sys::window() { if let Ok(Some(storage)) = window.local_storage() { let _ = storage.remove_item(&filter_storage_key(board_id)); } }
+    if let Some(window) = web_sys::window() {
+        if let Ok(Some(storage)) = window.local_storage() {
+            let _ = storage.remove_item(&filter_storage_key(board_id));
+        }
+    }
 }
 
 /// Main area to the right of the sidebar.
@@ -1679,7 +2353,10 @@ pub fn BoardArea(m: AppModel) -> impl IntoView {
 /// every `board_gen` bump; safe to rebuild freely because it contains no scroller.
 fn board_header(m: AppModel, b: Board) -> impl IntoView {
     let bid = b.id;
-    let description = b.description.clone().filter(|value| !value.trim().is_empty())
+    let description = b
+        .description
+        .clone()
+        .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "Plan, prioritise, and ship the work that matters.".to_string());
     // Authoritative counts from per-list totals; resident cards may be only a prefix under lazy loading.
     let task_total: i64 = b.lists.iter().map(|list| list.task_total).sum();
@@ -1777,9 +2454,21 @@ fn WorkflowRules(m: AppModel, b: Board) -> impl IntoView {
     let doing_enabled = RwSignal::new(b.move_card_on_mark_doing);
     let hold_enabled = RwSignal::new(b.move_card_on_mark_on_hold);
     let fallback = b.lists.first().map(|list| list.id).unwrap_or_default();
-    let done_target = RwSignal::new(if b.move_card_on_mark_done_to_list_id == 0 { fallback } else { b.move_card_on_mark_done_to_list_id });
-    let doing_target = RwSignal::new(if b.move_card_on_mark_doing_to_list_id == 0 { fallback } else { b.move_card_on_mark_doing_to_list_id });
-    let hold_target = RwSignal::new(if b.move_card_on_mark_on_hold_to_list_id == 0 { fallback } else { b.move_card_on_mark_on_hold_to_list_id });
+    let done_target = RwSignal::new(if b.move_card_on_mark_done_to_list_id == 0 {
+        fallback
+    } else {
+        b.move_card_on_mark_done_to_list_id
+    });
+    let doing_target = RwSignal::new(if b.move_card_on_mark_doing_to_list_id == 0 {
+        fallback
+    } else {
+        b.move_card_on_mark_doing_to_list_id
+    });
+    let hold_target = RwSignal::new(if b.move_card_on_mark_on_hold_to_list_id == 0 {
+        fallback
+    } else {
+        b.move_card_on_mark_on_hold_to_list_id
+    });
     let choices = b.lists.clone();
     let board_id = b.id;
     view! {
@@ -1816,12 +2505,21 @@ fn WorkflowRules(m: AppModel, b: Board) -> impl IntoView {
 
 /// One display-only row of the move-status block: checked when the routing rule is
 /// enabled with a target list — moving a card into that list then applies the status.
-fn move_status_row(lists: &[taskitty_model::List], enabled: bool, target_id: i64, label: &'static str) -> impl IntoView {
+fn move_status_row(
+    lists: &[taskitty_model::List],
+    enabled: bool,
+    target_id: i64,
+    label: &'static str,
+) -> impl IntoView {
     let checked = enabled && target_id > 0;
     let hint = if !enabled || target_id <= 0 {
         "rule off".to_string()
     } else {
-        lists.iter().find(|list| list.id == target_id).map(|list| format!("when moved to “{}”", list.name)).unwrap_or_else(|| "no target list".to_string())
+        lists
+            .iter()
+            .find(|list| list.id == target_id)
+            .map(|list| format!("when moved to “{}”", list.name))
+            .unwrap_or_else(|| "no target list".to_string())
     };
     view! {
         <div class="workflow-rule">
@@ -1834,7 +2532,13 @@ fn move_status_row(lists: &[taskitty_model::List], enabled: bool, target_id: i64
 fn BulkOperations(m: AppModel, b: Board) -> impl IntoView {
     let lists = b.lists.clone();
     let source = RwSignal::new(lists.first().map(|list| list.id).unwrap_or_default());
-    let destination = RwSignal::new(lists.get(1).or_else(|| lists.first()).map(|list| list.id).unwrap_or_default());
+    let destination = RwSignal::new(
+        lists
+            .get(1)
+            .or_else(|| lists.first())
+            .map(|list| list.id)
+            .unwrap_or_default(),
+    );
     view! {
         <details class="workflow-settings bulk-operations">
             <summary>"Bulk list operations"</summary>
@@ -1852,16 +2556,28 @@ fn BulkOperations(m: AppModel, b: Board) -> impl IntoView {
 /// click on a detached element; it also needs the object URL alive through the
 /// click dispatch, rather than revoking it before the browser consumes it.
 fn download_text_file(filename: &str, content: &str) -> Result<(), String> {
-    let parts = js_sys::Array::new(); parts.push(&JsValue::from_str(content));
-    let blob = web_sys::Blob::new_with_str_sequence(&parts).map_err(|_| "could not create export file")?;
-    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(|_| "could not create export URL")?;
-    let document = web_sys::window().and_then(|window| window.document()).ok_or("document unavailable")?;
-    let anchor = document.create_element("a").map_err(|_| "could not create download link")?.dyn_into::<web_sys::HtmlAnchorElement>().map_err(|_| "could not prepare download link")?;
+    let parts = js_sys::Array::new();
+    parts.push(&JsValue::from_str(content));
+    let blob =
+        web_sys::Blob::new_with_str_sequence(&parts).map_err(|_| "could not create export file")?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob)
+        .map_err(|_| "could not create export URL")?;
+    let document = web_sys::window()
+        .and_then(|window| window.document())
+        .ok_or("document unavailable")?;
+    let anchor = document
+        .create_element("a")
+        .map_err(|_| "could not create download link")?
+        .dyn_into::<web_sys::HtmlAnchorElement>()
+        .map_err(|_| "could not prepare download link")?;
     anchor.set_href(&url);
     anchor.set_download(filename);
-    anchor.set_attribute("style", "display:none").map_err(|_| "could not prepare download link")?;
+    anchor
+        .set_attribute("style", "display:none")
+        .map_err(|_| "could not prepare download link")?;
     let body = document.body().ok_or("document body unavailable")?;
-    body.append_child(&anchor).map_err(|_| "could not attach download link")?;
+    body.append_child(&anchor)
+        .map_err(|_| "could not attach download link")?;
     anchor.click();
     let _ = body.remove_child(&anchor);
     let _ = web_sys::Url::revoke_object_url(&url);
@@ -1869,8 +2585,19 @@ fn download_text_file(filename: &str, content: &str) -> Result<(), String> {
 }
 
 fn download_board_export(board: &Board, html: bool) -> Result<(), String> {
-    let content = if html { board_html(board) } else { board_text(board) };
-    download_text_file(if html { "taskitty-board.html" } else { "taskitty-board.md" }, &content)
+    let content = if html {
+        board_html(board)
+    } else {
+        board_text(board)
+    };
+    download_text_file(
+        if html {
+            "taskitty-board.html"
+        } else {
+            "taskitty-board.md"
+        },
+        &content,
+    )
 }
 
 /// Non-blocking pause between programmatic downloads. `std::thread::sleep` is
@@ -1879,22 +2606,31 @@ fn download_board_export(board: &Board, html: bool) -> Result<(), String> {
 async fn download_delay(ms: u64) {
     #[cfg(target_arch = "wasm32")]
     {
-        let Some(window) = web_sys::window() else { return };
+        let Some(window) = web_sys::window() else {
+            return;
+        };
         // `new Promise((resolve, _reject) => setTimeout(resolve, ms))` — the timer
         // callback must call `resolve`, otherwise this await never completes and
         // every later download in a sequential batch is skipped. The closure is
         // JS-owned (`once_into_js`) so it outlives the executor frame; same pattern
         // as the other timers in this file.
-        let promise = js_sys::Promise::new(&mut |resolve: js_sys::Function, _reject: js_sys::Function| {
-            let timer_cb = Closure::<dyn FnMut()>::once_into_js(move || {
-                let _ = resolve.call0(&wasm_bindgen::JsValue::NULL);
-            });
-            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(timer_cb.unchecked_ref(), ms as i32);
-        });
+        let promise = js_sys::Promise::new(
+            &mut |resolve: js_sys::Function, _reject: js_sys::Function| {
+                let timer_cb = Closure::<dyn FnMut()>::once_into_js(move || {
+                    let _ = resolve.call0(&wasm_bindgen::JsValue::NULL);
+                });
+                let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+                    timer_cb.unchecked_ref(),
+                    ms as i32,
+                );
+            },
+        );
         let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
     }
     #[cfg(not(target_arch = "wasm32"))]
-    { std::thread::sleep(std::time::Duration::from_millis(ms)); }
+    {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
 }
 
 /// Downloads several text files one after another. Browsers throttle rapid,
@@ -1911,16 +2647,60 @@ pub async fn download_files_sequential(files: &[crate::ipc::ExportFile]) -> Resu
 
 fn board_text(board: &Board) -> String {
     let mut out = format!("# {}\n\n", board.name);
-    if let Some(description) = &board.description { if !description.trim().is_empty() { out.push_str(description); out.push_str("\n\n"); } }
-    for list in &board.lists { out.push_str(&format!("## {}\n", list.name)); for task in &list.tasks { out.push_str(&format!("- [{}] {}\n", if task.done { "x" } else { " " }, task.name)); if let Some(description) = &task.description { if !description.trim().is_empty() { out.push_str(&format!("  {}\n", description.replace('\n', "\n  "))); } } } out.push('\n'); }
+    if let Some(description) = &board.description {
+        if !description.trim().is_empty() {
+            out.push_str(description);
+            out.push_str("\n\n");
+        }
+    }
+    for list in &board.lists {
+        out.push_str(&format!("## {}\n", list.name));
+        for task in &list.tasks {
+            out.push_str(&format!(
+                "- [{}] {}\n",
+                if task.done { "x" } else { " " },
+                task.name
+            ));
+            if let Some(description) = &task.description {
+                if !description.trim().is_empty() {
+                    out.push_str(&format!("  {}\n", description.replace('\n', "\n  ")));
+                }
+            }
+        }
+        out.push('\n');
+    }
     out
 }
 
-fn html_escape(value: &str) -> String { value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;") }
+fn html_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
 fn board_html(board: &Board) -> String {
     let mut out = format!("<!doctype html><meta charset=\"utf-8\"><title>{}</title><style>body{{font:16px system-ui;max-width:900px;margin:40px auto;padding:0 20px}}section{{margin:24px 0}}li{{margin:8px 0}}.done{{text-decoration:line-through;color:#667}}</style><h1>{}</h1>", html_escape(&board.name), html_escape(&board.name));
-    if let Some(description) = &board.description { out.push_str(&format!("<p>{}</p>", html_escape(description))); }
-    for list in &board.lists { out.push_str(&format!("<section><h2>{}</h2><ul>", html_escape(&list.name))); for task in &list.tasks { let class = if task.done { " class=\"done\"" } else { "" }; out.push_str(&format!("<li{class}>{}", html_escape(&task.name))); if let Some(description) = &task.description { if !description.trim().is_empty() { out.push_str(&format!("<br><small>{}</small>", html_escape(description))); } } out.push_str("</li>"); } out.push_str("</ul></section>"); }
+    if let Some(description) = &board.description {
+        out.push_str(&format!("<p>{}</p>", html_escape(description)));
+    }
+    for list in &board.lists {
+        out.push_str(&format!(
+            "<section><h2>{}</h2><ul>",
+            html_escape(&list.name)
+        ));
+        for task in &list.tasks {
+            let class = if task.done { " class=\"done\"" } else { "" };
+            out.push_str(&format!("<li{class}>{}", html_escape(&task.name)));
+            if let Some(description) = &task.description {
+                if !description.trim().is_empty() {
+                    out.push_str(&format!("<br><small>{}</small>", html_escape(description)));
+                }
+            }
+            out.push_str("</li>");
+        }
+        out.push_str("</ul></section>");
+    }
     out
 }
 
@@ -1932,7 +2712,8 @@ async fn add_list_flow(m: AppModel, board_id: i64, name: String) {
             // Offer a "Go there…" jump to the new list (card 150), like card moves.
             // Set after `set_status` because any fresh status clears a pending action;
             // centering retries on a timer until the refreshed column shell is mounted.
-            m.move_notice.set(Some(crate::app::MoveNotice { board_id, list_id }));
+            m.move_notice
+                .set(Some(crate::app::MoveNotice { board_id, list_id }));
             refresh_board(m).await;
             crate::ipc::dbg_log(&format!("add_list applied board={board_id}")).await;
         }
@@ -2390,8 +3171,14 @@ mod voice_tests {
 
     #[test]
     fn extracts_explicit_create_command_title() {
-        assert_eq!(voice_task_title("Create a card called Buy milk."), "Buy milk");
-        assert_eq!(voice_task_title("add task 'Review roadmap'"), "Review roadmap");
+        assert_eq!(
+            voice_task_title("Create a card called Buy milk."),
+            "Buy milk"
+        );
+        assert_eq!(
+            voice_task_title("add task 'Review roadmap'"),
+            "Review roadmap"
+        );
     }
 
     #[test]
@@ -2401,7 +3188,9 @@ mod voice_tests {
 
     #[test]
     fn direct_microphone_pcm_is_a_16khz_wav() {
-        let wav = STANDARD.decode(microphone_pcm_wav_base64(&[0.0, 0.5, -0.5], 16_000.0).unwrap()).unwrap();
+        let wav = STANDARD
+            .decode(microphone_pcm_wav_base64(&[0.0, 0.5, -0.5], 16_000.0).unwrap())
+            .unwrap();
         assert_eq!(&wav[..4], b"RIFF");
         assert_eq!(&wav[8..12], b"WAVE");
         assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 16_000);
@@ -2414,12 +3203,17 @@ async fn add_task_flow(m: AppModel, list_id: i64, name: String, images: Vec<Stri
     match crate::ipc::add_task(list_id, name.clone()).await {
         Ok(task_id) => {
             // Reflect the successful write immediately — but only when the card belongs to a resident window (a fully resident list gets exactly its next dense slot). Cards in an unloaded tail stay on disk until paged in; metadata refresh reflects their count.
-            let fully_resident = m.list_state.get_untracked().get(&list_id)
+            let fully_resident = m
+                .list_state
+                .get_untracked()
+                .get(&list_id)
                 .is_some_and(|st| st.start == 0 && st.loaded as i64 >= st.total);
             if fully_resident {
                 m.board.update(|current| {
                     let Some(board) = current else { return };
-                    let Some(list) = board.lists.iter_mut().find(|list| list.id == list_id) else { return };
+                    let Some(list) = board.lists.iter_mut().find(|list| list.id == list_id) else {
+                        return;
+                    };
                     let position = list.tasks.len() as i64;
                     list.tasks.push(taskitty_model::Task {
                         id: task_id,
@@ -2429,7 +3223,12 @@ async fn add_task_flow(m: AppModel, list_id: i64, name: String, images: Vec<Stri
                         ..Default::default()
                     });
                 });
-                m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loaded += 1; st.total += 1; } });
+                m.list_state.update(|s| {
+                    if let Some(st) = s.get_mut(&list_id) {
+                        st.loaded += 1;
+                        st.total += 1;
+                    }
+                });
                 m.board_gen.update(|g| *g = g.wrapping_add(1));
             }
             // Pasted images (card 89) are attached to the freshly created card; a
@@ -2446,7 +3245,9 @@ async fn add_task_flow(m: AppModel, list_id: i64, name: String, images: Vec<Stri
                         };
                         match crate::ipc::add_attachment(task_id, img_name.clone(), b64).await {
                             Ok(_) => attached += 1,
-                            Err(e) => set_status(m, format!("card added; could not attach image: {e}")),
+                            Err(e) => {
+                                set_status(m, format!("card added; could not attach image: {e}"))
+                            }
                         }
                     }
                     None => set_status(m, "card added; could not read pasted image"),
@@ -2457,7 +3258,11 @@ async fn add_task_flow(m: AppModel, list_id: i64, name: String, images: Vec<Stri
             // this board's option are enabled; already-assigned ids stay excluded.
             let mut auto_assigned = 0usize;
             if m.auto_assign_tags_ws.get() {
-                if let Some(board) = m.board.get().filter(|board| board.auto_assign_suggested_tags) {
+                if let Some(board) = m
+                    .board
+                    .get()
+                    .filter(|board| board.auto_assign_suggested_tags)
+                {
                     for tag in crate::editor::suggested_tags(&board.tags, &[], &name, None) {
                         if crate::ipc::add_tag_to_card(task_id, tag.id).await.is_ok() {
                             auto_assigned += 1;
@@ -2471,10 +3276,18 @@ async fn add_task_flow(m: AppModel, list_id: i64, name: String, images: Vec<Stri
             } else if attached == 0 {
                 "Card added (pasted image could not be attached)".to_string()
             } else {
-                format!("Card added — {} pasted image{} set as cover", attached, if attached == 1 { "" } else { "s" })
+                format!(
+                    "Card added — {} pasted image{} set as cover",
+                    attached,
+                    if attached == 1 { "" } else { "s" }
+                )
             };
             if auto_assigned > 0 {
-                status.push_str(&format!(" — {} suggested tag{} assigned", auto_assigned, if auto_assigned == 1 { "" } else { "s" }));
+                status.push_str(&format!(
+                    " — {} suggested tag{} assigned",
+                    auto_assigned,
+                    if auto_assigned == 1 { "" } else { "s" }
+                ));
             }
             set_status(m, status);
             crate::ipc::dbg_log(&format!("add_task optimistic id={task_id} list={list_id}")).await;
@@ -2484,9 +3297,18 @@ async fn add_task_flow(m: AppModel, list_id: i64, name: String, images: Vec<Stri
             // it was downloaded at, so another user's edit becomes a visible
             // conflict instead of a silent overwrite.
             match crate::ipc::sync_active_online_workspace().await {
-                Ok(Some(remote)) => set_status(m, format!("Card added and synced to online revision {}", remote.revision)),
-                Ok(None) => {},
-                Err(error) => set_status(m, format!("Card added locally; online sync needs attention: {error}")),
+                Ok(Some(remote)) => set_status(
+                    m,
+                    format!(
+                        "Card added and synced to online revision {}",
+                        remote.revision
+                    ),
+                ),
+                Ok(None) => {}
+                Err(error) => set_status(
+                    m,
+                    format!("Card added locally; online sync needs attention: {error}"),
+                ),
             }
         }
         Err(e) => set_status(m, format!("could not add card: {e}")),
@@ -2500,33 +3322,61 @@ async fn add_task_flow(m: AppModel, list_id: i64, name: String, images: Vec<Stri
 /// combined card's column so it stays in view.
 async fn combine_tasks_flow(m: AppModel) {
     let ids = m.selected_task_ids.get();
-    if ids.len() < 2 { set_status(m, "select at least two cards to combine"); return; }
+    if ids.len() < 2 {
+        set_status(m, "select at least two cards to combine");
+        return;
+    }
     // Full details (description + checklists) live in the detail cache — make sure
     // every source card is loaded before reading them.
     let mut sources: Vec<Task> = Vec::new();
     for id in &ids {
         crate::app::ensure_detail(m, *id).await;
-        if let Some(task) = crate::app::find_resident_or_cached(m, *id) { sources.push(task); }
+        if let Some(task) = crate::app::find_resident_or_cached(m, *id) {
+            sources.push(task);
+        }
     }
-    if sources.len() < 2 { set_status(m, "could not load the selected cards — nothing combined"); return; }
+    if sources.len() < 2 {
+        set_status(m, "could not load the selected cards — nothing combined");
+        return;
+    }
     let target_list_id = sources[0].list_id;
     // Title: join up to three names with "+", then summarize the rest.
     let name = if sources.len() <= 3 {
-        sources.iter().map(|t| t.name.trim()).filter(|n| !n.is_empty()).collect::<Vec<_>>().join(" + ")
+        sources
+            .iter()
+            .map(|t| t.name.trim())
+            .filter(|n| !n.is_empty())
+            .collect::<Vec<_>>()
+            .join(" + ")
     } else {
         format!("{} + {} more", sources[0].name.trim(), sources.len() - 1)
     };
-    if name.is_empty() { set_status(m, "the selected cards have no names to combine"); return; }
+    if name.is_empty() {
+        set_status(m, "the selected cards have no names to combine");
+        return;
+    }
     // One Markdown section per source card: description plus checklist items.
     let mut sections = Vec::new();
     for t in &sources {
-        let heading = if t.name.trim().is_empty() { "(untitled)" } else { t.name.trim() };
+        let heading = if t.name.trim().is_empty() {
+            "(untitled)"
+        } else {
+            t.name.trim()
+        };
         let mut section = format!("## {heading}\n\n");
         let desc = t.description.as_deref().map(str::trim).unwrap_or("");
-        section.push_str(if desc.is_empty() { "(no description)" } else { desc });
+        section.push_str(if desc.is_empty() {
+            "(no description)"
+        } else {
+            desc
+        });
         for c in &t.checklists {
             if !c.todos.is_empty() {
-                let list_name = if c.name.trim().is_empty() { "Checklist" } else { c.name.trim() };
+                let list_name = if c.name.trim().is_empty() {
+                    "Checklist"
+                } else {
+                    c.name.trim()
+                };
                 section.push_str(&format!("\n\n**{list_name}:**"));
                 for todo in &c.todos {
                     let mark = if todo.done { "x" } else { " " };
@@ -2543,26 +3393,65 @@ async fn combine_tasks_flow(m: AppModel) {
             crate::app::ensure_detail(m, new_id).await;
             if let Some(mut fresh) = crate::app::find_resident_or_cached(m, new_id) {
                 fresh.description = Some(description);
-                if let Err(e) = crate::ipc::save_task(&fresh).await { set_status(m, format!("combined card created but its description was not saved: {e}")); }
+                if let Err(e) = crate::ipc::save_task(&fresh).await {
+                    set_status(
+                        m,
+                        format!("combined card created but its description was not saved: {e}"),
+                    );
+                }
             }
             // Union of tags across all source cards.
             let mut tag_ids: Vec<i64> = Vec::new();
-            for t in &sources { for tag in &t.tags { if !tag_ids.contains(&tag.id) { tag_ids.push(tag.id); } } }
-            for tag_id in tag_ids { let _ = crate::ipc::add_tag_to_card(new_id, tag_id).await; }
+            for t in &sources {
+                for tag in &t.tags {
+                    if !tag_ids.contains(&tag.id) {
+                        tag_ids.push(tag.id);
+                    }
+                }
+            }
+            for tag_id in tag_ids {
+                let _ = crate::ipc::add_tag_to_card(new_id, tag_id).await;
+            }
             // Delete the originals (each from its own list).
             let mut deleted = 0usize;
             let mut failed: Vec<String> = Vec::new();
             for t in &sources {
                 match crate::ipc::delete_task(t.id).await {
-                    Ok(()) => { deleted += 1; crate::app::remove_task_local(m.clone(), t.id); }
-                    Err(e) => failed.push(format!("{}: {e}", if t.name.trim().is_empty() { "(untitled)" } else { t.name.trim() })),
+                    Ok(()) => {
+                        deleted += 1;
+                        crate::app::remove_task_local(m.clone(), t.id);
+                    }
+                    Err(e) => failed.push(format!(
+                        "{}: {e}",
+                        if t.name.trim().is_empty() {
+                            "(untitled)"
+                        } else {
+                            t.name.trim()
+                        }
+                    )),
                 }
             }
             crate::app::refresh_one_list(m, target_list_id).await;
             m.selected_task_ids.set(Vec::new());
             m.select_mode.set(false);
-            if let Some(board) = m.board.get() { m.move_notice.set(Some(crate::app::MoveNotice { board_id: board.id, list_id: target_list_id })); }
-            set_status(m, if failed.is_empty() { format!("combined {deleted} cards into one") } else { format!("combined {deleted} of {} cards — could not delete: {}", sources.len(), failed.join("; ")) });
+            if let Some(board) = m.board.get() {
+                m.move_notice.set(Some(crate::app::MoveNotice {
+                    board_id: board.id,
+                    list_id: target_list_id,
+                }));
+            }
+            set_status(
+                m,
+                if failed.is_empty() {
+                    format!("combined {deleted} cards into one")
+                } else {
+                    format!(
+                        "combined {deleted} of {} cards — could not delete: {}",
+                        sources.len(),
+                        failed.join("; ")
+                    )
+                },
+            );
         }
         Err(e) => set_status(m, format!("could not create the combined card: {e}")),
     }
@@ -2628,9 +3517,16 @@ pub fn card_fingerprint(t: &Task, position: i64) -> u32 {
     (t.done, t.doing, t.on_hold, t.released, t.hidden).hash(&mut h);
     (t.has_color, &t.color).hash(&mut h);
     (t.has_due_date, &t.due_datetime).hash(&mut h);
-    let (done_todos, total_todos) = t.checklists.iter().fold((0usize, 0usize), |(d, tt), c| (d + c.todos.iter().filter(|x| x.done).count(), tt + c.todos.len()));
+    let (done_todos, total_todos) = t.checklists.iter().fold((0usize, 0usize), |(d, tt), c| {
+        (
+            d + c.todos.iter().filter(|x| x.done).count(),
+            tt + c.todos.len(),
+        )
+    });
     (total_todos, done_todos).hash(&mut h);
-    for tag in t.tags.iter().take(3) { (tag.id, &tag.name, &tag.color).hash(&mut h); }
+    for tag in t.tags.iter().take(3) {
+        (tag.id, &tag.name, &tag.color).hash(&mut h);
+    }
     t.cover_attachment_id.hash(&mut h);
     position.hash(&mut h);
     h.finish() as u32
@@ -2638,7 +3534,12 @@ pub fn card_fingerprint(t: &Task, position: i64) -> u32 {
 
 /// This list's live row space from the shared derivation — cheap to clone (`Arc` refcounts) and never deep-clones the board.
 fn column_rows(m: &AppModel, lid: i64) -> Vec<(i64, i64, u32, Arc<Task>)> {
-    m.column_space.get().iter().find(|(id, _)| *id == lid).map(|(_, cs)| cs.rows.clone()).unwrap_or_default()
+    m.column_space
+        .get()
+        .iter()
+        .find(|(id, _)| *id == lid)
+        .map(|(_, cs)| cs.rows.clone())
+        .unwrap_or_default()
 }
 
 /// Column shells always retain their scroll track and a bounded skeleton preview. Horizontal
@@ -2660,31 +3561,88 @@ fn TagPreset(m: AppModel, board_id: i64) -> impl IntoView {
 async fn import_default_tags(m: AppModel, board_id: i64) {
     // tag-template names, colours and duration bands (hours).
     const TAGS: &[(&str, &str, Option<(f64, f64)>)] = &[
-        ("Ultra short task", "#98fb98", Some((0.008333334, 0.08333334))), ("Very short task", "#bdfcc9", Some((0.08333334, 0.25))),
-        ("Short task", "#99ff99", Some((0.25, 1.0))), ("Medium task", "#ffff66", Some((1.0, 4.0))),
-        ("Long task", "#ff9933", Some((4.0, 8.0))), ("Very long task", "#ff4500", Some((8.0, 16.0))), ("Ultra long task", "#8b0000", Some((16.0, 32.0))),
-        ("Feature", "#ff9933", None), ("Improvement", "#66ff66", None), ("Bug", "#c0c0c0", None), ("Serious Bug", "#ff0000", None),
-        ("Visual", "#cc99ff", None), ("Animation", "#cc66ff", None), ("Post-Processing", "#99ccff", None), ("Sound FX", "#ffcc99", None),
-        ("Music", "#ccffcc", None), ("Camera", "#ffccff", None), ("Player", "#99ccff", None), ("Unspecified", "#cccccc", None),
-        ("Optimization", "#ffff66", None), ("Testing", "#66ccff", None), ("Localization", "#ff9999", None), ("Refactor", "#9966ff", None),
-        ("Level Design", "#66ffcc", None), ("UI", "#ffcc33", None), ("UX", "#ff9933", None), ("Networking", "#99ffff", None), ("Documentation", "#ffcccc", None),
+        (
+            "Ultra short task",
+            "#98fb98",
+            Some((0.008333334, 0.08333334)),
+        ),
+        ("Very short task", "#bdfcc9", Some((0.08333334, 0.25))),
+        ("Short task", "#99ff99", Some((0.25, 1.0))),
+        ("Medium task", "#ffff66", Some((1.0, 4.0))),
+        ("Long task", "#ff9933", Some((4.0, 8.0))),
+        ("Very long task", "#ff4500", Some((8.0, 16.0))),
+        ("Ultra long task", "#8b0000", Some((16.0, 32.0))),
+        ("Feature", "#ff9933", None),
+        ("Improvement", "#66ff66", None),
+        ("Bug", "#c0c0c0", None),
+        ("Serious Bug", "#ff0000", None),
+        ("Visual", "#cc99ff", None),
+        ("Animation", "#cc66ff", None),
+        ("Post-Processing", "#99ccff", None),
+        ("Sound FX", "#ffcc99", None),
+        ("Music", "#ccffcc", None),
+        ("Camera", "#ffccff", None),
+        ("Player", "#99ccff", None),
+        ("Unspecified", "#cccccc", None),
+        ("Optimization", "#ffff66", None),
+        ("Testing", "#66ccff", None),
+        ("Localization", "#ff9999", None),
+        ("Refactor", "#9966ff", None),
+        ("Level Design", "#66ffcc", None),
+        ("UI", "#ffcc33", None),
+        ("UX", "#ff9933", None),
+        ("Networking", "#99ffff", None),
+        ("Documentation", "#ffcccc", None),
     ];
-    if !crate::ipc::is_tauri() { set_status(m, "Default tags are currently a desktop-only board preset"); return; }
+    if !crate::ipc::is_tauri() {
+        set_status(m, "Default tags are currently a desktop-only board preset");
+        return;
+    }
     for (name, color, estimate) in TAGS {
-        let id = match crate::ipc::create_tag(board_id, (*name).into(), Some((*color).into())).await { Ok(id) => id, Err(e) => { set_status(m.clone(), format!("could not import default tags: {e}")); refresh_board(m).await; return; } };
+        let id = match crate::ipc::create_tag(board_id, (*name).into(), Some((*color).into())).await
+        {
+            Ok(id) => id,
+            Err(e) => {
+                set_status(m.clone(), format!("could not import default tags: {e}"));
+                refresh_board(m).await;
+                return;
+            }
+        };
         if let Some((min, max)) = estimate {
-            let tag = Tag { id, board_id, name: (*name).into(), color: Some((*color).into()), has_color: true, use_estimated_completion_duration: true, min_estimated_completion_time_unit: Some("hour".into()), min_estimated_completion_time: *min, max_estimated_completion_time_unit: Some("hour".into()), max_estimated_completion_time: *max, ..Default::default() };
-            if let Err(e) = crate::ipc::save_tag(&tag).await { set_status(m.clone(), format!("tags imported, but duration settings failed: {e}")); refresh_board(m).await; return; }
+            let tag = Tag {
+                id,
+                board_id,
+                name: (*name).into(),
+                color: Some((*color).into()),
+                has_color: true,
+                use_estimated_completion_duration: true,
+                min_estimated_completion_time_unit: Some("hour".into()),
+                min_estimated_completion_time: *min,
+                max_estimated_completion_time_unit: Some("hour".into()),
+                max_estimated_completion_time: *max,
+                ..Default::default()
+            };
+            if let Err(e) = crate::ipc::save_tag(&tag).await {
+                set_status(
+                    m.clone(),
+                    format!("tags imported, but duration settings failed: {e}"),
+                );
+                refresh_board(m).await;
+                return;
+            }
         }
     }
-    set_status(m.clone(), "Default tags imported"); refresh_board(m).await;
+    set_status(m.clone(), "Default tags imported");
+    refresh_board(m).await;
 }
 
 /// The list ids (in board order) that should have a column shell right now — the `For` keys of [`BoardArea`]. A new id mounts a fresh
 /// shell; existing ids keep their DOM across data changes. Hidden lists drop out only while "show hidden" is on.
 fn column_list_keys(m: AppModel) -> Vec<i64> {
     let f = m.card_filter.get();
-    m.column_space.get().into_iter()
+    m.column_space
+        .get()
+        .into_iter()
         .filter(|(_, cs)| !(f.hide_hidden && cs.hidden))
         .map(|(id, _)| id)
         .collect()
@@ -2692,19 +3650,33 @@ fn column_list_keys(m: AppModel) -> Vec<i64> {
 
 /// The column header's name from the live row space (the shell outlives data changes like renames).
 fn column_name_now(m: &AppModel, lid: i64) -> String {
-    m.column_space.get().iter().find(|(id, _)| *id == lid).map(|(_, cs)| cs.name.clone()).unwrap_or_default()
+    m.column_space
+        .get()
+        .iter()
+        .find(|(id, _)| *id == lid)
+        .map(|(_, cs)| cs.name.clone())
+        .unwrap_or_default()
 }
 
 /// The column's top-border style from the live row space (card 149 list colors can change while the shell is alive).
 fn column_top_color_now(m: &AppModel, lid: i64) -> String {
-    m.column_space.get().iter().find(|(id, _)| *id == lid).map(|(_, cs)| cs.top_color.clone()).unwrap_or_default()
+    m.column_space
+        .get()
+        .iter()
+        .find(|(id, _)| *id == lid)
+        .map(|(_, cs)| cs.top_color.clone())
+        .unwrap_or_default()
 }
 
 /// The list currently in per-list search mode (list-header Search button), if its
 /// column still exists in the row space — a stale target never reopens the field.
 fn list_search_active(m: &AppModel) -> Option<i64> {
     let lid = m.list_search_target.get()?;
-    if m.column_space.get().iter().any(|(id, _)| *id == lid) { Some(lid) } else { None }
+    if m.column_space.get().iter().any(|(id, _)| *id == lid) {
+        Some(lid)
+    } else {
+        None
+    }
 }
 
 /// The badge count: the authoritative total without an active filter or per-list search (resident cards may be a prefix only), matched resident rows with one.
@@ -2720,12 +3692,17 @@ fn column_badge_now(m: &AppModel, lid: i64) -> String {
 
 /// `lid`'s hidden flag from the live row space (menu label + toggle handler read it at event time).
 fn column_is_hidden(m: &AppModel, lid: i64) -> bool {
-    m.column_space.get().iter().any(|(id, cs)| *id == lid && cs.hidden)
+    m.column_space
+        .get()
+        .iter()
+        .any(|(id, cs)| *id == lid && cs.hidden)
 }
 
 /// True while a card resident in this column's row space is being dragged (the window expands to the full column so drops keep targets).
 fn dragging_from(m: &AppModel, rows: &[(i64, i64, u32, Arc<Task>)]) -> bool {
-    m.dragging_task.get().is_some_and(|dragged| rows.iter().any(|(id, _, _, _)| *id == dragged))
+    m.dragging_task
+        .get()
+        .is_some_and(|dragged| rows.iter().any(|(id, _, _, _)| *id == dragged))
 }
 
 /// The keyed card window for one column — the heart of per-column virtualization. [`card_window_items`] runs inside `For::each`, so as
@@ -2752,11 +3729,19 @@ fn card_window_for(m: AppModel, lid: i64) -> AnyView {
 /// window (computed by [`recompute_card_windows`]) — or, while a task from this column is dragged, the whole set.
 fn card_window_items(m: AppModel, lid: i64) -> Vec<(i64, i64, u32, Arc<Task>)> {
     let rows = column_rows(&m, lid);
-    if !column_render(&m, lid) || rows.is_empty() { return Vec::new(); } // parked column — the note below its scroller explains why it's empty.
+    if !column_render(&m, lid) || rows.is_empty() {
+        return Vec::new();
+    } // parked column — the note below its scroller explains why it's empty.
     let n = rows.len();
-    let window: std::ops::Range<usize> = if dragging_from(&m, &rows) { 0..n } else {
+    let window: std::ops::Range<usize> = if dragging_from(&m, &rows) {
+        0..n
+    } else {
         // Until the first rAF pass has measured live geometry (e.g. right after a fresh shell), mount ~one screenful from the top.
-        m.card_windows.get().get(&lid).cloned().unwrap_or(0..CARD_WINDOW_INITIAL_ROWS.min(n))
+        m.card_windows
+            .get()
+            .get(&lid)
+            .cloned()
+            .unwrap_or(0..CARD_WINDOW_INITIAL_ROWS.min(n))
     };
     let start = window.start.min(n);
     let end = window.end.clamp(start, n);
@@ -2768,7 +3753,9 @@ fn card_window_items(m: AppModel, lid: i64) -> Vec<(i64, i64, u32, Arc<Task>)> {
 /// the cards so scroll position and scrollbar length stay correct while off-screen rows are unmounted.
 fn card_window_top_spacer(m: AppModel, lid: i64) -> AnyView {
     let rows = column_rows(&m, lid);
-    if !column_render(&m, lid) || rows.is_empty() { return view! {}.into_any(); }
+    if !column_render(&m, lid) || rows.is_empty() {
+        return view! {}.into_any();
+    }
     let n = rows.len();
     // Full column while dragging from this column (kept in sync with [`card_window_items`]) → nothing above.
     if !dragging_from(&m, &rows) {
@@ -2777,11 +3764,27 @@ fn card_window_top_spacer(m: AppModel, lid: i64) -> AnyView {
         // A deep page window has `start` unloaded cards before it. Reserve their
         // fixed estimated height so loading a differently-sized page cannot
         // resize the entire prefix and move the user's scroll position.
-        let page_start = m.list_state.get().get(&lid).map(|state| state.start).unwrap_or(0);
-        let start: usize = m.card_windows.get().get(&lid).cloned().map(|w| w.start.min(n)).unwrap_or(0);
+        let page_start = m
+            .list_state
+            .get()
+            .get(&lid)
+            .map(|state| state.start)
+            .unwrap_or(0);
+        let start: usize = m
+            .card_windows
+            .get()
+            .get(&lid)
+            .cloned()
+            .map(|w| w.start.min(n))
+            .unwrap_or(0);
         let top_h: f32 = page_start as f32 * CARD_EST_HEIGHT
-            + (0..start).map(|i| *heights_map.get(&rows[i].0).unwrap_or(&CARD_EST_HEIGHT)).sum::<f32>();
-        if top_h > 1.5 { return view! { <div class="card-spacer" style=format!("height:{top_h:.2}px;") /> }.into_any(); }
+            + (0..start)
+                .map(|i| *heights_map.get(&rows[i].0).unwrap_or(&CARD_EST_HEIGHT))
+                .sum::<f32>();
+        if top_h > 1.5 {
+            return view! { <div class="card-spacer" style=format!("height:{top_h:.2}px;") /> }
+                .into_any();
+        }
     }
     view! {}.into_any()
 }
@@ -2791,11 +3794,22 @@ fn card_window_top_spacer(m: AppModel, lid: i64) -> AnyView {
 /// spacer, so it preserves total scroll height without materializing the list.
 fn card_window_bottom(m: AppModel, lid: i64) -> Vec<AnyView> {
     let mut out: Vec<AnyView> = Vec::new();
-    if !column_render(&m, lid) { return out; } // parked column — the note below its scroller explains why it's empty.
+    if !column_render(&m, lid) {
+        return out;
+    } // parked column — the note below its scroller explains why it's empty.
     let rows = column_rows(&m, lid);
     // Reactive to page loads/evictions: `loaded` bounds what this snapshot may show, `loading` drives skeletons.
-    let list_total = m.column_space.get().iter().find(|(id, _)| *id == lid).map(|(_, cs)| cs.task_total).unwrap_or_default();
-    let (start, loaded, loading) = m.list_state.get().get(&lid)
+    let list_total = m
+        .column_space
+        .get()
+        .iter()
+        .find(|(id, _)| *id == lid)
+        .map(|(_, cs)| cs.task_total)
+        .unwrap_or_default();
+    let (start, loaded, loading) = m
+        .list_state
+        .get()
+        .get(&lid)
         .map(|st| (st.start as i64, st.loaded as i64, st.loading))
         .unwrap_or((0, rows.len() as i64, false));
 
@@ -2822,42 +3836,77 @@ fn card_window_bottom(m: AppModel, lid: i64) -> Vec<AnyView> {
 
     let n = rows.len();
     // Same window range the keyed [`leptos::For`] uses — full column while dragging from this one, or initial screenful until first recompute.
-    let end: usize = if dragging_from(&m, &rows) { n } else {
-        m.card_windows.get().get(&lid).cloned().map(|w| w.end.clamp(0, n)).unwrap_or(CARD_WINDOW_INITIAL_ROWS.min(n))
+    let end: usize = if dragging_from(&m, &rows) {
+        n
+    } else {
+        m.card_windows
+            .get()
+            .get(&lid)
+            .cloned()
+            .map(|w| w.end.clamp(0, n))
+            .unwrap_or(CARD_WINDOW_INITIAL_ROWS.min(n))
     };
 
-    let below_h: f32 = (end..n).map(|i| *heights_map.get(&rows[i].0).unwrap_or(&CARD_EST_HEIGHT)).sum();
-    if below_h > 1.5 { out.push(view! { <div class="card-spacer" style=format!("height:{below_h:.2}px;") /> }.into_any()); }
+    let below_h: f32 = (end..n)
+        .map(|i| *heights_map.get(&rows[i].0).unwrap_or(&CARD_EST_HEIGHT))
+        .sum();
+    if below_h > 1.5 {
+        out.push(
+            view! { <div class="card-spacer" style=format!("height:{below_h:.2}px;") /> }
+                .into_any(),
+        );
+    }
 
     let remaining = list_total.saturating_sub(start + loaded);
-    let tail_est = if m.card_filter.get().active_count() == 0 { remaining as f32 * CARD_EST_HEIGHT } else { 0.0 };
+    let tail_est = if m.card_filter.get().active_count() == 0 {
+        remaining as f32 * CARD_EST_HEIGHT
+    } else {
+        0.0
+    };
     if tail_est > 1.5 {
         // `list_scroll_positions` changes for wheel, keyboard and custom-thumb
         // scrolling. Reading it here makes the bounded skeleton window follow
         // the viewport even when the real card window remains at the same edge.
-        let scroll_top = m.list_scroll_positions.get().get(&lid).copied()
+        let scroll_top = m
+            .list_scroll_positions
+            .get()
+            .get(&lid)
+            .copied()
             .or_else(|| current_cards_scroller(lid).map(|scroller| scroller.scroll_top() as f32))
             .unwrap_or(0.0);
         let view_h = current_cards_scroller(lid)
             .map(|scroller| scroller.client_height().max(1) as f32)
             .unwrap_or(CARD_EST_HEIGHT * 4.0);
         let tail_start = start as f32 * CARD_EST_HEIGHT
-            + rows.iter().map(|row| *heights_map.get(&row.0).unwrap_or(&CARD_EST_HEIGHT)).sum::<f32>();
-        let (leading, preview_rows, trailing) = tail_preview_window(tail_start, tail_est, scroll_top, view_h);
+            + rows
+                .iter()
+                .map(|row| *heights_map.get(&row.0).unwrap_or(&CARD_EST_HEIGHT))
+                .sum::<f32>();
+        let (leading, preview_rows, trailing) =
+            tail_preview_window(tail_start, tail_est, scroll_top, view_h);
         if leading > 1.5 {
-            out.push(view! { <div class="card-spacer" style=format!("height:{leading:.2}px;") /> }.into_any());
+            out.push(
+                view! { <div class="card-spacer" style=format!("height:{leading:.2}px;") /> }
+                    .into_any(),
+            );
         }
         for _ in 0..preview_rows {
-            out.push(view! {
-                <div class="card card-skeleton card-tail-preview" aria-hidden="true">
-                    <div class="sk-line" />
-                    <div class="sk-line" />
-                    <div class="sk-line sk-short" />
-                </div>
-            }.into_any());
+            out.push(
+                view! {
+                    <div class="card card-skeleton card-tail-preview" aria-hidden="true">
+                        <div class="sk-line" />
+                        <div class="sk-line" />
+                        <div class="sk-line sk-short" />
+                    </div>
+                }
+                .into_any(),
+            );
         }
         if trailing > 1.5 {
-            out.push(view! { <div class="card-spacer" style=format!("height:{trailing:.2}px;") /> }.into_any());
+            out.push(
+                view! { <div class="card-spacer" style=format!("height:{trailing:.2}px;") /> }
+                    .into_any(),
+            );
         }
     }
 
@@ -2892,14 +3941,20 @@ fn EmptyBoardPreset(m: AppModel, board_id: i64) -> impl IntoView {
 const DEFAULT_LIST_TEMPLATE: &str = include_str!("../res/templates/lists.json");
 
 fn default_list_template() -> Result<Vec<String>, String> {
-    serde_json::from_str(DEFAULT_LIST_TEMPLATE).map_err(|e| format!("default list template is invalid: {e}"))
+    serde_json::from_str(DEFAULT_LIST_TEMPLATE)
+        .map_err(|e| format!("default list template is invalid: {e}"))
 }
 
 /// Resolves the three workflow routing targets by list name so reordering or
 /// extending the template can never silently rebind a state to the wrong lane
 /// (card 157: positional indices once pointed "doing" at Under Review).
 fn preset_workflow_targets(created: &[(String, i64)]) -> Option<(i64, i64, i64)> {
-    let id_of = |name: &str| created.iter().find(|(list_name, _)| list_name == name).map(|(_, id)| *id);
+    let id_of = |name: &str| {
+        created
+            .iter()
+            .find(|(list_name, _)| list_name == name)
+            .map(|(_, id)| *id)
+    };
     Some((id_of("Done")?, id_of("Doing")?, id_of("On Hold")?))
 }
 
@@ -2909,9 +3964,16 @@ async fn import_default_list_preset(m: AppModel, board_id: i64) {
     // create-list bridge.
     let template = match default_list_template() {
         Ok(names) => names,
-        Err(e) => { set_status(m, e); return; }
+        Err(e) => {
+            set_status(m, e);
+            return;
+        }
     };
-    if !m.board.get_untracked().is_some_and(|board| board.id == board_id && board.lists.is_empty()) {
+    if !m
+        .board
+        .get_untracked()
+        .is_some_and(|board| board.id == board_id && board.lists.is_empty())
+    {
         set_status(m, "Lists were added before the preset could be imported");
         return;
     }
@@ -2929,8 +3991,15 @@ async fn import_default_list_preset(m: AppModel, board_id: i64) {
     if crate::ipc::is_tauri() {
         match preset_workflow_targets(&created) {
             Some((done_id, doing_id, hold_id)) => {
-                if let Err(e) = crate::ipc::save_board_workflow_rules(board_id, true, done_id, true, doing_id, true, hold_id).await {
-                    set_status(m.clone(), format!("Lists imported, but workflow routing was not saved: {e}"));
+                if let Err(e) = crate::ipc::save_board_workflow_rules(
+                    board_id, true, done_id, true, doing_id, true, hold_id,
+                )
+                .await
+                {
+                    set_status(
+                        m.clone(),
+                        format!("Lists imported, but workflow routing was not saved: {e}"),
+                    );
                     refresh_board(m).await;
                     return;
                 }
@@ -2957,9 +4026,14 @@ fn should_show_parked_cards_note(is_parked: bool, task_total: i64, filter_active
 /// page arrives. Show placeholders in a viewport overlay so loading remains
 /// visible without mutating scrollHeight or pulling another task page into RAM.
 fn list_jump_loading_overlay(m: AppModel, lid: i64) -> AnyView {
-    let jumping = m.list_state.get().get(&lid)
+    let jumping = m
+        .list_state
+        .get()
+        .get(&lid)
         .is_some_and(|state| state.loading && state.pending_start.is_some());
-    if !jumping { return view! {}.into_any(); }
+    if !jumping {
+        return view! {}.into_any();
+    }
     view! {
         <div class="card-loading-overlay" aria-hidden="true">
             {(0..7).map(|_| view! {
@@ -2970,17 +4044,25 @@ fn list_jump_loading_overlay(m: AppModel, lid: i64) -> AnyView {
                 </div>
             }).collect_view()}
         </div>
-    }.into_any()
+    }
+    .into_any()
 }
 
 /// Preset card colors offered in the task context menu (same hues as the tag fallback palette).
-const TASK_COLOR_PRESETS: &[&str] = &["#3478c7", "#9b4dca", "#be5c31", "#2f8a65", "#b17b24", "#b94c68"];
+const TASK_COLOR_PRESETS: &[&str] = &[
+    "#3478c7", "#9b4dca", "#be5c31", "#2f8a65", "#b17b24", "#b94c68",
+];
 
 /// Resolves a tag's display color: its stored hex when present, else the shared
 /// fallback palette indexed by tag id — the same rule card tag chips render with.
 fn tag_display_color(tag: &Tag) -> String {
-    tag.color.clone().filter(|value| value.starts_with('#') && value.len() >= 4)
-        .unwrap_or_else(|| TASK_COLOR_PRESETS[(tag.id.unsigned_abs() as usize) % TASK_COLOR_PRESETS.len()].to_string())
+    tag.color
+        .clone()
+        .filter(|value| value.starts_with('#') && value.len() >= 4)
+        .unwrap_or_else(|| {
+            TASK_COLOR_PRESETS[(tag.id.unsigned_abs() as usize) % TASK_COLOR_PRESETS.len()]
+                .to_string()
+        })
 }
 
 /// The accent strip color for "color cards by first tag" (card 191): the display
@@ -3011,60 +4093,62 @@ pub fn TaskContextMenuOverlay(m: AppModel) -> impl IntoView {
     // Leaving the Boards view closes the menu; an effect keeps model and DOM in sync for every switch path without patching each caller.
     let m2 = m;
     create_effect(move |_| {
-        if m2.active_view.get() != crate::app::MainView::Boards && m2.task_context_menu.get().is_some() {
+        if m2.active_view.get() != crate::app::MainView::Boards
+            && m2.task_context_menu.get().is_some()
+        {
             m2.task_context_menu.set(None);
         }
     });
     view! {
-        {move || m.task_context_menu.get().map(|ctx| {
-            let task = ctx.task;
-            let list_id = ctx.list_id;
-            // Copy the fields action closures below need (Rust 2021 precise capture would take whole `task` otherwise).
-            let task_id = task.id;
-            let task_hidden = task.hidden;
-            let task_done = task.done;
-            let task_doing = task.doing;
-            let task_on_hold = task.on_hold;
-            // Same derivations the in-card menu used to do, now from the stable snapshot.
-            let has_color = task.has_color;
-            let custom_value: String = task.color.clone().filter(|c| c.starts_with('#') && c.len() == 7).unwrap_or_else(|| TASK_COLOR_PRESETS[0].to_string());
-            let color_swatches: Vec<(String, String, String, Task)> = TASK_COLOR_PRESETS.iter().map(|hex| {
-                let mut t2 = task.clone();
-                t2.has_color = true;
-                t2.color = Some(hex.to_string());
-                let active = has_color && task.color.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(hex));
-                (if active { "color-swatch active".to_string() } else { "color-swatch".to_string() }, format!("background:{hex};"), format!("Set card color to {hex}"), t2)
-            }).collect();
-            let color_custom_seed = task.clone();
-            let color_clear_seed = task.clone();
-            // Cursor coordinates captured at open time; the post-render clamp may adjust them for the bottom edge.
-            let style = format!("--context-x:{:.1}px;--context-y:{:.1}px", ctx.x, ctx.y);
-            view! {
-                <details class="context-menu dismiss-on-outside task-context task-context-overlay" open style=style on:click=move |ev| stop_propagation(&ev)>
-                    <div class="context-popover">
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::set_task_hidden(task_id, !task_hidden).await { Ok(()) => crate::app::refresh_task_details(m2, task_id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Eye size=14 />{if task_hidden { "Show task" } else { "Hide task" }}</button>
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::toggle_done(task_id).await { Ok(done) => { crate::app::reconcile_task(m2, task_id).await; if done { m2.done_note_task.set(Some(crate::app::DoneNoteTarget { task_id, source_list_id: list_id })); } }, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Check size=14 />{if task_done { "Unmark as done" } else { "Mark as done" }}</button>
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::toggle_doing(task_id).await { Ok(_) => crate::app::reconcile_task(m2, task_id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Play size=14 />{if task_doing { "Unmark as doing" } else { "Mark as doing" }}</button>
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::toggle_on_hold(task_id).await { Ok(_) => crate::app::reconcile_task(m2, task_id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Pause size=14 />{if task_on_hold { "Unmark as on hold" } else { "Mark as on hold" }}</button>
-                        <div class="context-section">"Color"</div>
-                        <div class="color-row">{color_swatches.iter().map(|(swatch_class, style, title, task)| {
-                            let m2 = m.clone();
-                            let task2 = task.clone();
-                            view! { <button type="button" class=swatch_class.clone() style=style.clone() title=title.clone() on:click=move |_| { let m3 = m2.clone(); crate::app::close_task_context(m3); let t3 = task2.clone(); leptos::task::spawn_local(async move { apply_task_color(m3, t3).await; }); }/> }
-                        }).collect::<Vec<_>>()}</div>
-                        <div class="color-row"><label class="color-custom"><input type="color" value=custom_value on:change=move |ev| { let hex = crate::app::event_target_value(&ev); if !hex.starts_with('#') || hex.len() != 7 { return; } let mut task2 = color_custom_seed.clone(); task2.has_color = true; task2.color = Some(hex); let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { apply_task_color(m2, task2).await; }); }/><span>"Custom"</span></label>{if has_color { view! { <button type="button" on:click=move |_| { let mut task2 = color_clear_seed.clone(); task2.has_color = false; let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { apply_task_color(m2, task2).await; }); }>{"No color"}</button> }.into_any() } else { view! {}.into_any() }}</div>
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::copy_task(task_id).await { Ok(_) => { set_status(m2, "Task copied"); refresh_board(m2).await }, Err(e) => set_status(m2, format!("could not copy card: {e}")) } }); }><Copy size=14 />{"Copy task"}</button>
-                        <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { if let Some(board_id) = m2.board.get().map(|b| b.id) { match crate::ipc::export_markdown(board_id, "task", "single", None, Some(task_id), &m2.card_filter.get()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&format!("taskitty-task-{task_id}.md"), &f.markdown).is_ok()) { set_status(m2, "Task markdown export started"); } else { set_status(m2, "could not start task export download"); } }, Err(e) => set_status(m2, format!("could not export task: {e}")) } } }); }><FileText size=14 />{"Export as markdown"}</button>
-                        <button class="danger" type="button" on:click=move |_| { if confirm("Remove every checklist from this task?") { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::remove_all_checklists(task_id).await { Ok(_) => crate::app::refresh_task_details(m2, task_id).await, Err(e) => set_status(m2, format!("could not remove checklists: {e}")) } }); } }><ListX size=14 />{"Remove all checklists"}</button>
-                        <button class="danger" type="button" on:click=move |_| { if confirm("Remove every tag from this task?") { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::remove_all_tags_from_card(task_id).await { Ok(_) => crate::app::refresh_task_details(m2, task_id).await, Err(e) => set_status(m2, format!("could not remove tags: {e}")) } }); } }><Tags size=14 />{"Remove all tags"}</button>
-                        <button class="danger" type="button" on:click=move |_| { if confirm("Delete this task?") { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::delete_task(task_id).await { Ok(()) => { // The row is resident (we just clicked it) — drop it locally, then refetch only its column's window.
-let lid = m2.board.get_untracked().and_then(|b| b.lists.iter().find_map(|l| l.tasks.iter().find(|t| t.id == task_id)).map(|l| l.id));
-crate::app::remove_task_local(m2.clone(), task_id); if let Some(l) = lid { crate::app::refresh_one_list(m2, l).await; } }, Err(e) => set_status(m2, format!("could not delete task: {e}")) } }); } }><Trash2 size=14 />{"Remove task"}</button>
-                    </div>
-                </details>
-            }
-        })}
-    }
+            {move || m.task_context_menu.get().map(|ctx| {
+                let task = ctx.task;
+                let list_id = ctx.list_id;
+                // Copy the fields action closures below need (Rust 2021 precise capture would take whole `task` otherwise).
+                let task_id = task.id;
+                let task_hidden = task.hidden;
+                let task_done = task.done;
+                let task_doing = task.doing;
+                let task_on_hold = task.on_hold;
+                // Same derivations the in-card menu used to do, now from the stable snapshot.
+                let has_color = task.has_color;
+                let custom_value: String = task.color.clone().filter(|c| c.starts_with('#') && c.len() == 7).unwrap_or_else(|| TASK_COLOR_PRESETS[0].to_string());
+                let color_swatches: Vec<(String, String, String, Task)> = TASK_COLOR_PRESETS.iter().map(|hex| {
+                    let mut t2 = task.clone();
+                    t2.has_color = true;
+                    t2.color = Some(hex.to_string());
+                    let active = has_color && task.color.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(hex));
+                    (if active { "color-swatch active".to_string() } else { "color-swatch".to_string() }, format!("background:{hex};"), format!("Set card color to {hex}"), t2)
+                }).collect();
+                let color_custom_seed = task.clone();
+                let color_clear_seed = task.clone();
+                // Cursor coordinates captured at open time; the post-render clamp may adjust them for the bottom edge.
+                let style = format!("--context-x:{:.1}px;--context-y:{:.1}px", ctx.x, ctx.y);
+                view! {
+                    <details class="context-menu dismiss-on-outside task-context task-context-overlay" open style=style on:click=move |ev| stop_propagation(&ev)>
+                        <div class="context-popover">
+                            <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::set_task_hidden(task_id, !task_hidden).await { Ok(()) => crate::app::refresh_task_details(m2, task_id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Eye size=14 />{if task_hidden { "Show task" } else { "Hide task" }}</button>
+                            <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::toggle_done(task_id).await { Ok(done) => { crate::app::reconcile_task(m2, task_id).await; if done { m2.done_note_task.set(Some(crate::app::DoneNoteTarget { task_id, source_list_id: list_id })); } }, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Check size=14 />{if task_done { "Unmark as done" } else { "Mark as done" }}</button>
+                            <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::toggle_doing(task_id).await { Ok(_) => crate::app::reconcile_task(m2, task_id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Play size=14 />{if task_doing { "Unmark as doing" } else { "Mark as doing" }}</button>
+                            <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::toggle_on_hold(task_id).await { Ok(_) => crate::app::reconcile_task(m2, task_id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Pause size=14 />{if task_on_hold { "Unmark as on hold" } else { "Mark as on hold" }}</button>
+                            <div class="context-section">"Color"</div>
+                            <div class="color-row">{color_swatches.iter().map(|(swatch_class, style, title, task)| {
+                                let m2 = m.clone();
+                                let task2 = task.clone();
+                                view! { <button type="button" class=swatch_class.clone() style=style.clone() title=title.clone() on:click=move |_| { let m3 = m2.clone(); crate::app::close_task_context(m3); let t3 = task2.clone(); leptos::task::spawn_local(async move { apply_task_color(m3, t3).await; }); }/> }
+                            }).collect::<Vec<_>>()}</div>
+                            <div class="color-row"><label class="color-custom"><input type="color" value=custom_value on:change=move |ev| { let hex = crate::app::event_target_value(&ev); if !hex.starts_with('#') || hex.len() != 7 { return; } let mut task2 = color_custom_seed.clone(); task2.has_color = true; task2.color = Some(hex); let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { apply_task_color(m2, task2).await; }); }/><span>"Custom"</span></label>{if has_color { view! { <button type="button" on:click=move |_| { let mut task2 = color_clear_seed.clone(); task2.has_color = false; let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { apply_task_color(m2, task2).await; }); }>{"No color"}</button> }.into_any() } else { view! {}.into_any() }}</div>
+                            <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::copy_task(task_id).await { Ok(_) => { set_status(m2, "Task copied"); refresh_board(m2).await }, Err(e) => set_status(m2, format!("could not copy card: {e}")) } }); }><Copy size=14 />{"Copy task"}</button>
+                            <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { if let Some(board_id) = m2.board.get().map(|b| b.id) { match crate::ipc::export_markdown(board_id, "task", "single", None, Some(task_id), &m2.card_filter.get()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&format!("taskitty-task-{task_id}.md"), &f.markdown).is_ok()) { set_status(m2, "Task markdown export started"); } else { set_status(m2, "could not start task export download"); } }, Err(e) => set_status(m2, format!("could not export task: {e}")) } } }); }><FileText size=14 />{"Export as markdown"}</button>
+                            <button class="danger" type="button" on:click=move |_| { if confirm("Remove every checklist from this task?") { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::remove_all_checklists(task_id).await { Ok(_) => crate::app::refresh_task_details(m2, task_id).await, Err(e) => set_status(m2, format!("could not remove checklists: {e}")) } }); } }><ListX size=14 />{"Remove all checklists"}</button>
+                            <button class="danger" type="button" on:click=move |_| { if confirm("Remove every tag from this task?") { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::remove_all_tags_from_card(task_id).await { Ok(_) => crate::app::refresh_task_details(m2, task_id).await, Err(e) => set_status(m2, format!("could not remove tags: {e}")) } }); } }><Tags size=14 />{"Remove all tags"}</button>
+                            <button class="danger" type="button" on:click=move |_| { if confirm("Delete this task?") { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::delete_task(task_id).await { Ok(()) => { // The row is resident (we just clicked it) — drop it locally, then refetch only its column's window.
+    let lid = m2.board.get_untracked().and_then(|b| b.lists.iter().find_map(|l| l.tasks.iter().find(|t| t.id == task_id)).map(|l| l.id));
+    crate::app::remove_task_local(m2.clone(), task_id); if let Some(l) = lid { crate::app::refresh_one_list(m2, l).await; } }, Err(e) => set_status(m2, format!("could not delete task: {e}")) } }); } }><Trash2 size=14 />{"Remove task"}</button>
+                        </div>
+                    </details>
+                }
+            })}
+        }
 }
 
 /// Stable app-root host for the open board/list surface context menus (task 6). Board and list options used to be inline `<details>` in the header/column; keyed column rebuilds (rename, search mode, lazy refetch) could replace that DOM mid-interaction. The overlay lives outside every keyed subtree and is driven by [`AppModel::surface_context_menu`], so only explicit close paths (outside click, Escape, peer menus, view/board switches, or a menu action) remove it.
@@ -3072,74 +4156,77 @@ pub fn SurfaceContextOverlay(m: AppModel) -> impl IntoView {
     // Leaving the Boards view closes the menu; an effect keeps model and DOM in sync for every switch path without patching each caller.
     let m2 = m;
     create_effect(move |_| {
-        if m2.active_view.get() != crate::app::MainView::Boards && m2.surface_context_menu.get().is_some() {
+        if m2.active_view.get() != crate::app::MainView::Boards
+            && m2.surface_context_menu.get().is_some()
+        {
             m2.surface_context_menu.set(None);
         }
     });
     view! {
-        {move || match m.surface_context_menu.get() {
-            Some(crate::app::SurfaceContextMenu::Board { x, y }) => {
-                let board = m.board.get();
-                match board {
-                    // Text/HTML exports snapshot the loaded UI state (same rule as before); markdown renders natively from the full DB graph.
-                    Some(b) => {
-                        let export_text_board = b.clone();
-                        let export_html_board = b.clone();
-                        view! {
-                            <details class="context-menu dismiss-on-outside surface-context surface-context-overlay" open style=format!("--context-x:{x:.1}px;--context-y:{y:.1}px") on:click=move |ev| stop_propagation(&ev)>
-                                <div class="context-popover">
-                                    <button type="button" on:click=move |_| { crate::app::close_surface_context(m); m.filter_panel_open.update(|open| *open = !*open); }><Star size=14 />{"Filter cards"}</button>
-                                    <button type="button" on:click=move |_| { crate::app::close_surface_context(m); set_status(m, "Use Workflow routing below the board header"); }><Play size=14 />{"Workflow routing"}</button>
-                                    <button type="button" on:click=move |_| { crate::app::close_surface_context(m); set_status(m, "Use Bulk list operations below the board header"); }><Copy size=14 />{"Bulk list operations"}</button>
-                                    <div class="context-section">"Export"</div>
-                                    <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(b.id, "board", "single", None, None, &m.card_filter.get_untracked()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&f.filename, &f.markdown).is_ok()) { set_status(m, "Markdown export download started"); } else { set_status(m, "could not start markdown download"); } }, Err(e) => set_status(m, format!("could not export board: {e}")) } }); }><FileText size=14 />{"Export markdown (board)"}</button>
-                                    <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(b.id, "board", "lists", None, None, &m.card_filter.get_untracked()).await { Ok(files) => { if files.is_empty() { set_status(m, "no Markdown files to export"); } else { // Multi-file exports can pause on the browser's automatic-downloads permission prompt (desktop WebView2 / Chromium), so keep a visible hint up while the sequential download loop runs; the completion toast below replaces it.
-if files.len() > 1 { set_busy_status(m, format!("Downloading {} Markdown files… (allow multiple downloads if prompted)", files.len())); }
-if download_files_sequential(&files).await.is_ok() { set_status(m, format!("{} Markdown file(s) downloaded", files.len())); } else { set_status(m, "could not start markdown download"); } } }, Err(e) => set_status(m, format!("could not export board: {e}")) } }); }><FileText size=14 />{"Export markdown (board, lists & tasks)"}</button>
-                                    <button type="button" on:click=move |_| { crate::app::close_surface_context(m); match download_board_export(&export_text_board, false) { Ok(()) => set_status(m, "Text export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) } }><Download size=14 />{"Export text"}</button>
-                                    <button type="button" on:click=move |_| { crate::app::close_surface_context(m); match download_board_export(&export_html_board, true) { Ok(()) => set_status(m, "HTML export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) } }><Download size=14 />{"Export HTML"}</button>
-                                </div>
-                            </details>
-                        }.into_any()
+            {move || match m.surface_context_menu.get() {
+                Some(crate::app::SurfaceContextMenu::Board { x, y }) => {
+                    let board = m.board.get();
+                    match board {
+                        // Text/HTML exports snapshot the loaded UI state (same rule as before); markdown renders natively from the full DB graph.
+                        Some(b) => {
+                            let export_text_board = b.clone();
+                            let export_html_board = b.clone();
+                            view! {
+                                <details class="context-menu dismiss-on-outside surface-context surface-context-overlay" open style=format!("--context-x:{x:.1}px;--context-y:{y:.1}px") on:click=move |ev| stop_propagation(&ev)>
+                                    <div class="context-popover">
+                                        <button type="button" on:click=move |_| { crate::app::close_surface_context(m); m.filter_panel_open.update(|open| *open = !*open); }><Star size=14 />{"Filter cards"}</button>
+                                        <button type="button" on:click=move |_| { crate::app::close_surface_context(m); set_status(m, "Use Workflow routing below the board header"); }><Play size=14 />{"Workflow routing"}</button>
+                                        <button type="button" on:click=move |_| { crate::app::close_surface_context(m); set_status(m, "Use Bulk list operations below the board header"); }><Copy size=14 />{"Bulk list operations"}</button>
+                                        <div class="context-section">"Export"</div>
+                                        <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(b.id, "board", "single", None, None, &m.card_filter.get_untracked()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&f.filename, &f.markdown).is_ok()) { set_status(m, "Markdown export download started"); } else { set_status(m, "could not start markdown download"); } }, Err(e) => set_status(m, format!("could not export board: {e}")) } }); }><FileText size=14 />{"Export markdown (board)"}</button>
+                                        <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(b.id, "board", "lists", None, None, &m.card_filter.get_untracked()).await { Ok(files) => { if files.is_empty() { set_status(m, "no Markdown files to export"); } else { // Multi-file exports can pause on the browser's automatic-downloads permission prompt (desktop WebView2 / Chromium), so keep a visible hint up while the sequential download loop runs; the completion toast below replaces it.
+    if files.len() > 1 { set_busy_status(m, format!("Downloading {} Markdown files… (allow multiple downloads if prompted)", files.len())); }
+    if download_files_sequential(&files).await.is_ok() { set_status(m, format!("{} Markdown file(s) downloaded", files.len())); } else { set_status(m, "could not start markdown download"); } } }, Err(e) => set_status(m, format!("could not export board: {e}")) } }); }><FileText size=14 />{"Export markdown (board, lists & tasks)"}</button>
+                                        <button type="button" on:click=move |_| { crate::app::close_surface_context(m); match download_board_export(&export_text_board, false) { Ok(()) => set_status(m, "Text export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) } }><Download size=14 />{"Export text"}</button>
+                                        <button type="button" on:click=move |_| { crate::app::close_surface_context(m); match download_board_export(&export_html_board, true) { Ok(()) => set_status(m, "HTML export download started"), Err(e) => set_status(m, format!("could not export board: {e}")) } }><Download size=14 />{"Export HTML"}</button>
+                                    </div>
+                                </details>
+                            }.into_any()
+                        }
+                        None => view! {}.into_any(),
                     }
-                    None => view! {}.into_any(),
                 }
-            }
-            Some(crate::app::SurfaceContextMenu::List { list_id, x, y }) => {
-                // Same derivations the inline menu used to do, now from the live board graph so swatch active-state tracks saves.
-                let list_color_now: Option<(bool, String)> = m.board.get().and_then(|b| b.lists.into_iter().find(|l2| l2.id == list_id)).map(|l| (l.has_color, l.color.clone().unwrap_or_default()));
-                let has_list_color = list_color_now.as_ref().is_some_and(|(has, _)| *has);
-                let list_custom_value: String = list_color_now.as_ref().and_then(|(_, c)| Some(c.clone())).filter(|c| c.starts_with('#') && c.len() == 7).unwrap_or_else(|| TASK_COLOR_PRESETS[0].to_string());
-                let list_swatches: Vec<(String, String, String, String)> = TASK_COLOR_PRESETS.iter().map(|hex| {
-                    let active = has_list_color && list_color_now.as_ref().and_then(|(_, c)| Some(c.clone())).as_deref().is_some_and(|c| c.eq_ignore_ascii_case(hex));
-                    (if active { "color-swatch active".to_string() } else { "color-swatch".to_string() }, format!("background:{hex};"), format!("Set list color to {hex}"), hex.to_string())
-                }).collect();
-                view! {
-                    <details class="context-menu dismiss-on-outside surface-context surface-context-overlay" open style=format!("--context-x:{x:.1}px;--context-y:{y:.1}px") on:click=move |ev| stop_propagation(&ev)>
-                        <div class="context-popover">
-                            <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { add_task_flow(m, list_id, "New Task".to_string(), Vec::new()).await; }); }><Play size=14 />{"New task"}</button>
-                            <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { if let Some(board_id) = m.board.get_untracked().map(|b| b.id) { match crate::ipc::export_markdown(board_id, "list", "single", Some(list_id), None, &m.card_filter.get_untracked()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&format!("taskitty-list-{list_id}.md"), &f.markdown).is_ok()) { set_status(m, "List markdown export started"); } else { set_status(m, "could not start list export download"); } }, Err(e) => set_status(m, format!("could not export list: {e}")) } } }); }><FileText size=14 />{"Export as markdown"}</button>
-                            <div class="context-section">"Color"</div>
-                            <div class="color-row">{list_swatches.iter().map(|(swatch_class, style, title, hex)| { let hex2 = hex.to_string(); view! { <button type="button" class=swatch_class.clone() style=style.clone() title=title.clone() on:click=move |_| { crate::app::close_surface_context(m); let value = hex2.clone(); leptos::task::spawn_local(async move { apply_list_color(m, list_id, true, value).await; }); }/> }}).collect::<Vec<_>>()}</div>
-                            <div class="color-row"><label class="color-custom"><input type="color" value=list_custom_value.clone() on:change=move |ev| { let hex = crate::app::event_target_value(&ev); if !hex.starts_with('#') || hex.len() != 7 { return; } crate::app::close_surface_context(m); leptos::task::spawn_local(async move { apply_list_color(m, list_id, true, hex).await }); }/><span>"Custom"</span></label>{if has_list_color { view! { <button type="button" on:click=move |_| { let keep = list_custom_value.clone(); crate::app::close_surface_context(m); leptos::task::spawn_local(async move { apply_list_color(m, list_id, false, keep).await }); }>{"No color"}</button> }.into_any() } else { view! {}.into_any() }}</div>
-                            <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { match crate::ipc::set_list_hidden(list_id, !column_is_hidden(&m, list_id)).await { Ok(()) => { refresh_board(m).await; }, Err(e) => set_status(m, format!("could not update list: {e}")) } }); }><Eye size=14 />{move || if column_is_hidden(&m, list_id) { "Show list" } else { "Hide list" }}</button>
-                            <button class="danger" type="button" on:click=move |_| { if confirm("Delete this list and all its cards?") { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { remove_list_flow(m, list_id).await; }); } }><Trash2 size=14 />{"Remove list"}</button>
-                        </div>
-                    </details>
-                }.into_any()
-            }
-            None => view! {}.into_any(),
-        }}
-    }
+                Some(crate::app::SurfaceContextMenu::List { list_id, x, y }) => {
+                    // Same derivations the inline menu used to do, now from the live board graph so swatch active-state tracks saves.
+                    let list_color_now: Option<(bool, String)> = m.board.get().and_then(|b| b.lists.into_iter().find(|l2| l2.id == list_id)).map(|l| (l.has_color, l.color.clone().unwrap_or_default()));
+                    let has_list_color = list_color_now.as_ref().is_some_and(|(has, _)| *has);
+                    let list_custom_value: String = list_color_now.as_ref().and_then(|(_, c)| Some(c.clone())).filter(|c| c.starts_with('#') && c.len() == 7).unwrap_or_else(|| TASK_COLOR_PRESETS[0].to_string());
+                    let list_swatches: Vec<(String, String, String, String)> = TASK_COLOR_PRESETS.iter().map(|hex| {
+                        let active = has_list_color && list_color_now.as_ref().and_then(|(_, c)| Some(c.clone())).as_deref().is_some_and(|c| c.eq_ignore_ascii_case(hex));
+                        (if active { "color-swatch active".to_string() } else { "color-swatch".to_string() }, format!("background:{hex};"), format!("Set list color to {hex}"), hex.to_string())
+                    }).collect();
+                    view! {
+                        <details class="context-menu dismiss-on-outside surface-context surface-context-overlay" open style=format!("--context-x:{x:.1}px;--context-y:{y:.1}px") on:click=move |ev| stop_propagation(&ev)>
+                            <div class="context-popover">
+                                <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { add_task_flow(m, list_id, "New Task".to_string(), Vec::new()).await; }); }><Play size=14 />{"New task"}</button>
+                                <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { if let Some(board_id) = m.board.get_untracked().map(|b| b.id) { match crate::ipc::export_markdown(board_id, "list", "single", Some(list_id), None, &m.card_filter.get_untracked()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&format!("taskitty-list-{list_id}.md"), &f.markdown).is_ok()) { set_status(m, "List markdown export started"); } else { set_status(m, "could not start list export download"); } }, Err(e) => set_status(m, format!("could not export list: {e}")) } } }); }><FileText size=14 />{"Export as markdown"}</button>
+                                <div class="context-section">"Color"</div>
+                                <div class="color-row">{list_swatches.iter().map(|(swatch_class, style, title, hex)| { let hex2 = hex.to_string(); view! { <button type="button" class=swatch_class.clone() style=style.clone() title=title.clone() on:click=move |_| { crate::app::close_surface_context(m); let value = hex2.clone(); leptos::task::spawn_local(async move { apply_list_color(m, list_id, true, value).await; }); }/> }}).collect::<Vec<_>>()}</div>
+                                <div class="color-row"><label class="color-custom"><input type="color" value=list_custom_value.clone() on:change=move |ev| { let hex = crate::app::event_target_value(&ev); if !hex.starts_with('#') || hex.len() != 7 { return; } crate::app::close_surface_context(m); leptos::task::spawn_local(async move { apply_list_color(m, list_id, true, hex).await }); }/><span>"Custom"</span></label>{if has_list_color { view! { <button type="button" on:click=move |_| { let keep = list_custom_value.clone(); crate::app::close_surface_context(m); leptos::task::spawn_local(async move { apply_list_color(m, list_id, false, keep).await }); }>{"No color"}</button> }.into_any() } else { view! {}.into_any() }}</div>
+                                <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { match crate::ipc::set_list_hidden(list_id, !column_is_hidden(&m, list_id)).await { Ok(()) => { refresh_board(m).await; }, Err(e) => set_status(m, format!("could not update list: {e}")) } }); }><Eye size=14 />{move || if column_is_hidden(&m, list_id) { "Show list" } else { "Hide list" }}</button>
+                                <button class="danger" type="button" on:click=move |_| { if confirm("Delete this list and all its cards?") { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { remove_list_flow(m, list_id).await; }); } }><Trash2 size=14 />{"Remove list"}</button>
+                            </div>
+                        </details>
+                    }.into_any()
+                }
+                None => view! {}.into_any(),
+            }}
+        }
 }
 
 /// A single card. Clicking opens the editor modal.
 fn TaskCard(m: AppModel, t: &taskitty_model::Task, list_id: i64, position: i64) -> AnyView {
-    let (done_todos, total_todos): (usize, usize) = t
-        .checklists
-        .iter()
-        .fold((0usize, 0usize), |(d, tt), c| {
-            (d + c.todos.iter().filter(|x| x.done).count(), tt + c.todos.len())
+    let (done_todos, total_todos): (usize, usize) =
+        t.checklists.iter().fold((0usize, 0usize), |(d, tt), c| {
+            (
+                d + c.todos.iter().filter(|x| x.done).count(),
+                tt + c.todos.len(),
+            )
         });
     // Pre-copy everything the 'static closures below will need.
     let done = t.done;
@@ -3153,18 +4240,35 @@ fn TaskCard(m: AppModel, t: &taskitty_model::Task, list_id: i64, position: i64) 
     // The workspace member cache has them already, so cards can show assignees
     // without changing the paged board query or fetching one image per card.
     let member_profiles = m.members.get_untracked();
-    let assignees = t.members.iter().map(|member| {
-        let profile = member_profiles.iter().find(|profile| profile.id == member.id);
-        let name = profile.map(|profile| profile.name.clone()).unwrap_or_else(|| member.name.clone());
-        let avatar = profile.and_then(|profile| profile.avatar.as_deref()).and_then(cover_image_data_url);
-        let initial = name.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
-        (name, initial, avatar)
-    }).collect::<Vec<_>>();
+    let assignees = t
+        .members
+        .iter()
+        .map(|member| {
+            let profile = member_profiles
+                .iter()
+                .find(|profile| profile.id == member.id);
+            let name = profile
+                .map(|profile| profile.name.clone())
+                .unwrap_or_else(|| member.name.clone());
+            let avatar = profile
+                .and_then(|profile| profile.avatar.as_deref())
+                .and_then(cover_image_data_url);
+            let initial = name
+                .chars()
+                .next()
+                .unwrap_or('?')
+                .to_ascii_uppercase()
+                .to_string();
+            (name, initial, avatar)
+        })
+        .collect::<Vec<_>>();
     let hidden_assignee_count = assignees.len().saturating_sub(3);
     // Completion note (latest post-done comment, else latest pre-done — see Task::completion_note) — mirrors the Progress Report convention.
     let done_note_text: Option<String> = t.completion_note().map(|c| c.message.clone());
     // Covers are separate lazy assets: a bounded most-recent cache in [`crate::app`], never embedded in card rows. `Some("")` is the "fetched but no image" sentinel. The img block below reads the shared cache reactively, so a lazy fetch landing while this node is mounted updates it in place (no remount needed).
-    if snapshot.cover_attachment_id.is_some() && crate::app::cover_cached(m.clone(), snapshot.id).is_none() {
+    if snapshot.cover_attachment_id.is_some()
+        && crate::app::cover_cached(m.clone(), snapshot.id).is_none()
+    {
         let m2 = m.clone();
         let task_id = snapshot.id;
         leptos::task::spawn_local(async move { crate::app::load_card_cover(m2, task_id).await });
@@ -3183,7 +4287,11 @@ fn TaskCard(m: AppModel, t: &taskitty_model::Task, list_id: i64, position: i64) 
     // Owned seeds for the stable app-root context menu (task 148): right-click and the ⋮ trigger each need their own copy.
     let context_menu_seed = snapshot.clone();
     let context_btn_seed = snapshot.clone();
-    let due_class: String = if has_due_date && due_iso < overdue_now { "badge due overdue".to_string() } else { "badge due".to_string() };
+    let due_class: String = if has_due_date && due_iso < overdue_now {
+        "badge due overdue".to_string()
+    } else {
+        "badge due".to_string()
+    };
     // Rich Markdown title (sanitised); #tk: refs show resolved display names and
     // links inside are intercepted by the click handler below.
     let title_html = crate::markdown::render_rich_inline_named(&t.name, &crate::app::tk_names(&m));
@@ -3302,11 +4410,17 @@ leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some
 }
 
 pub(crate) fn cover_image_data_url(bytes: &[u8]) -> Option<String> {
-    let mime = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) { Some("image/png") }
-        else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) { Some("image/jpeg") }
-        else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") { Some("image/gif") }
-        else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" { Some("image/webp") }
-        else { None };
+    let mime = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    };
     mime.map(|mime| format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
@@ -3319,31 +4433,48 @@ fn optimistic_move_task(m: AppModel, task_id: i64, to_list_id: i64, position: Op
             if let Some(index) = list.tasks.iter().position(|item| item.id == task_id) {
                 task = Some(list.tasks.remove(index));
                 source_id = Some(list.id);
-                if list.id != to_list_id && list.task_total > 0 { list.task_total -= 1; }
+                if list.id != to_list_id && list.task_total > 0 {
+                    list.task_total -= 1;
+                }
                 break;
             }
         }
         let Some(task) = task else { return };
-        let Some(destination) = board.lists.iter_mut().find(|list| list.id == to_list_id) else { return };
+        let Some(destination) = board.lists.iter_mut().find(|list| list.id == to_list_id) else {
+            return;
+        };
         let insert_at = position.unwrap_or(destination.tasks.len() as i64).max(0) as usize;
-        destination.tasks.insert(insert_at.min(destination.tasks.len()), task);
-        if source_id != Some(to_list_id) { destination.task_total += 1; }
+        destination
+            .tasks
+            .insert(insert_at.min(destination.tasks.len()), task);
+        if source_id != Some(to_list_id) {
+            destination.task_total += 1;
+        }
     });
 }
 
 fn optimistic_move_list(m: AppModel, list_id: i64, before_list_id: Option<i64>) {
     m.board.update(|board| {
         let Some(board) = board else { return };
-        let Some(from) = board.lists.iter().position(|list| list.id == list_id) else { return };
+        let Some(from) = board.lists.iter().position(|list| list.id == list_id) else {
+            return;
+        };
         let list = board.lists.remove(from);
-        let to = before_list_id.and_then(|id| board.lists.iter().position(|item| item.id == id)).unwrap_or(board.lists.len());
+        let to = before_list_id
+            .and_then(|id| board.lists.iter().position(|item| item.id == id))
+            .unwrap_or(board.lists.len());
         board.lists.insert(to, list);
-        for (position, list) in board.lists.iter_mut().enumerate() { list.position = position as i64; }
+        for (position, list) in board.lists.iter_mut().enumerate() {
+            list.position = position as i64;
+        }
     });
 }
 
 async fn move_task_flow(m: AppModel, task_id: i64, list_id: i64, position: Option<i64>) {
-    crate::ipc::dbg_log(&format!("move_task start id={task_id} to_list={list_id} position={position:?}")).await;
+    crate::ipc::dbg_log(&format!(
+        "move_task start id={task_id} to_list={list_id} position={position:?}"
+    ))
+    .await;
     optimistic_move_task(m, task_id, list_id, position);
     m.dragging_task.set(None);
     match crate::ipc::move_task(task_id, list_id, position).await {
@@ -3352,7 +4483,8 @@ async fn move_task_flow(m: AppModel, task_id: i64, list_id: i64, position: Optio
             // Offer a "Go there…" jump to the card's new home (card 110). Set after
             // `set_status` because any fresh status clears a pending action.
             if let Some(board_id) = m.board.get_untracked().map(|b| b.id) {
-                m.move_notice.set(Some(crate::app::MoveNotice { board_id, list_id }));
+                m.move_notice
+                    .set(Some(crate::app::MoveNotice { board_id, list_id }));
             }
             // The card now sits at its dense DB position (possibly an unloaded tail) — reconcile the row + affected lists' windows instead of a full board refetch.
             crate::app::reconcile_task(m, task_id).await;
@@ -3367,22 +4499,24 @@ async fn move_task_flow(m: AppModel, task_id: i64, list_id: i64, position: Optio
 }
 
 async fn move_list_flow(m: AppModel, list_id: i64, before_list_id: Option<i64>) {
-crate::ipc::dbg_log(&format!("move_list start id={list_id} before={before_list_id:?}")).await;
-optimistic_move_list(m, list_id, before_list_id);
-m.dragging_list.set(None);
-match crate::ipc::move_list(list_id, before_list_id).await {
-Ok(()) => {
-set_status(m, "List moved");
-refresh_board(m).await;
+    crate::ipc::dbg_log(&format!(
+        "move_list start id={list_id} before={before_list_id:?}"
+    ))
+    .await;
+    optimistic_move_list(m, list_id, before_list_id);
+    m.dragging_list.set(None);
+    match crate::ipc::move_list(list_id, before_list_id).await {
+        Ok(()) => {
+            set_status(m, "List moved");
+            refresh_board(m).await;
+        }
+        Err(e) => {
+            crate::ipc::dbg_log(&format!("move_list error id={list_id}: {e}")).await;
+            set_status(m, format!("could not move list: {e}"));
+            refresh_board(m).await;
+        }
+    }
 }
-Err(e) => {
-crate::ipc::dbg_log(&format!("move_list error id={list_id}: {e}")).await;
-set_status(m, format!("could not move list: {e}"));
-refresh_board(m).await;
-}
-}
-}
-
 
 // ---------------------------------------------------------------------------
 // Filter panel ("Filter" button in the board header)
@@ -3420,11 +4554,28 @@ fn FilterPanel(m: AppModel, b: Board) -> AnyView {
             }
         }
     }
-    let member_opts = member_opts.into_iter().map(|(id, name)| (id, name, None)).collect::<Vec<_>>();
-    let milestone_opts = milestone_opts.into_iter().map(|(id, name)| (id, name, None)).collect::<Vec<_>>();
-    let mut version_opts: Vec<String> = b.lists.iter().flat_map(|list| list.tasks.iter()).flat_map(|task| {
-        [task.added_in_version.clone(), task.done_in_version.clone(), task.released_in_version.clone()]
-    }).flatten().filter(|version| !version.trim().is_empty()).collect();
+    let member_opts = member_opts
+        .into_iter()
+        .map(|(id, name)| (id, name, None))
+        .collect::<Vec<_>>();
+    let milestone_opts = milestone_opts
+        .into_iter()
+        .map(|(id, name)| (id, name, None))
+        .collect::<Vec<_>>();
+    let mut version_opts: Vec<String> = b
+        .lists
+        .iter()
+        .flat_map(|list| list.tasks.iter())
+        .flat_map(|task| {
+            [
+                task.added_in_version.clone(),
+                task.done_in_version.clone(),
+                task.released_in_version.clone(),
+            ]
+        })
+        .flatten()
+        .filter(|version| !version.trim().is_empty())
+        .collect();
     version_opts.sort();
     version_opts.dedup();
 
@@ -3502,7 +4653,8 @@ fn FilterPanel(m: AppModel, b: Board) -> AnyView {
 /// chip helper. A card matches if any of its added/done/released versions does.
 fn version_chips(m: AppModel, options: Vec<String>) -> AnyView {
     if options.is_empty() {
-        return view! { <span class="hint">{"No project versions yet.".to_string()}</span> }.into_any();
+        return view! { <span class="hint">{"No project versions yet.".to_string()}</span> }
+            .into_any();
     }
     let chips = options.into_iter().map(|version| {
         let active_value = version.clone();
@@ -3517,22 +4669,32 @@ fn version_chips(m: AppModel, options: Vec<String>) -> AnyView {
 }
 
 /// One chip per option; clicking toggles that id in the given filter section.
-fn id_chips(m: AppModel, section: FilterSection, options: Vec<(i64, String, Option<String>)>) -> AnyView {
+fn id_chips(
+    m: AppModel,
+    section: FilterSection,
+    options: Vec<(i64, String, Option<String>)>,
+) -> AnyView {
     if options.is_empty() {
-        return view! { <span class="hint">{"Nothing to filter by yet.".to_string()}</span> }.into_any();
+        return view! { <span class="hint">{"Nothing to filter by yet.".to_string()}</span> }
+            .into_any();
     }
-    let chips = options.into_iter().map(|(id, name, color)| {
-        let style = color.map(|c| format!("--chip-color:{c}")).unwrap_or_default();
-        view! {
-            <button
-                class="chip"
-                class:active=move || m.card_filter.get().ids_of(section).contains(&id)
-                style=style
-                type="button"
-                on:click=move |_| m.card_filter.update(|f| f.toggle_id(section, id))
-            >{name.to_string()}</button>
-        }
-    }).collect::<Vec<_>>();
+    let chips = options
+        .into_iter()
+        .map(|(id, name, color)| {
+            let style = color
+                .map(|c| format!("--chip-color:{c}"))
+                .unwrap_or_default();
+            view! {
+                <button
+                    class="chip"
+                    class:active=move || m.card_filter.get().ids_of(section).contains(&id)
+                    style=style
+                    type="button"
+                    on:click=move |_| m.card_filter.update(|f| f.toggle_id(section, id))
+                >{name.to_string()}</button>
+            }
+        })
+        .collect::<Vec<_>>();
     view! { <div class="chips">{chips}</div> }.into_any()
 }
 
@@ -3596,7 +4758,10 @@ mod tests {
     fn logical_scroll_anchor_translates_measured_resident_rows() {
         let page_top = 100.0 * CARD_EST_HEIGHT;
         let heights = [80.0, 80.0];
-        assert_eq!(logical_to_actual_scroll(page_top - 10.0, 100, &heights), page_top - 10.0);
+        assert_eq!(
+            logical_to_actual_scroll(page_top - 10.0, 100, &heights),
+            page_top - 10.0
+        );
         assert_eq!(
             logical_to_actual_scroll(page_top + CARD_EST_HEIGHT / 2.0, 100, &heights),
             page_top + 40.0,
@@ -3619,13 +4784,19 @@ mod tests {
         ] {
             let actual = logical_to_actual_scroll(logical, 100, &heights);
             let restored = actual_to_logical_scroll(actual, 100, &heights);
-            assert!((restored - logical).abs() < 0.01, "{logical} -> {actual} -> {restored}");
+            assert!(
+                (restored - logical).abs() < 0.01,
+                "{logical} -> {actual} -> {restored}"
+            );
         }
     }
 
     #[test]
     fn list_keyboard_navigation_uses_viewport_sized_pages_and_bounds() {
-        assert_eq!(keyboard_scroll_target("PageDown", 100, 500, 2_000), Some(550));
+        assert_eq!(
+            keyboard_scroll_target("PageDown", 100, 500, 2_000),
+            Some(550)
+        );
         assert_eq!(keyboard_scroll_target("PageUp", 100, 500, 2_000), Some(0));
         assert_eq!(keyboard_scroll_target("Home", 900, 500, 2_000), Some(0));
         assert_eq!(keyboard_scroll_target("End", 100, 500, 2_000), Some(2_000));
@@ -3636,7 +4807,7 @@ mod tests {
     fn next_page_prefetches_before_the_resident_end_leaves_view() {
         let viewport = 500.0;
         let resident_end = 4_288.0; // 32 estimated rows.
-        // The old one-viewport trigger would still be false at this point.
+                                    // The old one-viewport trigger would still be false at this point.
         assert!(should_prefetch_next_page(3_100.0, viewport, resident_end));
         assert!(!should_prefetch_next_page(2_900.0, viewport, resident_end));
     }
@@ -3730,7 +4901,7 @@ mod tests {
     #[test]
     fn window_covers_viewport_with_overscan() {
         let heights = vec![64.0f32; 100]; // visible resident row heights (filtered rows are excluded upstream).
-        // Viewport rows ~10..15 (top 640, height 320); with the 360px overscan the band is 280..=1320.
+                                          // Viewport rows ~10..15 (top 640, height 320); with the 360px overscan the band is 280..=1320.
         let r = compute_card_window(&heights, 640.0, 320.0);
         assert_eq!(r.start, 4); // first row ending after offset 280 (row 4 ends at 320).
         assert_eq!(r.end, 21); // last row starting before offset 1320 is row 20 (at 1280).
@@ -3739,22 +4910,31 @@ mod tests {
     #[test]
     fn window_is_empty_when_no_visible_rows() {
         // Every resident row filtered out → no visible rows at all → nothing to mount or spacer.
-        assert_eq!(compute_card_window(&[], 0.0, 400.0), std::ops::Range { start: 0, end: 0 });
+        assert_eq!(
+            compute_card_window(&[], 0.0, 400.0),
+            std::ops::Range { start: 0, end: 0 }
+        );
     }
 
     #[test]
     fn window_offsets_follow_visible_rows_only() {
         // A filtered-out row occupies no space: its neighbours' offsets shift up by one full row height, so the band must track visible rows only.
         let heights = vec![64.0f32; 7]; // eight resident rows with #1 hidden upstream → seven visible.
-        // Band 0..=488 covers all seven visible rows (the last starts at offset 384).
-        assert_eq!(compute_card_window(&heights, 0.0, 128.0), std::ops::Range { start: 0, end: 7 });
+                                        // Band 0..=488 covers all seven visible rows (the last starts at offset 384).
+        assert_eq!(
+            compute_card_window(&heights, 0.0, 128.0),
+            std::ops::Range { start: 0, end: 7 }
+        );
     }
 
     #[test]
     fn window_clamps_at_content_end() {
         let heights = vec![64.0f32; 5]; // content ends at offset 320.
-        // Scrolled to the very bottom (viewport top past most of the content): never runs past the end.
-        assert_eq!(compute_card_window(&heights, 120.0, 200.0).end, heights.len());
+                                        // Scrolled to the very bottom (viewport top past most of the content): never runs past the end.
+        assert_eq!(
+            compute_card_window(&heights, 120.0, 200.0).end,
+            heights.len()
+        );
     }
 
     #[test]
@@ -3765,8 +4945,15 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                "Done", "Under Review", "Doing", "High Priority", "Normal Priority",
-                "Low Priority", "Ideas + Nice to have", "On Hold", "Cancelled"
+                "Done",
+                "Under Review",
+                "Doing",
+                "High Priority",
+                "Normal Priority",
+                "Low Priority",
+                "Ideas + Nice to have",
+                "On Hold",
+                "Cancelled"
             ]
         );
     }
@@ -3776,7 +4963,11 @@ mod tests {
         // Template order with sequential ids. The old positional code bound
         // doing→ids[1] (Under Review) and on_hold→ids[6] (Ideas + Nice to have).
         let names = default_list_template().expect("template JSON must parse");
-        let created: Vec<(String, i64)> = names.iter().enumerate().map(|(i, n)| (n.clone(), i as i64 + 1)).collect();
+        let created: Vec<(String, i64)> = names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.clone(), i as i64 + 1))
+            .collect();
         assert_eq!(preset_workflow_targets(&created), Some((1, 3, 8))); // Done, Doing, On Hold
     }
 

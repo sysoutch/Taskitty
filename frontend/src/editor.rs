@@ -5,9 +5,9 @@
 use leptos::prelude::*;
 use leptos_shadcn_ui::{Button, ButtonSize, ButtonVariant, Checkbox, Input};
 use lucide_leptos::{
-    Bold, Calendar, CalendarDays, ChartColumn, Check, ChevronRight, Clock, Code, Eye, EyeOff, FileText, Scissors,
-    Italic, LayoutGrid, Link, List, ListOrdered, MessageSquare, Paperclip, Plus, Repeat, Save, Tag as TagIcon, Tags,
-    Trash2, Underline, Users, X,
+    Bold, Calendar, CalendarDays, ChartColumn, Check, ChevronRight, Clock, Code, Eye, EyeOff,
+    FileText, Italic, LayoutGrid, Link, List, ListOrdered, MessageSquare, Paperclip, Plus, Repeat,
+    Save, Scissors, Tag as TagIcon, Tags, Trash2, Underline, Users, X,
 };
 use taskitty_model::{Attachment, Checklist, Member, Tag, Task};
 use wasm_bindgen::{closure::Closure, JsCast};
@@ -74,7 +74,9 @@ where
     if crate::app::handle_tk_ref_click(ev, m) {
         return;
     }
-    let Some(href) = crate::app::anchor_url_from_event(ev) else { return };
+    let Some(href) = crate::app::anchor_url_from_event(ev) else {
+        return;
+    };
     let ev = ev.unchecked_ref::<web_sys::Event>();
     ev.prevent_default();
     ev.stop_propagation();
@@ -89,7 +91,12 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
     let other_lists = m
         .board
         .get()
-        .map(|b| b.lists.into_iter().filter(|l| l.id != t.list_id).collect::<Vec<_>>())
+        .map(|b| {
+            b.lists
+                .into_iter()
+                .filter(|l| l.id != t.list_id)
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default();
     // Pre-copy everything the 'static closures below will need.
     let id = t.id;
@@ -620,11 +627,21 @@ fn tag_match_keywords(tag_name: &str) -> Vec<String> {
 /// unassigned board tags whose name — or one of its extra match keywords — appears
 /// case-insensitively in the task name or description. Shared by the editor's
 /// "Suggested from text" row and the save-time auto-assignment.
-pub fn suggested_tags(board_tags: &[Tag], assigned_ids: &[i64], name: &str, description: Option<&str>) -> Vec<Tag> {
+pub fn suggested_tags(
+    board_tags: &[Tag],
+    assigned_ids: &[i64],
+    name: &str,
+    description: Option<&str>,
+) -> Vec<Tag> {
     let haystack = format!("{} {}", name, description.unwrap_or_default()).to_lowercase();
-    board_tags.iter()
+    board_tags
+        .iter()
         .filter(|tag| !assigned_ids.contains(&tag.id) && !tag.name.is_empty())
-        .filter(|tag| tag_match_keywords(&tag.name).iter().any(|keyword| haystack.contains(keyword.as_str())))
+        .filter(|tag| {
+            tag_match_keywords(&tag.name)
+                .iter()
+                .any(|keyword| haystack.contains(keyword.as_str()))
+        })
         .cloned()
         .collect()
 }
@@ -638,20 +655,36 @@ fn recurrence_summary(task: &Task) -> String {
     }
     let unit = task.repeat_unit.as_deref().unwrap_or("day");
     let interval = task.repeat_interval.max(1);
-    let mut summary = format!("Every {} {}", interval, match unit {
-        "week" => "week(s)",
-        "month" => "month(s)",
-        "year" => "year(s)",
-        _ => "day(s)",
-    });
+    let mut summary = format!(
+        "Every {} {}",
+        interval,
+        match unit {
+            "week" => "week(s)",
+            "month" => "month(s)",
+            "year" => "year(s)",
+            _ => "day(s)",
+        }
+    );
     if task.repeat_day_of_week > 0 && unit == "week" {
-        let weekday = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-            .get((task.repeat_day_of_week % 7) as usize)
-            .copied()
-            .unwrap_or("day");
+        let weekday = [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+        ]
+        .get((task.repeat_day_of_week % 7) as usize)
+        .copied()
+        .unwrap_or("day");
         summary.push_str(&format!(" on {}", weekday));
     }
-    if let Some(end) = task.repeat_end_date_time.as_deref().filter(|value| !value.is_empty()) {
+    if let Some(end) = task
+        .repeat_end_date_time
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
         summary.push_str(&format!(" until {}", end.get(..10).unwrap_or(end)));
     }
     summary
@@ -659,12 +692,21 @@ fn recurrence_summary(task: &Task) -> String {
 
 /// Compact estimate range from the card's duration-bearing tags (or "None").
 fn estimate_summary(tags: &[Tag]) -> String {
-    let estimates: Vec<&Tag> = tags.iter().filter(|tag| tag.use_estimated_completion_duration).collect();
+    let estimates: Vec<&Tag> = tags
+        .iter()
+        .filter(|tag| tag.use_estimated_completion_duration)
+        .collect();
     if estimates.is_empty() {
         return "None".to_string();
     }
-    let min: f64 = estimates.iter().map(|tag| tag.min_estimated_completion_time).sum();
-    let max: f64 = estimates.iter().map(|tag| tag.max_estimated_completion_time).sum();
+    let min: f64 = estimates
+        .iter()
+        .map(|tag| tag.min_estimated_completion_time)
+        .sum();
+    let max: f64 = estimates
+        .iter()
+        .map(|tag| tag.max_estimated_completion_time)
+        .sum();
     let unit = tags
         .iter()
         .find(|tag| tag.use_estimated_completion_duration)
@@ -694,7 +736,15 @@ fn tag_chips(m: AppModel, card_id: i64, tags: &[Tag]) -> AnyView {
 
 /// Markdown toolbar action for the description editor.
 #[derive(Clone, Copy)]
-enum MdKind { Bold, Italic, Underline, BulletList, NumberedList, Link, Code }
+enum MdKind {
+    Bold,
+    Italic,
+    Underline,
+    BulletList,
+    NumberedList,
+    Link,
+    Code,
+}
 
 /// Current local time as a value for `<input type="datetime-local">`.
 fn now_local_input() -> String {
@@ -718,20 +768,38 @@ fn apply_markdown(m: AppModel, kind: MdKind) {
         .and_then(|w| w.document())
         .and_then(|d| d.query_selector("#ed-desc").ok().flatten())
         .and_then(|n| n.dyn_ref::<web_sys::HtmlTextAreaElement>().cloned())
-    else { return };
+    else {
+        return;
+    };
     let (before_sel, after_sel) = match kind {
         MdKind::Bold => ("**", "**"),
         MdKind::Italic => ("*", "*"),
         MdKind::Underline => ("__", "__"),
         MdKind::Code => ("`", "`"),
         MdKind::Link => ("[", "](url)"),
-        _ => ( "", "" ),
+        _ => ("", ""),
     };
     let value = el.value();
-    let start = el.selection_start().ok().flatten().map(|v| v as usize).unwrap_or(value.len()).min(value.len());
-    let end = el.selection_end().ok().flatten().map(|v| v as usize).unwrap_or(start).clamp(start, value.len());
+    let start = el
+        .selection_start()
+        .ok()
+        .flatten()
+        .map(|v| v as usize)
+        .unwrap_or(value.len())
+        .min(value.len());
+    let end = el
+        .selection_end()
+        .ok()
+        .flatten()
+        .map(|v| v as usize)
+        .unwrap_or(start)
+        .clamp(start, value.len());
     let selected = &value[start..end];
-    let body = if selected.is_empty() { "text".to_string() } else { selected.to_string() };
+    let body = if selected.is_empty() {
+        "text".to_string()
+    } else {
+        selected.to_string()
+    };
     let (insert, sel_off) = match kind {
         MdKind::BulletList => (format!("\n- {body}"), 2),
         MdKind::NumberedList => (format!("\n1. {body}"), 3),
@@ -750,8 +818,14 @@ fn apply_markdown(m: AppModel, kind: MdKind) {
 fn relative_time(iso_utc: &str) -> String {
     let seconds = iso_utc.parse::<i64>().ok().or_else(|| {
         // ISO-8601 UTC ("2025-01-02T03:04:05Z" or with fractional seconds).
-        let digits: String = iso_utc.chars().filter(|c| c.is_ascii_digit()).take(14).collect();
-        if digits.len() != 14 { return None; }
+        let digits: String = iso_utc
+            .chars()
+            .filter(|c| c.is_ascii_digit())
+            .take(14)
+            .collect();
+        if digits.len() != 14 {
+            return None;
+        }
         let (y, mo, d, h, mi, s) = (
             digits.get(0..4)?.parse::<i64>().ok()?,
             digits.get(4..6)?.parse::<u32>().ok()?,
@@ -768,11 +842,21 @@ fn relative_time(iso_utc: &str) -> String {
         let era_day = 365 * y4 + y4 / 4 - y4 / 100 + y4 / 400 + ddn;
         Some(era_day * 86400 + h as i64 * 3600 + mi as i64 * 60 + s as i64)
     });
-    let Some(secs) = seconds else { return String::new() };
+    let Some(secs) = seconds else {
+        return String::new();
+    };
     // Portable clock: SystemTime/Instant panic on wasm32-unknown-unknown.
     let now = (now_ms() / 1000) as i64;
     let diff = (secs - now).abs();
-    if diff < 60 { "just now".to_string() } else if diff < 3600 { format!("{}m ago", diff / 60) } else if diff < 86400 { format!("{}h ago", diff / 3600) } else { format!("{}d ago", diff / 86400) }
+    if diff < 60 {
+        "just now".to_string()
+    } else if diff < 3600 {
+        format!("{}m ago", diff / 60)
+    } else if diff < 86400 {
+        format!("{}h ago", diff / 3600)
+    } else {
+        format!("{}d ago", diff / 86400)
+    }
 }
 
 fn tag_section(m: AppModel, task: &Task) -> AnyView {
@@ -781,10 +865,19 @@ fn tag_section(m: AppModel, task: &Task) -> AnyView {
     let assigned = task.tags.clone();
     let assigned_ids = assigned.iter().map(|tag| tag.id).collect::<Vec<_>>();
     let board_tags = m.board.get().map(|board| board.tags).unwrap_or_default();
-    let available: Vec<Tag> = board_tags.iter().filter(|tag| !assigned_ids.contains(&tag.id)).cloned().collect();
+    let available: Vec<Tag> = board_tags
+        .iter()
+        .filter(|tag| !assigned_ids.contains(&tag.id))
+        .cloned()
+        .collect();
     // Auto-suggest (card 103, extended by card 121): unassigned board tags whose name appears in the card's
     // name or description, so a matching tag can be applied with one click.
-    let suggested = suggested_tags(&board_tags, &assigned_ids, &task.name, task.description.as_deref());
+    let suggested = suggested_tags(
+        &board_tags,
+        &assigned_ids,
+        &task.name,
+        task.description.as_deref(),
+    );
     let new_tag = RwSignal::new(String::new());
     view! {
         <section class="tag-editor ed-tag-body">
@@ -801,16 +894,49 @@ fn tag_row(m: AppModel, card_id: i64, tag: Tag) -> AnyView {
     let enabled = RwSignal::new(tag.use_estimated_completion_duration);
     let min = RwSignal::new(tag.min_estimated_completion_time.to_string());
     let max = RwSignal::new(tag.max_estimated_completion_time.to_string());
-    let unit = RwSignal::new(tag.min_estimated_completion_time_unit.clone().unwrap_or_else(|| "hours".into()));
+    let unit = RwSignal::new(
+        tag.min_estimated_completion_time_unit
+            .clone()
+            .unwrap_or_else(|| "hours".into()),
+    );
     let tag_id = tag.id;
     let tag_name = tag.name.clone();
     view! { <article class="tag-editor-row"><div class="tag-editor-row-head"><strong>{tag_name}</strong><button class="icon-btn danger" type="button" title="Remove tag from this card" on:click=move |_| { let m2=m; leptos::task::spawn_local(async move { remove_tag_flow(m2, card_id, tag_id).await; }); }>{"×"}</button></div><label class="tag-estimate-toggle"><input type="checkbox" prop:checked=move || enabled.get() on:change=move |_| enabled.update(|value| *value = !*value)/>" Include in Project Outlook"</label><div class="tag-estimate-fields"><label>"Min"<input type="number" min="0" step="0.25" prop:value=move || min.get() on:input=move |ev| min.set(crate::app::event_target_value(&ev))/></label><label>"Max"<input type="number" min="0" step="0.25" prop:value=move || max.get() on:input=move |ev| max.set(crate::app::event_target_value(&ev))/></label><label>"Unit"<select prop:value=move || unit.get() on:change=move |ev| unit.set(crate::app::event_target_value(&ev))><option value="minutes">"Minutes"</option><option value="hours">"Hours"</option><option value="days">"Days"</option><option value="weeks">"Weeks"</option></select></label><button class="btn" type="button" on:click=move |_| { let mut update = tag.clone(); update.use_estimated_completion_duration = enabled.get(); update.min_estimated_completion_time = min.get().parse().unwrap_or(0.0); update.max_estimated_completion_time = max.get().parse().unwrap_or(update.min_estimated_completion_time); update.min_estimated_completion_time_unit = Some(unit.get()); update.max_estimated_completion_time_unit = Some(unit.get()); let m2=m; leptos::task::spawn_local(async move { save_tag_flow(m2, card_id, update).await; }); }>{"Save estimate"}</button></div></article> }.into_any()
 }
 
-async fn assign_tag_flow(m: AppModel, card_id: i64, tag_id: i64) { match crate::ipc::add_tag_to_card(card_id, tag_id).await { Ok(()) => refresh_editor_after_tag_change(m, card_id).await, Err(error) => set_status(m, format!("could not add tag: {error}")), } }
-async fn remove_tag_flow(m: AppModel, card_id: i64, tag_id: i64) { match crate::ipc::remove_tag_from_card(card_id, tag_id).await { Ok(()) => refresh_editor_after_tag_change(m, card_id).await, Err(error) => set_status(m, format!("could not remove tag: {error}")), } }
-async fn create_and_assign_tag_flow(m: AppModel, card_id: i64, board_id: i64, name: String) { match crate::ipc::create_tag(board_id, name, None).await { Ok(tag_id) => match crate::ipc::add_tag_to_card(card_id, tag_id).await { Ok(()) => { crate::app::refresh_board(m).await; refresh_editor_after_tag_change(m, card_id).await; }, Err(error) => set_status(m, format!("could not assign new tag: {error}")), }, Err(error) => set_status(m, format!("could not create tag: {error}")), } }
-async fn save_tag_flow(m: AppModel, card_id: i64, tag: Tag) { match crate::ipc::save_tag(&tag).await { Ok(()) => { crate::app::refresh_board(m).await; refresh_editor_after_tag_change(m, card_id).await; }, Err(error) => set_status(m, format!("could not save tag estimate: {error}")), } }
+async fn assign_tag_flow(m: AppModel, card_id: i64, tag_id: i64) {
+    match crate::ipc::add_tag_to_card(card_id, tag_id).await {
+        Ok(()) => refresh_editor_after_tag_change(m, card_id).await,
+        Err(error) => set_status(m, format!("could not add tag: {error}")),
+    }
+}
+async fn remove_tag_flow(m: AppModel, card_id: i64, tag_id: i64) {
+    match crate::ipc::remove_tag_from_card(card_id, tag_id).await {
+        Ok(()) => refresh_editor_after_tag_change(m, card_id).await,
+        Err(error) => set_status(m, format!("could not remove tag: {error}")),
+    }
+}
+async fn create_and_assign_tag_flow(m: AppModel, card_id: i64, board_id: i64, name: String) {
+    match crate::ipc::create_tag(board_id, name, None).await {
+        Ok(tag_id) => match crate::ipc::add_tag_to_card(card_id, tag_id).await {
+            Ok(()) => {
+                crate::app::refresh_board(m).await;
+                refresh_editor_after_tag_change(m, card_id).await;
+            }
+            Err(error) => set_status(m, format!("could not assign new tag: {error}")),
+        },
+        Err(error) => set_status(m, format!("could not create tag: {error}")),
+    }
+}
+async fn save_tag_flow(m: AppModel, card_id: i64, tag: Tag) {
+    match crate::ipc::save_tag(&tag).await {
+        Ok(()) => {
+            crate::app::refresh_board(m).await;
+            refresh_editor_after_tag_change(m, card_id).await;
+        }
+        Err(error) => set_status(m, format!("could not save tag estimate: {error}")),
+    }
+}
 
 async fn refresh_editor_after_tag_change(m: AppModel, card_id: i64) {
     crate::app::refresh_task_details(m, card_id).await;
@@ -822,7 +948,11 @@ fn member_section(m: AppModel, task: &Task) -> AnyView {
     let assigned = task.members.clone();
     let assigned_ids = assigned.iter().map(|member| member.id).collect::<Vec<_>>();
     let all_members = m.members.get();
-    let available = all_members.iter().filter(|member| !assigned_ids.contains(&member.id)).cloned().collect::<Vec<_>>();
+    let available = all_members
+        .iter()
+        .filter(|member| !assigned_ids.contains(&member.id))
+        .cloned()
+        .collect::<Vec<_>>();
     let new_member = RwSignal::new(String::new());
     view! {
         <section class="member-editor ed-member-body">
@@ -843,7 +973,13 @@ fn assigned_member_row(m: AppModel, card_id: i64, member: Member) -> AnyView {
 
 fn member_manage_row(m: AppModel, card_id: i64, member: Member) -> AnyView {
     let member_id = member.id;
-    let initial = member.name.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
+    let initial = member
+        .name
+        .chars()
+        .next()
+        .unwrap_or('?')
+        .to_ascii_uppercase()
+        .to_string();
     let avatar_preview = member.avatar.as_deref().and_then(image_data_url);
     let name = RwSignal::new(member.name);
     let description = RwSignal::new(member.description.unwrap_or_default());
@@ -851,21 +987,74 @@ fn member_manage_row(m: AppModel, card_id: i64, member: Member) -> AnyView {
 }
 
 async fn refresh_editor_after_member_change(m: AppModel, card_id: i64) {
-    match crate::ipc::list_members().await { Ok(members) => m.members.set(members), Err(error) => set_status(m, format!("could not refresh members: {error}")), }
+    match crate::ipc::list_members().await {
+        Ok(members) => m.members.set(members),
+        Err(error) => set_status(m, format!("could not refresh members: {error}")),
+    }
     crate::app::refresh_board(m).await;
     crate::app::refresh_task_details(m, card_id).await;
     crate::app::reopen_editor(m, card_id).await;
 }
 
-async fn assign_member_flow(m: AppModel, card_id: i64, member_id: i64) { match crate::ipc::add_member_to_card(card_id, member_id).await { Ok(()) => refresh_editor_after_member_change(m, card_id).await, Err(error) => set_status(m, format!("could not assign member: {error}")), } }
-async fn remove_member_from_card_flow(m: AppModel, card_id: i64, member_id: i64) { match crate::ipc::remove_member_from_card(card_id, member_id).await { Ok(()) => refresh_editor_after_member_change(m, card_id).await, Err(error) => set_status(m, format!("could not remove member: {error}")), } }
-async fn create_and_assign_member_flow(m: AppModel, card_id: i64, name: String) { match crate::ipc::create_member(name).await { Ok(member_id) => assign_member_flow(m, card_id, member_id).await, Err(error) => set_status(m, format!("could not create member: {error}")), } }
-async fn save_member_flow(m: AppModel, card_id: i64, member_id: i64, name: String, description: String) { match crate::ipc::save_member(member_id, name, if description.is_empty() { None } else { Some(description) }).await { Ok(1) => refresh_editor_after_member_change(m, card_id).await, Ok(_) => set_status(m, "member no longer exists"), Err(error) => set_status(m, format!("could not save member: {error}")), } }
+async fn assign_member_flow(m: AppModel, card_id: i64, member_id: i64) {
+    match crate::ipc::add_member_to_card(card_id, member_id).await {
+        Ok(()) => refresh_editor_after_member_change(m, card_id).await,
+        Err(error) => set_status(m, format!("could not assign member: {error}")),
+    }
+}
+async fn remove_member_from_card_flow(m: AppModel, card_id: i64, member_id: i64) {
+    match crate::ipc::remove_member_from_card(card_id, member_id).await {
+        Ok(()) => refresh_editor_after_member_change(m, card_id).await,
+        Err(error) => set_status(m, format!("could not remove member: {error}")),
+    }
+}
+async fn create_and_assign_member_flow(m: AppModel, card_id: i64, name: String) {
+    match crate::ipc::create_member(name).await {
+        Ok(member_id) => assign_member_flow(m, card_id, member_id).await,
+        Err(error) => set_status(m, format!("could not create member: {error}")),
+    }
+}
+async fn save_member_flow(
+    m: AppModel,
+    card_id: i64,
+    member_id: i64,
+    name: String,
+    description: String,
+) {
+    match crate::ipc::save_member(
+        member_id,
+        name,
+        if description.is_empty() {
+            None
+        } else {
+            Some(description)
+        },
+    )
+    .await
+    {
+        Ok(1) => refresh_editor_after_member_change(m, card_id).await,
+        Ok(_) => set_status(m, "member no longer exists"),
+        Err(error) => set_status(m, format!("could not save member: {error}")),
+    }
+}
 async fn upload_member_avatar_flow(m: AppModel, card_id: i64, member_id: i64, file: web_sys::File) {
-    let buffer = match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await { Ok(value) => value, Err(_) => { set_status(m, "could not read avatar image"); return; } };
+    let buffer = match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
+        Ok(value) => value,
+        Err(_) => {
+            set_status(m, "could not read avatar image");
+            return;
+        }
+    };
     let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
-    if image_data_url(&bytes).is_none() { set_status(m, "choose a PNG, JPEG, GIF, or WebP avatar image"); return; }
-    match crate::ipc::save_member_avatar(member_id, Some(bytes)).await { Ok(1) => refresh_editor_after_member_change(m, card_id).await, Ok(_) => set_status(m, "member no longer exists"), Err(error) => set_status(m, format!("could not save avatar: {error}")), }
+    if image_data_url(&bytes).is_none() {
+        set_status(m, "choose a PNG, JPEG, GIF, or WebP avatar image");
+        return;
+    }
+    match crate::ipc::save_member_avatar(member_id, Some(bytes)).await {
+        Ok(1) => refresh_editor_after_member_change(m, card_id).await,
+        Ok(_) => set_status(m, "member no longer exists"),
+        Err(error) => set_status(m, format!("could not save avatar: {error}")),
+    }
 }
 
 /// Renders one checklist with its items. Items are re-read from the live board
@@ -1049,11 +1238,14 @@ fn focus_rename_input(id: i64) {
         let callback = Closure::once_into_js(move || {
             if let Some(doc) = focus_window.document() {
                 if let Ok(Some(input)) = doc.query_selector(&selector) {
-                    if let Some(el) = input.dyn_ref::<web_sys::HtmlElement>() { let _ = el.focus(); }
+                    if let Some(el) = input.dyn_ref::<web_sys::HtmlElement>() {
+                        let _ = el.focus();
+                    }
                 }
             }
         });
-        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0);
+        let _ = window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0);
     }
 }
 
@@ -1062,7 +1254,17 @@ fn focus_rename_input(id: i64) {
 // ---------------------------------------------------------------------------
 
 /// Persists scalar edits (title/description/start date/due date/recurrence) via `save_task`.
-async fn save_task_flow(m: AppModel, mut t: Task, repeat_enabled: RwSignal<bool>, repeat_interval: RwSignal<String>, repeat_unit: RwSignal<String>, repeat_day_of_week: RwSignal<String>, repeat_ordinal_in_month: RwSignal<String>, repeat_month_of_year: RwSignal<String>, repeat_end: RwSignal<String>) {
+async fn save_task_flow(
+    m: AppModel,
+    mut t: Task,
+    repeat_enabled: RwSignal<bool>,
+    repeat_interval: RwSignal<String>,
+    repeat_unit: RwSignal<String>,
+    repeat_day_of_week: RwSignal<String>,
+    repeat_ordinal_in_month: RwSignal<String>,
+    repeat_month_of_year: RwSignal<String>,
+    repeat_end: RwSignal<String>,
+) {
     let title = m.edit_title.get().trim().to_string();
     if title.is_empty() {
         set_status(m, "Title cannot be empty");
@@ -1078,11 +1280,31 @@ async fn save_task_flow(m: AppModel, mut t: Task, repeat_enabled: RwSignal<bool>
     t.has_due_date = due.is_some();
     t.due_datetime = due;
     t.repeat = repeat_enabled.get();
-    t.repeat_interval = repeat_interval.get().trim().parse::<i64>().unwrap_or(1).max(1);
+    t.repeat_interval = repeat_interval
+        .get()
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(1)
+        .max(1);
     t.repeat_unit = Some(repeat_unit.get());
-    t.repeat_day_of_week = repeat_day_of_week.get().trim().parse().unwrap_or(0).clamp(0, 6);
-    t.repeat_ordinal_in_month = repeat_ordinal_in_month.get().trim().parse().unwrap_or(0).max(0);
-    t.repeat_month_of_year = repeat_month_of_year.get().trim().parse().unwrap_or(0).clamp(0, 12);
+    t.repeat_day_of_week = repeat_day_of_week
+        .get()
+        .trim()
+        .parse()
+        .unwrap_or(0)
+        .clamp(0, 6);
+    t.repeat_ordinal_in_month = repeat_ordinal_in_month
+        .get()
+        .trim()
+        .parse()
+        .unwrap_or(0)
+        .max(0);
+    t.repeat_month_of_year = repeat_month_of_year
+        .get()
+        .trim()
+        .parse()
+        .unwrap_or(0)
+        .clamp(0, 12);
     t.repeat_end_date_time = local_input_to_due(&repeat_end.get());
 
     match crate::ipc::save_task(&t).await {
@@ -1097,16 +1319,36 @@ async fn save_task_flow(m: AppModel, mut t: Task, repeat_enabled: RwSignal<bool>
     // excluded by `suggested_tags`, so repeated saves never duplicate them.
     let mut auto_assigned = 0usize;
     if m.auto_assign_tags_ws.get() {
-        if let Some(board) = m.board.get().filter(|board| board.auto_assign_suggested_tags) {
+        if let Some(board) = m
+            .board
+            .get()
+            .filter(|board| board.auto_assign_suggested_tags)
+        {
             let assigned_ids: Vec<i64> = t.tags.iter().map(|tag| tag.id).collect();
-            for tag in suggested_tags(&board.tags, &assigned_ids, &t.name, t.description.as_deref()) {
+            for tag in suggested_tags(
+                &board.tags,
+                &assigned_ids,
+                &t.name,
+                t.description.as_deref(),
+            ) {
                 if crate::ipc::add_tag_to_card(t.id, tag.id).await.is_ok() {
                     auto_assigned += 1;
                 }
             }
         }
     }
-    set_status(m, if auto_assigned == 0 { "Card saved".to_string() } else { format!("Card saved — {} suggested tag{} assigned", auto_assigned, if auto_assigned == 1 { "" } else { "s" }) });
+    set_status(
+        m,
+        if auto_assigned == 0 {
+            "Card saved".to_string()
+        } else {
+            format!(
+                "Card saved — {} suggested tag{} assigned",
+                auto_assigned,
+                if auto_assigned == 1 { "" } else { "s" }
+            )
+        },
+    );
     m.editing.set(None);
     // Scalar saves never move the card — patch the authoritative row + resident graph in place instead of a full board refetch.
     crate::app::refresh_task_details(m, t.id).await;
@@ -1129,9 +1371,18 @@ async fn toggle_on_hold_flow(m: AppModel, task_id: i64) {
 
 /// One attachment row in the editor: image preview when the stored bytes are a
 /// known image format, name/size and a remove button.
-fn attachment_view(m: AppModel, a: &Attachment, task_id: i64, cover_attachment_id: Option<i64>) -> AnyView {
+fn attachment_view(
+    m: AppModel,
+    a: &Attachment,
+    task_id: i64,
+    cover_attachment_id: Option<i64>,
+) -> AnyView {
     let aid = a.id;
-    let name = if a.name.trim().is_empty() { "file".to_string() } else { a.name.clone() };
+    let name = if a.name.trim().is_empty() {
+        "file".to_string()
+    } else {
+        a.name.clone()
+    };
     let size_bytes = a.file.as_ref().map(|b| b.len()).unwrap_or(0);
     // Sniff image magic bytes so previews work without a stored MIME type.
     let preview: Option<String> = a.file.as_ref().and_then(|b| image_data_url(b));
@@ -1233,7 +1484,11 @@ pub(crate) fn format_size(n: usize) -> String {
 async fn paste_images_flow(m: AppModel, task_id: i64, files: Vec<web_sys::File>) {
     let batch = files.len();
     for (i, file) in files.into_iter().enumerate() {
-        let mime = if file.type_().is_empty() { "image/png".to_string() } else { file.type_().to_string() };
+        let mime = if file.type_().is_empty() {
+            "image/png".to_string()
+        } else {
+            file.type_().to_string()
+        };
         match crate::app::read_file_as_data_url(&file).await {
             Ok(data_url) => {
                 let Some((_, b64)) = crate::app::split_data_url(&data_url) else {
@@ -1245,7 +1500,8 @@ async fn paste_images_flow(m: AppModel, task_id: i64, files: Vec<web_sys::File>)
                 } else {
                     crate::app::pasted_image_name(&mime)
                 };
-                upload_attachment_flow(m.clone(), task_id, name, b64, true).await; // pasted images become the cover by default (card 213)
+                upload_attachment_flow(m.clone(), task_id, name, b64, true).await;
+                // pasted images become the cover by default (card 213)
             }
             Err(e) => set_status(m.clone(), format!("could not read pasted image: {e}")),
         }
@@ -1256,7 +1512,11 @@ async fn paste_images_flow(m: AppModel, task_id: i64, files: Vec<web_sys::File>)
 /// card. The raw bytes are base64-encoded as the IPC payload (the backend
 /// decodes them into the attachment's `file` BLOB).
 async fn upload_picked_file(m: AppModel, task_id: i64, file: web_sys::File) {
-    let name = if file.name().is_empty() { "file".to_string() } else { file.name() };
+    let name = if file.name().is_empty() {
+        "file".to_string()
+    } else {
+        file.name()
+    };
     let value = match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
         Ok(v) => v,
         Err(_) => {
@@ -1272,7 +1532,13 @@ async fn upload_picked_file(m: AppModel, task_id: i64, file: web_sys::File) {
     upload_attachment_flow(m, task_id, name, STANDARD.encode(bytes), is_image).await;
 }
 
-async fn upload_attachment_flow(m: AppModel, task_id: i64, name: String, data_b64: String, becomes_cover: bool) {
+async fn upload_attachment_flow(
+    m: AppModel,
+    task_id: i64,
+    name: String,
+    data_b64: String,
+    becomes_cover: bool,
+) {
     match crate::ipc::add_attachment(task_id, name.clone(), data_b64).await {
         Ok(_) => {
             if becomes_cover {
@@ -1321,14 +1587,27 @@ async fn delete_task_flow(m: AppModel, task_id: i64) {
     let list_id = m.editing.get_untracked().map(|t| t.list_id).unwrap_or(0); // captured before the modal closes (async context — no tracking)
     m.editing.set(None);
     crate::app::remove_task_local(m, task_id); // drop the row from resident graph + detail cache
-    if list_id != 0 { crate::app::refresh_one_list(m, list_id).await; } // repair only the affected column's window
+    if list_id != 0 {
+        crate::app::refresh_one_list(m, list_id).await;
+    } // repair only the affected column's window
 }
 
 /// Toggles board visibility for the card being edited. Shared by the footer
 /// button and the Move-or-visibility section so both stay in sync.
 async fn toggle_visibility_flow(m: AppModel, task_id: i64, is_hidden: bool) {
     match crate::ipc::set_task_hidden(task_id, !is_hidden).await {
-        Ok(()) => { set_status(m.clone(), if is_hidden { "Task shown" } else { "Task hidden" }); m.editing.set(None); crate::app::refresh_task_details(m, task_id).await; },
+        Ok(()) => {
+            set_status(
+                m.clone(),
+                if is_hidden {
+                    "Task shown"
+                } else {
+                    "Task hidden"
+                },
+            );
+            m.editing.set(None);
+            crate::app::refresh_task_details(m, task_id).await;
+        }
         Err(e) => set_status(m, format!("could not update task visibility: {e}")),
     }
 }
@@ -1359,41 +1638,81 @@ async fn add_checklist_flow(m: AppModel, card_id: i64, name: String) {
 async fn split_task_flow(m: AppModel, card_id: i64, checklist_id: i64) {
     let list_id = m.editing.get_untracked().map(|t| t.list_id).unwrap_or(0);
     // Read the live items from the board graph (same source the section renders).
-    let todos = fresh_checklists(m.clone(), list_id, card_id)
-        .and_then(|cs| cs.into_iter().find(|c| c.id == checklist_id).map(|c| c.todos));
+    let todos = fresh_checklists(m.clone(), list_id, card_id).and_then(|cs| {
+        cs.into_iter()
+            .find(|c| c.id == checklist_id)
+            .map(|c| c.todos)
+    });
     let todos = match todos {
         Some(items) if !items.is_empty() => items,
-        _ => { set_status(m, "that checklist has no items to split"); return; }
+        _ => {
+            set_status(m, "that checklist has no items to split");
+            return;
+        }
     };
     // One new card per item (in order), then drop the source checklist. When the list is fully
     // resident, mirror each successful write into the in-memory board so the cards appear right
     // away (same optimistic pattern as quick add); otherwise they stay on disk until paged in and
     // only the counts update via the metadata refresh below.
-    let fully_resident = m.list_state.get_untracked().get(&list_id)
+    let fully_resident = m
+        .list_state
+        .get_untracked()
+        .get(&list_id)
         .is_some_and(|st| st.start == 0 && st.loaded as i64 >= st.total);
     let mut created = 0usize;
     for todo in &todos {
-        if let Some(new_id) = crate::ipc::add_task(list_id, todo.name.trim().to_string()).await.ok() {
+        if let Some(new_id) = crate::ipc::add_task(list_id, todo.name.trim().to_string())
+            .await
+            .ok()
+        {
             created += 1;
             if fully_resident {
                 m.board.update(|current| {
                     let Some(board) = current else { return };
-                    let Some(list) = board.lists.iter_mut().find(|list| list.id == list_id) else { return };
+                    let Some(list) = board.lists.iter_mut().find(|list| list.id == list_id) else {
+                        return;
+                    };
                     let position = list.tasks.len() as i64;
-                    list.tasks.push(Task { id: new_id, list_id, position, name: todo.name.trim().to_string(), ..Default::default() });
+                    list.tasks.push(Task {
+                        id: new_id,
+                        list_id,
+                        position,
+                        name: todo.name.trim().to_string(),
+                        ..Default::default()
+                    });
                 });
-                m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loaded += 1; st.total += 1; } });
+                m.list_state.update(|s| {
+                    if let Some(st) = s.get_mut(&list_id) {
+                        st.loaded += 1;
+                        st.total += 1;
+                    }
+                });
             }
         }
     }
-    if created == 0 { set_status(m, "could not create any split cards"); return; }
-    if fully_resident { m.board_gen.update(|g| *g = g.wrapping_add(1)); }
+    if created == 0 {
+        set_status(m, "could not create any split cards");
+        return;
+    }
+    if fully_resident {
+        m.board_gen.update(|g| *g = g.wrapping_add(1));
+    }
     let checklist_removed = matches!(crate::ipc::remove_checklist(checklist_id).await, Ok(()));
     // Re-sync the open board: metadata/counts for partially loaded lists, and a refetch of the now-extended resident prefix that replaces the optimistic stubs with full rows.
     crate::app::refresh_board(m.clone()).await;
     crate::app::refresh_task_details(m.clone(), card_id).await;
     reopen_editor(m, card_id).await;
-    set_status(m, if created == todos.len() && checklist_removed { format!("split into {created} cards") } else { format!("split into {created} of {} items — some steps failed", todos.len()) });
+    set_status(
+        m,
+        if created == todos.len() && checklist_removed {
+            format!("split into {created} cards")
+        } else {
+            format!(
+                "split into {created} of {} items — some steps failed",
+                todos.len()
+            )
+        },
+    );
 }
 
 async fn remove_checklist_flow(m: AppModel, checklist_id: i64) {
@@ -1445,7 +1764,9 @@ async fn remove_todo_flow(m: AppModel, todo_id: i64) {
 /// Persists a checklist rename. A blank name is treated as a cancel (the user
 /// cleared the field and lost focus) rather than an error.
 async fn rename_checklist_flow(m: AppModel, checklist_id: i64, name: String) {
-    if name.is_empty() { return; }
+    if name.is_empty() {
+        return;
+    }
     match crate::ipc::rename_checklist(checklist_id, name).await {
         Ok(()) => {}
         Err(e) => set_status(m, format!("could not rename checklist: {e}")),
@@ -1458,7 +1779,9 @@ async fn rename_checklist_flow(m: AppModel, checklist_id: i64, name: String) {
 
 /// Persists a checklist-item rename. A blank name is treated as a cancel.
 async fn rename_todo_flow(m: AppModel, todo_id: i64, name: String) {
-    if name.is_empty() { return; }
+    if name.is_empty() {
+        return;
+    }
     match crate::ipc::rename_todo(todo_id, name).await {
         Ok(()) => {}
         Err(e) => set_status(m, format!("could not rename checklist item: {e}")),
@@ -1469,9 +1792,21 @@ async fn rename_todo_flow(m: AppModel, todo_id: i64, name: String) {
     }
 }
 
-fn cover_button(m: AppModel, task_id: i64, attachment_id: i64, is_cover: bool, is_image: bool) -> AnyView {
-    if !is_image { return ().into_any(); }
-    let label = if is_cover { "Remove cover" } else { "Set cover" };
+fn cover_button(
+    m: AppModel,
+    task_id: i64,
+    attachment_id: i64,
+    is_cover: bool,
+    is_image: bool,
+) -> AnyView {
+    if !is_image {
+        return ().into_any();
+    }
+    let label = if is_cover {
+        "Remove cover"
+    } else {
+        "Set cover"
+    };
     let next_cover = if is_cover { None } else { Some(attachment_id) };
     view! { <button class="btn quiet" type="button" on:click=move |_| request_set_cover(m.clone(), task_id, next_cover)>{label}</button> }.into_any()
 }
@@ -1483,7 +1818,14 @@ fn request_set_cover(m: AppModel, task_id: i64, attachment_id: Option<i64>) {
 async fn set_cover_flow(m: AppModel, task_id: i64, attachment_id: Option<i64>) {
     match crate::ipc::set_card_cover(task_id, attachment_id).await {
         Ok(()) => {
-            set_status(m.clone(), if attachment_id.is_some() { "Cover selected" } else { "Cover cleared" });
+            set_status(
+                m.clone(),
+                if attachment_id.is_some() {
+                    "Cover selected"
+                } else {
+                    "Cover cleared"
+                },
+            );
             crate::app::invalidate_cover(m.clone(), task_id); // cached cover asset is stale (or gone) now
             crate::app::refresh_task_details(m.clone(), task_id).await;
             reopen_editor(m, task_id).await;
@@ -1494,7 +1836,9 @@ async fn set_cover_flow(m: AppModel, task_id: i64, attachment_id: Option<i64>) {
 
 async fn toggle_released_flow(m: AppModel, task_id: i64) {
     match crate::ipc::toggle_released(task_id).await {
-        Ok(released) => { m.edit_released.set(released); }
+        Ok(released) => {
+            m.edit_released.set(released);
+        }
         Err(e) => set_status(m, format!("could not toggle released: {e}")),
     }
     crate::app::refresh_task_details(m, task_id).await;
@@ -1506,7 +1850,11 @@ mod tests {
     use taskitty_model::Tag;
 
     fn tag(id: i64, name: &str) -> Tag {
-        Tag { id, name: name.to_string(), ..Default::default() }
+        Tag {
+            id,
+            name: name.to_string(),
+            ..Default::default()
+        }
     }
 
     #[test]

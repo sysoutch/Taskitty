@@ -26,7 +26,10 @@ fn split_intro_post(markdown: &str) -> (String, String) {
         }
         match trimmed.strip_prefix("# ") {
             Some(title) => {
-                return (title.trim().to_string(), lines.collect::<Vec<_>>().join("\n").trim().to_string())
+                return (
+                    title.trim().to_string(),
+                    lines.collect::<Vec<_>>().join("\n").trim().to_string(),
+                )
             }
             None => break, // First non-empty line is not a heading: keep the whole file as body.
         }
@@ -60,7 +63,12 @@ fn draft_post_title(note_title: &str) -> String {
 /// quietly resolves to an empty list rather than erroring on every open.
 async fn refresh_local_drafts(draft_notes: RwSignal<Vec<Note>>) -> Result<(), String> {
     let notes = crate::ipc::list_notes().await?;
-    draft_notes.set(notes.into_iter().filter(|note| is_blog_draft(&note.title)).collect());
+    draft_notes.set(
+        notes
+            .into_iter()
+            .filter(|note| is_blog_draft(&note.title))
+            .collect(),
+    );
     Ok(())
 }
 
@@ -77,7 +85,11 @@ fn local_draft_row(
     let id = note.id;
     let post_title = draft_post_title(&note.title);
     let body = note.content.clone().unwrap_or_default();
-    let snippet = body.split_whitespace().take(15).collect::<Vec<_>>().join(" ");
+    let snippet = body
+        .split_whitespace()
+        .take(15)
+        .collect::<Vec<_>>()
+        .join(" ");
     // One owned copy per owner: the title attribute, the click handler's status
     // message + editor write, and the visible label.
     let title_attr = format!("Resume \"{}\" in the editor", post_title);
@@ -119,15 +131,23 @@ async fn publish_post(
         return Err("Use an HTTPS post endpoint (or localhost while developing)".into());
     }
     let headers = web_sys::Headers::new().map_err(js_error)?;
-    headers.set("Content-Type", "application/json").map_err(js_error)?;
-    headers.set("Accept", "application/json").map_err(js_error)?;
+    headers
+        .set("Content-Type", "application/json")
+        .map_err(js_error)?;
+    headers
+        .set("Accept", "application/json")
+        .map_err(js_error)?;
     let encoded = STANDARD.encode(format!("{}:{}", username.trim(), application_password));
-    headers.set("Authorization", &format!("Basic {encoded}")).map_err(js_error)?;
+    headers
+        .set("Authorization", &format!("Basic {encoded}"))
+        .map_err(js_error)?;
     // Match URageNet Admin's post contract exactly. The server currently has
     // defaults for these fields, but deployed schemas may validate them as
     // required; omitting them caused Sequelize's opaque 500 "Validation error".
     let date = if date.trim().is_empty() {
-        js_sys::Date::new_0().to_iso_string().as_string()
+        js_sys::Date::new_0()
+            .to_iso_string()
+            .as_string()
             .ok_or("Could not create the post publication date")?
     } else {
         date.trim().to_string()
@@ -157,38 +177,70 @@ async fn publish_post(
         .as_string()
         .unwrap_or_default();
     if !response.ok() {
-        let detail = serde_json::from_str::<serde_json::Value>(&body).ok().map(|value| {
-            let summary = value.get("error").or_else(|| value.get("message"))
-                .and_then(|value| value.as_str()).unwrap_or("The server did not provide an error message");
-            let fields = value.get("details").and_then(|value| value.as_array()).map(|details| {
-                details.iter().filter_map(|detail| {
-                    let path = detail.get("path").and_then(|value| value.as_str())?;
-                    let message = detail.get("message").and_then(|value| value.as_str()).unwrap_or("is invalid");
-                    Some(format!("{path}: {message}"))
-                }).collect::<Vec<_>>().join("; ")
-            }).filter(|fields| !fields.is_empty());
-            fields.map(|fields| format!("{summary} ({fields})")).unwrap_or_else(|| summary.to_string())
-        }).unwrap_or_else(|| {
-            let trimmed = body.trim();
-            if trimmed.is_empty() { "The server did not provide an error message".to_string() }
-            else { trimmed.chars().take(500).collect() }
-        });
+        let detail = serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .map(|value| {
+                let summary = value
+                    .get("error")
+                    .or_else(|| value.get("message"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("The server did not provide an error message");
+                let fields = value
+                    .get("details")
+                    .and_then(|value| value.as_array())
+                    .map(|details| {
+                        details
+                            .iter()
+                            .filter_map(|detail| {
+                                let path = detail.get("path").and_then(|value| value.as_str())?;
+                                let message = detail
+                                    .get("message")
+                                    .and_then(|value| value.as_str())
+                                    .unwrap_or("is invalid");
+                                Some(format!("{path}: {message}"))
+                            })
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    })
+                    .filter(|fields| !fields.is_empty());
+                fields
+                    .map(|fields| format!("{summary} ({fields})"))
+                    .unwrap_or_else(|| summary.to_string())
+            })
+            .unwrap_or_else(|| {
+                let trimmed = body.trim();
+                if trimmed.is_empty() {
+                    "The server did not provide an error message".to_string()
+                } else {
+                    trimmed.chars().take(500).collect()
+                }
+            });
         return Err(format!("Publishing failed ({http_status}): {detail}"));
     }
     let response = serde_json::from_str::<serde_json::Value>(&body).ok();
-    let stored_status = response.as_ref().and_then(|value| value.get("status")).and_then(|value| value.as_str());
+    let stored_status = response
+        .as_ref()
+        .and_then(|value| value.get("status"))
+        .and_then(|value| value.as_str());
     if let Some(stored_status) = stored_status {
         if stored_status != status {
             return Err(format!("The server saved this as {stored_status}, not the requested {status}. Check the deployed URageNet post route."));
         }
     }
-    let slug = response.and_then(|value| value.get("slug").and_then(|value| value.as_str()).map(str::to_owned));
+    let slug = response.and_then(|value| {
+        value
+            .get("slug")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned)
+    });
     let label = match status.as_str() {
         "draft" => "Draft uploaded",
         "private" => "Private post published",
         _ => "Post published",
     };
-    Ok(slug.map(|slug| format!("{label} as {slug}")).unwrap_or_else(|| label.to_string()))
+    Ok(slug
+        .map(|slug| format!("{label} as {slug}"))
+        .unwrap_or_else(|| label.to_string()))
 }
 
 /// One existing post returned by a GET on the posts endpoint (card 145).
@@ -220,30 +272,42 @@ fn parse_post_list(body: &str) -> Result<Vec<ExistingPost>, String> {
     let posts = posts.ok_or_else(|| {
         "Unexpected response: expected a JSON array of posts (or { \"posts\": [...] } / { \"data\": [...] })".to_string()
     })?;
-    Ok(posts.iter().map(|post| {
-        let slug = post.get("slug")
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        let title = post.get("title")
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map(str::to_owned)
-            .or_else(|| slug.clone())
-            .unwrap_or_else(|| "(untitled)".to_string());
-        let status = post.get("status")
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        let date = post.get("date")
-            .and_then(serde_json::Value::as_str)
-            .filter(|d| !d.is_empty())
-            .map(|d| d.chars().take(10).collect::<String>());
-        // The slug only adds information when it differs from the shown title.
-        let slug = slug.filter(|s| s != &title);
-        ExistingPost { title, status, date, slug }
-    }).collect())
+    Ok(posts
+        .iter()
+        .map(|post| {
+            let slug = post
+                .get("slug")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let title = post
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned)
+                .or_else(|| slug.clone())
+                .unwrap_or_else(|| "(untitled)".to_string());
+            let status = post
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let date = post
+                .get("date")
+                .and_then(serde_json::Value::as_str)
+                .filter(|d| !d.is_empty())
+                .map(|d| d.chars().take(10).collect::<String>());
+            // The slug only adds information when it differs from the shown title.
+            let slug = slug.filter(|s| s != &title);
+            ExistingPost {
+                title,
+                status,
+                date,
+                slug,
+            }
+        })
+        .collect())
 }
 
 /// GETs the posts endpoint with the same Basic-auth application password used
@@ -262,9 +326,13 @@ async fn list_posts(
         return Err("Use an HTTPS post endpoint (or localhost while developing)".into());
     }
     let headers = web_sys::Headers::new().map_err(js_error)?;
-    headers.set("Accept", "application/json").map_err(js_error)?;
+    headers
+        .set("Accept", "application/json")
+        .map_err(js_error)?;
     let encoded = STANDARD.encode(format!("{}:{}", username.trim(), application_password));
-    headers.set("Authorization", &format!("Basic {encoded}")).map_err(js_error)?;
+    headers
+        .set("Authorization", &format!("Basic {encoded}"))
+        .map_err(js_error)?;
     let init = web_sys::RequestInit::new();
     init.set_method("GET");
     init.set_headers(&headers);
@@ -285,7 +353,8 @@ async fn list_posts(
         let detail = serde_json::from_str::<serde_json::Value>(&body)
             .ok()
             .and_then(|value| {
-                value.get("error")
+                value
+                    .get("error")
                     .or_else(|| value.get("message"))
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_string)
@@ -333,7 +402,9 @@ async fn refresh_media_library(
     for item in &list {
         if !previews.with(|p| p.contains_key(&item.id)) {
             if let Ok(Some(url)) = crate::ipc::media_preview(item.id).await {
-                previews.update(|p| { p.insert(item.id, url); });
+                previews.update(|p| {
+                    p.insert(item.id, url);
+                });
             }
         }
     }
@@ -389,45 +460,51 @@ pub fn BlogArea(m: AppModel) -> impl IntoView {
     let active_draft_id: RwSignal<Option<i64>> = RwSignal::new(None);
     // Initial load (card 71): the library is small, so one fetch per open of the
     // studio is enough; uploads and deletes refresh it afterwards.
-    leptos::task::spawn_local(async move { refresh_media_library(media_items, media_previews).await.ok(); });
+    leptos::task::spawn_local(async move {
+        refresh_media_library(media_items, media_previews)
+            .await
+            .ok();
+    });
     // Local drafts (card 69): list resumable "Blog…" notes when the studio opens.
-    leptos::task::spawn_local(async move { refresh_local_drafts(draft_notes).await.ok(); });
+    leptos::task::spawn_local(async move {
+        refresh_local_drafts(draft_notes).await.ok();
+    });
     view! { <main class="blog-view">
-        <header class="blog-head"><div><span class="eyebrow">Publishing studio</span><h2>Blog post</h2><p class="muted">Write in Markdown, inspect the rendered article, then publish directly to your configured endpoint.</p></div><div class="blog-head-meta"><span>{move || format!("{} words", content.get().split_whitespace().count())}</span><span>{move || format!("~{} min read", (content.get().split_whitespace().count().max(1) + 199) / 200)}</span></div></header>
-        <section class="blog-workbench">
-            <div class="blog-writing">
-                <label class="field blog-title-field"><span>Title</span><input placeholder="Give the post a clear title" prop:value=move || title.get() on:input=move |ev| title.set(event_target_value(&ev)) /></label>
-                <div class="blog-editor-head"><div><span class="field-label">Content</span><span class="muted small">Markdown source</span></div>{move || (title.get().trim().is_empty() && content.get().trim().is_empty()).then(|| view! { <button class="btn quiet" type="button" on:click=move |_| { let m2 = m; let (preset_title, preset_content) = split_intro_post(INTRO_POST_MARKDOWN); title.set(preset_title); content.set(preset_content); active_draft_id.set(None); show_preview.set(true); set_status(m2, "Intro post loaded from the bundled preset — edit it or clear both fields to start your own"); }>{"Start with intro post"}</button> })}<button class="btn quiet" type="button" on:click=move |_| show_preview.update(|shown| *shown = !*shown)>{move || if show_preview.get() { "Hide preview" } else { "Show preview" }}</button></div>
-                <div class="blog-editor-grid" class:single-pane=move || !show_preview.get()>
-                    <label class="blog-source"><span class="sr-only">Markdown source</span><textarea placeholder="# Start writing…\n\nUse Markdown for headings, links, lists, code, and images." prop:value=move || content.get() on:input=move |ev| content.set(event_target_value(&ev))></textarea></label>
-                    {move || show_preview.get().then(|| view! { <section class="blog-preview"><div class="preview-label">Frontend preview</div><article class="markdown-preview" inner_html=move || crate::markdown::render(&content.get())></article></section> })}
+            <header class="blog-head"><div><span class="eyebrow">Publishing studio</span><h2>Blog post</h2><p class="muted">Write in Markdown, inspect the rendered article, then publish directly to your configured endpoint.</p></div><div class="blog-head-meta"><span>{move || format!("{} words", content.get().split_whitespace().count())}</span><span>{move || format!("~{} min read", (content.get().split_whitespace().count().max(1) + 199) / 200)}</span></div></header>
+            <section class="blog-workbench">
+                <div class="blog-writing">
+                    <label class="field blog-title-field"><span>Title</span><input placeholder="Give the post a clear title" prop:value=move || title.get() on:input=move |ev| title.set(event_target_value(&ev)) /></label>
+                    <div class="blog-editor-head"><div><span class="field-label">Content</span><span class="muted small">Markdown source</span></div>{move || (title.get().trim().is_empty() && content.get().trim().is_empty()).then(|| view! { <button class="btn quiet" type="button" on:click=move |_| { let m2 = m; let (preset_title, preset_content) = split_intro_post(INTRO_POST_MARKDOWN); title.set(preset_title); content.set(preset_content); active_draft_id.set(None); show_preview.set(true); set_status(m2, "Intro post loaded from the bundled preset — edit it or clear both fields to start your own"); }>{"Start with intro post"}</button> })}<button class="btn quiet" type="button" on:click=move |_| show_preview.update(|shown| *shown = !*shown)>{move || if show_preview.get() { "Hide preview" } else { "Show preview" }}</button></div>
+                    <div class="blog-editor-grid" class:single-pane=move || !show_preview.get()>
+                        <label class="blog-source"><span class="sr-only">Markdown source</span><textarea placeholder="# Start writing…\n\nUse Markdown for headings, links, lists, code, and images." prop:value=move || content.get() on:input=move |ev| content.set(event_target_value(&ev))></textarea></label>
+                        {move || show_preview.get().then(|| view! { <section class="blog-preview"><div class="preview-label">Frontend preview</div><article class="markdown-preview" inner_html=move || crate::markdown::render(&content.get())></article></section> })}
+                    </div>
+                    <div class="blog-local-actions"><button class="btn quiet" type="button" on:click=move |_| { let m2=m; let post_title=title.get().trim().to_string(); let post_content=content.get(); if post_title.is_empty() { set_status(m2, "Blog post title is required"); return; } let active_id=active_draft_id.get(); leptos::task::spawn_local(async move { match active_id { Some(id) => match crate::ipc::save_note(id, format!("Blog draft: {post_title}"), Some(post_content)).await { Ok(()) => set_status(m2, "Local draft updated in Taskitty Notes"), Err(e) => set_status(m2, format!("Could not update local draft: {e}")), }, None => match crate::ipc::create_note(format!("Blog draft: {post_title}"), Some(post_content)).await { Ok(id) => { active_draft_id.set(Some(id)); set_status(m2, "Blog draft saved in Taskitty Notes"); }, Err(e) => set_status(m2, format!("Could not save blog draft: {e}")), }, }; refresh_local_drafts(draft_notes).await.ok(); }); }>{"Save a local Taskitty draft"}</button><span class="muted small">{"Local drafts never leave your workspace."}</span></div>
+                    <section class="blog-drafts" aria-label="Local drafts">
+                        <div class="blog-drafts-head"><span class="field-label">{"Local drafts"}</span><small>{"Notes titled \"Blog…\" — click one to resume it in the editor; saving then updates that note."}</small></div>
+                        {move || draft_notes.get().is_empty().then(|| view! { <p class="muted small blog-drafts-empty">{"No local drafts yet — save one above and it will appear here."}</p> })}
+                        {move || (!draft_notes.get().is_empty()).then(|| { let notes = draft_notes.get(); view! { <ul class="blog-draft-list">{notes.iter().map(|note| local_draft_row(note.clone(), title, content, active_draft_id, m)).collect::<Vec<_>>()}</ul> } })}
+                    </section>
                 </div>
-                <div class="blog-local-actions"><button class="btn quiet" type="button" on:click=move |_| { let m2=m; let post_title=title.get().trim().to_string(); let post_content=content.get(); if post_title.is_empty() { set_status(m2, "Blog post title is required"); return; } let active_id=active_draft_id.get(); leptos::task::spawn_local(async move { match active_id { Some(id) => match crate::ipc::save_note(id, format!("Blog draft: {post_title}"), Some(post_content)).await { Ok(()) => set_status(m2, "Local draft updated in Taskitty Notes"), Err(e) => set_status(m2, format!("Could not update local draft: {e}")), }, None => match crate::ipc::create_note(format!("Blog draft: {post_title}"), Some(post_content)).await { Ok(id) => { active_draft_id.set(Some(id)); set_status(m2, "Blog draft saved in Taskitty Notes"); }, Err(e) => set_status(m2, format!("Could not save blog draft: {e}")), }, }; refresh_local_drafts(draft_notes).await.ok(); }); }>{"Save a local Taskitty draft"}</button><span class="muted small">{"Local drafts never leave your workspace."}</span></div>
-                <section class="blog-drafts" aria-label="Local drafts">
-                    <div class="blog-drafts-head"><span class="field-label">{"Local drafts"}</span><small>{"Notes titled \"Blog…\" — click one to resume it in the editor; saving then updates that note."}</small></div>
-                    {move || draft_notes.get().is_empty().then(|| view! { <p class="muted small blog-drafts-empty">{"No local drafts yet — save one above and it will appear here."}</p> })}
-                    {move || (!draft_notes.get().is_empty()).then(|| { let notes = draft_notes.get(); view! { <ul class="blog-draft-list">{notes.iter().map(|note| local_draft_row(note.clone(), title, content, active_draft_id, m)).collect::<Vec<_>>()}</ul> } })}
-                </section>
-            </div>
-            <aside class="blog-publish-card">
-                <div class="blog-card-heading"><span class="eyebrow">Post settings</span><h3>Ready to publish</h3></div>
-                <label class="field"><span>Status</span><select on:change=move |ev| status.set(event_target_value(&ev))><option value="public">Public (everyone)</option><option value="private">Private (logged-in only)</option><option value="draft">Draft (admin only)</option></select></label>
-                <label class="field"><span>Publish date & time</span><input type="datetime-local" prop:value=move || publish_date.get() on:input=move |ev| publish_date.set(event_target_value(&ev)) /><small>{"Leave empty to publish immediately. A future public date is scheduled by URageNet."}</small></label>
-                <label class="field"><span>Cover image</span><input type="url" placeholder="https://…/cover.png" prop:value=move || image.get() on:input=move |ev| { let value = event_target_value(&ev); if !value.trim().is_empty() { selected_media.set(None); } image.set(value); } /><small>{"Optional external cover URL — or pick a reusable image from the media library below."}</small></label>
-                {move || selected_media.get().and_then(|id| media_previews.with(|p| p.get(&id).cloned())).or_else(|| (!image.get().trim().is_empty()).then(|| image.get())).map(|url| view! { <img class="blog-cover-preview" src=url alt="Cover preview" /> })}
-<section class="blog-media-library">
-    <div class="blog-media-head"><span class="field-label">Media library</span><label class="btn quiet blog-media-upload" for="blog-media-file">{move || if media_busy.get() { "Adding…" } else { "Upload image" }}</label></div>
-    <input id="blog-media-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" class="sr-only" on:change=move |ev| { let input = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()); let file = input.as_ref().and_then(|i| i.files()).and_then(|f| f.get(0)).and_then(|v| v.dyn_into::<web_sys::File>().ok()); if let Some(ref input) = input { input.set_value(""); } let Some(file) = file else { return; }; let m2 = m; leptos::task::spawn_local(async move { media_busy.set(true); let outcome: Result<(), String> = async { let data_url = crate::app::read_file_as_data_url(&file).await?; let (mime, payload) = crate::app::split_data_url(&data_url).ok_or_else(|| "could not read the image as a base64 data URL".to_string())?; if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp") { return Err(format!("Unsupported image type: {mime} — upload PNG, JPEG, GIF, or WebP")); } crate::ipc::upload_media(file.name(), payload).await?; refresh_media_library(media_items, media_previews).await?; Ok(()) }.await; match outcome { Ok(()) => set_status(m2, "Image added to the workspace media library"), Err(e) => set_status(m2, format!("Could not upload image: {e}")), } media_busy.set(false); }); } />
-    <small>{"Reusable covers stored in this workspace. Click a thumbnail to use it as the post cover; click again to deselect."}</small>
-    {move || media_items.get().is_empty().then(|| view! { <p class="muted small blog-media-empty">{"No images yet — upload one above."}</p> })}
-    {move || (!media_items.get().is_empty()).then(|| { let items = media_items.get(); view! { <div class="blog-media-grid">{items.iter().map(|item| media_library_tile(item.clone(), selected_media, media_previews, media_items, m)).collect::<Vec<_>>()}</div> } })}
-</section>
-                <button class="btn primary blog-publish-button" type="button" on:click=move |_| { let m2=m; let endpoint=endpoint.get(); let user=username.get(); let password=application_password.get(); let post_title=title.get().trim().to_string(); let post_content=content.get(); let post_status=status.get(); let post_image=image.get(); let selected_id=selected_media.get(); let post_date=publish_date.get(); if post_title.is_empty() || post_content.trim().is_empty() || user.trim().is_empty() || password.trim().is_empty() { set_status(m2, "Title, content, username, and application password are required"); return; } let verb = match post_status.as_str() { "draft" => "Uploading draft…", "private" => "Publishing private post…", _ => "Publishing post…" }; set_status(m2, verb); leptos::task::spawn_local(async move { let cover = match selected_id { Some(id) => crate::ipc::media_preview(id).await.ok().flatten().unwrap_or_else(|| post_image.clone()), None => post_image }; match publish_post(endpoint, user, password, post_title, post_content, post_status, cover, post_date).await { Ok(message) => set_status(m2, message), Err(error) => set_status(m2, error), } }); }>{move || match status.get().as_str() { "draft" => "Upload draft", "private" => "Publish privately", _ => "Publish publicly" }}</button>
-                <div class="blog-existing-posts"><button class="btn quiet blog-fetch-button" type="button" on:click=move |_| { let m2=m; let endpoint=endpoint.get(); let user=username.get(); let password=application_password.get(); if user.trim().is_empty() || password.trim().is_empty() { set_status(m2, "Username and application password are required to fetch posts"); return; } existing_posts.set(Vec::new()); fetching_posts.set(true); set_status(m2, "Fetching existing posts…"); leptos::task::spawn_local(async move { match list_posts(endpoint, user, password).await { Ok(posts) => { let count=posts.len(); existing_posts.set(posts); fetching_posts.set(false); if count == 0 { set_status(m2, "No existing posts at this endpoint") } else { let message = if count == 1 { "Fetched 1 existing post".to_string() } else { format!("Fetched {} existing posts", count) }; set_status(m2, message) } }, Err(error) => { fetching_posts.set(false); set_status(m2, error) } } });}>{move || if fetching_posts.get() { "Fetching…" } else { "Fetch existing posts" }}</button>{move || (!existing_posts.get().is_empty()).then(|| { let posts=existing_posts.get(); view! { <div class="blog-existing-label">{"Existing posts on this endpoint"}</div>{existing_posts_list(posts)} } })}</div>
-                <details class="blog-api"><summary>Connection settings</summary><p class="muted small">{"Uses HTTP Basic application-password authentication. These credentials are only kept in this open window."}</p><label class="field"><span>Posts endpoint</span><input type="url" prop:value=move || endpoint.get() on:input=move |ev| endpoint.set(event_target_value(&ev)) /></label><label class="field"><span>Username</span><input autocomplete="username" prop:value=move || username.get() on:input=move |ev| username.set(event_target_value(&ev)) /></label><label class="field"><span>Application password</span><input type="password" autocomplete="current-password" prop:value=move || application_password.get() on:input=move |ev| application_password.set(event_target_value(&ev)) /></label></details>
-            </aside>
-        </section>
-    </main> }
+                <aside class="blog-publish-card">
+                    <div class="blog-card-heading"><span class="eyebrow">Post settings</span><h3>Ready to publish</h3></div>
+                    <label class="field"><span>Status</span><select on:change=move |ev| status.set(event_target_value(&ev))><option value="public">Public (everyone)</option><option value="private">Private (logged-in only)</option><option value="draft">Draft (admin only)</option></select></label>
+                    <label class="field"><span>Publish date & time</span><input type="datetime-local" prop:value=move || publish_date.get() on:input=move |ev| publish_date.set(event_target_value(&ev)) /><small>{"Leave empty to publish immediately. A future public date is scheduled by URageNet."}</small></label>
+                    <label class="field"><span>Cover image</span><input type="url" placeholder="https://…/cover.png" prop:value=move || image.get() on:input=move |ev| { let value = event_target_value(&ev); if !value.trim().is_empty() { selected_media.set(None); } image.set(value); } /><small>{"Optional external cover URL — or pick a reusable image from the media library below."}</small></label>
+                    {move || selected_media.get().and_then(|id| media_previews.with(|p| p.get(&id).cloned())).or_else(|| (!image.get().trim().is_empty()).then(|| image.get())).map(|url| view! { <img class="blog-cover-preview" src=url alt="Cover preview" /> })}
+    <section class="blog-media-library">
+        <div class="blog-media-head"><span class="field-label">Media library</span><label class="btn quiet blog-media-upload" for="blog-media-file">{move || if media_busy.get() { "Adding…" } else { "Upload image" }}</label></div>
+        <input id="blog-media-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" class="sr-only" on:change=move |ev| { let input = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()); let file = input.as_ref().and_then(|i| i.files()).and_then(|f| f.get(0)).and_then(|v| v.dyn_into::<web_sys::File>().ok()); if let Some(ref input) = input { input.set_value(""); } let Some(file) = file else { return; }; let m2 = m; leptos::task::spawn_local(async move { media_busy.set(true); let outcome: Result<(), String> = async { let data_url = crate::app::read_file_as_data_url(&file).await?; let (mime, payload) = crate::app::split_data_url(&data_url).ok_or_else(|| "could not read the image as a base64 data URL".to_string())?; if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp") { return Err(format!("Unsupported image type: {mime} — upload PNG, JPEG, GIF, or WebP")); } crate::ipc::upload_media(file.name(), payload).await?; refresh_media_library(media_items, media_previews).await?; Ok(()) }.await; match outcome { Ok(()) => set_status(m2, "Image added to the workspace media library"), Err(e) => set_status(m2, format!("Could not upload image: {e}")), } media_busy.set(false); }); } />
+        <small>{"Reusable covers stored in this workspace. Click a thumbnail to use it as the post cover; click again to deselect."}</small>
+        {move || media_items.get().is_empty().then(|| view! { <p class="muted small blog-media-empty">{"No images yet — upload one above."}</p> })}
+        {move || (!media_items.get().is_empty()).then(|| { let items = media_items.get(); view! { <div class="blog-media-grid">{items.iter().map(|item| media_library_tile(item.clone(), selected_media, media_previews, media_items, m)).collect::<Vec<_>>()}</div> } })}
+    </section>
+                    <button class="btn primary blog-publish-button" type="button" on:click=move |_| { let m2=m; let endpoint=endpoint.get(); let user=username.get(); let password=application_password.get(); let post_title=title.get().trim().to_string(); let post_content=content.get(); let post_status=status.get(); let post_image=image.get(); let selected_id=selected_media.get(); let post_date=publish_date.get(); if post_title.is_empty() || post_content.trim().is_empty() || user.trim().is_empty() || password.trim().is_empty() { set_status(m2, "Title, content, username, and application password are required"); return; } let verb = match post_status.as_str() { "draft" => "Uploading draft…", "private" => "Publishing private post…", _ => "Publishing post…" }; set_status(m2, verb); leptos::task::spawn_local(async move { let cover = match selected_id { Some(id) => crate::ipc::media_preview(id).await.ok().flatten().unwrap_or_else(|| post_image.clone()), None => post_image }; match publish_post(endpoint, user, password, post_title, post_content, post_status, cover, post_date).await { Ok(message) => set_status(m2, message), Err(error) => set_status(m2, error), } }); }>{move || match status.get().as_str() { "draft" => "Upload draft", "private" => "Publish privately", _ => "Publish publicly" }}</button>
+                    <div class="blog-existing-posts"><button class="btn quiet blog-fetch-button" type="button" on:click=move |_| { let m2=m; let endpoint=endpoint.get(); let user=username.get(); let password=application_password.get(); if user.trim().is_empty() || password.trim().is_empty() { set_status(m2, "Username and application password are required to fetch posts"); return; } existing_posts.set(Vec::new()); fetching_posts.set(true); set_status(m2, "Fetching existing posts…"); leptos::task::spawn_local(async move { match list_posts(endpoint, user, password).await { Ok(posts) => { let count=posts.len(); existing_posts.set(posts); fetching_posts.set(false); if count == 0 { set_status(m2, "No existing posts at this endpoint") } else { let message = if count == 1 { "Fetched 1 existing post".to_string() } else { format!("Fetched {} existing posts", count) }; set_status(m2, message) } }, Err(error) => { fetching_posts.set(false); set_status(m2, error) } } });}>{move || if fetching_posts.get() { "Fetching…" } else { "Fetch existing posts" }}</button>{move || (!existing_posts.get().is_empty()).then(|| { let posts=existing_posts.get(); view! { <div class="blog-existing-label">{"Existing posts on this endpoint"}</div>{existing_posts_list(posts)} } })}</div>
+                    <details class="blog-api"><summary>Connection settings</summary><p class="muted small">{"Uses HTTP Basic application-password authentication. These credentials are only kept in this open window."}</p><label class="field"><span>Posts endpoint</span><input type="url" prop:value=move || endpoint.get() on:input=move |ev| endpoint.set(event_target_value(&ev)) /></label><label class="field"><span>Username</span><input autocomplete="username" prop:value=move || username.get() on:input=move |ev| username.set(event_target_value(&ev)) /></label><label class="field"><span>Application password</span><input type="password" autocomplete="current-password" prop:value=move || application_password.get() on:input=move |ev| application_password.set(event_target_value(&ev)) /></label></details>
+                </aside>
+            </section>
+        </main> }
 }
 
 #[cfg(test)]
@@ -483,7 +560,15 @@ mod tests {
         // A slug is only suppressed when it is byte-identical to the shown title
         // (the title-fallback case); a lowercased/hyphenated variant still adds
         // the permalink, so it stays in the row metadata.
-        assert_eq!(posts[0], ExistingPost { title: "Hello World".into(), status: Some("public".into()), date: Some("2026-09-14".into()), slug: Some("hello-world".into()) });
+        assert_eq!(
+            posts[0],
+            ExistingPost {
+                title: "Hello World".into(),
+                status: Some("public".into()),
+                date: Some("2026-09-14".into()),
+                slug: Some("hello-world".into())
+            }
+        );
         assert_eq!(posts[1].title, "Second Post");
         assert_eq!(posts[1].status.as_deref(), Some("draft"));
         assert_eq!(posts[1].date.as_deref(), Some("2026-09-20"));
@@ -511,7 +596,15 @@ mod tests {
     fn post_list_missing_fields_degrade_to_empty() {
         let posts = parse_post_list(r#"[{"title":"Bare"}]"#).expect("parses");
         assert_eq!(posts.len(), 1);
-        assert_eq!(posts[0], ExistingPost { title: "Bare".into(), status: None, date: None, slug: None });
+        assert_eq!(
+            posts[0],
+            ExistingPost {
+                title: "Bare".into(),
+                status: None,
+                date: None,
+                slug: None
+            }
+        );
 
         // No title and no slug degrades to the placeholder instead of failing.
         let untitled = parse_post_list(r#"[{"status":"draft"}]"#).expect("parses");
@@ -520,7 +613,9 @@ mod tests {
 
     #[test]
     fn post_list_empty_array_is_ok_but_unwrapped_object_fails() {
-        assert!(parse_post_list("[]").expect("empty array parses").is_empty());
+        assert!(parse_post_list("[]")
+            .expect("empty array parses")
+            .is_empty());
         assert!(parse_post_list(r#"{"foo":1}"#).is_err());
         assert!(parse_post_list("not json at all").is_err());
     }

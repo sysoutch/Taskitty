@@ -1,55 +1,128 @@
 //! Unity-style progress reporter: generated Progress report, Changelog, and
 //! Roadmap text from one IPC snapshot, with report-local filters.
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use crate::app::{event_target_value, set_status, AppModel};
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 use leptos::prelude::*;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use taskitty_model::ReportTask;
 use wasm_bindgen::{closure::Closure, JsCast};
-use crate::app::{event_target_value, set_status, AppModel};
 
 async fn load(m: AppModel, rows: WriteSignal<Vec<ReportTask>>, loaded: WriteSignal<bool>) {
     match crate::ipc::get_report_tasks().await {
-        Ok(v) => { rows.set(v); loaded.set(true); }
+        Ok(v) => {
+            rows.set(v);
+            loaded.set(true);
+        }
         Err(e) => set_status(m, format!("failed to load report: {e}")),
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ReportKind { Progress, Changelog, Roadmap }
-impl ReportKind { fn label(self) -> &'static str { match self { Self::Progress => "Progress report", Self::Changelog => "Changelog", Self::Roadmap => "Roadmap" } } }
+enum ReportKind {
+    Progress,
+    Changelog,
+    Roadmap,
+}
+impl ReportKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Progress => "Progress report",
+            Self::Changelog => "Changelog",
+            Self::Roadmap => "Roadmap",
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RoadmapDate { Added, Done, Released }
+enum RoadmapDate {
+    Added,
+    Done,
+    Released,
+}
 impl RoadmapDate {
-    fn label(self) -> &'static str { match self { Self::Added => "Added", Self::Done => "Done", Self::Released => "Released" } }
-    fn date<'a>(self, task: &'a ReportTask) -> Option<&'a str> { match self { Self::Added => task.added_datetime.as_deref(), Self::Done => task.done_datetime.as_deref(), Self::Released => task.released_datetime.as_deref() } }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Added => "Added",
+            Self::Done => "Done",
+            Self::Released => "Released",
+        }
+    }
+    fn date<'a>(self, task: &'a ReportTask) -> Option<&'a str> {
+        match self {
+            Self::Added => task.added_datetime.as_deref(),
+            Self::Done => task.done_datetime.as_deref(),
+            Self::Released => task.released_datetime.as_deref(),
+        }
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RoadmapOrder { OldestFirst, NewestFirst }
-impl RoadmapOrder { fn label(self) -> &'static str { match self { Self::OldestFirst => "Oldest first", Self::NewestFirst => "Newest first" } } }
+enum RoadmapOrder {
+    OldestFirst,
+    NewestFirst,
+}
+impl RoadmapOrder {
+    fn label(self) -> &'static str {
+        match self {
+            Self::OldestFirst => "Oldest first",
+            Self::NewestFirst => "Newest first",
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RoadmapPeriod { Hour, Day, Week, Month, Quarter }
+enum RoadmapPeriod {
+    Hour,
+    Day,
+    Week,
+    Month,
+    Quarter,
+}
 impl RoadmapPeriod {
-    fn label(self) -> &'static str { match self { Self::Hour => "Hour", Self::Day => "Day", Self::Week => "Week", Self::Month => "Month", Self::Quarter => "Quarter" } }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Hour => "Hour",
+            Self::Day => "Day",
+            Self::Week => "Week",
+            Self::Month => "Month",
+            Self::Quarter => "Quarter",
+        }
+    }
     fn key(self, date: Option<&str>) -> String {
-        let Some(raw) = date else { return "Unscheduled".into(); };
+        let Some(raw) = date else {
+            return "Unscheduled".into();
+        };
         if self == Self::Hour {
             for fmt in ["%Y-%m-%dT%H:%M:%S%.f%Z", "%Y-%m-%d %H:%M:%S%.f"] {
                 if let Ok(dt) = NaiveDateTime::parse_from_str(raw, fmt) {
-                    return format!("{:04}-{:02}-{:02} {:02}:00", dt.year(), dt.month(), dt.day(), dt.hour());
+                    return format!(
+                        "{:04}-{:02}-{:02} {:02}:00",
+                        dt.year(),
+                        dt.month(),
+                        dt.day(),
+                        dt.hour()
+                    );
                 }
             }
-            return raw.get(..13).map(|s| s.replace('T', " ")).unwrap_or_else(|| raw.to_string());
+            return raw
+                .get(..13)
+                .map(|s| s.replace('T', " "))
+                .unwrap_or_else(|| raw.to_string());
         }
-        let Some(date) = raw.get(..10) else { return "Unscheduled".into(); };
-        let Ok(date) = NaiveDate::parse_from_str(date, "%Y-%m-%d") else { return date.into(); };
+        let Some(date) = raw.get(..10) else {
+            return "Unscheduled".into();
+        };
+        let Ok(date) = NaiveDate::parse_from_str(date, "%Y-%m-%d") else {
+            return date.into();
+        };
         match self {
             Self::Hour => unreachable!("hour keys are returned above"),
             Self::Day => format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day()),
-            Self::Week => { let week = date.iso_week(); format!("{} W{:02}", week.year(), week.week()) }
+            Self::Week => {
+                let week = date.iso_week();
+                format!("{} W{:02}", week.year(), week.week())
+            }
             Self::Month => format!("{:04}-{:02}", date.year(), date.month()),
             Self::Quarter => format!("{} Q{}", date.year(), (date.month0() / 3) + 1),
         }
@@ -57,52 +130,176 @@ impl RoadmapPeriod {
 }
 
 #[derive(Clone, Default)]
-struct ReportFilter { all_boards: bool, boards: Vec<i64>, tags: Vec<String>, milestones: Vec<i64>, versions: Vec<String>, date: String, include_upcoming: bool, include_hidden_cards: bool, include_hidden_lists: bool, prefer_done_message: bool }
+struct ReportFilter {
+    all_boards: bool,
+    boards: Vec<i64>,
+    tags: Vec<String>,
+    milestones: Vec<i64>,
+    versions: Vec<String>,
+    date: String,
+    include_upcoming: bool,
+    include_hidden_cards: bool,
+    include_hidden_lists: bool,
+    prefer_done_message: bool,
+}
 impl ReportFilter {
     fn visible<'a>(&self, rows: &'a [ReportTask]) -> Vec<&'a ReportTask> {
-        rows.iter().filter(|t| (self.all_boards || self.boards.contains(&t.board_id))
-            && (self.tags.is_empty() || t.tags.iter().any(|tag| self.tags.contains(&tag.name)))
-            && (self.milestones.is_empty() || t.milestones.iter().any(|ms| self.milestones.contains(&ms.id)))
-            && (self.versions.is_empty() || t.done_in_version.as_ref().is_some_and(|v| self.versions.contains(v)) || t.released_in_version.as_ref().is_some_and(|v| self.versions.contains(v)))
-            && (self.include_hidden_cards || !t.hidden) && (self.include_hidden_lists || !t.list_hidden)
-            && (self.date.is_empty() || t.done_datetime.as_ref().is_some_and(|d| d.starts_with(&self.date)) || t.added_datetime.as_ref().is_some_and(|d| d.starts_with(&self.date)) || t.released_datetime.as_ref().is_some_and(|d| d.starts_with(&self.date)))).collect()
+        rows.iter()
+            .filter(|t| {
+                (self.all_boards || self.boards.contains(&t.board_id))
+                    && (self.tags.is_empty()
+                        || t.tags.iter().any(|tag| self.tags.contains(&tag.name)))
+                    && (self.milestones.is_empty()
+                        || t.milestones
+                            .iter()
+                            .any(|ms| self.milestones.contains(&ms.id)))
+                    && (self.versions.is_empty()
+                        || t.done_in_version
+                            .as_ref()
+                            .is_some_and(|v| self.versions.contains(v))
+                        || t.released_in_version
+                            .as_ref()
+                            .is_some_and(|v| self.versions.contains(v)))
+                    && (self.include_hidden_cards || !t.hidden)
+                    && (self.include_hidden_lists || !t.list_hidden)
+                    && (self.date.is_empty()
+                        || t.done_datetime
+                            .as_ref()
+                            .is_some_and(|d| d.starts_with(&self.date))
+                        || t.added_datetime
+                            .as_ref()
+                            .is_some_and(|d| d.starts_with(&self.date))
+                        || t.released_datetime
+                            .as_ref()
+                            .is_some_and(|d| d.starts_with(&self.date)))
+            })
+            .collect()
     }
-    fn toggle(values: &mut Vec<String>, value: String) { if let Some(i) = values.iter().position(|v| v == &value) { values.remove(i); } else { values.push(value); } }
+    fn toggle(values: &mut Vec<String>, value: String) {
+        if let Some(i) = values.iter().position(|v| v == &value) {
+            values.remove(i);
+        } else {
+            values.push(value);
+        }
+    }
 }
 
-fn version(t: &ReportTask) -> String { t.released_in_version.clone().or_else(|| t.done_in_version.clone()).filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "Unversioned".into()) }
+fn version(t: &ReportTask) -> String {
+    t.released_in_version
+        .clone()
+        .or_else(|| t.done_in_version.clone())
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "Unversioned".into())
+}
 fn tag_groups<'a>(tasks: &[&'a ReportTask]) -> BTreeMap<String, Vec<&'a ReportTask>> {
     let mut groups = BTreeMap::new();
-    for task in tasks { if task.tags.is_empty() { groups.entry("Other".into()).or_insert_with(Vec::new).push(*task); } for tag in &task.tags { groups.entry(tag.name.clone()).or_insert_with(Vec::new).push(*task); } }
+    for task in tasks {
+        if task.tags.is_empty() {
+            groups
+                .entry("Other".into())
+                .or_insert_with(Vec::new)
+                .push(*task);
+        }
+        for tag in &task.tags {
+            groups
+                .entry(tag.name.clone())
+                .or_insert_with(Vec::new)
+                .push(*task);
+        }
+    }
     groups
 }
-fn task_label(task: &ReportTask, prefer_done_message: bool) -> String { if prefer_done_message { task.done_message.clone().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| task.name.clone()) } else { task.name.clone() } }
+fn task_label(task: &ReportTask, prefer_done_message: bool) -> String {
+    if prefer_done_message {
+        task.done_message
+            .clone()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| task.name.clone())
+    } else {
+        task.name.clone()
+    }
+}
 /// Completed/released rows grouped by version string; shared by the text generator and the
 /// structured Progress preview so both stay in sync. Iterate `.rev()` for newest-first order.
-fn progress_version_groups<'a>(visible: &'a [&'a ReportTask]) -> BTreeMap<String, Vec<&'a ReportTask>> {
+fn progress_version_groups<'a>(
+    visible: &'a [&'a ReportTask],
+) -> BTreeMap<String, Vec<&'a ReportTask>> {
     let mut versions: BTreeMap<String, Vec<&'a ReportTask>> = BTreeMap::new();
-    for task in visible.iter().copied().filter(|t| t.released || t.done) { versions.entry(version(task)).or_default().push(task); }
+    for task in visible.iter().copied().filter(|t| t.released || t.done) {
+        versions.entry(version(task)).or_default().push(task);
+    }
     versions
 }
 /// Open rows (not done, not released) — the Progress report's "Upcoming" section.
-fn upcoming_tasks<'a>(visible: &'a [&'a ReportTask]) -> Vec<&'a ReportTask> { visible.iter().copied().filter(|t| !t.done && !t.released).collect() }
+fn upcoming_tasks<'a>(visible: &'a [&'a ReportTask]) -> Vec<&'a ReportTask> {
+    visible
+        .iter()
+        .copied()
+        .filter(|t| !t.done && !t.released)
+        .collect()
+}
 fn report_text(kind: ReportKind, f: &ReportFilter, rows: &[ReportTask]) -> String {
     let visible = f.visible(rows);
-    if visible.is_empty() { return format!("## Taskitty {}\n\n_No tasks match the current report filters._\n", kind.label()); }
+    if visible.is_empty() {
+        return format!(
+            "## Taskitty {}\n\n_No tasks match the current report filters._\n",
+            kind.label()
+        );
+    }
     let mut out = format!("## Taskitty {}\n\n", kind.label());
     if kind == ReportKind::Roadmap {
         out.push_str("A time-based view of work recorded in this workspace.\n");
         let mut quarters: BTreeMap<String, Vec<&ReportTask>> = BTreeMap::new();
-        for task in visible { let key = task.done_datetime.as_ref().or(task.added_datetime.as_ref()).and_then(|d| { let mut bits = d.split('-'); Some(format!("{} Q{}", bits.next()?, (bits.next()?.parse::<u32>().ok()?.saturating_sub(1) / 3) + 1)) }).unwrap_or_else(|| "Unscheduled".into()); quarters.entry(key).or_default().push(task); }
-        for (quarter, tasks) in quarters { out.push_str(&format!("\n### {quarter}\n")); for task in tasks { out.push_str(&format!("- {}\n", task_label(task, f.prefer_done_message))); } }
+        for task in visible {
+            let key = task
+                .done_datetime
+                .as_ref()
+                .or(task.added_datetime.as_ref())
+                .and_then(|d| {
+                    let mut bits = d.split('-');
+                    Some(format!(
+                        "{} Q{}",
+                        bits.next()?,
+                        (bits.next()?.parse::<u32>().ok()?.saturating_sub(1) / 3) + 1
+                    ))
+                })
+                .unwrap_or_else(|| "Unscheduled".into());
+            quarters.entry(key).or_default().push(task);
+        }
+        for (quarter, tasks) in quarters {
+            out.push_str(&format!("\n### {quarter}\n"));
+            for task in tasks {
+                out.push_str(&format!("- {}\n", task_label(task, f.prefer_done_message)));
+            }
+        }
         return out;
     }
-    if kind == ReportKind::Progress { out.push_str("Here is what has moved forward, grouped by release and area.\n"); }
+    if kind == ReportKind::Progress {
+        out.push_str("Here is what has moved forward, grouped by release and area.\n");
+    }
     let versions = progress_version_groups(&visible);
-    if versions.is_empty() { out.push_str("_No completed work matches these filters yet._\n"); }
-    for (v, tasks) in versions.into_iter().rev() { out.push_str(&format!("\n### {v}\n")); for (tag, items) in tag_groups(&tasks) { out.push_str(&format!("\n**{tag}**\n")); for task in items { out.push_str(&format!("- {}\n", task_label(task, f.prefer_done_message))); } } }
+    if versions.is_empty() {
+        out.push_str("_No completed work matches these filters yet._\n");
+    }
+    for (v, tasks) in versions.into_iter().rev() {
+        out.push_str(&format!("\n### {v}\n"));
+        for (tag, items) in tag_groups(&tasks) {
+            out.push_str(&format!("\n**{tag}**\n"));
+            for task in items {
+                out.push_str(&format!("- {}\n", task_label(task, f.prefer_done_message)));
+            }
+        }
+    }
     let upcoming = upcoming_tasks(&visible);
-    if kind == ReportKind::Progress && f.include_upcoming && !upcoming.is_empty() { out.push_str("\n### Upcoming\n"); for (tag, items) in tag_groups(&upcoming) { out.push_str(&format!("\n**{tag}**\n")); for task in items { out.push_str(&format!("- {}\n", task_label(task, f.prefer_done_message))); } } }
+    if kind == ReportKind::Progress && f.include_upcoming && !upcoming.is_empty() {
+        out.push_str("\n### Upcoming\n");
+        for (tag, items) in tag_groups(&upcoming) {
+            out.push_str(&format!("\n**{tag}**\n"));
+            for task in items {
+                out.push_str(&format!("- {}\n", task_label(task, f.prefer_done_message)));
+            }
+        }
+    }
     out
 }
 
@@ -121,7 +318,11 @@ fn roadmap_group_title(date_field: RoadmapDate, key: &str) -> String {
     }
 }
 
-fn roadmap_time_groups(tasks: Vec<ReportTask>, date_field: RoadmapDate, period: RoadmapPeriod) -> BTreeMap<String, Vec<ReportTask>> {
+fn roadmap_time_groups(
+    tasks: Vec<ReportTask>,
+    date_field: RoadmapDate,
+    period: RoadmapPeriod,
+) -> BTreeMap<String, Vec<ReportTask>> {
     let mut groups = BTreeMap::new();
     for task in tasks {
         let key = period.key(date_field.date(&task));
@@ -144,7 +345,12 @@ fn cover_image(m: &AppModel, task_id: i64, has_cover: bool) -> impl IntoView {
         leptos::task::spawn_local(async move { crate::app::load_card_cover(m, task_id).await });
     }
     // Tracked read of the shared cache: a lazy fetch landing while this row is mounted updates it in place.
-    move || match crate::app::cover_cached(m.clone(), task_id) { Some(url) if !url.is_empty() => view! { <img class="rep-cover" src=url alt="" /> }.into_any(), _ => view! {}.into_any() }
+    move || match crate::app::cover_cached(m.clone(), task_id) {
+        Some(url) if !url.is_empty() => {
+            view! { <img class="rep-cover" src=url alt="" /> }.into_any()
+        }
+        _ => view! {}.into_any(),
+    }
 }
 
 /// One Progress-report row: optional cover thumbnail plus the task label.
@@ -157,7 +363,10 @@ fn ProgressRow(m: &AppModel, task_id: i64, has_cover: bool, label: String) -> An
 /// Changelog stays plain text by design.
 fn ProgressDoc(m: &AppModel, rows: Vec<ReportTask>, filter: ReportFilter) -> AnyView {
     let visible = filter.visible(&rows);
-    if visible.is_empty() { return view! { <p class="muted">"No tasks match the current report filters."</p> }.into_any(); }
+    if visible.is_empty() {
+        return view! { <p class="muted">"No tasks match the current report filters."</p> }
+            .into_any();
+    }
     let versions = progress_version_groups(&visible);
     let completed: Vec<_> = versions.into_iter().rev().map(|(v, tasks)| {
         view! { <section class="rep-version"><h3>{v}</h3>{tag_groups(&tasks).into_iter().map(|(tag, items)| view! { <div class="rep-tag-block"><strong>{tag}</strong><ul class="rep-cover-list">{items.into_iter().map(|t| ProgressRow(m, t.id, t.cover_attachment_id.is_some(), task_label(t, filter.prefer_done_message))).collect::<Vec<_>>()}</ul></div> }).collect::<Vec<_>>()}</section> }
@@ -165,7 +374,9 @@ fn ProgressDoc(m: &AppModel, rows: Vec<ReportTask>, filter: ReportFilter) -> Any
     let upcoming = upcoming_tasks(&visible);
     let upcoming_section: AnyView = if filter.include_upcoming && !upcoming.is_empty() {
         view! { <section class="rep-version"><h3>"Upcoming"</h3>{tag_groups(&upcoming).into_iter().map(|(tag, items)| view! { <div class="rep-tag-block"><strong>{tag}</strong><ul class="rep-cover-list">{items.into_iter().map(|t| ProgressRow(m, t.id, t.cover_attachment_id.is_some(), task_label(t, filter.prefer_done_message))).collect::<Vec<_>>()}</ul></div> }).collect::<Vec<_>>()}</section> }.into_any()
-    } else { view! {}.into_any() };
+    } else {
+        view! {}.into_any()
+    };
     let completed_block: AnyView = if completed.is_empty() {
         view! { <p class="muted">"No completed work matches these filters yet."</p> }.into_any()
     } else {
@@ -207,12 +418,25 @@ struct RoadmapChip {
 impl RoadmapRow {
     /// Stable identity within one build (height-map key and `For` key). A task lands in exactly one lane group, so ids are unique across lanes.
     fn row_key(&self) -> String {
-        match self { Self::Header(key) => format!("h:{key}"), Self::Task(chip) => format!("t:{}", chip.id) }
+        match self {
+            Self::Header(key) => format!("h:{key}"),
+            Self::Task(chip) => format!("t:{}", chip.id),
+        }
     }
     /// Estimated box height in px (before top spacing), used until a measure pass replaces it.
-    fn est_box(&self) -> f32 { match self { Self::Header(_) => ROADMAP_EST_HEADER, Self::Task(_) => ROADMAP_EST_CHIP } }
+    fn est_box(&self) -> f32 {
+        match self {
+            Self::Header(_) => ROADMAP_EST_HEADER,
+            Self::Task(_) => ROADMAP_EST_CHIP,
+        }
+    }
     /// Top spacing this row contributes to the lane flow (mirrors `.roadmap-row-header`/`.roadmap-task` `margin-top`).
-    fn top_space(&self) -> f32 { match self { Self::Header(_) => ROADMAP_ROW_SPACE_HEADER, Self::Task(_) => ROADMAP_ROW_SPACE_TASK } }
+    fn top_space(&self) -> f32 {
+        match self {
+            Self::Header(_) => ROADMAP_ROW_SPACE_HEADER,
+            Self::Task(_) => ROADMAP_ROW_SPACE_TASK,
+        }
+    }
 }
 
 /// Estimated box heights in px for the two row kinds (a post-mount measure pass replaces them with real values).
@@ -220,7 +444,7 @@ impl RoadmapRow {
 /// real geometry displaces deep scroll jumps by hundreds of pixels until every row has been measured.
 /// Chip boxes run ~31px (one text line) to ~150px (with description); 88 sits near the observed average.
 const ROADMAP_EST_HEADER: f32 = 28.0; // h4 line + padding-bottom + border
-const ROADMAP_EST_CHIP: f32 = 88.0;   // .roadmap-task box at typical title + meta (+ description)
+const ROADMAP_EST_CHIP: f32 = 88.0; // .roadmap-task box at typical title + meta (+ description)
 /// Top spacing per row kind in px (must match the SCSS `margin-top` values).
 const ROADMAP_ROW_SPACE_HEADER: f32 = 12.0;
 const ROADMAP_ROW_SPACE_TASK: f32 = 7.0;
@@ -236,18 +460,58 @@ struct RoadmapLaneData {
 }
 
 /// Flatten one lane's tasks into render rows: a header per time group followed by its chips, with the active ordering applied to both groups and in-group tasks.
-fn flatten_lane(tasks: Vec<ReportTask>, date_field: RoadmapDate, task_period: RoadmapPeriod, order: RoadmapOrder) -> Vec<Arc<RoadmapRow>> {
+fn flatten_lane(
+    tasks: Vec<ReportTask>,
+    date_field: RoadmapDate,
+    task_period: RoadmapPeriod,
+    order: RoadmapOrder,
+) -> Vec<Arc<RoadmapRow>> {
     let mut out = Vec::new();
-    let mut groups: Vec<(String, Vec<ReportTask>)> = roadmap_time_groups(tasks, date_field, task_period).into_iter().collect();
-    if order == RoadmapOrder::NewestFirst { groups.reverse(); }
+    let mut groups: Vec<(String, Vec<ReportTask>)> =
+        roadmap_time_groups(tasks, date_field, task_period)
+            .into_iter()
+            .collect();
+    if order == RoadmapOrder::NewestFirst {
+        groups.reverse();
+    }
     for (group_key, mut group_tasks) in groups {
         out.push(Arc::new(RoadmapRow::Header(group_key.clone())));
-        group_tasks.sort_by(|a, b| date_field.date(a).cmp(&date_field.date(b)).then_with(|| a.name.cmp(&b.name)));
-        if order == RoadmapOrder::NewestFirst { group_tasks.reverse(); }
+        group_tasks.sort_by(|a, b| {
+            date_field
+                .date(a)
+                .cmp(&date_field.date(b))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        if order == RoadmapOrder::NewestFirst {
+            group_tasks.reverse();
+        }
         for task in group_tasks {
-            let tooltip = [task.board_name.clone(), task.list_name.clone(), date_field.date(&task).unwrap_or("No matching date").to_string()].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" / ");
-            let state: &'static str = if task.released { "released" } else if task.done { "done" } else { "planned" };
-            out.push(Arc::new(RoadmapRow::Task(RoadmapChip { id: task.id, name: task.name.clone(), tooltip, state, has_cover: task.cover_attachment_id.is_some() })));
+            let tooltip = [
+                task.board_name.clone(),
+                task.list_name.clone(),
+                date_field
+                    .date(&task)
+                    .unwrap_or("No matching date")
+                    .to_string(),
+            ]
+            .into_iter()
+            .filter(|v| !v.is_empty())
+            .collect::<Vec<_>>()
+            .join(" / ");
+            let state: &'static str = if task.released {
+                "released"
+            } else if task.done {
+                "done"
+            } else {
+                "planned"
+            };
+            out.push(Arc::new(RoadmapRow::Task(RoadmapChip {
+                id: task.id,
+                name: task.name.clone(),
+                tooltip,
+                state,
+                has_cover: task.cover_attachment_id.is_some(),
+            })));
         }
     }
     out
@@ -255,68 +519,126 @@ fn flatten_lane(tasks: Vec<ReportTask>, date_field: RoadmapDate, task_period: Ro
 
 /// Per-row outer size in px (box + own top margin) — measured boxes where known, estimates otherwise. Every row carries its top spacing so spacer sums match the rendered layout exactly at any window position. Prefix sums feed [`crate::board::compute_card_window`].
 fn roadmap_row_outers(rows: &[Arc<RoadmapRow>], heights: &HashMap<String, f32>) -> Vec<f32> {
-    rows.iter().map(|row| {
-        let box_h = heights.get(&row.row_key()).copied().unwrap_or_else(|| row.est_box());
-        box_h + row.top_space()
-    }).collect()
+    rows.iter()
+        .map(|row| {
+            let box_h = heights
+                .get(&row.row_key())
+                .copied()
+                .unwrap_or_else(|| row.est_box());
+            box_h + row.top_space()
+        })
+        .collect()
 }
 
 /// The mounted-row window for one lane at a given scroll offset (same math as board card columns).
-fn roadmap_lane_window(rows: &[Arc<RoadmapRow>], heights: &HashMap<String, f32>, scroll_top: f32, view_h: f32) -> std::ops::Range<usize> {
+fn roadmap_lane_window(
+    rows: &[Arc<RoadmapRow>],
+    heights: &HashMap<String, f32>,
+    scroll_top: f32,
+    view_h: f32,
+) -> std::ops::Range<usize> {
     crate::board::compute_card_window(&roadmap_row_outers(rows, heights), scroll_top, view_h)
 }
 
 /// The live `.roadmap-lane` scroller of `lane_key`, if one is rendered right now (re-resolved against the document — a report rebuild can replace it between scheduling and run).
 fn current_lane_scroller(lane_key: &str) -> Option<web_sys::HtmlElement> {
-    let Ok(nodes) = web_sys::window()?.document()?.query_selector_all(".roadmap-lane") else { return None };
+    let Ok(nodes) = web_sys::window()?
+        .document()?
+        .query_selector_all(".roadmap-lane")
+    else {
+        return None;
+    };
     for i in 0..nodes.length() {
         let Some(node) = nodes.item(i) else { continue };
-        let Ok(el) = node.dyn_into::<web_sys::HtmlElement>() else { continue };
-        if el.get_attribute("data-lane-key").as_deref() == Some(lane_key) { return Some(el); }
+        let Ok(el) = node.dyn_into::<web_sys::HtmlElement>() else {
+            continue;
+        };
+        if el.get_attribute("data-lane-key").as_deref() == Some(lane_key) {
+            return Some(el);
+        }
     }
     None
 }
 
 /// The live `.roadmap-canvas` scroller, if one is rendered right now.
 fn current_roadmap_canvas() -> Option<web_sys::HtmlElement> {
-    web_sys::window().and_then(|w| w.document())
-        .and_then(|d| d.query_selector(".roadmap-canvas").ok()).flatten()
+    web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.query_selector(".roadmap-canvas").ok())
+        .flatten()
         .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
 }
 
 /// Measure the mounted `.roadmap-row` boxes inside one lane; returns true when any height materially changed (settle trigger).
 fn measure_lane_rows(lane_key: &str, row_heights: RwSignal<HashMap<String, f32>>) -> bool {
-    let Some(scroller) = current_lane_scroller(lane_key).filter(|s| s.is_connected()) else { return false };
-    let Ok(nodes) = scroller.query_selector_all(".roadmap-row") else { return false };
+    let Some(scroller) = current_lane_scroller(lane_key).filter(|s| s.is_connected()) else {
+        return false;
+    };
+    let Ok(nodes) = scroller.query_selector_all(".roadmap-row") else {
+        return false;
+    };
     let mut material = false;
     for i in 0..nodes.length() {
         let Some(node) = nodes.item(i) else { continue };
-        let Ok(el) = node.dyn_into::<web_sys::HtmlElement>() else { continue };
-        let Some(key) = el.get_attribute("data-row-key") else { continue };
+        let Ok(el) = node.dyn_into::<web_sys::HtmlElement>() else {
+            continue;
+        };
+        let Some(key) = el.get_attribute("data-row-key") else {
+            continue;
+        };
         // Box only — top spacing is tracked per row kind, not measured.
         let outer = el.offset_height() as f32;
-        if row_heights.get_untracked().get(&key).is_some_and(|prev| (prev - outer).abs() <= 1.0) { continue; }
+        if row_heights
+            .get_untracked()
+            .get(&key)
+            .is_some_and(|prev| (prev - outer).abs() <= 1.0)
+        {
+            continue;
+        }
         material = true;
-        row_heights.update(|map| { map.insert(key, outer); });
+        row_heights.update(|map| {
+            map.insert(key, outer);
+        });
     }
     material
 }
 
 /// One frame after a scroll or rebuild: recompute the lane's window against its live scroller and measure freshly mounted rows (one extra pass when sizes materially changed) — the board card-column settle pattern.
-fn schedule_roadmap_lane_settle(m: AppModel, lane_key: String, rows: Arc<Vec<Arc<RoadmapRow>>>, row_heights: RwSignal<HashMap<String, f32>>) {
-    let Some(window) = web_sys::window() else { return };
+fn schedule_roadmap_lane_settle(
+    m: AppModel,
+    lane_key: String,
+    rows: Arc<Vec<Arc<RoadmapRow>>>,
+    row_heights: RwSignal<HashMap<String, f32>>,
+) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
     let callback = Closure::once_into_js(move || {
         if let Some(scroller) = current_lane_scroller(&lane_key).filter(|s| s.is_connected()) {
             let heights = row_heights.get_untracked();
-            let range = roadmap_lane_window(&rows, &heights, scroller.scroll_top() as f32, scroller.client_height().max(1) as f32);
-            m.roadmap_card_windows.update(|windows| { windows.insert(lane_key.clone(), range); });
+            let range = roadmap_lane_window(
+                &rows,
+                &heights,
+                scroller.scroll_top() as f32,
+                scroller.client_height().max(1) as f32,
+            );
+            m.roadmap_card_windows.update(|windows| {
+                windows.insert(lane_key.clone(), range);
+            });
         }
         if measure_lane_rows(&lane_key, row_heights.clone()) {
             // Sizes changed → one more window pass with exact numbers (converges: the next pass measures no change).
             if let Some(scroller) = current_lane_scroller(&lane_key).filter(|s| s.is_connected()) {
                 let heights = row_heights.get_untracked();
-                let range = roadmap_lane_window(&rows, &heights, scroller.scroll_top() as f32, scroller.client_height().max(1) as f32);
-                m.roadmap_card_windows.update(|windows| { windows.insert(lane_key.clone(), range); });
+                let range = roadmap_lane_window(
+                    &rows,
+                    &heights,
+                    scroller.scroll_top() as f32,
+                    scroller.client_height().max(1) as f32,
+                );
+                m.roadmap_card_windows.update(|windows| {
+                    windows.insert(lane_key.clone(), range);
+                });
             }
         }
     });
@@ -324,22 +646,38 @@ fn schedule_roadmap_lane_settle(m: AppModel, lane_key: String, rows: Arc<Vec<Arc
 }
 
 /// One frame after a roadmap mount/rebuild: restore the canvas horizontal offset and each lane's vertical offset captured before the rebuild, then settle every lane (recompute windows + measure mounted rows).
-fn schedule_roadmap_restore(m: AppModel, lanes: Vec<(String, Arc<Vec<Arc<RoadmapRow>>>)>, row_heights: RwSignal<HashMap<String, f32>>) {
-    let Some(window) = web_sys::window() else { return };
+fn schedule_roadmap_restore(
+    m: AppModel,
+    lanes: Vec<(String, Arc<Vec<Arc<RoadmapRow>>>)>,
+    row_heights: RwSignal<HashMap<String, f32>>,
+) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
     let callback = Closure::once_into_js(move || {
         if let Some(canvas) = current_roadmap_canvas().filter(|c| c.is_connected()) {
             let saved = m.roadmap_canvas_scroll.get_untracked();
             let max_left = canvas.scroll_width().saturating_sub(canvas.client_width());
             let target = (saved as i32).clamp(0, max_left);
-            if canvas.scroll_left() != target { canvas.set_scroll_left(target); }
+            if canvas.scroll_left() != target {
+                canvas.set_scroll_left(target);
+            }
         }
         for (lane_key, rows) in lanes {
             if let Some(scroller) = current_lane_scroller(&lane_key).filter(|s| s.is_connected()) {
-                let saved = m.roadmap_lane_scrolls.get_untracked().get(&lane_key).copied();
+                let saved = m
+                    .roadmap_lane_scrolls
+                    .get_untracked()
+                    .get(&lane_key)
+                    .copied();
                 if let Some(saved) = saved {
-                    let max_top = scroller.scroll_height().saturating_sub(scroller.client_height());
+                    let max_top = scroller
+                        .scroll_height()
+                        .saturating_sub(scroller.client_height());
                     let target = (saved as i32).clamp(0, max_top);
-                    if scroller.scroll_top() != target { scroller.set_scroll_top(target); }
+                    if scroller.scroll_top() != target {
+                        scroller.set_scroll_top(target);
+                    }
                 }
             }
             schedule_roadmap_lane_settle(m.clone(), lane_key, rows, row_heights.clone());
@@ -348,23 +686,48 @@ fn schedule_roadmap_restore(m: AppModel, lanes: Vec<(String, Arc<Vec<Arc<Roadmap
     let _ = window.request_animation_frame(callback.unchecked_ref());
 }
 
-fn RoadmapView(m: &AppModel, filter: ReportFilter, rows: Vec<ReportTask>, date_field: RoadmapDate, lane_period: RoadmapPeriod, task_period: RoadmapPeriod, order: RoadmapOrder) -> AnyView {
+fn RoadmapView(
+    m: &AppModel,
+    filter: ReportFilter,
+    rows: Vec<ReportTask>,
+    date_field: RoadmapDate,
+    lane_period: RoadmapPeriod,
+    task_period: RoadmapPeriod,
+    order: RoadmapOrder,
+) -> AnyView {
     let m = m.clone(); // owned copy for the 'static scroll/restore closures (AppModel is Copy)
     let mut groups: BTreeMap<String, Vec<ReportTask>> = BTreeMap::new();
-    for task in filter.visible(&rows) { groups.entry(lane_period.key(date_field.date(task))).or_default().push(task.clone()); }
-    if groups.is_empty() { return view! { <p class="muted">"No tasks match the current roadmap filters."</p> }.into_any(); }
+    for task in filter.visible(&rows) {
+        groups
+            .entry(lane_period.key(date_field.date(task)))
+            .or_default()
+            .push(task.clone());
+    }
+    if groups.is_empty() {
+        return view! { <p class="muted">"No tasks match the current roadmap filters."</p> }
+            .into_any();
+    }
 
-    let mut lanes: Vec<RoadmapLaneData> = groups.into_iter().map(|(key, tasks)| RoadmapLaneData {
-        task_count: tasks.len(),
-        title: roadmap_group_title(date_field, &key),
-        rows: Arc::new(flatten_lane(tasks, date_field, task_period, order)),
-        key,
-    }).collect();
+    let mut lanes: Vec<RoadmapLaneData> = groups
+        .into_iter()
+        .map(|(key, tasks)| RoadmapLaneData {
+            task_count: tasks.len(),
+            title: roadmap_group_title(date_field, &key),
+            rows: Arc::new(flatten_lane(tasks, date_field, task_period, order)),
+            key,
+        })
+        .collect();
     if order == RoadmapOrder::NewestFirst {
         // Reverse the chronological lanes; the dateless lane keeps its trailing slot (it has no time to order by).
         let mut timed = Vec::new();
         let mut rest = Vec::new();
-        for lane in lanes.drain(..) { if lane.key == "Unscheduled" { rest.push(lane); } else { timed.push(lane); } }
+        for lane in lanes.drain(..) {
+            if lane.key == "Unscheduled" {
+                rest.push(lane);
+            } else {
+                timed.push(lane);
+            }
+        }
         timed.reverse();
         lanes = timed;
         lanes.extend(rest);
@@ -373,7 +736,10 @@ fn RoadmapView(m: &AppModel, filter: ReportFilter, rows: Vec<ReportTask>, date_f
     // Measured row boxes for this build (row keys are unique across lanes); estimates cover the gap until the first measure pass.
     let row_heights = RwSignal::new(HashMap::<String, f32>::new());
     let rh_restore = row_heights.clone();
-    let restore_lanes: Vec<(String, Arc<Vec<Arc<RoadmapRow>>>)> = lanes.iter().map(|lane| (lane.key.clone(), lane.rows.clone())).collect();
+    let restore_lanes: Vec<(String, Arc<Vec<Arc<RoadmapRow>>>)> = lanes
+        .iter()
+        .map(|lane| (lane.key.clone(), lane.rows.clone()))
+        .collect();
 
     view! {
         <section class="roadmap-canvas" on:scroll=move |ev| {
@@ -396,7 +762,12 @@ fn roadmap_row_view(m: AppModel, row: Arc<RoadmapRow>) -> AnyView {
 }
 
 /// Top spacer for a lane's unmounted prefix: sums measured/estimated outer sizes of rows before the window, so scroll geometry matches the full list.
-fn roadmap_top_spacer(m: AppModel, lane_key: String, rows: Arc<Vec<Arc<RoadmapRow>>>, row_heights: RwSignal<HashMap<String, f32>>) -> AnyView {
+fn roadmap_top_spacer(
+    m: AppModel,
+    lane_key: String,
+    rows: Arc<Vec<Arc<RoadmapRow>>>,
+    row_heights: RwSignal<HashMap<String, f32>>,
+) -> AnyView {
     view! {
         {move || {
             let n = rows.len();
@@ -410,7 +781,12 @@ fn roadmap_top_spacer(m: AppModel, lane_key: String, rows: Arc<Vec<Arc<RoadmapRo
 }
 
 /// Bottom spacer for a lane's unmounted tail: same sum over rows after the window, so the scrollbar spans what the full list would occupy.
-fn roadmap_bottom_spacer(m: AppModel, lane_key: String, rows: Arc<Vec<Arc<RoadmapRow>>>, row_heights: RwSignal<HashMap<String, f32>>) -> AnyView {
+fn roadmap_bottom_spacer(
+    m: AppModel,
+    lane_key: String,
+    rows: Arc<Vec<Arc<RoadmapRow>>>,
+    row_heights: RwSignal<HashMap<String, f32>>,
+) -> AnyView {
     view! {
         {move || {
             let n = rows.len();
@@ -426,16 +802,29 @@ fn roadmap_bottom_spacer(m: AppModel, lane_key: String, rows: Arc<Vec<Arc<Roadma
 }
 
 /// The mounted rows of one lane at its current window (re-reads the window signal reactively when `For` re-runs `each`).
-fn roadmap_lane_window_items(m: AppModel, lane_key: String, rows: Arc<Vec<Arc<RoadmapRow>>>) -> Vec<Arc<RoadmapRow>> {
+fn roadmap_lane_window_items(
+    m: AppModel,
+    lane_key: String,
+    rows: Arc<Vec<Arc<RoadmapRow>>>,
+) -> Vec<Arc<RoadmapRow>> {
     let n = rows.len();
-    let w = m.roadmap_card_windows.get().get(&lane_key).cloned().unwrap_or(0..ROADMAP_INITIAL_ROWS.min(n));
+    let w = m
+        .roadmap_card_windows
+        .get()
+        .get(&lane_key)
+        .cloned()
+        .unwrap_or(0..ROADMAP_INITIAL_ROWS.min(n));
     let start = w.start.min(n);
     let end = w.end.clamp(start, n);
     rows[start..end].to_vec()
 }
 
 /// The mounted window of one lane: only rows inside the current scroll range become DOM nodes.
-fn roadmap_window_for_lane(m: AppModel, lane_key: String, rows: Arc<Vec<Arc<RoadmapRow>>>) -> AnyView {
+fn roadmap_window_for_lane(
+    m: AppModel,
+    lane_key: String,
+    rows: Arc<Vec<Arc<RoadmapRow>>>,
+) -> AnyView {
     // Closures live outside `view!` because the macro's HTML parser mis-handles bare generics in attribute values.
     let key_fn = |row: &Arc<RoadmapRow>| row.row_key();
     let children_fn = move |row: Arc<RoadmapRow>| roadmap_row_view(m.clone(), row);
@@ -445,15 +834,25 @@ fn roadmap_window_for_lane(m: AppModel, lane_key: String, rows: Arc<Vec<Arc<Road
             key=key_fn
             children=children_fn
         />
-    }.into_any()
+    }
+    .into_any()
 }
 
-fn RoadmapLane(m: AppModel, lane: RoadmapLaneData, row_heights: RwSignal<HashMap<String, f32>>) -> AnyView {
+fn RoadmapLane(
+    m: AppModel,
+    lane: RoadmapLaneData,
+    row_heights: RwSignal<HashMap<String, f32>>,
+) -> AnyView {
     let title = lane.title;
     let count = lane.task_count;
     // Separate clones per consumer — the `on:scroll` move-closure and the child views each own their copy.
     let key_attr = lane.key.clone();
-    let (m_scroll, key_scroll, rows_scroll, rh_scroll) = (m.clone(), lane.key.clone(), lane.rows.clone(), row_heights.clone());
+    let (m_scroll, key_scroll, rows_scroll, rh_scroll) = (
+        m.clone(),
+        lane.key.clone(),
+        lane.rows.clone(),
+        row_heights.clone(),
+    );
     view! {
         <section class="roadmap-quarter">
             <header><h3>{title}</h3><span class="count">{count}</span></header>
@@ -478,7 +877,13 @@ fn RoadmapLane(m: AppModel, lane: RoadmapLaneData, row_heights: RwSignal<HashMap
 pub fn ReportArea(m: AppModel) -> impl IntoView {
     let (rows, set_rows) = signal::<Vec<ReportTask>>(Vec::new());
     let (loaded, set_loaded) = signal(false);
-    let filter = RwSignal::new(ReportFilter { all_boards: true, include_upcoming: true, include_hidden_cards: true, include_hidden_lists: true, ..Default::default() });
+    let filter = RwSignal::new(ReportFilter {
+        all_boards: true,
+        include_upcoming: true,
+        include_hidden_cards: true,
+        include_hidden_lists: true,
+        ..Default::default()
+    });
     let kind = RwSignal::new(ReportKind::Progress);
     let source = RwSignal::new(false);
     let draft = RwSignal::new(String::new());
@@ -492,13 +897,46 @@ pub fn ReportArea(m: AppModel) -> impl IntoView {
         {move || { let now = rows.get(); if !loaded.get() && now.is_empty() { return view! { <p class="muted">"Loading report..."</p> }.into_any(); } let shown = filter.get().visible(&now); let total = shown.len(); let done = shown.iter().filter(|t| t.done).count(); let released = shown.iter().filter(|t| t.released).count(); let pct = if total == 0 { 0. } else { (done as f64 / total as f64 * 100.).round() }; let report_kind = kind.get(); let generated = report_text(report_kind, &filter.get(), &now); if !source.get() { draft.set(generated.clone()); } let roadmap_controls = if report_kind == ReportKind::Roadmap && !source.get() { RoadmapControls(roadmap_date, roadmap_lane_period, roadmap_task_period, roadmap_order) } else { view! {}.into_any() }; if source.get() { view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone())}<section class="rep-document"><textarea class="rep-editor" prop:value=move || draft.get() on:input=move |ev| draft.set(event_target_value(&ev))></textarea></section></> }.into_any() } else { let preview = match report_kind { ReportKind::Roadmap => RoadmapView(&m, filter.get(), now.clone(), roadmap_date.get(), roadmap_lane_period.get(), roadmap_task_period.get(), roadmap_order.get()), ReportKind::Progress => ProgressDoc(&m, now.clone(), filter.get()), ReportKind::Changelog => MarkdownPreview(generated) }; view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone())}{roadmap_controls}<section class="rep-document roadmap-document">{preview}</section></> }.into_any() } }}
     </main> }
 }
-fn RoadmapControls(date: RwSignal<RoadmapDate>, lane_period: RwSignal<RoadmapPeriod>, task_period: RwSignal<RoadmapPeriod>, order: RwSignal<RoadmapOrder>) -> AnyView {
+fn RoadmapControls(
+    date: RwSignal<RoadmapDate>,
+    lane_period: RwSignal<RoadmapPeriod>,
+    task_period: RwSignal<RoadmapPeriod>,
+    order: RwSignal<RoadmapOrder>,
+) -> AnyView {
     view! { <div class="roadmap-controls"><span class="muted">"Date:"</span>{[RoadmapDate::Added, RoadmapDate::Done, RoadmapDate::Released].into_iter().map(|value| view! { <button class="chip" class:active=move || date.get() == value type="button" on:click=move |_| date.set(value)>{value.label()}</button> }).collect::<Vec<_>>()}<span class="muted">"Timeline:"</span>{[RoadmapPeriod::Hour, RoadmapPeriod::Day, RoadmapPeriod::Week, RoadmapPeriod::Month, RoadmapPeriod::Quarter].into_iter().map(|value| view! { <button class="chip" class:active=move || lane_period.get() == value type="button" on:click=move |_| lane_period.set(value)>{value.label()}</button> }).collect::<Vec<_>>()}<span class="muted">"Tasks:"</span>{[RoadmapPeriod::Hour, RoadmapPeriod::Day, RoadmapPeriod::Week, RoadmapPeriod::Month, RoadmapPeriod::Quarter].into_iter().map(|value| view! { <button class="chip" class:active=move || task_period.get() == value type="button" on:click=move |_| task_period.set(value)>{value.label()}</button> }).collect::<Vec<_>>()}<span class="muted">"Order:"</span>{[RoadmapOrder::OldestFirst, RoadmapOrder::NewestFirst].into_iter().map(|value| view! { <button class="chip" class:active=move || order.get() == value type="button" on:click=move |_| order.set(value)>{value.label()}</button> }).collect::<Vec<_>>()}</div> }.into_any()
 }
-fn kind_button(kind: RwSignal<ReportKind>, value: ReportKind) -> impl IntoView { view! { <button class=move || if kind.get() == value { "btn rep-tab active" } else { "btn quiet rep-tab" } type="button" on:click=move |_| kind.set(value)>{value.label()}</button> } }
+fn kind_button(kind: RwSignal<ReportKind>, value: ReportKind) -> impl IntoView {
+    view! { <button class=move || if kind.get() == value { "btn rep-tab active" } else { "btn quiet rep-tab" } type="button" on:click=move |_| kind.set(value)>{value.label()}</button> }
+}
 fn ReportFilters(filter: RwSignal<ReportFilter>, rows: Vec<ReportTask>) -> AnyView {
-    let mut boards: Vec<_> = rows.iter().map(|t| (t.board_id, t.board_name.clone())).collect(); boards.sort(); boards.dedup(); let ids: Vec<_> = boards.iter().map(|(id, _)| *id).collect();
-    let mut tags: Vec<_> = rows.iter().flat_map(|t| t.tags.iter().map(|tag| tag.name.clone())).collect(); tags.sort(); tags.dedup(); let mut milestones: Vec<(i64, String)> = rows.iter().flat_map(|t| t.milestones.iter()).map(|ms| (ms.id, ms.name.clone())).collect(); milestones.sort_by(|a, b| a.1.cmp(&b.1)); milestones.dedup_by(|a, b| a.0 == b.0); let mut versions: Vec<_> = rows.iter().flat_map(|t| [t.done_in_version.clone(), t.released_in_version.clone()]).flatten().filter(|v| !v.is_empty()).collect(); versions.sort(); versions.dedup();
+    let mut boards: Vec<_> = rows
+        .iter()
+        .map(|t| (t.board_id, t.board_name.clone()))
+        .collect();
+    boards.sort();
+    boards.dedup();
+    let ids: Vec<_> = boards.iter().map(|(id, _)| *id).collect();
+    let mut tags: Vec<_> = rows
+        .iter()
+        .flat_map(|t| t.tags.iter().map(|tag| tag.name.clone()))
+        .collect();
+    tags.sort();
+    tags.dedup();
+    let mut milestones: Vec<(i64, String)> = rows
+        .iter()
+        .flat_map(|t| t.milestones.iter())
+        .map(|ms| (ms.id, ms.name.clone()))
+        .collect();
+    milestones.sort_by(|a, b| a.1.cmp(&b.1));
+    milestones.dedup_by(|a, b| a.0 == b.0);
+    let mut versions: Vec<_> = rows
+        .iter()
+        .flat_map(|t| [t.done_in_version.clone(), t.released_in_version.clone()])
+        .flatten()
+        .filter(|v| !v.is_empty())
+        .collect();
+    versions.sort();
+    versions.dedup();
     view! { <details class="rep-filters"><summary>"Report filters"</summary><div class="rep-filter-grid">
         <section><h4>"Boards"</h4><div class="chips"><button class="chip" class:active=move || filter.get().all_boards type="button" on:click=move |_| filter.update(|f| { f.all_boards = true; f.boards.clear(); })>"All"</button>{boards.into_iter().map(|(id, name)| { let all = ids.clone(); view! { <button class="chip" class:active=move || !filter.get().all_boards && filter.get().boards.contains(&id) type="button" on:click=move |_| filter.update(|f| { if f.all_boards { f.all_boards = false; f.boards = all.iter().copied().filter(|x| *x != id).collect(); } else if let Some(i) = f.boards.iter().position(|x| *x == id) { f.boards.remove(i); } else { f.boards.push(id); } })>{name}</button> }}).collect::<Vec<_>>()}</div></section>
         <section><h4>"Tags"</h4><div class="chips">{tags.into_iter().map(|name| { let value = name.clone(); let active_value = value.clone(); view! { <button class="chip" class:active=move || filter.get().tags.contains(&active_value) type="button" on:click=move |_| filter.update(|f| ReportFilter::toggle(&mut f.tags, value.clone()))>{name}</button> }}).collect::<Vec<_>>()}</div></section>
@@ -512,44 +950,110 @@ fn ReportFilters(filter: RwSignal<ReportFilter>, rows: Vec<ReportTask>) -> AnyVi
 mod tests {
     use super::*;
 
-    fn task(id: i64) -> ReportTask { ReportTask { id, board_id: 1, name: format!("Task {id}"), ..Default::default() } }
+    fn task(id: i64) -> ReportTask {
+        ReportTask {
+            id,
+            board_id: 1,
+            name: format!("Task {id}"),
+            ..Default::default()
+        }
+    }
 
     #[test]
     fn report_filters_by_milestone_id_with_any_of_semantics() {
         let mut linked = task(1);
-        linked.milestones.push(taskitty_model::Milestone { id: 7, name: "v1.0".into(), ..Default::default() });
-        linked.milestones.push(taskitty_model::Milestone { id: 8, name: "Beta".into(), ..Default::default() });
+        linked.milestones.push(taskitty_model::Milestone {
+            id: 7,
+            name: "v1.0".into(),
+            ..Default::default()
+        });
+        linked.milestones.push(taskitty_model::Milestone {
+            id: 8,
+            name: "Beta".into(),
+            ..Default::default()
+        });
         let mut other = task(2);
         // Same display name as a milestone on another card, but a different id.
-        other.milestones.push(taskitty_model::Milestone { id: 9, name: "v1.0".into(), ..Default::default() });
+        other.milestones.push(taskitty_model::Milestone {
+            id: 9,
+            name: "v1.0".into(),
+            ..Default::default()
+        });
         let bare = task(3);
         let rows = vec![linked, other, bare];
 
         // Empty selection disables the section (all rows visible).
-        assert_eq!(ReportFilter { all_boards: true, ..Default::default() }.visible(&rows).len(), 3);
+        assert_eq!(
+            ReportFilter {
+                all_boards: true,
+                ..Default::default()
+            }
+            .visible(&rows)
+            .len(),
+            3
+        );
         // Any-of semantics match by id.
-        let f = ReportFilter { all_boards: true, milestones: vec![8], ..Default::default() };
-        assert_eq!(f.visible(&rows).iter().map(|t| t.id).collect::<Vec<_>>(), vec![1]);
+        let f = ReportFilter {
+            all_boards: true,
+            milestones: vec![8],
+            ..Default::default()
+        };
+        assert_eq!(
+            f.visible(&rows).iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![1]
+        );
         // A same-named milestone with a different id does not match.
-        let f = ReportFilter { all_boards: true, milestones: vec![9], ..Default::default() };
-        assert_eq!(f.visible(&rows).iter().map(|t| t.id).collect::<Vec<_>>(), vec![2]);
+        let f = ReportFilter {
+            all_boards: true,
+            milestones: vec![9],
+            ..Default::default()
+        };
+        assert_eq!(
+            f.visible(&rows).iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![2]
+        );
     }
 
     #[test]
     fn report_filters_honor_hidden_cards_lists_and_versions() {
-        let mut visible = task(1); visible.done_in_version = Some("v1".into());
-        let mut hidden_card = task(2); hidden_card.hidden = true; hidden_card.done_in_version = Some("v1".into());
-        let mut hidden_list = task(3); hidden_list.list_hidden = true; hidden_list.done_in_version = Some("v2".into());
+        let mut visible = task(1);
+        visible.done_in_version = Some("v1".into());
+        let mut hidden_card = task(2);
+        hidden_card.hidden = true;
+        hidden_card.done_in_version = Some("v1".into());
+        let mut hidden_list = task(3);
+        hidden_list.list_hidden = true;
+        hidden_list.done_in_version = Some("v2".into());
         let rows = vec![visible, hidden_card, hidden_list];
-        let filter = ReportFilter { all_boards: true, include_hidden_cards: false, include_hidden_lists: false, versions: vec!["v1".into()], ..Default::default() };
-        assert_eq!(filter.visible(&rows).iter().map(|t| t.id).collect::<Vec<_>>(), vec![1]);
+        let filter = ReportFilter {
+            all_boards: true,
+            include_hidden_cards: false,
+            include_hidden_lists: false,
+            versions: vec!["v1".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            filter
+                .visible(&rows)
+                .iter()
+                .map(|t| t.id)
+                .collect::<Vec<_>>(),
+            vec![1]
+        );
     }
 
     #[test]
     fn progress_text_includes_upcoming_only_when_requested() {
         let rows = vec![task(1)];
-        let yes = ReportFilter { all_boards: true, include_upcoming: true, ..Default::default() };
-        let no = ReportFilter { all_boards: true, ..Default::default() };
+        let yes = ReportFilter {
+            all_boards: true,
+            include_upcoming: true,
+            ..Default::default()
+        };
+        let no = ReportFilter {
+            all_boards: true,
+            ..Default::default()
+        };
         assert!(report_text(ReportKind::Progress, &yes, &rows).contains("Upcoming"));
         assert!(!report_text(ReportKind::Progress, &no, &rows).contains("Upcoming"));
     }
@@ -560,25 +1064,51 @@ mod tests {
         item.added_datetime = Some("2026-01-04T00:00:00.000Z".into());
         item.done_datetime = Some("2026-02-05T00:00:00.000Z".into());
         item.released_datetime = Some("2026-03-06T00:00:00.000Z".into());
-        assert_eq!(RoadmapPeriod::Month.key(RoadmapDate::Added.date(&item)), "2026-01");
-        assert_eq!(RoadmapPeriod::Month.key(RoadmapDate::Done.date(&item)), "2026-02");
-        assert_eq!(RoadmapPeriod::Month.key(RoadmapDate::Released.date(&item)), "2026-03");
+        assert_eq!(
+            RoadmapPeriod::Month.key(RoadmapDate::Added.date(&item)),
+            "2026-01"
+        );
+        assert_eq!(
+            RoadmapPeriod::Month.key(RoadmapDate::Done.date(&item)),
+            "2026-02"
+        );
+        assert_eq!(
+            RoadmapPeriod::Month.key(RoadmapDate::Released.date(&item)),
+            "2026-03"
+        );
     }
 
     #[test]
     fn roadmap_group_titles_identify_the_selected_timestamp() {
-        assert_eq!(roadmap_group_title(RoadmapDate::Done, "2026 Q1"), "Completed · 2026 Q1");
-        assert_eq!(roadmap_group_title(RoadmapDate::Done, "Unscheduled"), "No completion date");
+        assert_eq!(
+            roadmap_group_title(RoadmapDate::Done, "2026 Q1"),
+            "Completed · 2026 Q1"
+        );
+        assert_eq!(
+            roadmap_group_title(RoadmapDate::Done, "Unscheduled"),
+            "No completion date"
+        );
     }
 
     #[test]
     fn roadmap_groups_quarterly_lanes_into_weekly_task_groups() {
-        let mut first = task(1); first.done_datetime = Some("2026-02-02T00:00:00.000Z".into());
-        let mut second = task(2); second.done_datetime = Some("2026-02-03T00:00:00.000Z".into());
-        let mut third = task(3); third.done_datetime = Some("2026-02-09T00:00:00.000Z".into());
-        let quarter_groups = roadmap_time_groups(vec![first.clone(), second.clone(), third.clone()], RoadmapDate::Done, RoadmapPeriod::Quarter);
+        let mut first = task(1);
+        first.done_datetime = Some("2026-02-02T00:00:00.000Z".into());
+        let mut second = task(2);
+        second.done_datetime = Some("2026-02-03T00:00:00.000Z".into());
+        let mut third = task(3);
+        third.done_datetime = Some("2026-02-09T00:00:00.000Z".into());
+        let quarter_groups = roadmap_time_groups(
+            vec![first.clone(), second.clone(), third.clone()],
+            RoadmapDate::Done,
+            RoadmapPeriod::Quarter,
+        );
         assert_eq!(quarter_groups["2026 Q1"].len(), 3);
-        let week_groups = roadmap_time_groups(vec![first, second, third], RoadmapDate::Done, RoadmapPeriod::Week);
+        let week_groups = roadmap_time_groups(
+            vec![first, second, third],
+            RoadmapDate::Done,
+            RoadmapPeriod::Week,
+        );
         assert_eq!(week_groups["2026 W06"].len(), 2);
         assert_eq!(week_groups["2026 W07"].len(), 1);
     }
@@ -590,14 +1120,27 @@ mod tests {
         let next_hour = Some("2026-02-02T09:00:00.000Z");
         let next_day = Some("2026-02-03T08:15:00.000Z");
         assert_eq!(RoadmapPeriod::Hour.key(morning), "2026-02-02 08:00");
-        assert_eq!(RoadmapPeriod::Hour.key(same_hour), RoadmapPeriod::Hour.key(morning));
-        assert_ne!(RoadmapPeriod::Hour.key(next_hour), RoadmapPeriod::Hour.key(morning));
+        assert_eq!(
+            RoadmapPeriod::Hour.key(same_hour),
+            RoadmapPeriod::Hour.key(morning)
+        );
+        assert_ne!(
+            RoadmapPeriod::Hour.key(next_hour),
+            RoadmapPeriod::Hour.key(morning)
+        );
         assert_eq!(RoadmapPeriod::Day.key(morning), "2026-02-02");
         assert_eq!(RoadmapPeriod::Day.key(next_day), "2026-02-03");
-        let mut first = task(1); first.done_datetime = Some("2026-02-02T08:15:00.000Z".into());
-        let mut second = task(2); second.done_datetime = Some("2026-02-02T08:59:00.000Z".into());
-        let mut third = task(3); third.done_datetime = Some("2026-02-02T09:15:00.000Z".into());
-        let hour_groups = roadmap_time_groups(vec![first, second, third], RoadmapDate::Done, RoadmapPeriod::Hour);
+        let mut first = task(1);
+        first.done_datetime = Some("2026-02-02T08:15:00.000Z".into());
+        let mut second = task(2);
+        second.done_datetime = Some("2026-02-02T08:59:00.000Z".into());
+        let mut third = task(3);
+        third.done_datetime = Some("2026-02-02T09:15:00.000Z".into());
+        let hour_groups = roadmap_time_groups(
+            vec![first, second, third],
+            RoadmapDate::Done,
+            RoadmapPeriod::Hour,
+        );
         assert_eq!(hour_groups["2026-02-02 08:00"].len(), 2);
         assert_eq!(hour_groups["2026-02-02 09:00"].len(), 1);
     }

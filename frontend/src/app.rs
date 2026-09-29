@@ -8,7 +8,12 @@
 use std::collections::{HashMap, HashSet};
 
 use leptos::prelude::*;
-use lucide_leptos::{CalendarDays, ChartColumn, Check, ChevronDown, ChevronRight, CircleAlert, CircleQuestionMark, ClipboardCheck, Copy, Ellipsis, FileText, Flag, Folder, FolderKanban, GitBranch, House, Lightbulb, ListTodo, Maximize, Minus, Moon, Network, Pin, PinOff, Save, Settings, StickyNote, Sun, Tag, TrendingUp, X};
+use lucide_leptos::{
+    CalendarDays, ChartColumn, Check, ChevronDown, ChevronRight, CircleAlert, CircleQuestionMark,
+    ClipboardCheck, Copy, Ellipsis, FileText, Flag, Folder, FolderKanban, GitBranch, House,
+    Lightbulb, ListTodo, Maximize, Minus, Moon, Network, Pin, PinOff, Save, Settings, StickyNote,
+    Sun, Tag, TrendingUp, X,
+};
 use taskitty_model::{Board, Member, MilestoneCategory, Note, Task};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue}; // for timers and `.dyn_ref()` downcasts
 
@@ -64,10 +69,17 @@ pub enum RenameTarget {
 /// ephemeral: opening them must never trap focus or leave stale controls over
 /// another workspace surface.
 fn close_open_popovers() {
-    let Some(document) = web_sys::window().and_then(|window| window.document()) else { return; };
-    let Ok(popovers) = document.query_selector_all("details.dismiss-on-outside[open]") else { return; };
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return;
+    };
+    let Ok(popovers) = document.query_selector_all("details.dismiss-on-outside[open]") else {
+        return;
+    };
     for index in 0..popovers.length() {
-        if let Some(element) = popovers.item(index).and_then(|node| node.dyn_into::<web_sys::Element>().ok()) {
+        if let Some(element) = popovers
+            .item(index)
+            .and_then(|node| node.dyn_into::<web_sys::Element>().ok())
+        {
             let _ = element.remove_attribute("open");
         }
     }
@@ -163,9 +175,16 @@ pub struct CoverEntry {
 /// (they panic at runtime), so the browser clock is used there instead.
 pub fn now_ms() -> u64 {
     #[cfg(target_arch = "wasm32")]
-    { js_sys::Date::now() as u64 }
+    {
+        js_sys::Date::now() as u64
+    }
     #[cfg(not(target_arch = "wasm32"))]
-    { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    }
 }
 
 /// Open card context menu state for the stable app-root overlay (task 148). The menu renders outside the keyed card subtree so lazy list remounts cannot detach it mid-interaction.
@@ -450,7 +469,8 @@ fn set_status_for(m: AppModel, msg: String, timeout_ms: i32) {
     // target can never surface next to an unrelated toast.
     m.move_notice.set(None);
     m.status.set(msg);
-    m.status_gen.update(|generation| *generation = generation.wrapping_add(1));
+    m.status_gen
+        .update(|generation| *generation = generation.wrapping_add(1));
     let generation = m.status_gen.get_untracked();
     if let Some(window) = web_sys::window() {
         let callback = Closure::once_into_js(move || {
@@ -504,13 +524,22 @@ pub fn image_extension(mime: &str) -> &'static str {
 
 /// A sensible file name for a pasted image — clipboard images carry no user-visible name.
 pub fn pasted_image_name(mime: &str) -> String {
-    format!("pasted-image-{}.{}", chrono::Utc::now().timestamp(), image_extension(mime))
+    format!(
+        "pasted-image-{}.{}",
+        chrono::Utc::now().timestamp(),
+        image_extension(mime)
+    )
 }
 
 /// File name for one image of a multi-paste batch (card 122): appends `-N` before
 /// the extension so images pasted in the same second stay distinct.
 pub fn pasted_image_name_seq(mime: &str, seq: usize) -> String {
-    format!("pasted-image-{}-{}.{}", chrono::Utc::now().timestamp(), seq, image_extension(mime))
+    format!(
+        "pasted-image-{}-{}.{}",
+        chrono::Utc::now().timestamp(),
+        seq,
+        image_extension(mime)
+    )
 }
 
 /// Reloads the sidebar summaries.
@@ -523,11 +552,16 @@ pub async fn refresh_boards(m: AppModel) -> Result<(), String> {
 /// Group ids under `root` including `root` itself (card 171). The sidebar's
 /// workspace-group filter matches workspaces filed in the picked folder or any
 /// of its subfolders, mirroring the nested group trees of the Workspaces view.
-pub fn group_subtree_ids(groups: &[crate::ipc::WorkspaceGroup], root: i64) -> std::collections::HashSet<i64> {
+pub fn group_subtree_ids(
+    groups: &[crate::ipc::WorkspaceGroup],
+    root: i64,
+) -> std::collections::HashSet<i64> {
     let mut ids = std::collections::HashSet::new();
     let mut stack = vec![root];
     while let Some(id) = stack.pop() {
-        if !ids.insert(id) { continue; } // cycle guard: a group can never be its own ancestor, but stay safe
+        if !ids.insert(id) {
+            continue;
+        } // cycle guard: a group can never be its own ancestor, but stay safe
         for g in groups.iter().filter(|g| g.parent_id == Some(id)) {
             stack.push(g.id);
         }
@@ -558,7 +592,10 @@ pub fn workspaces_for_group_filter(
 /// Effective sidebar group filter (card 171): the stored selection unless its
 /// group no longer exists (deleted via the Workspaces view), which falls back
 /// to "all groups" instead of hiding every workspace.
-pub fn effective_group_filter(groups: &[crate::ipc::WorkspaceGroup], filter: Option<i64>) -> Option<i64> {
+pub fn effective_group_filter(
+    groups: &[crate::ipc::WorkspaceGroup],
+    filter: Option<i64>,
+) -> Option<i64> {
     filter.filter(|id| groups.iter().any(|g| g.id == *id))
 }
 
@@ -566,7 +603,9 @@ pub fn effective_group_filter(groups: &[crate::ipc::WorkspaceGroup], filter: Opt
 /// native select offers. Keep registry order within each level and include
 /// malformed/orphaned entries at the end so a bad registry can never make a
 /// workspace group impossible to select.
-pub fn workspace_group_picker_entries(groups: &[crate::ipc::WorkspaceGroup]) -> Vec<(crate::ipc::WorkspaceGroup, usize)> {
+pub fn workspace_group_picker_entries(
+    groups: &[crate::ipc::WorkspaceGroup],
+) -> Vec<(crate::ipc::WorkspaceGroup, usize)> {
     fn visit(
         groups: &[crate::ipc::WorkspaceGroup],
         parent_id: Option<i64>,
@@ -575,7 +614,9 @@ pub fn workspace_group_picker_entries(groups: &[crate::ipc::WorkspaceGroup]) -> 
         out: &mut Vec<(crate::ipc::WorkspaceGroup, usize)>,
     ) {
         for group in groups.iter().filter(|group| group.parent_id == parent_id) {
-            if !seen.insert(group.id) { continue; }
+            if !seen.insert(group.id) {
+                continue;
+            }
             out.push((group.clone(), depth));
             visit(groups, Some(group.id), depth + 1, seen, out);
         }
@@ -587,7 +628,9 @@ pub fn workspace_group_picker_entries(groups: &[crate::ipc::WorkspaceGroup]) -> 
     // Registry writes reject cycles, but keep the selector recoverable if an
     // older hand-edited registry contains one or a missing parent id.
     for group in groups {
-        if seen.insert(group.id) { out.push((group.clone(), 0)); }
+        if seen.insert(group.id) {
+            out.push((group.clone(), 0));
+        }
     }
     out
 }
@@ -765,7 +808,12 @@ pub async fn rename_group_flow(m: AppModel, id: i64, name: String) {
 /// Updates a group's optional display style (icon + color) shown on its head.
 /// Each argument is tri-state: `None` leaves that field untouched, an empty
 /// string clears it (card 180).
-pub async fn set_group_style_flow(m: AppModel, id: i64, icon: Option<String>, color: Option<String>) {
+pub async fn set_group_style_flow(
+    m: AppModel,
+    id: i64,
+    icon: Option<String>,
+    color: Option<String>,
+) {
     match crate::ipc::set_workspace_group_style(id, icon, color).await {
         Ok(group) => {
             refresh_workspaces(m).await;
@@ -829,16 +877,28 @@ pub async fn toggle_favorite_flow(m: AppModel, path: String) {
 /// browsers/desktops don't drop rapid programmatic downloads.
 pub async fn export_workspace_markdown_flow(m: AppModel, path: String) {
     match crate::ipc::export_workspace_markdown(&path).await {
-        Ok(files) if files.is_empty() => set_status(m, "no Markdown files to export (workspace has no boards)".to_string()),
+        Ok(files) if files.is_empty() => set_status(
+            m,
+            "no Markdown files to export (workspace has no boards)".to_string(),
+        ),
         Ok(files) => {
             // Multi-file exports can pause on the browser's automatic-downloads
             // permission prompt (desktop WebView2 / Chromium), so keep a visible
             // hint up while the sequential download loop runs; the completion
             // toast below replaces it.
             if files.len() > 1 {
-                set_busy_status(m, format!("Downloading {} Markdown files… (allow multiple downloads if prompted)", files.len()));
+                set_busy_status(
+                    m,
+                    format!(
+                        "Downloading {} Markdown files… (allow multiple downloads if prompted)",
+                        files.len()
+                    ),
+                );
             }
-            if crate::board::download_files_sequential(&files).await.is_ok() {
+            if crate::board::download_files_sequential(&files)
+                .await
+                .is_ok()
+            {
                 set_status(m, format!("{} Markdown file(s) downloaded", files.len()));
             } else {
                 set_status(m, "could not start markdown download".to_string());
@@ -863,9 +923,13 @@ pub async fn export_workspace_markdown_flow(m: AppModel, path: String) {
 /// rows (which are intentionally partial under lazy loading).
 fn board_metadata_changed(old: &Board, new: &Board) -> bool {
     let mut a = old.clone();
-    for l in &mut a.lists { l.tasks.clear(); }
+    for l in &mut a.lists {
+        l.tasks.clear();
+    }
     let mut b = new.clone();
-    for l in &mut b.lists { l.tasks.clear(); }
+    for l in &mut b.lists {
+        l.tasks.clear();
+    }
     a != b
 }
 
@@ -877,7 +941,10 @@ fn apply_list_window(m: AppModel, list_id: i64, start: usize, tasks: Vec<Task>, 
     let loaded = tasks.len();
     let tick = m.card_window_scroll_gen.get_untracked();
     let changed = m.board.get_untracked().map_or(true, |b| {
-        !b.lists.iter().find(|l| l.id == list_id).is_some_and(|l| l.tasks == tasks && l.task_total == total)
+        !b.lists
+            .iter()
+            .find(|l| l.id == list_id)
+            .is_some_and(|l| l.tasks == tasks && l.task_total == total)
     });
     if changed {
         m.board.update(move |b| {
@@ -915,19 +982,34 @@ pub async fn refresh_one_list(m: AppModel, list_id: i64) {
     let gen = m.lazy_gen.get_untracked();
     let loaded = st.loaded;
     let start = st.start;
-    m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loading = true; } });
+    m.list_state.update(|s| {
+        if let Some(st) = s.get_mut(&list_id) {
+            st.loading = true;
+        }
+    });
     match crate::ipc::list_page(list_id, start as i64, loaded as i64).await {
         Ok(page) => {
             let current_board = m.board.get_untracked().map(|b| b.id).unwrap_or(0);
-            if current_board != 0 && m.selected.get_untracked() == current_board && m.lazy_gen.get_untracked() == gen {
+            if current_board != 0
+                && m.selected.get_untracked() == current_board
+                && m.lazy_gen.get_untracked() == gen
+            {
                 apply_list_window(m, list_id, start, page.tasks, page.task_total);
             } else {
-                m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loading = false; } });
+                m.list_state.update(|s| {
+                    if let Some(st) = s.get_mut(&list_id) {
+                        st.loading = false;
+                    }
+                });
             }
         }
         Err(e) => {
             set_status(m, format!("could not refresh list: {e}"));
-            m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loading = false; } });
+            m.list_state.update(|s| {
+                if let Some(st) = s.get_mut(&list_id) {
+                    st.loading = false;
+                }
+            });
         }
     }
 }
@@ -942,20 +1024,42 @@ pub async fn open_board_lazy(m: AppModel, board_id: i64) {
 
     let meta = match crate::ipc::board_lists(board_id).await {
         Ok(b) => b,
-        Err(e) => { set_status(m, format!("failed to open board: {e}")); return; }
+        Err(e) => {
+            set_status(m, format!("failed to open board: {e}"));
+            return;
+        }
     };
     if m.selected.get_untracked() != board_id || m.lazy_gen.get_untracked() != gen {
         return; // superseded while fetching metadata.
     }
 
-    let changed = m.board.get_untracked().as_ref().map_or(true, |old| board_metadata_changed(old, &meta));
+    let changed = m
+        .board
+        .get_untracked()
+        .as_ref()
+        .map_or(true, |old| board_metadata_changed(old, &meta));
     m.board.set(Some(meta.clone()));
     let mut state: HashMap<i64, ListLoadState> = HashMap::new();
     for l in &meta.lists {
-        state.insert(l.id, ListLoadState { total: l.task_total, loaded: 0, start: 0, loading: false, pending_start: None, last_used: gen });
+        state.insert(
+            l.id,
+            ListLoadState {
+                total: l.task_total,
+                loaded: 0,
+                start: 0,
+                loading: false,
+                pending_start: None,
+                last_used: gen,
+            },
+        );
     }
     m.list_state.set(state);
-    let initial_visible: Vec<i64> = meta.lists.iter().take(INITIAL_VISIBLE_LISTS).map(|l| l.id).collect();
+    let initial_visible: Vec<i64> = meta
+        .lists
+        .iter()
+        .take(INITIAL_VISIBLE_LISTS)
+        .map(|l| l.id)
+        .collect();
     m.visible_lists.set(initial_visible.clone());
     // The detail + cover caches belong to the previous board.
     m.task_details.set(HashMap::new());
@@ -973,22 +1077,32 @@ pub async fn open_board_lazy(m: AppModel, board_id: i64) {
     // brings further columns in on demand; preloading every list made a wide
     // board expensive before the user had seen it.
     let mut budget: i64 = MAX_RESIDENT_TASKS as i64;
-    let plan: Vec<(i64, i64)> = meta.lists.iter()
+    let plan: Vec<(i64, i64)> = meta
+        .lists
+        .iter()
         .filter(|l| initial_visible.contains(&l.id) && l.task_total > 0)
-        .map(|l| (l.id, l.task_total)).collect();
+        .map(|l| (l.id, l.task_total))
+        .collect();
     for (lid, total) in plan {
-        if budget <= 0 { break; } // resident cap reached.
+        if budget <= 0 {
+            break;
+        } // resident cap reached.
         if m.selected.get_untracked() != board_id || m.lazy_gen.get_untracked() != gen {
             return; // superseded mid-fill.
         }
         let want = LAZY_PAGE_SIZE.min(total).min(budget);
         match crate::ipc::list_page(lid, 0, want).await {
-            Ok(page) if m.selected.get_untracked() == board_id && m.lazy_gen.get_untracked() == gen => {
+            Ok(page)
+                if m.selected.get_untracked() == board_id && m.lazy_gen.get_untracked() == gen =>
+            {
                 budget -= page.tasks.len() as i64;
                 apply_list_window(m, lid, 0, page.tasks, page.task_total);
             }
             Ok(_) => return, // superseded mid-fill.
-            Err(e) => { set_status(m, format!("could not load board: {e}")); return; }
+            Err(e) => {
+                set_status(m, format!("could not load board: {e}"));
+                return;
+            }
         }
     }
 }
@@ -1008,15 +1122,22 @@ pub async fn refresh_board(m: AppModel) {
     let gen = m.lazy_gen.get_untracked();
 
     match crate::ipc::board_lists(board_id).await {
-        Ok(mut meta) if m.selected.get_untracked() == board_id && m.lazy_gen.get_untracked() == gen => {
+        Ok(mut meta)
+            if m.selected.get_untracked() == board_id && m.lazy_gen.get_untracked() == gen =>
+        {
             let prev = m.list_state.get_untracked();
             // Lists that currently hold resident cards (their prefixes refetch below).
-            let resident: Vec<i64> = prev.iter()
+            let resident: Vec<i64> = prev
+                .iter()
                 .filter(|(id, st)| st.loaded > 0 && meta.lists.iter().any(|l| l.id == **id))
                 .map(|(id, _)| *id)
                 .collect();
 
-            let changed = m.board.get_untracked().as_ref().map_or(true, |old| board_metadata_changed(old, &meta));
+            let changed = m
+                .board
+                .get_untracked()
+                .as_ref()
+                .map_or(true, |old| board_metadata_changed(old, &meta));
             // Graft resident cards onto the fresh metadata so columns keep
             // rendering while their prefixes refetch.
             if let Some(old) = m.board.get_untracked() {
@@ -1030,9 +1151,29 @@ pub async fn refresh_board(m: AppModel) {
             for l in &meta.lists {
                 if let Some(st) = prev.get(&l.id) {
                     // Keep the resident prefix (clamped to the fresh total); it refetches below.
-                    state.insert(l.id, ListLoadState { total: l.task_total, loaded: (st.loaded as i64).min(l.task_total) as usize, start: st.start.min(l.task_total as usize), loading: false, pending_start: None, last_used: st.last_used.max(gen) });
+                    state.insert(
+                        l.id,
+                        ListLoadState {
+                            total: l.task_total,
+                            loaded: (st.loaded as i64).min(l.task_total) as usize,
+                            start: st.start.min(l.task_total as usize),
+                            loading: false,
+                            pending_start: None,
+                            last_used: st.last_used.max(gen),
+                        },
+                    );
                 } else {
-                    state.insert(l.id, ListLoadState { total: l.task_total, loaded: 0, start: 0, loading: false, pending_start: None, last_used: gen });
+                    state.insert(
+                        l.id,
+                        ListLoadState {
+                            total: l.task_total,
+                            loaded: 0,
+                            start: 0,
+                            loading: false,
+                            pending_start: None,
+                            last_used: gen,
+                        },
+                    );
                 }
             }
             // Store data before changing the key. Reversing this order rebuilds
@@ -1044,7 +1185,9 @@ pub async fn refresh_board(m: AppModel) {
             }
             for id in resident {
                 refresh_one_list(m, id).await;
-                if m.selected.get_untracked() != board_id || m.lazy_gen.get_untracked() != gen { return; }
+                if m.selected.get_untracked() != board_id || m.lazy_gen.get_untracked() != gen {
+                    return;
+                }
             }
         }
         Ok(_) => {} // superseded — the newer open/refresh owns the UI now.
@@ -1101,18 +1244,23 @@ pub fn go_to_moved_list(m: AppModel, notice: MoveNotice) {
 /// Retries [`crate::board::center_on_list`] on a timer — the destination column
 /// (or its scroller) may not be mounted yet right after a board switch.
 fn wait_then_center_list(m: AppModel, list_id: i64, attempts_left: u32) {
-    let Some(window) = web_sys::window() else { return };
+    let Some(window) = web_sys::window() else {
+        return;
+    };
     let callback = Closure::once_into_js(move || {
         if !crate::board::center_on_list(list_id) && attempts_left > 1 {
             wait_then_center_list(m, list_id, attempts_left - 1);
         }
     });
-    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 120);
+    let _ =
+        window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 120);
 }
 
 /// Retries [`crate::workspace::center_on_workspace_group`] on a timer — the Workspaces view (and its group blocks) may not be mounted yet right after a view switch. Surfaces "not found" when every attempt misses.
 fn wait_then_center_group(m: AppModel, group_key: String, attempts_left: u32) {
-    let Some(window) = web_sys::window() else { return };
+    let Some(window) = web_sys::window() else {
+        return;
+    };
     let callback = Closure::once_into_js(move || {
         if !crate::workspace::center_on_workspace_group(&group_key) {
             if attempts_left > 1 {
@@ -1122,7 +1270,8 @@ fn wait_then_center_group(m: AppModel, group_key: String, attempts_left: u32) {
             }
         }
     });
-    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 120);
+    let _ =
+        window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 120);
 }
 
 pub async fn create_new_board(m: AppModel, name: String) {
@@ -1169,7 +1318,10 @@ pub async fn remove_board_flow(m: AppModel, id: i64) {
 
 /// Number of resident cards currently held in the open board graph.
 fn resident_count(m: AppModel) -> usize {
-    m.board.get_untracked().map(|b| b.lists.iter().map(|l| l.tasks.len()).sum::<usize>()).unwrap_or(0)
+    m.board
+        .get_untracked()
+        .map(|b| b.lists.iter().map(|l| l.tasks.len()).sum::<usize>())
+        .unwrap_or(0)
 }
 
 /// Free up resident budget by clearing the coldest list's cards (other than
@@ -1179,8 +1331,13 @@ fn resident_count(m: AppModel) -> usize {
 fn evict_oldest_list_tasks(m: AppModel, exclude: Option<i64>) -> bool {
     let mut best: Option<(u32, i64)> = None;
     for (id, st) in m.list_state.get_untracked().iter() {
-        if st.loaded == 0 || st.loading || Some(*id) == exclude
-            || m.visible_lists.get_untracked().contains(id) { continue; }
+        if st.loaded == 0
+            || st.loading
+            || Some(*id) == exclude
+            || m.visible_lists.get_untracked().contains(id)
+        {
+            continue;
+        }
         match best {
             None => best = Some((st.last_used, *id)),
             Some((bu, _)) if st.last_used < bu => best = Some((st.last_used, *id)),
@@ -1190,10 +1347,19 @@ fn evict_oldest_list_tasks(m: AppModel, exclude: Option<i64>) -> bool {
     let Some((_, id)) = best else { return false };
     m.board.update(|b| {
         if let Some(b) = b {
-            for l in &mut b.lists { if l.id == id { l.tasks.clear(); } }
+            for l in &mut b.lists {
+                if l.id == id {
+                    l.tasks.clear();
+                }
+            }
         }
     });
-    m.list_state.update(|s| { if let Some(st) = s.get_mut(&id) { st.loaded = 0; st.start = 0; } });
+    m.list_state.update(|s| {
+        if let Some(st) = s.get_mut(&id) {
+            st.loaded = 0;
+            st.start = 0;
+        }
+    });
     true
 }
 
@@ -1204,7 +1370,9 @@ fn evict_oldest_list_tasks(m: AppModel, exclude: Option<i64>) -> bool {
 pub fn set_visible_lists(m: AppModel, mut ids: Vec<i64>) {
     ids.sort_unstable();
     ids.dedup();
-    if m.visible_lists.get_untracked() == ids { return; }
+    if m.visible_lists.get_untracked() == ids {
+        return;
+    }
     m.visible_lists.set(ids.clone());
     let visible: HashSet<i64> = ids.iter().copied().collect();
 
@@ -1224,18 +1392,25 @@ pub fn set_visible_lists(m: AppModel, mut ids: Vec<i64>) {
         if !released_tasks.is_empty() {
             m.list_state.update(|states| {
                 for (id, state) in states.iter_mut() {
-                    if !visible.contains(id) { state.loaded = 0; state.start = 0; }
+                    if !visible.contains(id) {
+                        state.loaded = 0;
+                        state.start = 0;
+                    }
                 }
             });
-            m.cover_cache.update(|covers| covers.retain(|cover| !released_tasks.contains(&cover.task_id)));
+            m.cover_cache
+                .update(|covers| covers.retain(|cover| !released_tasks.contains(&cover.task_id)));
         }
     }
 
     // First arrival in a column automatically restores its first bounded page.
     // Calls are deduped by `load_more`'s per-list loading flag.
     for list_id in ids {
-        if m.list_state.get_untracked().get(&list_id)
-            .is_some_and(|state| state.loaded == 0 && state.total > 0 && !state.loading) {
+        if m.list_state
+            .get_untracked()
+            .get(&list_id)
+            .is_some_and(|state| state.loaded == 0 && state.total > 0 && !state.loading)
+        {
             leptos::task::spawn_local(async move { load_more(m, list_id).await });
         }
     }
@@ -1270,7 +1445,9 @@ fn page_apply_allowed(
 /// see [`page_apply_allowed`].
 pub async fn load_more(m: AppModel, list_id: i64) {
     let board_id = m.board.get_untracked().map(|b| b.id).unwrap_or(0);
-    if board_id == 0 || board_id != m.selected.get_untracked() { return; }
+    if board_id == 0 || board_id != m.selected.get_untracked() {
+        return;
+    }
 
     let st = match m.list_state.get_untracked().get(&list_id).cloned() {
         Some(st) if !st.loading && ((st.start + st.loaded) as i64) < st.total => st,
@@ -1284,7 +1461,10 @@ pub async fn load_more(m: AppModel, list_id: i64) {
     if resident_count(m) + limit as usize > MAX_RESIDENT_TASKS {
         evict_oldest_list_tasks(m, Some(list_id));
         let room = (MAX_RESIDENT_TASKS as i64).saturating_sub(resident_count(m) as i64);
-        if room <= 0 { set_status(m, "memory cap reached — load other lists' cards first"); return; }
+        if room <= 0 {
+            set_status(m, "memory cap reached — load other lists' cards first");
+            return;
+        }
         limit = limit.min(room);
     }
 
@@ -1293,7 +1473,11 @@ pub async fn load_more(m: AppModel, list_id: i64) {
     // A page fetched for an empty column restores its first cards (fixed target at the head).
     let initial_restore = expected_loaded == 0;
     m.list_state.update(|s| {
-        if let Some(st) = s.get_mut(&list_id) { st.loading = true; st.pending_start = None; st.last_used = tick; }
+        if let Some(st) = s.get_mut(&list_id) {
+            st.loading = true;
+            st.pending_start = None;
+            st.last_used = tick;
+        }
     });
     match crate::ipc::list_page(list_id, expected_offset as i64, limit).await {
         Ok(page) => {
@@ -1302,11 +1486,20 @@ pub async fn load_more(m: AppModel, list_id: i64) {
                 m.list_scroll_gen.get_untracked() == scroll_gen,
                 initial_restore,
                 m.selected.get_untracked() == board_id
-                    && m.board.get_untracked().is_some_and(|b| b.id == board_id
-                        && b.lists.iter().find(|l| l.id == list_id).is_some_and(|l| l.tasks.len() == expected_loaded)),
+                    && m.board.get_untracked().is_some_and(|b| {
+                        b.id == board_id
+                            && b.lists
+                                .iter()
+                                .find(|l| l.id == list_id)
+                                .is_some_and(|l| l.tasks.len() == expected_loaded)
+                    }),
             );
             if !apply {
-                m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loading = false; } });
+                m.list_state.update(|s| {
+                    if let Some(st) = s.get_mut(&list_id) {
+                        st.loading = false;
+                    }
+                });
                 crate::board::schedule_card_window_update(m);
                 return; // a concurrent mutation touched this list's prefix; drop the stale page.
             }
@@ -1314,7 +1507,9 @@ pub async fn load_more(m: AppModel, list_id: i64) {
             m.board.update(move |b| {
                 if let Some(b) = b {
                     for l in &mut b.lists {
-                        if l.id == list_id { l.tasks.extend(page.tasks.iter().cloned()); }
+                        if l.id == list_id {
+                            l.tasks.extend(page.tasks.iter().cloned());
+                        }
                     }
                 }
             });
@@ -1330,7 +1525,11 @@ pub async fn load_more(m: AppModel, list_id: i64) {
         }
         Err(e) => {
             set_status(m, format!("could not load more cards: {e}"));
-            m.list_state.update(|s| { if let Some(st) = s.get_mut(&list_id) { st.loading = false; } });
+            m.list_state.update(|s| {
+                if let Some(st) = s.get_mut(&list_id) {
+                    st.loading = false;
+                }
+            });
         }
     }
 }
@@ -1340,13 +1539,17 @@ pub async fn load_more(m: AppModel, list_id: i64) {
 /// faster and safer than walking every earlier page into memory.
 pub async fn jump_to_list_window(m: AppModel, list_id: i64, start: usize) {
     let board_id = m.board.get_untracked().map(|board| board.id).unwrap_or(0);
-    if board_id == 0 || board_id != m.selected.get_untracked() { return; }
+    if board_id == 0 || board_id != m.selected.get_untracked() {
+        return;
+    }
     let st = match m.list_state.get_untracked().get(&list_id).cloned() {
         Some(st) if !st.loading && st.total > 0 => st,
         _ => return,
     };
     let start = start.min(st.total.saturating_sub(1) as usize);
-    if start >= st.start && start < st.start.saturating_add(st.loaded) { return; }
+    if start >= st.start && start < st.start.saturating_add(st.loaded) {
+        return;
+    }
     let gen = m.lazy_gen.get_untracked();
     let limit = LAZY_PAGE_SIZE.min(st.total - start as i64);
     // Keep the current bounded page resident until its replacement arrives.
@@ -1362,21 +1565,29 @@ pub async fn jump_to_list_window(m: AppModel, list_id: i64, start: usize) {
     crate::board::schedule_list_scroll_restore(m, list_id);
     let scroll_gen = m.list_scroll_gen.get_untracked();
     match crate::ipc::list_page(list_id, start as i64, limit).await {
-        Ok(page) if m.lazy_gen.get_untracked() == gen
-            && m.selected.get_untracked() == board_id
-            && m.list_scroll_gen.get_untracked() == scroll_gen => {
+        Ok(page)
+            if m.lazy_gen.get_untracked() == gen
+                && m.selected.get_untracked() == board_id
+                && m.list_scroll_gen.get_untracked() == scroll_gen =>
+        {
             apply_list_window(m, list_id, start, page.tasks, page.task_total);
         }
         Ok(_) => {
             m.list_state.update(|states| {
-                if let Some(state) = states.get_mut(&list_id) { state.loading = false; state.pending_start = None; }
+                if let Some(state) = states.get_mut(&list_id) {
+                    state.loading = false;
+                    state.pending_start = None;
+                }
             });
             crate::board::schedule_card_window_update(m);
         }
         Err(error) => {
             set_status(m, format!("could not jump to visible cards: {error}"));
             m.list_state.update(|states| {
-                if let Some(state) = states.get_mut(&list_id) { state.loading = false; state.pending_start = None; }
+                if let Some(state) = states.get_mut(&list_id) {
+                    state.loading = false;
+                    state.pending_start = None;
+                }
             });
         }
     }
@@ -1390,7 +1601,10 @@ pub async fn jump_to_list_window(m: AppModel, list_id: i64, start: usize) {
 /// wrapper rebuilds columns on real changes only.
 pub fn sync_task_local(m: AppModel, t: Task) {
     let before = m.board.get_untracked(); // bounded clone (≤ MAX_RESIDENT_TASKS cards).
-    let in_window = m.list_state.get_untracked().get(&t.list_id)
+    let in_window = m
+        .list_state
+        .get_untracked()
+        .get(&t.list_id)
         .map(|st| {
             let position = t.position as usize;
             position >= st.start && position < st.start.saturating_add(st.loaded)
@@ -1399,14 +1613,23 @@ pub fn sync_task_local(m: AppModel, t: Task) {
     m.board.update(move |b| {
         if let Some(b) = b {
             for l in &mut b.lists {
-                if let Some(p) = l.tasks.iter().position(|x| x.id == t.id) { l.tasks.remove(p); }
+                if let Some(p) = l.tasks.iter().position(|x| x.id == t.id) {
+                    l.tasks.remove(p);
+                }
             }
             // The card is only re-inserted when it belongs to a resident window;
             // otherwise its authoritative row lives solely in the detail cache.
             if in_window {
                 if let Some(l) = b.lists.iter_mut().find(|l| l.id == t.list_id) {
-                    let start = m.list_state.get_untracked().get(&t.list_id).map(|state| state.start).unwrap_or(0);
-                    let idx = (t.position as usize).saturating_sub(start).min(l.tasks.len());
+                    let start = m
+                        .list_state
+                        .get_untracked()
+                        .get(&t.list_id)
+                        .map(|state| state.start)
+                        .unwrap_or(0);
+                    let idx = (t.position as usize)
+                        .saturating_sub(start)
+                        .min(l.tasks.len());
                     l.tasks.insert(idx, t);
                 }
             } else {
@@ -1426,11 +1649,15 @@ pub fn remove_task_local(m: AppModel, task_id: i64) {
     m.board.update(|b| {
         if let Some(b) = b {
             for l in &mut b.lists {
-                while let Some(p) = l.tasks.iter().position(|x| x.id == task_id) { l.tasks.remove(p); }
+                while let Some(p) = l.tasks.iter().position(|x| x.id == task_id) {
+                    l.tasks.remove(p);
+                }
             }
         }
     });
-    m.task_details.update(|d| { d.remove(&task_id); });
+    m.task_details.update(|d| {
+        d.remove(&task_id);
+    });
     if m.board.get_untracked() != before {
         m.board_gen.update(|g| *g = g.wrapping_add(1));
     }
@@ -1442,12 +1669,17 @@ pub fn remove_task_local(m: AppModel, task_id: i64) {
 /// lists' prefixes (source and destination). Bounded — never loads unloaded tails.
 pub async fn reconcile_task(m: AppModel, task_id: i64) {
     // Where the card currently sits in the resident graph (may be evicted → None).
-    let old_list = m.board.get_untracked().and_then(|b| b.lists.iter().find_map(
-        |l| l.tasks.iter().find(|t| t.id == task_id).map(|_| l.id)));
+    let old_list = m.board.get_untracked().and_then(|b| {
+        b.lists
+            .iter()
+            .find_map(|l| l.tasks.iter().find(|t| t.id == task_id).map(|_| l.id))
+    });
     match crate::ipc::task_detail(task_id).await {
         Ok(t) => {
             let new_list = t.list_id;
-            m.task_details.update(|d| { d.insert(task_id, t.clone()); });
+            m.task_details.update(|d| {
+                d.insert(task_id, t.clone());
+            });
             // If the card now sits exactly at dense index `loaded` (e.g. an append to a fully resident list), grow that window by one so the prefix refetch below includes it. Deeper tails stay on disk until paged in.
             if let Some(st) = m.list_state.get_untracked().get(&new_list).cloned() {
                 if (st.start + st.loaded) as i64 == t.position && !st.loading {
@@ -1466,7 +1698,9 @@ pub async fn reconcile_task(m: AppModel, task_id: i64) {
             } else {
                 [old_list, Some(new_list)].into_iter().flatten().collect()
             };
-            for id in affected { refresh_one_list(m, id).await; }
+            for id in affected {
+                refresh_one_list(m, id).await;
+            }
         }
         Err(e) => set_status(m, format!("could not reconcile card: {e}")),
     }
@@ -1480,7 +1714,9 @@ pub async fn reconcile_task(m: AppModel, task_id: i64) {
 pub async fn refresh_task_details(m: AppModel, task_id: i64) {
     match crate::ipc::task_detail(task_id).await {
         Ok(t) => {
-            m.task_details.update(|d| { d.insert(task_id, t.clone()); });
+            m.task_details.update(|d| {
+                d.insert(task_id, t.clone());
+            });
             sync_task_local(m, t);
         }
         Err(e) => set_status(m, format!("could not refresh card: {e}")),
@@ -1490,8 +1726,11 @@ pub async fn refresh_task_details(m: AppModel, task_id: i64) {
 /// Looks up a card row by id: resident board graph first, then the shared
 /// detail cache.
 pub fn find_resident_or_cached(m: AppModel, task_id: i64) -> Option<Task> {
-    let from_board = m.board.get_untracked().and_then(|b| b.lists.iter().find_map(
-        |l| l.tasks.iter().find(|t| t.id == task_id).cloned()));
+    let from_board = m.board.get_untracked().and_then(|b| {
+        b.lists
+            .iter()
+            .find_map(|l| l.tasks.iter().find(|t| t.id == task_id).cloned())
+    });
     from_board.or_else(|| m.task_details.get_untracked().get(&task_id).cloned())
 }
 
@@ -1501,11 +1740,17 @@ pub fn find_resident_or_cached(m: AppModel, task_id: i64) -> Option<Task> {
 /// via [`AppModel::detail_loading`]; reactive surfaces re-read the cache once
 /// the in-flight write lands.
 pub async fn ensure_detail(m: AppModel, task_id: i64) {
-    if find_resident_or_cached(m, task_id).is_some() { return; } // resident or cached.
-    if m.detail_loading.get_untracked().contains(&task_id) { return; } // a concurrent fetch will republish via the cache.
+    if find_resident_or_cached(m, task_id).is_some() {
+        return;
+    } // resident or cached.
+    if m.detail_loading.get_untracked().contains(&task_id) {
+        return;
+    } // a concurrent fetch will republish via the cache.
     m.detail_loading.update(|v| v.push(task_id));
     match crate::ipc::task_detail(task_id).await {
-        Ok(t) => m.task_details.update(|d| { d.insert(task_id, t); }),
+        Ok(t) => m.task_details.update(|d| {
+            d.insert(task_id, t);
+        }),
         Err(e) => set_status(m, format!("could not load card details: {e}")),
     }
     m.detail_loading.update(|v| v.retain(|x| *x != task_id));
@@ -1519,17 +1764,31 @@ pub fn invalidate_cover(m: AppModel, task_id: i64) {
 /// Returns a cached cover data URL for `task_id` if present (`Some("")` = fetched, no usable image).
 /// Tracked read: reactive consumers (card/report cover blocks) re-render when the cache changes.
 pub fn cover_cached(m: AppModel, task_id: i64) -> Option<String> {
-    m.cover_cache.get().iter().find(|e| e.task_id == task_id).map(|e| e.url.clone())
+    m.cover_cache
+        .get()
+        .iter()
+        .find(|e| e.task_id == task_id)
+        .map(|e| e.url.clone())
 }
 
 /// Fetches a card's cover (when not already cached — including the "no image"
 /// sentinel) into the bounded most-recent cache. Covers stay separate lazy
 /// assets, never embedded in card rows.
 pub async fn load_card_cover(m: AppModel, task_id: i64) {
-    if m.cover_cache.get_untracked().iter().any(|e| e.task_id == task_id) { return; } // cached (possibly the no-image sentinel).
+    if m.cover_cache
+        .get_untracked()
+        .iter()
+        .any(|e| e.task_id == task_id)
+    {
+        return;
+    } // cached (possibly the no-image sentinel).
     match crate::ipc::card_cover(task_id).await {
         Ok(Some(attachment)) => {
-            let url = attachment.file.as_deref().and_then(crate::board::cover_image_data_url).unwrap_or_default();
+            let url = attachment
+                .file
+                .as_deref()
+                .and_then(crate::board::cover_image_data_url)
+                .unwrap_or_default();
             store_cover(m, task_id, url);
         }
         Ok(None) => store_cover(m, task_id, String::new()), // sentinel: fetched but no usable image.
@@ -1541,7 +1800,9 @@ fn store_cover(m: AppModel, task_id: i64, url: String) {
     m.cover_cache.update(|c| {
         c.retain(|e| e.task_id != task_id);
         c.insert(0, CoverEntry { task_id, url }); // most recent first.
-        if c.len() > COVER_CACHE_CAP { c.truncate(COVER_CACHE_CAP); }
+        if c.len() > COVER_CACHE_CAP {
+            c.truncate(COVER_CACHE_CAP);
+        }
     });
     // A cover image changes the card's rendered height; re-measure so windowed spacers stay true.
     crate::board::schedule_card_window_update(m);
@@ -1595,9 +1856,12 @@ pub async fn reopen_editor(m: AppModel, id: i64) {
             ensure_detail(m, id).await;
             match find_resident_or_cached(m, id) {
                 Some(t) => t,
-                None => { set_status(m, "could not refresh this card".to_string()); return; }
+                None => {
+                    set_status(m, "could not refresh this card".to_string());
+                    return;
+                }
             }
-        },
+        }
     };
     open_editor(m, t);
 }
@@ -1648,7 +1912,11 @@ where
 /// Leptos renders Rust `bool` attribute values as presence-only attributes (empty value when true, absent otherwise),
 /// so `[attr="true"]` CSS selectors and screen readers never see a checked state.
 pub fn aria_state(on: bool) -> String {
-    if on { "true".to_string() } else { "false".to_string() }
+    if on {
+        "true".to_string()
+    } else {
+        "false".to_string()
+    }
 }
 
 /// Resolves the `href` of an `<a>` element at or above the event target when it
@@ -1678,7 +1946,9 @@ pub fn handle_rich_link_click<T>(ev: &T) -> bool
 where
     T: wasm_bindgen::JsCast,
 {
-    let Some(href) = anchor_url_from_event(ev) else { return false };
+    let Some(href) = anchor_url_from_event(ev) else {
+        return false;
+    };
     let ev = ev.unchecked_ref::<web_sys::Event>();
     ev.prevent_default();
     ev.stop_propagation();
@@ -1722,9 +1992,13 @@ where
 pub fn tk_ref_from_element(anchor: &web_sys::Element) -> Option<TkRef> {
     let kind = anchor.get_attribute("data-tk-kind")?;
     match kind.as_str() {
-        "workspace" => Some(TkRef::Workspace(anchor.get_attribute("data-tk-path")?.to_string())),
+        "workspace" => Some(TkRef::Workspace(
+            anchor.get_attribute("data-tk-path")?.to_string(),
+        )),
         // Group keys are stable aliases (or legacy numeric ids) — keep the raw string.
-        "workspacegroup" => Some(TkRef::WorkspaceGroup(anchor.get_attribute("data-tk-id")?.to_string())),
+        "workspacegroup" => Some(TkRef::WorkspaceGroup(
+            anchor.get_attribute("data-tk-id")?.to_string(),
+        )),
         _ => {
             let id: i64 = anchor.get_attribute("data-tk-id")?.parse().ok()?;
             Some(match kind.as_str() {
@@ -1745,7 +2019,9 @@ pub fn handle_tk_ref_click<T>(ev: &T, m: AppModel) -> bool
 where
     T: wasm_bindgen::JsCast,
 {
-    let Some(ref_) = tk_ref_from_event(ev) else { return false };
+    let Some(ref_) = tk_ref_from_event(ev) else {
+        return false;
+    };
     let ev = ev.unchecked_ref::<web_sys::Event>();
     ev.prevent_default();
     ev.stop_propagation();
@@ -1767,7 +2043,8 @@ pub async fn navigate_tk_ref(m: AppModel, ref_: TkRef) {
             // empty, i.e. initial load in flight). Untracked: one-shot navigation read.
             let groups = m.workspace_groups.get_untracked();
             let known = groups.iter().any(|g| {
-                (!g.alias.is_empty() && g.alias.eq_ignore_ascii_case(&key)) || g.id.to_string() == key
+                (!g.alias.is_empty() && g.alias.eq_ignore_ascii_case(&key))
+                    || g.id.to_string() == key
             });
             if !groups.is_empty() && !known {
                 set_status(m, format!("Workspace group #{key} not found"));
@@ -1832,12 +2109,18 @@ pub fn tk_names(m: &AppModel) -> crate::markdown::TkNames {
         .workspaces
         .get()
         .iter()
-        .map(|w| crate::markdown::WorkspaceName { name: w.name.clone(), path: w.path.clone(), alias: w.alias.clone() })
+        .map(|w| crate::markdown::WorkspaceName {
+            name: w.name.clone(),
+            path: w.path.clone(),
+            alias: w.alias.clone(),
+        })
         .collect();
     for g in m.workspace_groups.get().iter() {
         names.groups.insert(g.id, g.name.clone()); // legacy numeric refs keep resolving
         if !g.alias.is_empty() {
-            names.group_aliases.insert(g.alias.to_lowercase(), g.name.clone());
+            names
+                .group_aliases
+                .insert(g.alias.to_lowercase(), g.name.clone());
         }
     }
     names
@@ -1892,7 +2175,9 @@ pub enum GoToTarget {
     Comment(i64),
 }
 
-fn digits_only(s: &str) -> bool { !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) }
+fn digits_only(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
 
 /// Parses the raw text of a Go-to input into a target. Accepted forms (case-
 /// insensitive): `board 3`, `list 6` (`column 6`), `task 181` (`card 181`),
@@ -1900,7 +2185,9 @@ fn digits_only(s: &str) -> bool { !s.is_empty() && s.bytes().all(|b| b.is_ascii_
 /// `#tk:task:153`; and a bare number, which is treated as a task id.
 pub fn parse_go_to(raw: &str) -> Option<GoToTarget> {
     let text = raw.trim();
-    if text.is_empty() { return None; }
+    if text.is_empty() {
+        return None;
+    }
 
     // In-card reference syntax (#tk:<kind>:<id>, mirroring the markdown tokens).
     if let Some(rest) = text.strip_prefix('#') {
@@ -1934,7 +2221,9 @@ pub fn parse_go_to(raw: &str) -> Option<GoToTarget> {
                 _ => return None,
             })
         }
-        (Some(word), None) if digits_only(word) => Some(GoToTarget::Task(word.parse::<i64>().ok()?)),
+        (Some(word), None) if digits_only(word) => {
+            Some(GoToTarget::Task(word.parse::<i64>().ok()?))
+        }
         _ => None,
     }
 }
@@ -1950,7 +2239,10 @@ pub async fn go_to_target(m: AppModel, target: GoToTarget) {
         GoToTarget::Comment(id) => {
             let task_id = match crate::ipc::task_for_comment(id).await {
                 Ok(task_id) => task_id,
-                Err(e) => { set_status(m, format!("comment #{id}: {e}")); return; }
+                Err(e) => {
+                    set_status(m, format!("comment #{id}: {e}"));
+                    return;
+                }
             };
             ensure_detail(m, task_id).await;
             let Some(task) = find_resident_or_cached(m, task_id) else {
@@ -1969,13 +2261,16 @@ pub async fn go_to_target(m: AppModel, target: GoToTarget) {
 /// Retries [`flash_comment_row`] on a timer — the comments surface (or its
 /// task's details) may still be mounting right after open.
 fn wait_then_flash_comment(comment_id: i64, attempts_left: u32) {
-    let Some(window) = web_sys::window() else { return };
+    let Some(window) = web_sys::window() else {
+        return;
+    };
     let callback = Closure::once_into_js(move || {
         if !flash_comment_row(comment_id) && attempts_left > 1 {
             wait_then_flash_comment(comment_id, attempts_left - 1);
         }
     });
-    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 120);
+    let _ =
+        window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 120);
 }
 
 /// Centers the target row in the open comments list and gives it a brief accent
@@ -1983,26 +2278,45 @@ fn wait_then_flash_comment(comment_id: i64, attempts_left: u32) {
 /// timer. Mirrors [`crate::board::center_on_list`] for the scroll math.
 fn flash_comment_row(comment_id: i64) -> bool {
     let selector = format!(".comments-list article[data-comment-id=\"{comment_id}\"]");
-    let Some(el) = web_sys::window().and_then(|w| w.document())
+    let Some(el) = web_sys::window()
+        .and_then(|w| w.document())
         .and_then(|d| d.query_selector(&selector).ok().flatten())
-    else { return false; };
-    if let Some(scroller) = el.closest(".comments-list").ok().flatten()
-        .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok()) {
+    else {
+        return false;
+    };
+    if let Some(scroller) = el
+        .closest(".comments-list")
+        .ok()
+        .flatten()
+        .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
+    {
         // The row's position in the scroller's content coordinates, minus a
         // shift that centers it. Browsers clamp `scrollTop` to the max value.
         let el_rect = el.get_bounding_client_rect();
         let vp_rect = scroller.get_bounding_client_rect();
         let current_top = scroller.scroll_top() as f64;
         let content_top = current_top + (el_rect.top() - vp_rect.top());
-        let center_shift = (((scroller.client_height() / 2) as f64) - el_rect.height() / 2.0).max(0.0);
+        let center_shift =
+            (((scroller.client_height() / 2) as f64) - el_rect.height() / 2.0).max(0.0);
         scroller.set_scroll_top((content_top - center_shift).max(0.0) as i32);
     }
     // web-sys generates the variadic IDL `add(...)`/`remove(...)` as taking an Array.
-    let _ = el.class_list().add(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str("tk-flash")));
+    let _ = el
+        .class_list()
+        .add(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str(
+            "tk-flash",
+        )));
     // Drop the class after the animation so a repeat flash can retrigger.
     if let Some(window) = web_sys::window() {
-        let clear = Closure::once_into_js(move || { let _ = el.class_list().remove(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str("tk-flash"))); });
-        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(clear.unchecked_ref(), 1250);
+        let clear = Closure::once_into_js(move || {
+            let _ = el
+                .class_list()
+                .remove(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str(
+                    "tk-flash",
+                )));
+        });
+        let _ = window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(clear.unchecked_ref(), 1250);
     }
     true
 }
@@ -2206,10 +2520,8 @@ fn is_known_wordmark(wordmark: &str) -> bool {
 /// `"kitty"` is the default — the hover-overlay toast shows the sidekitty sticker
 /// speaking the message from a speech bubble; `"classic"` keeps the plain
 /// text-only card.
-const NOTIFICATION_OPTIONS: [(&str, &str); 2] = [
-    ("kitty", "Kitty Notifications"),
-    ("classic", "Classic"),
-];
+const NOTIFICATION_OPTIONS: [(&str, &str); 2] =
+    [("kitty", "Kitty Notifications"), ("classic", "Classic")];
 
 fn is_known_notification_style(style: &str) -> bool {
     NOTIFICATION_OPTIONS.iter().any(|(key, _)| *key == style)
@@ -2289,7 +2601,11 @@ pub fn load_voice_backend() -> String {
 pub fn save_voice_backend(backend: &str) {
     if let Some(window) = web_sys::window() {
         if let Ok(Some(storage)) = window.local_storage() {
-            let value = if backend == "comfyui" { "comfyui" } else { "native" };
+            let value = if backend == "comfyui" {
+                "comfyui"
+            } else {
+                "native"
+            };
             let _ = storage.set_item("taskitty.voice-backend", value);
         }
     }
@@ -2298,7 +2614,12 @@ pub fn save_voice_backend(backend: &str) {
 pub fn load_spoken_voice_confirmations() -> bool {
     web_sys::window()
         .and_then(|window| window.local_storage().ok().flatten())
-        .and_then(|storage| storage.get_item("taskitty.voice-spoken-confirmations").ok().flatten())
+        .and_then(|storage| {
+            storage
+                .get_item("taskitty.voice-spoken-confirmations")
+                .ok()
+                .flatten()
+        })
         .map(|value| value != "0")
         .unwrap_or(true)
 }
@@ -2306,7 +2627,10 @@ pub fn load_spoken_voice_confirmations() -> bool {
 fn save_spoken_voice_confirmations(enabled: bool) {
     if let Some(window) = web_sys::window() {
         if let Ok(Some(storage)) = window.local_storage() {
-            let _ = storage.set_item("taskitty.voice-spoken-confirmations", if enabled { "1" } else { "0" });
+            let _ = storage.set_item(
+                "taskitty.voice-spoken-confirmations",
+                if enabled { "1" } else { "0" },
+            );
         }
     }
 }
@@ -2376,7 +2700,10 @@ fn theme_default_header_text(theme: &str) -> &'static str {
 /// The header-text color currently in effect for a theme: its saved override,
 /// else the built-in default.
 fn effective_header_text(theme: &str, overrides: &HashMap<String, String>) -> String {
-    overrides.get(theme).cloned().unwrap_or_else(|| theme_default_header_text(theme).to_string())
+    overrides
+        .get(theme)
+        .cloned()
+        .unwrap_or_else(|| theme_default_header_text(theme).to_string())
 }
 
 fn set_header_text_override(m: AppModel, color: String) {
@@ -2394,7 +2721,10 @@ fn clear_header_text_override(m: AppModel) {
 /// The accent currently in effect for a theme: its saved override, else the
 /// built-in default.
 fn effective_accent(theme: &str, overrides: &HashMap<String, String>) -> String {
-    overrides.get(theme).cloned().unwrap_or_else(|| theme_default_accent(theme).to_string())
+    overrides
+        .get(theme)
+        .cloned()
+        .unwrap_or_else(|| theme_default_accent(theme).to_string())
 }
 
 fn set_accent_override(m: AppModel, color: String) {
@@ -2415,24 +2745,42 @@ fn clear_accent_override(m: AppModel) {
 /// shades are derived with `color-mix`, matching how the SCSS themes relate
 /// their accent variants to each other.
 fn apply_accent_override(_theme: &str, color: Option<&str>) {
-    let Some(window) = web_sys::window() else { return };
+    let Some(window) = web_sys::window() else {
+        return;
+    };
     // `document_element()` returns a generic `Element`; the inline `style` getter is
     // only generated on `HtmlElement`, so downcast before touching custom properties.
     let Some(root) = window
         .document()
         .and_then(|document| document.document_element())
         .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
-    else { return };
+    else {
+        return;
+    };
     let style = root.style();
     match color {
         Some(c) => {
             let _ = style.set_property("--accent", c);
-            let _ = style.set_property("--accent-hover", &format!("color-mix(in srgb, {c} 82%, white)"));
-            let _ = style.set_property("--accent-gradient-start", &format!("color-mix(in srgb, {c} 76%, white)"));
-            let _ = style.set_property("--accent-gradient-end", &format!("color-mix(in srgb, {c} 82%, black)"));
+            let _ = style.set_property(
+                "--accent-hover",
+                &format!("color-mix(in srgb, {c} 82%, white)"),
+            );
+            let _ = style.set_property(
+                "--accent-gradient-start",
+                &format!("color-mix(in srgb, {c} 76%, white)"),
+            );
+            let _ = style.set_property(
+                "--accent-gradient-end",
+                &format!("color-mix(in srgb, {c} 82%, black)"),
+            );
         }
         None => {
-            for prop in ["--accent", "--accent-hover", "--accent-gradient-start", "--accent-gradient-end"] {
+            for prop in [
+                "--accent",
+                "--accent-hover",
+                "--accent-gradient-start",
+                "--accent-gradient-end",
+            ] {
                 let _ = style.remove_property(prop);
             }
         }
@@ -2454,19 +2802,26 @@ fn load_accent_overrides() -> HashMap<String, String> {
 /// derived from the same color so subtitles and the star button stay in the
 /// chosen hue.
 fn apply_header_text_override(color: Option<&str>) {
-    let Some(window) = web_sys::window() else { return };
+    let Some(window) = web_sys::window() else {
+        return;
+    };
     // Same downcast dance as [`apply_accent_override`]: `style()` only exists on
     // `HtmlElement`, not the generic `Element` returned by `document_element()`.
     let Some(root) = window
         .document()
         .and_then(|document| document.document_element())
         .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
-    else { return };
+    else {
+        return;
+    };
     let style = root.style();
     match color {
         Some(c) => {
             let _ = style.set_property("--shell-text", c);
-            let _ = style.set_property("--shell-soft", &format!("color-mix(in srgb, {c} 78%, transparent)"));
+            let _ = style.set_property(
+                "--shell-soft",
+                &format!("color-mix(in srgb, {c} 78%, transparent)"),
+            );
         }
         None => {
             for prop in ["--shell-text", "--shell-soft"] {
@@ -2512,7 +2867,12 @@ pub fn App() -> impl IntoView {
         .unwrap_or(("taskitty".to_string(), None));
     // Users who had a removed standalone dark theme get dark mode ON unless
     // they already chose explicitly via the new toggle.
-    let saved_dark = load_dark_mode(raw_theme.as_deref().map(is_legacy_dark_theme).unwrap_or(false));
+    let saved_dark = load_dark_mode(
+        raw_theme
+            .as_deref()
+            .map(is_legacy_dark_theme)
+            .unwrap_or(false),
+    );
     let saved_wordmark = web_sys::window()
         .and_then(|window| window.local_storage().ok().flatten())
         .and_then(|storage| storage.get_item("taskitty.wordmark").ok().flatten())
@@ -2522,13 +2882,23 @@ pub fn App() -> impl IntoView {
     // "classic" restores the plain text-only card for users who prefer it.
     let saved_notification_style = web_sys::window()
         .and_then(|window| window.local_storage().ok().flatten())
-        .and_then(|storage| storage.get_item("taskitty.notificationStyle").ok().flatten())
+        .and_then(|storage| {
+            storage
+                .get_item("taskitty.notificationStyle")
+                .ok()
+                .flatten()
+        })
         .filter(|style| is_known_notification_style(style))
         .unwrap_or_else(|| "kitty".to_string());
     // Auto tag assignment ships enabled; only an explicit stored "0" turns it off.
     let saved_auto_assign = web_sys::window()
         .and_then(|window| window.local_storage().ok().flatten())
-        .and_then(|storage| storage.get_item("taskitty.autoAssignSuggestedTags").ok().flatten())
+        .and_then(|storage| {
+            storage
+                .get_item("taskitty.autoAssignSuggestedTags")
+                .ok()
+                .flatten()
+        })
         .map(|value| value != "0")
         .unwrap_or(true);
     // Retired `-blue` variants merge into their base theme (accent is now a
@@ -2538,12 +2908,17 @@ pub fn App() -> impl IntoView {
     // unless the target theme already has an explicit choice.
     let mut accent_overrides = load_accent_overrides();
     if let Some(seed) = legacy_accent {
-        match raw_theme.as_deref().and_then(|raw| accent_overrides.remove(raw)) {
+        match raw_theme
+            .as_deref()
+            .and_then(|raw| accent_overrides.remove(raw))
+        {
             Some(carried) => {
                 accent_overrides.insert(saved_theme.clone(), carried);
             }
             None => {
-                accent_overrides.entry(saved_theme.clone()).or_insert_with(|| seed.to_string());
+                accent_overrides
+                    .entry(saved_theme.clone())
+                    .or_insert_with(|| seed.to_string());
             }
         }
     }
@@ -2656,19 +3031,56 @@ pub fn App() -> impl IntoView {
                 // matching and applies to that list's rows only.
                 let ls_target = m.list_search_target.get();
                 let ls_queries = m.list_search_query.get();
-                board.lists.iter().map(|l| {
-                    let list_text_filter = (ls_target == Some(l.id))
-                        .then(|| ls_queries.get(&l.id).filter(|q| !q.trim().is_empty()).cloned())
-                        .flatten()
-                        .map(|query| crate::board::CardFilter { search_query: query, ..Default::default() });
-                    let rows = l.tasks.iter()
-                        .filter(|t| f.matches(t, &now_iso))
-                        .filter(|t| match &list_text_filter { Some(tf) => tf.matches(t, &now_iso), None => true })
-                        .map(|t| (t.id, t.position, crate::board::card_fingerprint(t, t.position), std::sync::Arc::new(t.clone())))
-                        .collect();
-                    let top_color = if l.has_color { format!("border-top-color:{};", l.color.clone().unwrap_or_default()) } else { String::new() };
-                    (l.id, crate::board::ColumnRows { name: l.name.clone(), hidden: l.hidden, task_total: l.task_total, top_color, rows })
-                }).collect()
+                board
+                    .lists
+                    .iter()
+                    .map(|l| {
+                        let list_text_filter = (ls_target == Some(l.id))
+                            .then(|| {
+                                ls_queries
+                                    .get(&l.id)
+                                    .filter(|q| !q.trim().is_empty())
+                                    .cloned()
+                            })
+                            .flatten()
+                            .map(|query| crate::board::CardFilter {
+                                search_query: query,
+                                ..Default::default()
+                            });
+                        let rows = l
+                            .tasks
+                            .iter()
+                            .filter(|t| f.matches(t, &now_iso))
+                            .filter(|t| match &list_text_filter {
+                                Some(tf) => tf.matches(t, &now_iso),
+                                None => true,
+                            })
+                            .map(|t| {
+                                (
+                                    t.id,
+                                    t.position,
+                                    crate::board::card_fingerprint(t, t.position),
+                                    std::sync::Arc::new(t.clone()),
+                                )
+                            })
+                            .collect();
+                        let top_color = if l.has_color {
+                            format!("border-top-color:{};", l.color.clone().unwrap_or_default())
+                        } else {
+                            String::new()
+                        };
+                        (
+                            l.id,
+                            crate::board::ColumnRows {
+                                name: l.name.clone(),
+                                hidden: l.hidden,
+                                task_total: l.task_total,
+                                top_color,
+                                rows,
+                            },
+                        )
+                    })
+                    .collect()
             }
             None => Vec::new(),
         };
@@ -2741,7 +3153,10 @@ pub fn App() -> impl IntoView {
         let enabled = m.auto_assign_tags_ws.get();
         if let Some(window) = web_sys::window() {
             if let Ok(Some(storage)) = window.local_storage() {
-                let _ = storage.set_item("taskitty.autoAssignSuggestedTags", if enabled { "1" } else { "0" });
+                let _ = storage.set_item(
+                    "taskitty.autoAssignSuggestedTags",
+                    if enabled { "1" } else { "0" },
+                );
             }
         }
     });
@@ -2799,7 +3214,8 @@ pub fn App() -> impl IntoView {
                 }
             });
         }) as Box<dyn FnMut(_)>);
-        let _ = window.add_event_listener_with_callback("resize", resize_listener.as_ref().unchecked_ref());
+        let _ = window
+            .add_event_listener_with_callback("resize", resize_listener.as_ref().unchecked_ref());
         resize_listener.forget();
 
         // Pointer capture normally routes the release through the app root. Keep a
@@ -2807,14 +3223,21 @@ pub fn App() -> impl IntoView {
         let pointer_model = m;
         let pointer_listener = Closure::wrap(Box::new(move |_event: web_sys::Event| {
             if pointer_model.active_list_scroll.get_untracked().is_some()
-                || pointer_model.list_scroll_drag.get_untracked().is_some() {
+                || pointer_model.list_scroll_drag.get_untracked().is_some()
+            {
                 pointer_model.active_list_scroll.set(None);
                 pointer_model.list_scroll_drag.set(None);
                 crate::board::schedule_card_window_update(pointer_model);
             }
         }) as Box<dyn FnMut(_)>);
-        let _ = window.add_event_listener_with_callback("pointerup", pointer_listener.as_ref().unchecked_ref());
-        let _ = window.add_event_listener_with_callback("pointercancel", pointer_listener.as_ref().unchecked_ref());
+        let _ = window.add_event_listener_with_callback(
+            "pointerup",
+            pointer_listener.as_ref().unchecked_ref(),
+        );
+        let _ = window.add_event_listener_with_callback(
+            "pointercancel",
+            pointer_listener.as_ref().unchecked_ref(),
+        );
         pointer_listener.forget();
 
         // Escape must close transient surfaces even when focus sits on <body>
@@ -2831,7 +3254,8 @@ pub fn App() -> impl IntoView {
                 close_transient_surfaces(escape_model);
             }
         }) as Box<dyn FnMut(_)>);
-        let _ = window.add_event_listener_with_callback("keydown", escape_listener.as_ref().unchecked_ref());
+        let _ = window
+            .add_event_listener_with_callback("keydown", escape_listener.as_ref().unchecked_ref());
         escape_listener.forget();
 
         // Ctrl+G / Cmd+G opens the "Go to" dialog from anywhere in the app —
@@ -2841,14 +3265,21 @@ pub fn App() -> impl IntoView {
         let goto_model = m;
         let goto_listener = Closure::wrap(Box::new(move |event: web_sys::Event| {
             let keyboard = event.unchecked_ref::<web_sys::KeyboardEvent>();
-            if !(keyboard.ctrl_key() || keyboard.meta_key()) { return; }
-            if !keyboard.key().eq_ignore_ascii_case("g") { return; }
+            if !(keyboard.ctrl_key() || keyboard.meta_key()) {
+                return;
+            }
+            if !keyboard.key().eq_ignore_ascii_case("g") {
+                return;
+            }
             keyboard.prevent_default();
             if goto_model.go_to_open.get_untracked() {
-                let input = web_sys::window().and_then(|w| w.document())
+                let input = web_sys::window()
+                    .and_then(|w| w.document())
                     .and_then(|d| d.query_selector(".go-to-input").ok().flatten())
                     .and_then(|node| node.dyn_into::<web_sys::HtmlInputElement>().ok());
-                if let Some(el) = input { el.focus(); }
+                if let Some(el) = input {
+                    el.focus();
+                }
             } else {
                 goto_model.go_to_query.set(String::new());
                 goto_model.go_to_open.set(true);
@@ -2861,15 +3292,21 @@ pub fn App() -> impl IntoView {
                     let callback = Closure::once_into_js(move || {
                         if let Some(doc) = focus_window.document() {
                             if let Ok(Some(input)) = doc.query_selector(".go-to-input") {
-                                if let Some(el) = input.dyn_ref::<web_sys::HtmlElement>() { let _ = el.focus(); }
+                                if let Some(el) = input.dyn_ref::<web_sys::HtmlElement>() {
+                                    let _ = el.focus();
+                                }
                             }
                         }
                     });
-                    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0);
+                    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+                        callback.unchecked_ref(),
+                        0,
+                    );
                 }
             }
         }) as Box<dyn FnMut(_)>);
-        let _ = window.add_event_listener_with_callback("keydown", goto_listener.as_ref().unchecked_ref());
+        let _ = window
+            .add_event_listener_with_callback("keydown", goto_listener.as_ref().unchecked_ref());
         goto_listener.forget();
     }
 
@@ -2912,7 +3349,11 @@ pub fn App() -> impl IntoView {
         // Profile identity of the active workspace (rail avatar initial).
         leptos::task::spawn_local(async move { refresh_my_member(m).await });
 
-        leptos::task::spawn_local(async move { if let Ok(maximized) = crate::ipc::window_is_maximized().await { m.window_maximized.set(maximized); } });
+        leptos::task::spawn_local(async move {
+            if let Ok(maximized) = crate::ipc::window_is_maximized().await {
+                m.window_maximized.set(maximized);
+            }
+        });
     } else {
         //set_status(m, "Browser mode: board reads plus creating boards, lists, and tasks are available.");
     }
@@ -3002,28 +3443,48 @@ const REFLECTION_SECTIONS: [(&str, &str); 6] = [
     ("Cause", "What was the reason that led to this task?"),
     ("Solution", "What did you do to solve it?"),
     ("Troubles", "What things did you struggle with the most?"),
-    ("Findings", "What were the pitfalls and lessons you learned?"),
+    (
+        "Findings",
+        "What were the pitfalls and lessons you learned?",
+    ),
     ("Todos", "What could still be improved?"),
     ("Other", "Anything else?"),
 ];
 
 /// Composes the completion note from filled reflection sections. Sections marked
 /// as already covered in the task are skipped; no usable input yields `None`.
-fn compose_reflection_note(entries: impl IntoIterator<Item = (&'static str, String, bool)>) -> Option<String> {
+fn compose_reflection_note(
+    entries: impl IntoIterator<Item = (&'static str, String, bool)>,
+) -> Option<String> {
     let parts: Vec<String> = entries
         .into_iter()
         .filter(|(_, text, covered)| !covered && !text.trim().is_empty())
         .map(|(title, text, _)| format!("{title}: {}", text.trim()))
         .collect();
-    if parts.is_empty() { None } else { Some(parts.join("\n")) }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n"))
+    }
 }
 
 /// Persists everything the Reflections panel collected: the completion note as a
 /// task comment (Progress Report convention), one new task per Todos line in the
 /// list the card was in before completion routing moved it (card 129), an optional
 /// follow-up card in the same list, and an optional blog draft saved to Notes.
-async fn save_reflections(m: AppModel, task_id: i64, note: Option<String>, todos_text: Option<String>, source_list_id: i64, follow_up_description: Option<String>, create_blog_post: bool, create_follow_up_task: bool) {
-    let Some(source) = crate::ipc::task_detail(task_id).await.ok() else { return };
+async fn save_reflections(
+    m: AppModel,
+    task_id: i64,
+    note: Option<String>,
+    todos_text: Option<String>,
+    source_list_id: i64,
+    follow_up_description: Option<String>,
+    create_blog_post: bool,
+    create_follow_up_task: bool,
+) {
+    let Some(source) = crate::ipc::task_detail(task_id).await.ok() else {
+        return;
+    };
     if let Some(note_text) = &note {
         match crate::ipc::add_comment(task_id, note_text.clone()).await {
             Ok(_) => refresh_task_details(m.clone(), task_id).await,
@@ -3045,7 +3506,14 @@ async fn save_reflections(m: AppModel, task_id: i64, note: Option<String>, todos
             if created > 0 {
                 let _ = refresh_boards(m.clone()).await; // sidebar card counts change
                 refresh_board(m.clone()).await; // the new cards may sit in the open board
-                set_status(m, format!("Created {} todo task{} in the source list", created, if created == 1 { "" } else { "s" }));
+                set_status(
+                    m,
+                    format!(
+                        "Created {} todo task{} in the source list",
+                        created,
+                        if created == 1 { "" } else { "s" }
+                    ),
+                );
             }
         }
     }
@@ -3068,7 +3536,12 @@ async fn save_reflections(m: AppModel, task_id: i64, note: Option<String>, todos
     }
     if create_blog_post {
         if let Some(note_text) = &note {
-            match crate::ipc::create_note(format!("{} — blog draft", source.name), Some(note_text.clone())).await {
+            match crate::ipc::create_note(
+                format!("{} — blog draft", source.name),
+                Some(note_text.clone()),
+            )
+            .await
+            {
                 Ok(_) => set_status(m, "Blog post draft saved to Notes"),
                 Err(e) => set_status(m, format!("could not save blog draft: {e}")),
             }
@@ -3081,7 +3554,8 @@ fn DoneNoteOverlay(m: AppModel) -> AnyView {
         <div class="modal-backdrop" on:click=move |_| m.done_note_task.set(None)>
             {reflection_panel(m.clone(), target.task_id, target.source_list_id)}
         </div>
-    }.into_any() }).unwrap_or_else(|| view! {}.into_any())} }.into_any()
+    }.into_any() }).unwrap_or_else(|| view! {}.into_any())} }
+    .into_any()
 }
 
 /// Per-section tint for the Reflections accordion icons (Cause/Todos violet,
@@ -3112,8 +3586,12 @@ fn reflection_icon(i: usize) -> AnyView {
 /// plus blog-post / follow-up-task options and Save + Close. `source_list_id` is
 /// the list the card was in before completion routing — Todos land there (card 129).
 fn reflection_panel(m: AppModel, task_id: i64, source_list_id: i64) -> AnyView {
-    let texts: Vec<RwSignal<String>> = (0..REFLECTION_SECTIONS.len()).map(|_| RwSignal::new(String::new())).collect();
-    let covered: Vec<RwSignal<bool>> = (0..REFLECTION_SECTIONS.len()).map(|_| RwSignal::new(false)).collect();
+    let texts: Vec<RwSignal<String>> = (0..REFLECTION_SECTIONS.len())
+        .map(|_| RwSignal::new(String::new()))
+        .collect();
+    let covered: Vec<RwSignal<bool>> = (0..REFLECTION_SECTIONS.len())
+        .map(|_| RwSignal::new(false))
+        .collect();
     // Accordion like Unity's foldouts: opening a section closes the others; Cause starts open.
     let open_section = RwSignal::new(Some(0usize));
     let create_blog_post = RwSignal::new(true);
@@ -3206,9 +3684,20 @@ fn reflection_panel(m: AppModel, task_id: i64, source_list_id: i64) -> AnyView {
 /// One row of the board settings "Members" tab: member + assign/unassign toggle,
 /// plus the workspace-level remove action (moved here from the card editor's
 /// Manage members section — #tk:task:158).
-fn board_member_row(m: AppModel, board_id: i64, member: Member, assigned: RwSignal<Vec<i64>>) -> AnyView {
+fn board_member_row(
+    m: AppModel,
+    board_id: i64,
+    member: Member,
+    assigned: RwSignal<Vec<i64>>,
+) -> AnyView {
     let mid = member.id;
-    let initial = member.name.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
+    let initial = member
+        .name
+        .chars()
+        .next()
+        .unwrap_or('?')
+        .to_ascii_uppercase()
+        .to_string();
     view! { <div class="board-member-row"><span class="member-initial">{initial}</span><strong>{member.name.clone()}</strong>
         { move || if assigned.get().contains(&mid) {
             view! { <button class="btn" type="button" on:click=move |_| { leptos::task::spawn_local(async move { match crate::ipc::remove_member_from_board(board_id, mid).await { Ok(_) => { assigned.update(|v| v.retain(|x| *x != mid)); let _ = refresh_boards(m).await; } Err(e) => set_status(m, format!("could not unassign member: {e}")) }; }); }>{"Unassign"}</button> }.into_any()
@@ -3326,10 +3815,23 @@ fn ProfileOverlay(m: AppModel) -> AnyView {
     let description = RwSignal::new(String::new());
     let new_name = RwSignal::new(String::new());
 
-    async fn load_profile(m: AppModel, current_id: RwSignal<Option<i64>>, name: RwSignal<String>, description: RwSignal<String>) {
+    async fn load_profile(
+        m: AppModel,
+        current_id: RwSignal<Option<i64>>,
+        name: RwSignal<String>,
+        description: RwSignal<String>,
+    ) {
         match crate::ipc::get_my_member().await {
-            Ok(Some(member)) => { current_id.set(Some(member.id)); name.set(member.name); description.set(member.description.unwrap_or_default()); }
-            Ok(None) => { current_id.set(None); name.set(String::new()); description.set(String::new()); }
+            Ok(Some(member)) => {
+                current_id.set(Some(member.id));
+                name.set(member.name);
+                description.set(member.description.unwrap_or_default());
+            }
+            Ok(None) => {
+                current_id.set(None);
+                name.set(String::new());
+                description.set(String::new());
+            }
             Err(e) => set_status(m, format!("could not load profile: {e}")),
         }
     }
@@ -3393,12 +3895,15 @@ fn detached_comments_context() -> Option<(i64, i64)> {
     let popout = js_sys::Reflect::get(
         window.as_ref(),
         &JsValue::from_str("__TASKITTY_COMMENTS_POPOUT"),
-    ).ok()?;
+    )
+    .ok()?;
     if !popout.is_null() && !popout.is_undefined() {
         let task_id = js_sys::Reflect::get(&popout, &JsValue::from_str("taskId"))
-            .ok()?.as_f64()? as i64;
+            .ok()?
+            .as_f64()? as i64;
         let board_id = js_sys::Reflect::get(&popout, &JsValue::from_str("boardId"))
-            .ok()?.as_f64()? as i64;
+            .ok()?
+            .as_f64()? as i64;
         return Some((task_id, board_id));
     }
 
@@ -3442,7 +3947,11 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
     let scan_prefix = RwSignal::new("192.168.1".to_string());
     let scan_results = RwSignal::new(Vec::<String>::new());
     let scan_busy = RwSignal::new(false);
-    let status = RwSignal::new(crate::ipc::ApiStatus { running: false, url: String::new(), pid: None });
+    let status = RwSignal::new(crate::ipc::ApiStatus {
+        running: false,
+        url: String::new(),
+        pid: None,
+    });
     // Last failure of a server operation (status check / start / stop); empty when healthy.
     // Rendered as the red "Error" state on the Local server card — errors used to only
     // flash in the global status bar and left the pill misleadingly green-tinted.
@@ -3453,11 +3962,23 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
     // Android companion (opt-in LAN pairing + offline sync). Every command returns a full
     // status snapshot, so one signal drives the whole card. Paired-device tokens are
     // deliberately never surfaced here — they appear once on the phone's pairing page.
-    let companion = RwSignal::new(crate::ipc::CompanionStatus { enabled: false, mode: "lan".into(), bind_address: String::new(), port: 0, url: String::new(), pairing_code: None, qr_svg: None, devices: Vec::new() });
+    let companion = RwSignal::new(crate::ipc::CompanionStatus {
+        enabled: false,
+        mode: "lan".into(),
+        bind_address: String::new(),
+        port: 0,
+        url: String::new(),
+        pairing_code: None,
+        qr_svg: None,
+        devices: Vec::new(),
+    });
     let companion_busy = RwSignal::new(false);
     // Online workspaces use the public service. The bearer token is accepted
     // only by the native backend and is stored in the OS credential store.
-    let online_service = RwSignal::new(crate::ipc::OnlineServiceSettings { base_url: "https://taskitty.urage.net".into(), has_token: false });
+    let online_service = RwSignal::new(crate::ipc::OnlineServiceSettings {
+        base_url: "https://taskitty.urage.net".into(),
+        has_token: false,
+    });
     let online_url = RwSignal::new("https://taskitty.urage.net".to_string());
     let online_token = RwSignal::new(String::new());
     let online_email = RwSignal::new(String::new());
@@ -3471,7 +3992,12 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
     let online_source_workspace = RwSignal::new(String::new());
     Effect::new(move |_| {
         if online_source_workspace.get().is_empty() {
-            if let Some(active_local) = m.workspaces.get().into_iter().find(|workspace| workspace.active && !workspace.online_cache) {
+            if let Some(active_local) = m
+                .workspaces
+                .get()
+                .into_iter()
+                .find(|workspace| workspace.active && !workspace.online_cache)
+            {
                 online_source_workspace.set(active_local.path);
             }
         }
@@ -3484,7 +4010,10 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
         companion_busy.set(true);
         leptos::task::spawn_local(async move {
             match crate::ipc::companion_set_enabled(true, mode).await {
-                Ok(s) => { companion_mode.set(s.mode.clone()); companion.set(s); }
+                Ok(s) => {
+                    companion_mode.set(s.mode.clone());
+                    companion.set(s);
+                }
                 Err(e) => set_status(m2, format!("could not update the companion endpoint: {e}")),
             }
             companion_busy.set(false);
@@ -3500,7 +4029,10 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
     });
     leptos::task::spawn_local(async move {
         match crate::ipc::companion_status().await {
-            Ok(s) => { companion_mode.set(s.mode.clone()); companion.set(s); }
+            Ok(s) => {
+                companion_mode.set(s.mode.clone());
+                companion.set(s);
+            }
             Err(e) => set_status(m, format!("could not load the companion status: {e}")),
         }
     });
@@ -3527,8 +4059,12 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
     });
     leptos::task::spawn_local(async move {
         match crate::ipc::native_voice_status().await {
-            Ok(model_status) => { let _ = native_voice.try_set(model_status); }
-            Err(error) => { let _ = native_voice_error.try_set(error); }
+            Ok(model_status) => {
+                let _ = native_voice.try_set(model_status);
+            }
+            Err(error) => {
+                let _ = native_voice_error.try_set(error);
+            }
         }
     });
     leptos::task::spawn_local(async move {
@@ -3539,7 +4075,9 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                 let _ = llm_model.try_set(settings.model);
                 let _ = llm_has_api_key.try_set(settings.has_api_key);
             }
-            Err(error) => { let _ = llm_error.try_set(error); }
+            Err(error) => {
+                let _ = llm_error.try_set(error);
+            }
         }
     });
 
@@ -3547,7 +4085,10 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
         busy.set(true);
         leptos::task::spawn_local(async move {
             match crate::ipc::api_start().await {
-                Ok(s) => { status.set(s); server_error.set(String::new()); }
+                Ok(s) => {
+                    status.set(s);
+                    server_error.set(String::new());
+                }
                 Err(e) => server_error.set(format!("could not start the API server: {e}")),
             }
             busy.set(false);
@@ -3558,7 +4099,10 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
         busy.set(true);
         leptos::task::spawn_local(async move {
             match crate::ipc::api_stop().await {
-                Ok(s) => { status.set(s); server_error.set(String::new()); }
+                Ok(s) => {
+                    status.set(s);
+                    server_error.set(String::new());
+                }
                 Err(e) => server_error.set(format!("could not stop the API server: {e}")),
             }
             busy.set(false);
@@ -3929,7 +4473,15 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
 }
 
 fn WindowChrome(m: AppModel) -> impl IntoView {
-    let toggle = move |_| { let m2 = m; leptos::task::spawn_local(async move { match crate::ipc::toggle_window_maximized().await { Ok(value) => m2.window_maximized.set(value), Err(e) => set_status(m2, format!("could not change window size: {e}")) } }); };
+    let toggle = move |_| {
+        let m2 = m;
+        leptos::task::spawn_local(async move {
+            match crate::ipc::toggle_window_maximized().await {
+                Ok(value) => m2.window_maximized.set(value),
+                Err(e) => set_status(m2, format!("could not change window size: {e}")),
+            }
+        });
+    };
     let start_drag = move |event: web_sys::MouseEvent| {
         // `detail == 2` is the second physical press of a double-click. Do
         // not start a native drag for it, otherwise Windows consumes the
@@ -3938,7 +4490,9 @@ fn WindowChrome(m: AppModel) -> impl IntoView {
             toggle(event);
             return;
         }
-        leptos::task::spawn_local(async move { let _ = crate::ipc::start_window_drag().await; });
+        leptos::task::spawn_local(async move {
+            let _ = crate::ipc::start_window_drag().await;
+        });
     };
     view! { <header class="window-chrome" on:mousedown=start_drag on:dblclick=toggle>
         <div class="window-title"><span class="window-mark">"T"</span><span>"Taskitty"</span></div>
@@ -4170,14 +4724,21 @@ fn Sidebar(m: AppModel) -> impl IntoView {
 fn board_row(m: AppModel, b: Board) -> impl IntoView {
     let bid = b.id;
     let swatch = if b.has_background_color {
-        format!("background:{};", b.background_color.clone().unwrap_or_default())
+        format!(
+            "background:{};",
+            b.background_color.clone().unwrap_or_default()
+        )
     } else {
         String::new()
     };
     // Owned by the reactive block below (used via .clone() per render).
     let name_display = b.name.clone();
     // `classes!` is gone in this Leptos version — compute static classes instead.
-    let row_class: &'static str = if m.selected.get() == bid { "board-row selected" } else { "board-row" };
+    let row_class: &'static str = if m.selected.get() == bid {
+        "board-row selected"
+    } else {
+        "board-row"
+    };
     view! {
         <div
             class=row_class
@@ -4211,7 +4772,7 @@ fn board_row(m: AppModel, b: Board) -> impl IntoView {
                 });
             }
         >
-            
+
             <span class="board-drag-handle drag-handle" title="Drag to reorder board" on:pointerdown=move |ev| {
                 if ev.button() == 0 {
                     m.pointer_drag.set(Some(PointerDrag::Board(bid)));
@@ -4274,7 +4835,10 @@ mod tests {
             ("Todos", "Polish it later".to_string(), false),
         ])
         .unwrap();
-        assert_eq!(note, "Cause: Needed for the release\nTodos: Polish it later");
+        assert_eq!(
+            note,
+            "Cause: Needed for the release\nTodos: Polish it later"
+        );
     }
 
     #[test]
@@ -4288,7 +4852,9 @@ mod tests {
 
     #[test]
     fn reflection_note_trims_whitespace() {
-        let note = compose_reflection_note([("Findings", "\n  Pitfall found.  \n".to_string(), false)]).unwrap();
+        let note =
+            compose_reflection_note([("Findings", "\n  Pitfall found.  \n".to_string(), false)])
+                .unwrap();
         assert_eq!(note, "Findings: Pitfall found.");
     }
 
@@ -4317,7 +4883,16 @@ mod tests {
     }
 
     fn ws_entry(name: &str, group_id: Option<i64>, active: bool) -> crate::ipc::WorkspaceEntry {
-        crate::ipc::WorkspaceEntry { name: name.into(), path: format!("/data/{name}.db"), alias: name.to_lowercase(), active, default: false, group_id, favorite: false, online_cache: false }
+        crate::ipc::WorkspaceEntry {
+            name: name.into(),
+            path: format!("/data/{name}.db"),
+            alias: name.to_lowercase(),
+            active,
+            default: false,
+            group_id,
+            favorite: false,
+            online_cache: false,
+        }
     }
 
     fn ws_entry_fav(name: &str, group_id: Option<i64>, active: bool) -> crate::ipc::WorkspaceEntry {
@@ -4329,35 +4904,124 @@ mod tests {
     #[test]
     fn group_subtree_includes_root_and_descendants_only() {
         let groups = vec![
-            crate::ipc::WorkspaceGroup { id: 1, name: "Work".into(), alias: "work".into(), parent_id: None, icon: None, color: None },
-            crate::ipc::WorkspaceGroup { id: 2, name: "Web".into(), alias: "web".into(), parent_id: Some(1), icon: None, color: None },
-            crate::ipc::WorkspaceGroup { id: 3, name: "Deep".into(), alias: "deep".into(), parent_id: Some(2), icon: None, color: None },
-            crate::ipc::WorkspaceGroup { id: 4, name: "Home".into(), alias: "home".into(), parent_id: None, icon: None, color: None },
+            crate::ipc::WorkspaceGroup {
+                id: 1,
+                name: "Work".into(),
+                alias: "work".into(),
+                parent_id: None,
+                icon: None,
+                color: None,
+            },
+            crate::ipc::WorkspaceGroup {
+                id: 2,
+                name: "Web".into(),
+                alias: "web".into(),
+                parent_id: Some(1),
+                icon: None,
+                color: None,
+            },
+            crate::ipc::WorkspaceGroup {
+                id: 3,
+                name: "Deep".into(),
+                alias: "deep".into(),
+                parent_id: Some(2),
+                icon: None,
+                color: None,
+            },
+            crate::ipc::WorkspaceGroup {
+                id: 4,
+                name: "Home".into(),
+                alias: "home".into(),
+                parent_id: None,
+                icon: None,
+                color: None,
+            },
         ];
         let subtree = group_subtree_ids(&groups, 1);
-        assert_eq!(subtree, [1, 2, 3].iter().cloned().collect::<std::collections::HashSet<_>>());
+        assert_eq!(
+            subtree,
+            [1, 2, 3]
+                .iter()
+                .cloned()
+                .collect::<std::collections::HashSet<_>>()
+        );
         // A leaf has no descendants of its own.
-        assert_eq!(group_subtree_ids(&groups, 3), std::collections::HashSet::from([3]));
+        assert_eq!(
+            group_subtree_ids(&groups, 3),
+            std::collections::HashSet::from([3])
+        );
     }
 
     #[test]
     fn workspace_group_picker_entries_keep_the_folder_hierarchy_visible() {
         let groups = vec![
-            crate::ipc::WorkspaceGroup { id: 1, name: "URage".into(), alias: "urage".into(), parent_id: None, icon: None, color: None },
-            crate::ipc::WorkspaceGroup { id: 2, name: "Assets".into(), alias: "assets".into(), parent_id: Some(1), icon: None, color: None },
-            crate::ipc::WorkspaceGroup { id: 3, name: "Unity".into(), alias: "unity".into(), parent_id: Some(2), icon: None, color: None },
-            crate::ipc::WorkspaceGroup { id: 4, name: "Personal".into(), alias: "personal".into(), parent_id: None, icon: None, color: None },
+            crate::ipc::WorkspaceGroup {
+                id: 1,
+                name: "URage".into(),
+                alias: "urage".into(),
+                parent_id: None,
+                icon: None,
+                color: None,
+            },
+            crate::ipc::WorkspaceGroup {
+                id: 2,
+                name: "Assets".into(),
+                alias: "assets".into(),
+                parent_id: Some(1),
+                icon: None,
+                color: None,
+            },
+            crate::ipc::WorkspaceGroup {
+                id: 3,
+                name: "Unity".into(),
+                alias: "unity".into(),
+                parent_id: Some(2),
+                icon: None,
+                color: None,
+            },
+            crate::ipc::WorkspaceGroup {
+                id: 4,
+                name: "Personal".into(),
+                alias: "personal".into(),
+                parent_id: None,
+                icon: None,
+                color: None,
+            },
         ];
         let rows: Vec<_> = workspace_group_picker_entries(&groups)
-            .into_iter().map(|(group, depth)| (group.name, depth)).collect();
-        assert_eq!(rows, [("URage".into(), 0), ("Assets".into(), 1), ("Unity".into(), 2), ("Personal".into(), 0)]);
+            .into_iter()
+            .map(|(group, depth)| (group.name, depth))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("URage".into(), 0),
+                ("Assets".into(), 1),
+                ("Unity".into(), 2),
+                ("Personal".into(), 0)
+            ]
+        );
     }
 
     #[test]
     fn group_filter_keeps_workspace_in_picked_folder_and_subfolders() {
         let groups = vec![
-            crate::ipc::WorkspaceGroup { id: 1, name: "Work".into(), alias: "work".into(), parent_id: None, icon: None, color: None },
-            crate::ipc::WorkspaceGroup { id: 2, name: "Web".into(), alias: "web".into(), parent_id: Some(1), icon: None, color: None },
+            crate::ipc::WorkspaceGroup {
+                id: 1,
+                name: "Work".into(),
+                alias: "work".into(),
+                parent_id: None,
+                icon: None,
+                color: None,
+            },
+            crate::ipc::WorkspaceGroup {
+                id: 2,
+                name: "Web".into(),
+                alias: "web".into(),
+                parent_id: Some(1),
+                icon: None,
+                color: None,
+            },
         ];
         let list = vec![
             ws_entry("default", None, true),
@@ -4369,17 +5033,28 @@ mod tests {
         assert_eq!(workspaces_for_group_filter(&list, &groups, None).len(), 4);
         // Picking "Work" matches workspaces in Work and its subfolder Web...
         let names: Vec<_> = workspaces_for_group_filter(&list, &groups, Some(1))
-            .into_iter().map(|w| w.name).collect();
+            .into_iter()
+            .map(|w| w.name)
+            .collect();
         assert_eq!(names, ["api", "web-frontend"]);
         // ...and picking the subfolder alone matches only its own workspace.
         let names: Vec<_> = workspaces_for_group_filter(&list, &groups, Some(2))
-            .into_iter().map(|w| w.name).collect();
+            .into_iter()
+            .map(|w| w.name)
+            .collect();
         assert_eq!(names, ["web-frontend"]);
     }
 
     #[test]
     fn effective_group_filter_falls_back_to_all_when_group_is_gone() {
-        let groups = vec![crate::ipc::WorkspaceGroup { id: 1, name: "Work".into(), alias: "work".into(), parent_id: None, icon: None, color: None }];
+        let groups = vec![crate::ipc::WorkspaceGroup {
+            id: 1,
+            name: "Work".into(),
+            alias: "work".into(),
+            parent_id: None,
+            icon: None,
+            color: None,
+        }];
         assert_eq!(effective_group_filter(&groups, Some(1)), Some(1));
         // A deleted group (id 9) must not hide every workspace.
         assert_eq!(effective_group_filter(&groups, Some(9)), None);

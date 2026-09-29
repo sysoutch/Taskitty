@@ -5,21 +5,22 @@
 //! through [`ipc`] — there is no other source of truth.
 
 mod app;
+mod backend;
 mod blog;
 mod board;
 mod calendar;
 mod comments;
 mod editor;
+mod flowchart;
+pub mod ipc;
+mod markdown;
 mod milestones;
 mod mindmap;
-mod flowchart;
-mod markdown;
 mod notes;
 mod outlook;
 mod report;
 mod tk_preview;
 mod workspace;
-pub mod ipc;
 
 use leptos::prelude::*;
 

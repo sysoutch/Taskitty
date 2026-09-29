@@ -46,7 +46,10 @@ const MILESTONE_TEMPLATES: [&str; 12] = [
 
 /// Parses every embedded template once; malformed entries are skipped.
 fn parsed_templates() -> Vec<TemplateFile> {
-    MILESTONE_TEMPLATES.iter().filter_map(|json| serde_json::from_str::<TemplateFile>(json).ok()).collect()
+    MILESTONE_TEMPLATES
+        .iter()
+        .filter_map(|json| serde_json::from_str::<TemplateFile>(json).ok())
+        .collect()
 }
 
 // --- In-app dialogs (replace native prompt/confirm) -------------------------------
@@ -177,7 +180,9 @@ async fn remove_category_flow(m: AppModel, id: i64) {
 
 /// `YYYY-MM-DD…` UTC ISO → short local label like `Aug 3` ("…" when unparseable).
 fn due_short(iso: &str) -> String {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_str(iso));
     if f64::is_nan(d.get_time()) {
         iso.chars().take(10).collect()
@@ -186,12 +191,25 @@ fn due_short(iso: &str) -> String {
     }
 }
 
-fn CategoryBlock(m: AppModel, cat: &MilestoneCategory, dialog: RwSignal<Option<MsDialog>>) -> AnyView {
+fn CategoryBlock(
+    m: AppModel,
+    cat: &MilestoneCategory,
+    dialog: RwSignal<Option<MsDialog>>,
+) -> AnyView {
     let cid = cat.id;
     let name_display = cat.name.clone();
-    let category_color = if cat.has_color { cat.color.clone().unwrap_or_else(|| "#69d5e7".into()) } else { "#69d5e7".into() };
+    let category_color = if cat.has_color {
+        cat.color.clone().unwrap_or_else(|| "#69d5e7".into())
+    } else {
+        "#69d5e7".into()
+    };
     let block_style = format!("--ms-color:{category_color};");
-    let glyph = name_display.chars().next().unwrap_or('M').to_uppercase().to_string();
+    let glyph = name_display
+        .chars()
+        .next()
+        .unwrap_or('M')
+        .to_uppercase()
+        .to_string();
     let rename_prefill = cat.name.clone();
     let new_ms_text = RwSignal::<String>::new(String::new());
 
@@ -261,7 +279,11 @@ fn MilestoneRow(m: AppModel, ms: &Milestone, dialog: RwSignal<Option<MsDialog>>)
     // All linked cards are complete but the milestone itself is not yet marked done.
     let all_done = !done && ms.task_count > 0 && ms.done_task_count == ms.task_count;
     let ms_copy = (*ms).clone();
-    let row_cls = format!("ms-row{}{}", if done { " done" } else { "" }, if overdue { " overdue" } else { "" });
+    let row_cls = format!(
+        "ms-row{}{}",
+        if done { " done" } else { "" },
+        if overdue { " overdue" } else { "" }
+    );
     let due_badge_cls = format!("badge due{}", if overdue { " overdue" } else { "" });
     let done_pct = if ms.task_count > 0 {
         (ms.done_task_count as f64 / ms.task_count as f64 * 100.0).round()
@@ -339,29 +361,44 @@ async fn remove_milestone_flow(m: AppModel, id: i64) {
 /// `.modal-backdrop` like the rest of the app's overlays.
 fn MsDialogView(m: AppModel, d: MsDialog, dialog: RwSignal<Option<MsDialog>>) -> AnyView {
     match d {
-        MsDialog::RenameCategory(id, current) => rename_dialog(dialog, "Rename category", current, move |name| {
-            let m2 = m.clone();
-            leptos::task::spawn_local(async move { rename_category_flow(m2, id, name).await });
-        }),
-        MsDialog::RenameMilestone(ms) => rename_dialog(dialog, "Rename milestone", ms.name.clone(), move |name| {
-            let m2 = m.clone();
-            let value = ms.clone();
-            leptos::task::spawn_local(async move { rename_milestone_flow(m2, value, name).await });
-        }),
-        MsDialog::DeleteCategory(id, message) => confirm_dialog(dialog, "Delete category", &message, move || {
-            let m2 = m.clone();
-            leptos::task::spawn_local(async move { remove_category_flow(m2, id).await });
-        }),
-        MsDialog::DeleteMilestone(id, message) => confirm_dialog(dialog, "Delete milestone", &message, move || {
-            let m2 = m.clone();
-            leptos::task::spawn_local(async move { remove_milestone_flow(m2, id).await });
-        }),
+        MsDialog::RenameCategory(id, current) => {
+            rename_dialog(dialog, "Rename category", current, move |name| {
+                let m2 = m.clone();
+                leptos::task::spawn_local(async move { rename_category_flow(m2, id, name).await });
+            })
+        }
+        MsDialog::RenameMilestone(ms) => {
+            rename_dialog(dialog, "Rename milestone", ms.name.clone(), move |name| {
+                let m2 = m.clone();
+                let value = ms.clone();
+                leptos::task::spawn_local(
+                    async move { rename_milestone_flow(m2, value, name).await },
+                );
+            })
+        }
+        MsDialog::DeleteCategory(id, message) => {
+            confirm_dialog(dialog, "Delete category", &message, move || {
+                let m2 = m.clone();
+                leptos::task::spawn_local(async move { remove_category_flow(m2, id).await });
+            })
+        }
+        MsDialog::DeleteMilestone(id, message) => {
+            confirm_dialog(dialog, "Delete milestone", &message, move || {
+                let m2 = m.clone();
+                leptos::task::spawn_local(async move { remove_milestone_flow(m2, id).await });
+            })
+        }
         MsDialog::ImportTemplate => import_template_dialog(m, dialog),
     }
 }
 
 /// Shared rename modal: prefilled text input; Enter or Save commits.
-fn rename_dialog(dialog: RwSignal<Option<MsDialog>>, title: &str, initial: String, on_save: impl FnOnce(String) + 'static) -> AnyView {
+fn rename_dialog(
+    dialog: RwSignal<Option<MsDialog>>,
+    title: &str,
+    initial: String,
+    on_save: impl FnOnce(String) + 'static,
+) -> AnyView {
     let text = RwSignal::<String>::new(initial);
     // The save callback is shared between the Enter-key handler and the Save button.
     let save_cell = std::rc::Rc::new(std::cell::RefCell::new(Some(on_save)));
@@ -403,7 +440,12 @@ fn rename_dialog(dialog: RwSignal<Option<MsDialog>>, title: &str, initial: Strin
 }
 
 /// Shared confirmation modal for destructive actions.
-fn confirm_dialog(dialog: RwSignal<Option<MsDialog>>, title: &str, message: &str, on_confirm: impl FnOnce() + 'static) -> AnyView {
+fn confirm_dialog(
+    dialog: RwSignal<Option<MsDialog>>,
+    title: &str,
+    message: &str,
+    on_confirm: impl FnOnce() + 'static,
+) -> AnyView {
     // Event handlers are `FnMut`, so the one-shot callback is shared via a cell.
     let confirm_cell = std::rc::Rc::new(std::cell::RefCell::new(Some(on_confirm)));
     view! {
@@ -439,7 +481,11 @@ fn import_template_dialog(m: AppModel, dialog: RwSignal<Option<MsDialog>>) -> An
     .into_any()
 }
 
-fn import_template_row(m: AppModel, t: &TemplateFile, dialog: RwSignal<Option<MsDialog>>) -> AnyView {
+fn import_template_row(
+    m: AppModel,
+    t: &TemplateFile,
+    dialog: RwSignal<Option<MsDialog>>,
+) -> AnyView {
     let cats = t.milestone_categories.clone();
     view! {
         <button class="ms-template-row" type="button" on:click=move |_| {
@@ -462,4 +508,3 @@ async fn import_template_flow(m: AppModel, cats: Vec<TemplateCategory>) {
     }
     let _ = refresh(m).await;
 }
-

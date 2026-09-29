@@ -2,15 +2,22 @@
 //! Tauri WebView window.
 
 use leptos::prelude::*;
-use wasm_bindgen::JsCast;
 use lucide_leptos::{ExternalLink, Paperclip, Pencil, Pin, PinOff, Send, Trash2, X};
 use taskitty_model::{Attachment, Task};
+use wasm_bindgen::JsCast;
 
 use crate::app::{confirm, set_status, AppModel};
 
 /// Reactive source for the displayed row: resident board graph first (cards there are fully detailed), then the shared detail cache — so cards in an unloaded tail still render.
 fn current_task(m: AppModel, id: i64) -> Option<Task> {
-    m.board.get().and_then(|b| b.lists.into_iter().flat_map(|list| list.tasks).find(|task| task.id == id))
+    m.board
+        .get()
+        .and_then(|b| {
+            b.lists
+                .into_iter()
+                .flat_map(|list| list.tasks)
+                .find(|task| task.id == id)
+        })
         .or_else(|| m.task_details.get().get(&id).cloned())
 }
 
@@ -22,7 +29,9 @@ where
     if crate::app::handle_tk_ref_click(ev, m) {
         return;
     }
-    let Some(href) = crate::app::anchor_url_from_event(ev) else { return };
+    let Some(href) = crate::app::anchor_url_from_event(ev) else {
+        return;
+    };
     let ev = ev.unchecked_ref::<web_sys::Event>();
     ev.prevent_default();
     ev.stop_propagation();
@@ -56,13 +65,21 @@ fn comments_window(m: AppModel, task: Task, draft: RwSignal<String>, detached: b
         leptos::task::spawn_local(async move {
             match crate::ipc::task_comment_attachments(card_id).await {
                 Ok(items) => comment_attachments.set(items),
-                Err(error) => set_status(m2, format!("could not load comment attachments: {error}")),
+                Err(error) => {
+                    set_status(m2, format!("could not load comment attachments: {error}"))
+                }
             }
         });
     }
     // Files picked in the composer before posting; attached to the new comment when "Add" is pressed.
     let staged_files = RwSignal::new(Vec::<(String, String)>::new());
-    let shell = if detached { "comments-window" } else if m.comments_pinned.get() { "comments-overlay pinned" } else { "comments-overlay" };
+    let shell = if detached {
+        "comments-window"
+    } else if m.comments_pinned.get() {
+        "comments-overlay pinned"
+    } else {
+        "comments-overlay"
+    };
     let header_controls = if detached {
         ().into_any()
     } else {
@@ -76,7 +93,19 @@ fn comments_window(m: AppModel, task: Task, draft: RwSignal<String>, detached: b
     let entries = if task.comments.is_empty() {
         view! { <p class="muted small">{"No comments yet."}</p> }.into_any()
     } else {
-        task.comments.iter().map(|comment| comment_row(m, card_id, comment, done_note_id == Some(comment.id), comment_attachments)).collect::<Vec<_>>().into_any()
+        task.comments
+            .iter()
+            .map(|comment| {
+                comment_row(
+                    m,
+                    card_id,
+                    comment,
+                    done_note_id == Some(comment.id),
+                    comment_attachments,
+                )
+            })
+            .collect::<Vec<_>>()
+            .into_any()
     };
     view! {
         <div class=shell on:click=move |_| if !detached { m.comments_task_id.set(None); m.comments_pinned.set(false); }>
@@ -89,24 +118,47 @@ fn comments_window(m: AppModel, task: Task, draft: RwSignal<String>, detached: b
     }.into_any()
 }
 
-fn comment_row(m: AppModel, card_id: i64, comment: &taskitty_model::Comment, is_done_note: bool, attachments: RwSignal<Vec<(i64, Attachment)>>) -> AnyView {
+fn comment_row(
+    m: AppModel,
+    card_id: i64,
+    comment: &taskitty_model::Comment,
+    is_done_note: bool,
+    attachments: RwSignal<Vec<(i64, Attachment)>>,
+) -> AnyView {
     let comment_id = comment.id;
-    let author = comment.author_name.clone().unwrap_or_else(|| "Unknown member".to_string());
+    let author = comment
+        .author_name
+        .clone()
+        .unwrap_or_else(|| "Unknown member".to_string());
     let added = comment.added_datetime.clone();
     let message = comment.message.clone();
     let edit_message = message.clone();
     // Comments render as Markdown with clickable #tk: references and external links (task 220).
     let body_html = move || crate::markdown::render_rich_named(&message, &crate::app::tk_names(&m));
-    let article_class: &'static str = if is_done_note { "comment done-note" } else { "comment" };
+    let article_class: &'static str = if is_done_note {
+        "comment done-note"
+    } else {
+        "comment"
+    };
     view! { <article class=article_class data-comment-id=move || comment_id.to_string()><div class="comment-meta"><strong>{author}</strong><span>{added}</span>{if is_done_note { view! { <span class="done-note-badge">{"Completion note"}</span> }.into_any() } else { view! {}.into_any() }}<button class="icon-btn" type="button" title="Edit comment" on:click=move |_| { let Some(window) = web_sys::window() else { return; }; let Ok(Some(updated)) = window.prompt_with_message_and_default("Edit comment", &edit_message) else { return; }; let updated = updated.trim().to_string(); if updated.is_empty() || updated == edit_message { return; } let m2=m; leptos::task::spawn_local(async move { match crate::ipc::edit_comment(comment_id, updated).await { Ok(()) => crate::app::refresh_task_details(m2, card_id).await, Err(error) => set_status(m2, format!("could not edit comment: {error}")), } }); }><Pencil size=14 /></button><button class="icon-btn danger" type="button" title="Delete comment" on:click=move |_| { if confirm("Delete this comment?") { let m2=m; leptos::task::spawn_local(async move { match crate::ipc::delete_comment(comment_id).await { Ok(()) => { crate::app::refresh_task_details(m2, card_id).await; }, Err(error) => set_status(m2, format!("could not delete comment: {error}")), } }); } }><Trash2 size=14 /></button></div><div class="comment-body" inner_html=body_html on:click=move |ev| open_comment_link(&ev, m)></div>{move || { let items: Vec<Attachment> = attachments.get().into_iter().filter(|(cid, _)| *cid == comment_id).map(|(_, a)| a).collect(); if items.is_empty() { view! {}.into_any() } else { view! { <div class="comment-attachments">{items.iter().map(|a| attachment_chip(m, card_id, a)).collect::<Vec<_>>()}</div> }.into_any() } }}<label class="att-add att-clip" title="Attach a file to this comment"><Paperclip size=14 /><input type="file" style="display:none" on:change=move |ev| { let Some(target) = ev.target() else { return }; let Some(input) = target.dyn_ref::<web_sys::HtmlInputElement>() else { return }; if let Some(file) = input.files().and_then(|files| files.item(0)) { leptos::task::spawn_local(async move { attach_picked_file(m, card_id, comment_id, file).await }); } let _ = input.set_value(""); }/></label></article> }.into_any()
 }
 
 /// Posts the draft comment and attaches any staged files to it (task 178). If posting fails, the staged selection is restored.
-fn post_comment(m: AppModel, card_id: i64, draft: RwSignal<String>, staged: RwSignal<Vec<(String, String)>>) {
+fn post_comment(
+    m: AppModel,
+    card_id: i64,
+    draft: RwSignal<String>,
+    staged: RwSignal<Vec<(String, String)>>,
+) {
     let message = draft.get().trim().to_string();
     let pending = staged.get();
-    if message.is_empty() && pending.is_empty() { return; }
-    if message.is_empty() { set_status(m, "write a comment to attach the selected file(s)"); return; }
+    if message.is_empty() && pending.is_empty() {
+        return;
+    }
+    if message.is_empty() {
+        set_status(m, "write a comment to attach the selected file(s)");
+        return;
+    }
     draft.set(String::new());
     staged.set(Vec::new());
     leptos::task::spawn_local(async move {
@@ -114,12 +166,25 @@ fn post_comment(m: AppModel, card_id: i64, draft: RwSignal<String>, staged: RwSi
             Ok(comment_id) => {
                 let mut failed = 0usize;
                 for (name, b64) in pending {
-                    if crate::ipc::add_comment_attachment(comment_id, name, b64).await.is_err() { failed += 1; }
+                    if crate::ipc::add_comment_attachment(comment_id, name, b64)
+                        .await
+                        .is_err()
+                    {
+                        failed += 1;
+                    }
                 }
                 crate::app::refresh_task_details(m.clone(), card_id).await;
-                if failed > 0 { set_status(m, format!("comment added; {failed} file(s) could not be attached")); }
+                if failed > 0 {
+                    set_status(
+                        m,
+                        format!("comment added; {failed} file(s) could not be attached"),
+                    );
+                }
             }
-            Err(error) => { staged.set(pending); set_status(m, format!("could not add comment: {error}")); }
+            Err(error) => {
+                staged.set(pending);
+                set_status(m, format!("could not add comment: {error}"));
+            }
         }
     });
 }
@@ -127,7 +192,9 @@ fn post_comment(m: AppModel, card_id: i64, draft: RwSignal<String>, staged: RwSi
 /// Staged composer files (name + base64 payload) shown above the textarea until posted.
 fn staged_chips(staged: RwSignal<Vec<(String, String)>>) -> AnyView {
     let items = staged.get();
-    if items.is_empty() { return ().into_any(); }
+    if items.is_empty() {
+        return ().into_any();
+    }
     view! { <div class="comments-staged">
         {items.iter().enumerate().map(|(i, (name, _))| {
             let idx = i;
@@ -139,7 +206,9 @@ fn staged_chips(staged: RwSignal<Vec<(String, String)>>) -> AnyView {
 
 /// Reads a picked file via `Blob.arrayBuffer()` and base64-encodes its bytes as the IPC payload (the backend decodes them into the attachment's `file` BLOB).
 async fn read_file_b64(file: web_sys::File) -> Option<String> {
-    let value = wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await.ok()?;
+    let value = wasm_bindgen_futures::JsFuture::from(file.array_buffer())
+        .await
+        .ok()?;
     let buf: js_sys::ArrayBuffer = value.unchecked_into();
     let bytes: Vec<u8> = js_sys::Uint8Array::new(&buf).to_vec();
     use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -147,10 +216,18 @@ async fn read_file_b64(file: web_sys::File) -> Option<String> {
 }
 
 /// Stages composer files (name + base64 payload) until the comment is posted.
-fn stage_composer_files(m: AppModel, staged: RwSignal<Vec<(String, String)>>, files: Vec<web_sys::File>) {
+fn stage_composer_files(
+    m: AppModel,
+    staged: RwSignal<Vec<(String, String)>>,
+    files: Vec<web_sys::File>,
+) {
     leptos::task::spawn_local(async move {
         for file in files {
-            let name = if file.name().is_empty() { "file".to_string() } else { file.name() };
+            let name = if file.name().is_empty() {
+                "file".to_string()
+            } else {
+                file.name()
+            };
             match read_file_b64(file).await {
                 Some(b64) => staged.update(|v| v.push((name, b64))),
                 None => set_status(m.clone(), format!("could not read {name}")),
@@ -162,10 +239,17 @@ fn stage_composer_files(m: AppModel, staged: RwSignal<Vec<(String, String)>>, fi
 /// One attachment chip under a comment row: image preview when the stored bytes are a known image format, otherwise name/size plus remove.
 fn attachment_chip(m: AppModel, card_id: i64, a: &Attachment) -> AnyView {
     let aid = a.id;
-    let name = if a.name.trim().is_empty() { "file".to_string() } else { a.name.clone() };
+    let name = if a.name.trim().is_empty() {
+        "file".to_string()
+    } else {
+        a.name.clone()
+    };
     let size_bytes = a.file.as_ref().map(|b| b.len()).unwrap_or(0);
     // Sniff image magic bytes so previews work without a stored MIME type.
-    let preview: Option<String> = a.file.as_ref().and_then(|b| crate::editor::image_data_url(b));
+    let preview: Option<String> = a
+        .file
+        .as_ref()
+        .and_then(|b| crate::editor::image_data_url(b));
     view! { <span class="att-chip">
         {if let Some(src) = &preview {
             view! { <img src=src.clone() alt="" /> }.into_any()
@@ -183,10 +267,17 @@ fn attachment_chip(m: AppModel, card_id: i64, a: &Attachment) -> AnyView {
 
 /// Attaches a picked file directly to an existing comment.
 async fn attach_picked_file(m: AppModel, card_id: i64, comment_id: i64, file: web_sys::File) {
-    let name = if file.name().is_empty() { "file".to_string() } else { file.name() };
+    let name = if file.name().is_empty() {
+        "file".to_string()
+    } else {
+        file.name()
+    };
     match read_file_b64(file).await {
         Some(b64) => match crate::ipc::add_comment_attachment(comment_id, name, b64).await {
-            Ok(_) => { set_status(m.clone(), "File attached"); crate::app::refresh_task_details(m, card_id).await; }
+            Ok(_) => {
+                set_status(m.clone(), "File attached");
+                crate::app::refresh_task_details(m, card_id).await;
+            }
             Err(error) => set_status(m, format!("could not attach file: {error}")),
         },
         None => set_status(m, "could not read the picked file"),
@@ -195,7 +286,10 @@ async fn attach_picked_file(m: AppModel, card_id: i64, comment_id: i64, file: we
 
 async fn remove_comment_attachment_flow(m: AppModel, card_id: i64, attachment_id: i64) {
     match crate::ipc::remove_attachment(attachment_id).await {
-        Ok(()) => { set_status(m.clone(), "File removed"); crate::app::refresh_task_details(m, card_id).await; }
+        Ok(()) => {
+            set_status(m.clone(), "File removed");
+            crate::app::refresh_task_details(m, card_id).await;
+        }
         Err(error) => set_status(m, format!("could not remove file: {error}")),
     }
 }

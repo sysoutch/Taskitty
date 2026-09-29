@@ -27,19 +27,34 @@ use crate::app::{set_status, AppModel};
 
 /// Full month names (January..December) shared by the view labels.
 const MONTH_NAMES: [&str; 12] = [
-    "January", "February", "March", "April", "May", "June",
-    "July", "August", "September", "October", "November", "December",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
 ];
 
 /// Short month names (Jan..Dec) shared by the week label and year-view cells.
 const MONTH_NAMES_SHORT: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
 /// Full weekday names (Sunday..Saturday) in JS `getDay()` order.
 const WEEKDAY_NAMES: [&str; 7] = [
-    "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
 ];
 
 /// The visible month: `mon` is 1–12 (local calendar convention).
@@ -52,7 +67,10 @@ struct Month {
 impl Month {
     fn today() -> Self {
         let d = js_sys::Date::new_0();
-        Self { year: d.get_full_year(), mon: d.get_month() + 1 }
+        Self {
+            year: d.get_full_year(),
+            mon: d.get_month() + 1,
+        }
     }
 
     /// Construct from explicit parts (used when jumping into a month from the year view).
@@ -63,7 +81,10 @@ impl Month {
     /// Shift by whole months (negative = past), wrapping across years.
     fn shift(self, delta: i32) -> Self {
         let total = self.year as i64 * 12 + self.mon as i64 - 1 + delta as i64;
-        Self { year: total.div_euclid(12) as u32, mon: total.rem_euclid(12) as u32 + 1 }
+        Self {
+            year: total.div_euclid(12) as u32,
+            mon: total.rem_euclid(12) as u32 + 1,
+        }
     }
 
     fn label(self) -> String {
@@ -99,31 +120,74 @@ impl Month {
 
 /// The visible week, anchored on its Monday (local calendar convention).
 #[derive(Clone, Copy)]
-struct Week { year: u32, mon: u32, day: u32 }
+struct Week {
+    year: u32,
+    mon: u32,
+    day: u32,
+}
 
 impl Week {
     fn today() -> Self {
         let d = js_sys::Date::new_0();
         // JS: 0=Sun..6=Sat → Monday is `((day + 6) % 7)` days back.
         let back = ((d.get_day() + 6) % 7) as i32;
-        let monday = js_sys::Date::new_with_year_month_day(d.get_full_year(), d.get_month() as i32, d.get_date() as i32 - back);
-        Self { year: monday.get_full_year(), mon: monday.get_month() + 1, day: monday.get_date() }
+        let monday = js_sys::Date::new_with_year_month_day(
+            d.get_full_year(),
+            d.get_month() as i32,
+            d.get_date() as i32 - back,
+        );
+        Self {
+            year: monday.get_full_year(),
+            mon: monday.get_month() + 1,
+            day: monday.get_date(),
+        }
     }
 
     /// Shift by whole weeks (negative = past), rolling across months/years.
     fn shift(self, delta: i32) -> Self {
-        let d = js_sys::Date::new_with_year_month_day(self.year, (self.mon - 1) as i32, self.day as i32 + delta * 7);
-        Self { year: d.get_full_year(), mon: d.get_month() + 1, day: d.get_date() }
+        let d = js_sys::Date::new_with_year_month_day(
+            self.year,
+            (self.mon - 1) as i32,
+            self.day as i32 + delta * 7,
+        );
+        Self {
+            year: d.get_full_year(),
+            mon: d.get_month() + 1,
+            day: d.get_date(),
+        }
     }
 
     /// "Sep 8 – Sep 14, 2026" (year repeated only when the week spans two).
     fn label(self) -> String {
-        let first = js_sys::Date::new_with_year_month_day(self.year, (self.mon - 1) as i32, self.day as i32);
-        let last = js_sys::Date::new_with_year_month_day(self.year, (self.mon - 1) as i32, self.day as i32 + 6);
+        let first = js_sys::Date::new_with_year_month_day(
+            self.year,
+            (self.mon - 1) as i32,
+            self.day as i32,
+        );
+        let last = js_sys::Date::new_with_year_month_day(
+            self.year,
+            (self.mon - 1) as i32,
+            self.day as i32 + 6,
+        );
         if first.get_full_year() == last.get_full_year() {
-            format!("{} {} – {} {}, {}", MONTH_NAMES_SHORT[first.get_month() as usize], first.get_date(), MONTH_NAMES_SHORT[last.get_month() as usize], last.get_date(), last.get_full_year())
+            format!(
+                "{} {} – {} {}, {}",
+                MONTH_NAMES_SHORT[first.get_month() as usize],
+                first.get_date(),
+                MONTH_NAMES_SHORT[last.get_month() as usize],
+                last.get_date(),
+                last.get_full_year()
+            )
         } else {
-            format!("{} {} {} – {} {} {}", MONTH_NAMES_SHORT[first.get_month() as usize], first.get_date(), first.get_full_year(), MONTH_NAMES_SHORT[last.get_month() as usize], last.get_date(), last.get_full_year())
+            format!(
+                "{} {} {} – {} {} {}",
+                MONTH_NAMES_SHORT[first.get_month() as usize],
+                first.get_date(),
+                first.get_full_year(),
+                MONTH_NAMES_SHORT[last.get_month() as usize],
+                last.get_date(),
+                last.get_full_year()
+            )
         }
     }
 
@@ -137,8 +201,17 @@ impl Week {
 
     /// `YYYY-MM-DD` key for the i-th day of this week (0 = Monday … 6 = Sunday).
     fn day_key_at(self, i: usize) -> String {
-        let d = js_sys::Date::new_with_year_month_day(self.year, (self.mon - 1) as i32, self.day as i32 + i as i32);
-        format!("{:04}-{:02}-{:02}", d.get_full_year(), d.get_month() + 1, d.get_date())
+        let d = js_sys::Date::new_with_year_month_day(
+            self.year,
+            (self.mon - 1) as i32,
+            self.day as i32 + i as i32,
+        );
+        format!(
+            "{:04}-{:02}-{:02}",
+            d.get_full_year(),
+            d.get_month() + 1,
+            d.get_date()
+        )
     }
 
     /// The seven day keys Monday..Sunday.
@@ -148,43 +221,78 @@ impl Week {
 
     /// Day-of-month number shown in the i-th cell's header.
     fn day_num(self, i: usize) -> u32 {
-        js_sys::Date::new_with_year_month_day(self.year, (self.mon - 1) as i32, self.day as i32 + i as i32).get_date()
+        js_sys::Date::new_with_year_month_day(
+            self.year,
+            (self.mon - 1) as i32,
+            self.day as i32 + i as i32,
+        )
+        .get_date()
     }
 }
 
 /// The visible day (local calendar convention).
 #[derive(Clone, Copy)]
-struct Day { year: u32, mon: u32, day: u32 }
+struct Day {
+    year: u32,
+    mon: u32,
+    day: u32,
+}
 
 impl Day {
     fn today() -> Self {
         let d = js_sys::Date::new_0();
-        Self { year: d.get_full_year(), mon: d.get_month() + 1, day: d.get_date() }
+        Self {
+            year: d.get_full_year(),
+            mon: d.get_month() + 1,
+            day: d.get_date(),
+        }
     }
 
     /// Shift by whole days (negative = past), rolling across months/years.
     fn shift(self, delta: i32) -> Self {
-        let d = js_sys::Date::new_with_year_month_day(self.year, self.mon as i32 - 1, self.day as i32 + delta);
-        Self { year: d.get_full_year(), mon: d.get_month() + 1, day: d.get_date() }
+        let d = js_sys::Date::new_with_year_month_day(
+            self.year,
+            self.mon as i32 - 1,
+            self.day as i32 + delta,
+        );
+        Self {
+            year: d.get_full_year(),
+            mon: d.get_month() + 1,
+            day: d.get_date(),
+        }
     }
 
     /// "Monday, September 14, 2026".
     fn label(self) -> String {
-        let d = js_sys::Date::new_with_year_month_day(self.year, self.mon as i32 - 1, self.day as i32);
-        format!("{}, {} {}, {}", WEEKDAY_NAMES[d.get_day() as usize], MONTH_NAMES[(self.mon - 1) as usize], self.day, self.year)
+        let d =
+            js_sys::Date::new_with_year_month_day(self.year, self.mon as i32 - 1, self.day as i32);
+        format!(
+            "{}, {} {}, {}",
+            WEEKDAY_NAMES[d.get_day() as usize],
+            MONTH_NAMES[(self.mon - 1) as usize],
+            self.day,
+            self.year
+        )
     }
 
     /// Full weekday name for the single-column header row ("Monday").
     fn weekday_name(self) -> String {
-        let d = js_sys::Date::new_with_year_month_day(self.year, self.mon as i32 - 1, self.day as i32);
+        let d =
+            js_sys::Date::new_with_year_month_day(self.year, self.mon as i32 - 1, self.day as i32);
         WEEKDAY_NAMES[d.get_day() as usize].to_string()
     }
 
     /// UTC ISO bounds for `query::calendar_tasks` (`[from, to)`).
     fn range(self) -> (String, String) {
-        let from = format!("{:04}-{:02}-{:02}T00:00:00.000Z", self.year, self.mon, self.day);
+        let from = format!(
+            "{:04}-{:02}-{:02}T00:00:00.000Z",
+            self.year, self.mon, self.day
+        );
         let next = self.shift(1);
-        let to = format!("{:04}-{:02}-{:02}T00:00:00.000Z", next.year, next.mon, next.day);
+        let to = format!(
+            "{:04}-{:02}-{:02}T00:00:00.000Z",
+            next.year, next.mon, next.day
+        );
         (from, to)
     }
 
@@ -200,23 +308,31 @@ impl Day {
         let year = key.get(0..4)?.parse().ok()?;
         let mon = key.get(5..7)?.parse().ok()?;
         let day = key.get(8..10)?.parse().ok()?;
-        if !(1..=12).contains(&mon) || !(1..=31).contains(&day) { return None; }
+        if !(1..=12).contains(&mon) || !(1..=31).contains(&day) {
+            return None;
+        }
         Some(Self { year, mon, day })
     }
 }
 
 /// The visible year.
 #[derive(Clone, Copy)]
-struct Year { year: u32 }
+struct Year {
+    year: u32,
+}
 
 impl Year {
     fn today() -> Self {
-        Self { year: js_sys::Date::new_0().get_full_year() }
+        Self {
+            year: js_sys::Date::new_0().get_full_year(),
+        }
     }
 
     /// Shift by whole years (negative = past), never below year 1.
     fn shift(self, delta: i32) -> Self {
-        Self { year: (self.year as i64 + delta as i64).max(1) as u32 }
+        Self {
+            year: (self.year as i64 + delta as i64).max(1) as u32,
+        }
     }
 
     fn label(self) -> String {
@@ -233,17 +349,23 @@ impl Year {
 
 /// The visible decade: `year` is its first year (e.g. 2020 for 2020–2029).
 #[derive(Clone, Copy)]
-struct Decade { year: u32 }
+struct Decade {
+    year: u32,
+}
 
 impl Decade {
     fn today() -> Self {
         let y = js_sys::Date::new_0().get_full_year();
-        Self { year: (y / 10) * 10 }
+        Self {
+            year: (y / 10) * 10,
+        }
     }
 
     /// Shift by whole decades (negative = past), never before the first decade.
     fn shift(self, delta: i32) -> Self {
-        Self { year: (self.year as i64 + delta as i64 * 10).max(1) as u32 }
+        Self {
+            year: (self.year as i64 + delta as i64 * 10).max(1) as u32,
+        }
     }
 
     fn label(self) -> String {
@@ -260,7 +382,9 @@ impl Decade {
     /// The decade's ten years in order — the decade view renders one cell each.
     fn years(self) -> [u32; 10] {
         let mut out = [0; 10];
-        for i in 0..10 { out[i] = self.year + i as u32; }
+        for i in 0..10 {
+            out[i] = self.year + i as u32;
+        }
         out
     }
 }
@@ -269,24 +393,39 @@ impl Decade {
 /// "today" cell highlight compares against it.
 fn today_day_key() -> String {
     let d = js_sys::Date::new_0();
-    format!("{:04}-{:02}-{:02}", d.get_full_year(), d.get_month() + 1, d.get_date())
+    format!(
+        "{:04}-{:02}-{:02}",
+        d.get_full_year(),
+        d.get_month() + 1,
+        d.get_date()
+    )
 }
 
 /// Which grid the calendar shows. Persisted per browser like the date filter.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-enum CalView { Day, Week, Month, Year, Decade }
+enum CalView {
+    Day,
+    Week,
+    Month,
+    Year,
+    Decade,
+}
 
 const VIEW_KEY: &str = "taskitty.calendar-view";
 
 fn load_view() -> CalView {
-    web_sys::window().and_then(|w| w.local_storage().ok().flatten())
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
         .and_then(|s| s.get_item(VIEW_KEY).ok().flatten())
-        .and_then(|json| serde_json::from_str(&json).ok()).unwrap_or(CalView::Month)
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or(CalView::Month)
 }
 
 fn save_view(view: CalView) {
     if let (Some(window), Ok(json)) = (web_sys::window(), serde_json::to_string(&view)) {
-        if let Ok(Some(storage)) = window.local_storage() { let _ = storage.set_item(VIEW_KEY, &json); }
+        if let Ok(Some(storage)) = window.local_storage() {
+            let _ = storage.set_item(VIEW_KEY, &json);
+        }
     }
 }
 
@@ -302,30 +441,48 @@ struct CalendarScopeFilter {
 }
 
 impl Default for CalendarScopeFilter {
-    fn default() -> Self { Self { boards: Vec::new(), tags: Vec::new(), members: Vec::new() } }
+    fn default() -> Self {
+        Self {
+            boards: Vec::new(),
+            tags: Vec::new(),
+            members: Vec::new(),
+        }
+    }
 }
 
 const SCOPE_FILTER_KEY: &str = "taskitty.calendar-scope-filter";
 
 fn load_scope_filter() -> CalendarScopeFilter {
-    web_sys::window().and_then(|w| w.local_storage().ok().flatten())
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
         .and_then(|s| s.get_item(SCOPE_FILTER_KEY).ok().flatten())
-        .and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
 }
 
 fn save_scope_filter(filter: &CalendarScopeFilter) {
     if let (Some(window), Ok(json)) = (web_sys::window(), serde_json::to_string(filter)) {
-        if let Ok(Some(storage)) = window.local_storage() { let _ = storage.set_item(SCOPE_FILTER_KEY, &json); }
+        if let Ok(Some(storage)) = window.local_storage() {
+            let _ = storage.set_item(SCOPE_FILTER_KEY, &json);
+        }
     }
 }
 
 /// One of the three scope-filter dimensions.
 #[derive(Clone, Copy)]
-enum ScopeDim { Board, Tag, Member }
+enum ScopeDim {
+    Board,
+    Tag,
+    Member,
+}
 
 /// Toggles `id` in a selection list (add when absent, remove when present).
 fn toggle_in(list: &mut Vec<i64>, id: i64) {
-    if let Some(i) = list.iter().position(|x| *x == id) { list.remove(i); } else { list.push(id); }
+    if let Some(i) = list.iter().position(|x| *x == id) {
+        list.remove(i);
+    } else {
+        list.push(id);
+    }
 }
 
 /// One chip drawn on a day cell.
@@ -349,7 +506,14 @@ struct Chip {
 
 /// Which date field places a chip on the grid (calendar date-field filter).
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum ChipKind { Start, Due, Added, Finished, Released, Milestone }
+enum ChipKind {
+    Start,
+    Due,
+    Added,
+    Finished,
+    Released,
+    Milestone,
+}
 
 impl ChipKind {
     /// Tooltip/legend label.
@@ -416,37 +580,61 @@ struct CalendarDateFilter {
 }
 
 impl Default for CalendarDateFilter {
-    fn default() -> Self { Self { added: false, start: true, due: true, finished: false, released: false } }
+    fn default() -> Self {
+        Self {
+            added: false,
+            start: true,
+            due: true,
+            finished: false,
+            released: false,
+        }
+    }
 }
 
 const DATE_FILTER_KEY: &str = "taskitty.calendar-date-filter";
 
 fn load_date_filter() -> CalendarDateFilter {
-    web_sys::window().and_then(|w| w.local_storage().ok().flatten())
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
         .and_then(|s| s.get_item(DATE_FILTER_KEY).ok().flatten())
-        .and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
 }
 
 fn save_date_filter(filter: &CalendarDateFilter) {
     if let (Some(window), Ok(json)) = (web_sys::window(), serde_json::to_string(filter)) {
-        if let Ok(Some(storage)) = window.local_storage() { let _ = storage.set_item(DATE_FILTER_KEY, &json); }
+        if let Ok(Some(storage)) = window.local_storage() {
+            let _ = storage.set_item(DATE_FILTER_KEY, &json);
+        }
     }
 }
 
 /// True when `iso`'s UTC day equals the grid cell's `YYYY-MM-DD` key.
 fn on_day(iso: Option<&str>, key: &str) -> bool {
-    iso.map_or(false, |value| value.chars().take(10).collect::<String>() == key)
+    iso.map_or(false, |value| {
+        value.chars().take(10).collect::<String>() == key
+    })
 }
 
 /// Legend swatches for the enabled date fields (in display order). Milestone
 /// deadlines always draw a chip (task 84), so their swatch is unconditional.
 fn legend_items(d: CalendarDateFilter) -> Vec<AnyView> {
     let mut items = vec![];
-    if d.start { items.push(view! { <span><i class="cal-legend start"></i>"starts"</span> }.into_any()); }
-    if d.due { items.push(view! { <span><i class="cal-legend due"></i>"due"</span> }.into_any()); }
-    if d.added { items.push(view! { <span><i class="cal-legend added"></i>"added"</span> }.into_any()); }
-    if d.finished { items.push(view! { <span><i class="cal-legend finished"></i>"done"</span> }.into_any()); }
-    if d.released { items.push(view! { <span><i class="cal-legend released"></i>"released"</span> }.into_any()); }
+    if d.start {
+        items.push(view! { <span><i class="cal-legend start"></i>"starts"</span> }.into_any());
+    }
+    if d.due {
+        items.push(view! { <span><i class="cal-legend due"></i>"due"</span> }.into_any());
+    }
+    if d.added {
+        items.push(view! { <span><i class="cal-legend added"></i>"added"</span> }.into_any());
+    }
+    if d.finished {
+        items.push(view! { <span><i class="cal-legend finished"></i>"done"</span> }.into_any());
+    }
+    if d.released {
+        items.push(view! { <span><i class="cal-legend released"></i>"released"</span> }.into_any());
+    }
     items.push(view! { <span><i class="cal-legend milestone"></i>"milestones"</span> }.into_any());
     items
 }
@@ -463,8 +651,22 @@ struct DayCell {
 
 /// Fetches the cards for `[from, to)` narrowed by `scope` (empty dimensions are
 /// unrestricted; non-empty ones AND together) and replaces the task signal.
-async fn fetch_range(m: AppModel, from: String, to: String, scope: &CalendarScopeFilter, set_tasks: WriteSignal<Vec<CalendarTask>>) {
-    match crate::ipc::calendar_tasks(from, to, scope.boards.clone(), scope.tags.clone(), scope.members.clone()).await {
+async fn fetch_range(
+    m: AppModel,
+    from: String,
+    to: String,
+    scope: &CalendarScopeFilter,
+    set_tasks: WriteSignal<Vec<CalendarTask>>,
+) {
+    match crate::ipc::calendar_tasks(
+        from,
+        to,
+        scope.boards.clone(),
+        scope.tags.clone(),
+        scope.members.clone(),
+    )
+    .await
+    {
         Ok(v) => set_tasks.set(v),
         Err(e) => set_status(m, format!("failed to load calendar: {e}")),
     }
@@ -473,10 +675,15 @@ async fn fetch_range(m: AppModel, from: String, to: String, scope: &CalendarScop
 /// Refetches whatever range is currently visible (day/week/month/year/decade) with the
 /// given scope filters — used after navigation, view switches, and filter toggles.
 fn refetch(
-    m: AppModel, view_mode: RwSignal<CalView>,
-    month: ReadSignal<Month>, week: ReadSignal<Week>, day: ReadSignal<Day>, year: ReadSignal<Year>,
+    m: AppModel,
+    view_mode: RwSignal<CalView>,
+    month: ReadSignal<Month>,
+    week: ReadSignal<Week>,
+    day: ReadSignal<Day>,
+    year: ReadSignal<Year>,
     decade: ReadSignal<Decade>,
-    scope: &CalendarScopeFilter, set_tasks: WriteSignal<Vec<CalendarTask>>,
+    scope: &CalendarScopeFilter,
+    set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
     let (from, to) = match view_mode.get() {
         CalView::Day => day.get().range(),
@@ -492,49 +699,87 @@ fn refetch(
 /// Navigates the visible range by `dir` periods (0 = jump back to today's
 /// day/week/month, the current year, or the current decade).
 fn navigate(
-    m: AppModel, dir: i32,
-    view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
+    m: AppModel,
+    dir: i32,
+    view_mode: RwSignal<CalView>,
+    month: ReadSignal<Month>,
+    week: ReadSignal<Week>,
+    day: ReadSignal<Day>,
+    year: ReadSignal<Year>,
+    decade: ReadSignal<Decade>,
     scope_filter: RwSignal<CalendarScopeFilter>,
-    set_month: WriteSignal<Month>, set_week: WriteSignal<Week>,
-    set_day: WriteSignal<Day>, set_year: WriteSignal<Year>, set_decade: WriteSignal<Decade>,
+    set_month: WriteSignal<Month>,
+    set_week: WriteSignal<Week>,
+    set_day: WriteSignal<Day>,
+    set_year: WriteSignal<Year>,
+    set_decade: WriteSignal<Decade>,
     set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
     match view_mode.get() {
         CalView::Day => {
-            let next = if dir == 0 { Day::today() } else { day.get().shift(dir) };
+            let next = if dir == 0 {
+                Day::today()
+            } else {
+                day.get().shift(dir)
+            };
             set_day.set(next);
             let (from, to) = next.range();
             let scope = scope_filter.get().clone();
-            leptos::task::spawn_local(async move { fetch_range(m, from, to, &scope, set_tasks).await });
+            leptos::task::spawn_local(
+                async move { fetch_range(m, from, to, &scope, set_tasks).await },
+            );
         }
         CalView::Week => {
-            let next = if dir == 0 { Week::today() } else { week.get().shift(dir) };
+            let next = if dir == 0 {
+                Week::today()
+            } else {
+                week.get().shift(dir)
+            };
             set_week.set(next);
             let (from, to) = next.range();
             let scope = scope_filter.get().clone();
-            leptos::task::spawn_local(async move { fetch_range(m, from, to, &scope, set_tasks).await });
+            leptos::task::spawn_local(
+                async move { fetch_range(m, from, to, &scope, set_tasks).await },
+            );
         }
         CalView::Month => {
-            let next = if dir == 0 { Month::today() } else { month.get().shift(dir) };
+            let next = if dir == 0 {
+                Month::today()
+            } else {
+                month.get().shift(dir)
+            };
             set_month.set(next);
             let (from, to) = next.range();
             let scope = scope_filter.get().clone();
-            leptos::task::spawn_local(async move { fetch_range(m, from, to, &scope, set_tasks).await });
+            leptos::task::spawn_local(
+                async move { fetch_range(m, from, to, &scope, set_tasks).await },
+            );
         }
         CalView::Year => {
-            let next = if dir == 0 { Year::today() } else { year.get().shift(dir) };
+            let next = if dir == 0 {
+                Year::today()
+            } else {
+                year.get().shift(dir)
+            };
             set_year.set(next);
             let (from, to) = next.range();
             let scope = scope_filter.get().clone();
-            leptos::task::spawn_local(async move { fetch_range(m, from, to, &scope, set_tasks).await });
+            leptos::task::spawn_local(
+                async move { fetch_range(m, from, to, &scope, set_tasks).await },
+            );
         }
         CalView::Decade => {
-            let next = if dir == 0 { Decade::today() } else { decade.get().shift(dir) };
+            let next = if dir == 0 {
+                Decade::today()
+            } else {
+                decade.get().shift(dir)
+            };
             set_decade.set(next);
             let (from, to) = next.range();
             let scope = scope_filter.get().clone();
-            leptos::task::spawn_local(async move { fetch_range(m, from, to, &scope, set_tasks).await });
+            leptos::task::spawn_local(
+                async move { fetch_range(m, from, to, &scope, set_tasks).await },
+            );
         }
     }
 }
@@ -542,24 +787,48 @@ fn navigate(
 /// Switches the day/week/month/year/decade view, persists the choice, and refetches (the
 /// visible range changes with it).
 fn switch_view(
-    m: AppModel, next: CalView,
-    view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
-    scope_filter: RwSignal<CalendarScopeFilter>, set_tasks: WriteSignal<Vec<CalendarTask>>,
+    m: AppModel,
+    next: CalView,
+    view_mode: RwSignal<CalView>,
+    month: ReadSignal<Month>,
+    week: ReadSignal<Week>,
+    day: ReadSignal<Day>,
+    year: ReadSignal<Year>,
+    decade: ReadSignal<Decade>,
+    scope_filter: RwSignal<CalendarScopeFilter>,
+    set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
-    if view_mode.get() == next { return; }
+    if view_mode.get() == next {
+        return;
+    }
     view_mode.set(next);
     save_view(next);
-    refetch(m, view_mode, month, week, day, year, decade, &scope_filter.get(), set_tasks);
+    refetch(
+        m,
+        view_mode,
+        month,
+        week,
+        day,
+        year,
+        decade,
+        &scope_filter.get(),
+        set_tasks,
+    );
 }
 
 /// Toggles one scope id in `dim`, persists the selection, and refetches the
 /// visible range so the grid reflects it immediately.
 fn toggle_scope_id(
-    m: AppModel, dim: ScopeDim, id: i64,
+    m: AppModel,
+    dim: ScopeDim,
+    id: i64,
     scope_filter: RwSignal<CalendarScopeFilter>,
-    view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
+    view_mode: RwSignal<CalView>,
+    month: ReadSignal<Month>,
+    week: ReadSignal<Week>,
+    day: ReadSignal<Day>,
+    year: ReadSignal<Year>,
+    decade: ReadSignal<Decade>,
     set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
     scope_filter.update(|f| match dim {
@@ -568,70 +837,145 @@ fn toggle_scope_id(
         ScopeDim::Member => toggle_in(&mut f.members, id),
     });
     save_scope_filter(&scope_filter.get());
-    refetch(m, view_mode, month, week, day, year, decade, &scope_filter.get(), set_tasks);
+    refetch(
+        m,
+        view_mode,
+        month,
+        week,
+        day,
+        year,
+        decade,
+        &scope_filter.get(),
+        set_tasks,
+    );
 }
 
 /// Clears every scope dimension (restores the unfiltered result set) and refetches.
 fn clear_scope(
     m: AppModel,
     scope_filter: RwSignal<CalendarScopeFilter>,
-    view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
+    view_mode: RwSignal<CalView>,
+    month: ReadSignal<Month>,
+    week: ReadSignal<Week>,
+    day: ReadSignal<Day>,
+    year: ReadSignal<Year>,
+    decade: ReadSignal<Decade>,
     set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
     scope_filter.set(CalendarScopeFilter::default());
     save_scope_filter(&scope_filter.get());
-    refetch(m, view_mode, month, week, day, year, decade, &scope_filter.get(), set_tasks);
+    refetch(
+        m,
+        view_mode,
+        month,
+        week,
+        day,
+        year,
+        decade,
+        &scope_filter.get(),
+        set_tasks,
+    );
 }
 
 /// Jumps from the year view into month view on one specific month: sets the month
 /// anchor and the view mode together so the refetch covers exactly that month.
 fn jump_to_month(
-    m: AppModel, target: Month,
-    view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
-    scope_filter: RwSignal<CalendarScopeFilter>, set_month: WriteSignal<Month>,
+    m: AppModel,
+    target: Month,
+    view_mode: RwSignal<CalView>,
+    month: ReadSignal<Month>,
+    week: ReadSignal<Week>,
+    day: ReadSignal<Day>,
+    year: ReadSignal<Year>,
+    decade: ReadSignal<Decade>,
+    scope_filter: RwSignal<CalendarScopeFilter>,
+    set_month: WriteSignal<Month>,
     set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
     set_month.set(target);
     view_mode.set(CalView::Month);
     save_view(CalView::Month);
-    refetch(m, view_mode, month, week, day, year, decade, &scope_filter.get(), set_tasks);
+    refetch(
+        m,
+        view_mode,
+        month,
+        week,
+        day,
+        year,
+        decade,
+        &scope_filter.get(),
+        set_tasks,
+    );
 }
 
 /// Jumps from the month/week view into the Day view of one specific date: sets the day
 /// anchor and the view mode together so the refetch covers exactly that day (task 152).
 fn jump_to_day(
-    m: AppModel, target: Day,
-    view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
-    scope_filter: RwSignal<CalendarScopeFilter>, set_day: WriteSignal<Day>,
+    m: AppModel,
+    target: Day,
+    view_mode: RwSignal<CalView>,
+    month: ReadSignal<Month>,
+    week: ReadSignal<Week>,
+    day: ReadSignal<Day>,
+    year: ReadSignal<Year>,
+    decade: ReadSignal<Decade>,
+    scope_filter: RwSignal<CalendarScopeFilter>,
+    set_day: WriteSignal<Day>,
     set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
     set_day.set(target);
     view_mode.set(CalView::Day);
     save_view(CalView::Day);
-    refetch(m, view_mode, month, week, day, year, decade, &scope_filter.get(), set_tasks);
+    refetch(
+        m,
+        view_mode,
+        month,
+        week,
+        day,
+        year,
+        decade,
+        &scope_filter.get(),
+        set_tasks,
+    );
 }
 
 /// Jumps from the decade view into year view on one specific year: sets the year
 /// anchor and the view mode together so the refetch covers exactly that year (task 170).
 fn jump_to_year(
-    m: AppModel, target: Year,
-    view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
-    scope_filter: RwSignal<CalendarScopeFilter>, set_year: WriteSignal<Year>,
+    m: AppModel,
+    target: Year,
+    view_mode: RwSignal<CalView>,
+    month: ReadSignal<Month>,
+    week: ReadSignal<Week>,
+    day: ReadSignal<Day>,
+    year: ReadSignal<Year>,
+    decade: ReadSignal<Decade>,
+    scope_filter: RwSignal<CalendarScopeFilter>,
+    set_year: WriteSignal<Year>,
     set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
     set_year.set(target);
     view_mode.set(CalView::Year);
     save_view(CalView::Year);
-    refetch(m, view_mode, month, week, day, year, decade, &scope_filter.get(), set_tasks);
+    refetch(
+        m,
+        view_mode,
+        month,
+        week,
+        day,
+        year,
+        decade,
+        &scope_filter.get(),
+        set_tasks,
+    );
 }
 
 fn chip_from(t: &CalendarTask, kind: ChipKind) -> Chip {
     let loc = if t.board_name.is_empty() || t.list_name.is_empty() {
-        [t.board_name.clone(), t.list_name.clone()].into_iter().find(|s| !s.is_empty()).unwrap_or_default()
+        [t.board_name.clone(), t.list_name.clone()]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or_default()
     } else {
         format!("{}/{}", t.board_name, t.list_name)
     };
@@ -640,7 +984,15 @@ fn chip_from(t: &CalendarTask, kind: ChipKind) -> Chip {
         ChipKind::Due | ChipKind::Milestone => t.due_datetime.clone().unwrap_or_default(),
         _ => String::new(), // historical fields are not drag-reschedulable
     };
-    Chip { id: t.id, kind, name: t.name.clone(), loc, done: t.done, is_occurrence: t.is_occurrence, date }
+    Chip {
+        id: t.id,
+        kind,
+        name: t.name.clone(),
+        loc,
+        done: t.done,
+        is_occurrence: t.is_occurrence,
+        date,
+    }
 }
 
 /// Chips for one grid day (`key` = `YYYY-MM-DD`): every enabled date field of
@@ -652,14 +1004,31 @@ fn chip_from(t: &CalendarTask, kind: ChipKind) -> Chip {
 fn chips_for_day(tasks: &[CalendarTask], filter: &CalendarDateFilter, key: &str) -> Vec<Chip> {
     let mut chips = vec![];
     for t in tasks {
-        if t.is_milestone && on_day(t.due_datetime.as_deref(), key) { chips.push(chip_from(t, ChipKind::Milestone)); continue; }
-        if filter.start && t.has_start_date && on_day(t.start_datetime.as_deref(), key) { chips.push(chip_from(t, ChipKind::Start)); }
-        if filter.due && t.has_due_date && on_day(t.due_datetime.as_deref(), key) { chips.push(chip_from(t, ChipKind::Due)); }
-        if filter.added && on_day(t.added_datetime.as_deref(), key) { chips.push(chip_from(t, ChipKind::Added)); }
-        if filter.finished && on_day(t.done_datetime.as_deref(), key) { chips.push(chip_from(t, ChipKind::Finished)); }
-        if filter.released && on_day(t.released_datetime.as_deref(), key) { chips.push(chip_from(t, ChipKind::Released)); }
+        if t.is_milestone && on_day(t.due_datetime.as_deref(), key) {
+            chips.push(chip_from(t, ChipKind::Milestone));
+            continue;
+        }
+        if filter.start && t.has_start_date && on_day(t.start_datetime.as_deref(), key) {
+            chips.push(chip_from(t, ChipKind::Start));
+        }
+        if filter.due && t.has_due_date && on_day(t.due_datetime.as_deref(), key) {
+            chips.push(chip_from(t, ChipKind::Due));
+        }
+        if filter.added && on_day(t.added_datetime.as_deref(), key) {
+            chips.push(chip_from(t, ChipKind::Added));
+        }
+        if filter.finished && on_day(t.done_datetime.as_deref(), key) {
+            chips.push(chip_from(t, ChipKind::Finished));
+        }
+        if filter.released && on_day(t.released_datetime.as_deref(), key) {
+            chips.push(chip_from(t, ChipKind::Released));
+        }
     }
-    chips.sort_by(|a, b| a.name.cmp(&b.name).then(a.kind.order().cmp(&b.kind.order())));
+    chips.sort_by(|a, b| {
+        a.name
+            .cmp(&b.name)
+            .then(a.kind.order().cmp(&b.kind.order()))
+    });
     chips
 }
 
@@ -670,16 +1039,41 @@ fn chips_for_day(tasks: &[CalendarTask], filter: &CalendarDateFilter, key: &str)
 /// with several occurrence rows in one month still counts once. Milestone rows
 /// (task 84) count whenever their due date falls in the month — they always draw
 /// a chip there, independent of the filter toggles.
-fn month_chip_count(tasks: &[CalendarTask], filter: &CalendarDateFilter, year: u32, mon: u32) -> usize {
+fn month_chip_count(
+    tasks: &[CalendarTask],
+    filter: &CalendarDateFilter,
+    year: u32,
+    mon: u32,
+) -> usize {
     let prefix = format!("{year:04}-{mon:02}");
     let mut ids = HashSet::new();
     for t in tasks.iter().filter(|t| {
-        (t.is_milestone && t.due_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
-            || (filter.start && t.has_start_date && t.start_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
-            || (filter.due && t.has_due_date && t.due_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
-            || (filter.added && t.added_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
-            || (filter.finished && t.done_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
-            || (filter.released && t.released_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
+        (t.is_milestone
+            && t.due_datetime
+                .as_deref()
+                .is_some_and(|v| v.starts_with(&prefix)))
+            || (filter.start
+                && t.has_start_date
+                && t.start_datetime
+                    .as_deref()
+                    .is_some_and(|v| v.starts_with(&prefix)))
+            || (filter.due
+                && t.has_due_date
+                && t.due_datetime
+                    .as_deref()
+                    .is_some_and(|v| v.starts_with(&prefix)))
+            || (filter.added
+                && t.added_datetime
+                    .as_deref()
+                    .is_some_and(|v| v.starts_with(&prefix)))
+            || (filter.finished
+                && t.done_datetime
+                    .as_deref()
+                    .is_some_and(|v| v.starts_with(&prefix)))
+            || (filter.released
+                && t.released_datetime
+                    .as_deref()
+                    .is_some_and(|v| v.starts_with(&prefix)))
     }) {
         ids.insert(t.id); // base card and its occurrence rows share the id → counted once
     }
@@ -695,12 +1089,32 @@ fn year_chip_count(tasks: &[CalendarTask], filter: &CalendarDateFilter, year: u3
     let prefix = format!("{year:04}");
     let mut ids = HashSet::new();
     for t in tasks.iter().filter(|t| {
-        (t.is_milestone && t.due_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
-            || (filter.start && t.has_start_date && t.start_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
-            || (filter.due && t.has_due_date && t.due_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
-            || (filter.added && t.added_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
-            || (filter.finished && t.done_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
-            || (filter.released && t.released_datetime.as_deref().is_some_and(|v| v.starts_with(&prefix)))
+        (t.is_milestone
+            && t.due_datetime
+                .as_deref()
+                .is_some_and(|v| v.starts_with(&prefix)))
+            || (filter.start
+                && t.has_start_date
+                && t.start_datetime
+                    .as_deref()
+                    .is_some_and(|v| v.starts_with(&prefix)))
+            || (filter.due
+                && t.has_due_date
+                && t.due_datetime
+                    .as_deref()
+                    .is_some_and(|v| v.starts_with(&prefix)))
+            || (filter.added
+                && t.added_datetime
+                    .as_deref()
+                    .is_some_and(|v| v.starts_with(&prefix)))
+            || (filter.finished
+                && t.done_datetime
+                    .as_deref()
+                    .is_some_and(|v| v.starts_with(&prefix)))
+            || (filter.released
+                && t.released_datetime
+                    .as_deref()
+                    .is_some_and(|v| v.starts_with(&prefix)))
     }) {
         ids.insert(t.id); // base card and its occurrence rows share the id → counted once
     }
@@ -720,7 +1134,11 @@ const CHIP_GAP_PX: f32 = 3.0;
 /// rendered grid). Cells never render more than fits, so every row keeps the
 /// same height and chip areas never need a scrollbar.
 fn chip_visibility(total: usize, max_full: usize, max_with_more: usize) -> (usize, Option<usize>) {
-    let shown = if total <= max_full { total } else { max_with_more.min(total).max(1) };
+    let shown = if total <= max_full {
+        total
+    } else {
+        max_with_more.min(total).max(1)
+    };
     let hidden = total.saturating_sub(shown);
     (shown, if hidden > 0 { Some(hidden) } else { None })
 }
@@ -735,31 +1153,59 @@ fn chip_visibility(total: usize, max_full: usize, max_with_more: usize) -> (usiz
 fn measure_cell_capacity(grid: &web_sys::HtmlDivElement, set_max: WriteSignal<(usize, usize)>) {
     // The first `.cal-chips` container is `flex: 1`, so its client height is the
     // full area available for chips regardless of how many are rendered.
-    let Some(container) = grid.query_selector_all(".cal-chips").ok()
+    let Some(container) = grid
+        .query_selector_all(".cal-chips")
+        .ok()
         .and_then(|list| list.item(0))
-        .and_then(|el| el.dyn_ref::<web_sys::HtmlElement>().cloned()) else { return };
+        .and_then(|el| el.dyn_ref::<web_sys::HtmlElement>().cloned())
+    else {
+        return;
+    };
     let avail = container.client_height() as f32;
-    if avail <= 0.0 { return; } // not laid out yet — keep the defaults
-    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
+    if avail <= 0.0 {
+        return;
+    } // not laid out yet — keep the defaults
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
     // Probe one chip's and one overflow line's rendered heights with throwaway
     // elements using the real `.cal-chip` / `.cal-more` styles, then remove them.
-    let probe_chip = match document.create_element("span").ok()
-        .and_then(|el| el.dyn_ref::<web_sys::HtmlElement>().cloned()) { Some(el) => el, None => return };
+    let probe_chip = match document
+        .create_element("span")
+        .ok()
+        .and_then(|el| el.dyn_ref::<web_sys::HtmlElement>().cloned())
+    {
+        Some(el) => el,
+        None => return,
+    };
     probe_chip.set_class_name("cal-chip");
     probe_chip.set_text_content(Some("probe"));
-    let probe_more = match document.create_element("span").ok()
-        .and_then(|el| el.dyn_ref::<web_sys::HtmlElement>().cloned()) { Some(el) => el, None => return };
+    let probe_more = match document
+        .create_element("span")
+        .ok()
+        .and_then(|el| el.dyn_ref::<web_sys::HtmlElement>().cloned())
+    {
+        Some(el) => el,
+        None => return,
+    };
     probe_more.set_class_name("cal-more");
     probe_more.set_text_content(Some("+1 More Tasks..."));
-    if container.append_child(&probe_chip).is_err() || container.append_child(&probe_more).is_err() { return; }
+    if container.append_child(&probe_chip).is_err() || container.append_child(&probe_more).is_err()
+    {
+        return;
+    }
     let chip_line = probe_chip.offset_height() as f32 + CHIP_GAP_PX;
     let more_line = probe_more.offset_height() as f32 + 5.0; // plus the cell's flex gap
     let _ = container.remove_child(&probe_chip);
     let _ = container.remove_child(&probe_more);
-    if chip_line <= 0.0 { return; }
+    if chip_line <= 0.0 {
+        return;
+    }
     // n chips occupy `n * chip_line - CHIP_GAP_PX` px; with the overflow line add more_line.
     let max_full = ((avail + CHIP_GAP_PX) / chip_line).floor().max(1.0) as usize;
-    let max_with_more = (((avail - more_line) + CHIP_GAP_PX) / chip_line).floor().clamp(1.0, max_full as f32) as usize;
+    let max_with_more = (((avail - more_line) + CHIP_GAP_PX) / chip_line)
+        .floor()
+        .clamp(1.0, max_full as f32) as usize;
     set_max.set((max_full, max_with_more));
 }
 
@@ -767,10 +1213,22 @@ fn measure_cell_capacity(grid: &web_sys::HtmlDivElement, set_max: WriteSignal<(u
 /// The week panel shares the `cal-month-panel` class, so it is excluded — only
 /// the plain month grid is measured, matching the original on-load behavior.
 fn remeasure_month_grid(set_max: WriteSignal<(usize, usize)>) {
-    let Some(window) = web_sys::window() else { return };
-    let Some(document) = window.document() else { return };
-    let Ok(list) = document.query_selector_all(".cal-month-panel:not(.cal-week-panel) .cal-grid") else { return };
-    let Some(grid) = list.item(0).and_then(|el| el.dyn_ref::<web_sys::HtmlDivElement>().cloned()) else { return };
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let Some(document) = window.document() else {
+        return;
+    };
+    let Ok(list) = document.query_selector_all(".cal-month-panel:not(.cal-week-panel) .cal-grid")
+    else {
+        return;
+    };
+    let Some(grid) = list
+        .item(0)
+        .and_then(|el| el.dyn_ref::<web_sys::HtmlDivElement>().cloned())
+    else {
+        return;
+    };
     measure_cell_capacity(&grid, set_max);
 }
 
@@ -780,7 +1238,9 @@ fn remeasure_month_grid(set_max: WriteSignal<(usize, usize)>) {
 /// time the frame callback runs the cells are laid out (and if they are not,
 /// `measure_cell_capacity` bails early and keeps the defaults).
 fn schedule_grid_remeasure(set_max: WriteSignal<(usize, usize)>) {
-    let Some(window) = web_sys::window() else { return };
+    let Some(window) = web_sys::window() else {
+        return;
+    };
     // The closure must stay alive until the frame fires — forget it (a one-shot
     // that consumes itself when invoked).
     let frame = Closure::once(move |_ts: f64| remeasure_month_grid(set_max));
@@ -791,7 +1251,13 @@ fn schedule_grid_remeasure(set_max: WriteSignal<(usize, usize)>) {
 /// Toggles a day cell's expanded state: all chips visible instead of the capped
 /// list with its "More Tasks..." line (and back again).
 fn toggle_day_expansion(key: &str, expanded_days: &RwSignal<HashSet<String>>) {
-    expanded_days.update(|set| { if set.contains(key) { set.remove(key); } else { set.insert(key.to_string()); } });
+    expanded_days.update(|set| {
+        if set.contains(key) {
+            set.remove(key);
+        } else {
+            set.insert(key.to_string());
+        }
+    });
 }
 
 /// A chip gesture that has not yet crossed the movement threshold — it may still
@@ -825,7 +1291,11 @@ const DRAG_THRESHOLD: f32 = 4.0;
 /// Splices a new UTC day (`YYYY-MM-DD`) into an ISO timestamp, keeping its
 /// time-of-day so a card dragged from Monday 17:00 lands on Friday 17:00.
 fn move_iso_to_day(iso: &str, day_key: &str) -> String {
-    if iso.len() >= 11 && iso.as_bytes()[10] == b'T' { format!("{day_key}{}", &iso[10..]) } else { format!("{day_key}T09:00:00.000Z") }
+    if iso.len() >= 11 && iso.as_bytes()[10] == b'T' {
+        format!("{day_key}{}", &iso[10..])
+    } else {
+        format!("{day_key}T09:00:00.000Z")
+    }
 }
 
 /// The `data-day` key of the grid cell under (x, y), or None when the pointer is
@@ -835,27 +1305,47 @@ fn day_key_at(x: f32, y: f32) -> Option<String> {
     let document = web_sys::window()?.document()?;
     let mut el = document.element_from_point(x, y)?;
     loop {
-        if el.class_list().contains("cal-cell") { return el.get_attribute("data-day"); }
-        match el.parent_element() { Some(parent) => el = parent, None => return None }
+        if el.class_list().contains("cal-cell") {
+            return el.get_attribute("data-day");
+        }
+        match el.parent_element() {
+            Some(parent) => el = parent,
+            None => return None,
+        }
     }
 }
 
 /// Moves the `.drop-target` highlight onto the day cell for `key`; an empty key
 /// clears it. Done imperatively so a hover change never re-renders the whole grid.
 fn set_drop_highlight(key: &str) {
-    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
     if let Ok(current) = document.query_selector_all(".cal-cell.drop-target") {
         for i in 0..current.length() {
-            if let Some(el) = current.get(i).and_then(|n| n.dyn_ref::<web_sys::Element>().cloned()) {
+            if let Some(el) = current
+                .get(i)
+                .and_then(|n| n.dyn_ref::<web_sys::Element>().cloned())
+            {
                 // web-sys generates the variadic IDL `remove(...)` as taking an Array.
-                let _ = el.class_list().remove(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str("drop-target")));
+                let _ =
+                    el.class_list()
+                        .remove(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str(
+                            "drop-target",
+                        )));
             }
         }
     }
-    if key.is_empty() { return; }
+    if key.is_empty() {
+        return;
+    }
     if let Ok(Some(el)) = document.query_selector(&format!(".cal-cell[data-day=\"{key}\"]")) {
         // web-sys generates the variadic IDL `add(...)` as taking an Array.
-        let _ = el.class_list().add(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str("drop-target")));
+        let _ = el
+            .class_list()
+            .add(&js_sys::Array::of1(&wasm_bindgen::JsValue::from_str(
+                "drop-target",
+            )));
     }
 }
 
@@ -863,26 +1353,50 @@ fn set_drop_highlight(key: &str) {
 /// or due date to that day (time-of-day preserved), then refetch the visible
 /// range so the chips re-render. Dropping off-grid changes nothing.
 fn finish_chip_drag(
-    m: AppModel, ev: &web_sys::PointerEvent,
-    chip_drag: ReadSignal<Option<ChipDrag>>, set_chip_drag: WriteSignal<Option<ChipDrag>>,
+    m: AppModel,
+    ev: &web_sys::PointerEvent,
+    chip_drag: ReadSignal<Option<ChipDrag>>,
+    set_chip_drag: WriteSignal<Option<ChipDrag>>,
     hover_day: RwSignal<String>,
-    view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
-    scope_filter: RwSignal<CalendarScopeFilter>, set_tasks: WriteSignal<Vec<CalendarTask>>,
+    view_mode: RwSignal<CalView>,
+    month: ReadSignal<Month>,
+    week: ReadSignal<Week>,
+    day: ReadSignal<Day>,
+    year: ReadSignal<Year>,
+    decade: ReadSignal<Decade>,
+    scope_filter: RwSignal<CalendarScopeFilter>,
+    set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
-    let Some(drag) = chip_drag.get() else { return; };
+    let Some(drag) = chip_drag.get() else {
+        return;
+    };
     let target = day_key_at(ev.client_x() as f32, ev.client_y() as f32).unwrap_or_default();
     set_chip_drag.set(None);
     hover_day.set(String::new());
     set_drop_highlight(""); // the grid re-renders after the refetch anyway
-    if target.is_empty() { return; } // dropped off-grid: no change
-    if drag.date_iso.len() >= 10 && &drag.date_iso[..10] == target { return; } // dropped on its own day: no change
+    if target.is_empty() {
+        return;
+    } // dropped off-grid: no change
+    if drag.date_iso.len() >= 10 && &drag.date_iso[..10] == target {
+        return;
+    } // dropped on its own day: no change
     leptos::task::spawn_local(async move {
-        let field = match drag.kind { ChipKind::Start => "start", _ => "due" };
+        let field = match drag.kind {
+            ChipKind::Start => "start",
+            _ => "due",
+        };
         let value = move_iso_to_day(&drag.date_iso, &target);
         match crate::ipc::set_card_date(drag.task_id, field, value).await {
             Ok(()) => {
-                set_status(m, format!("Moved \"{}\" {} to {}", drag.name, drag.kind.label(), target));
+                set_status(
+                    m,
+                    format!(
+                        "Moved \"{}\" {} to {}",
+                        drag.name,
+                        drag.kind.label(),
+                        target
+                    ),
+                );
                 let (from, to) = match view_mode.get() {
                     CalView::Day => day.get().range(),
                     CalView::Week => week.get().range(),
@@ -903,19 +1417,52 @@ fn finish_chip_drag(
 /// `data-day` key, and a click trailing a chip drag is swallowed by `suppress_click`,
 /// exactly like in ChipView.
 fn open_day_from_grid(
-    ev: &web_sys::MouseEvent, suppress_click: RwSignal<bool>,
-    m: AppModel, view_mode: RwSignal<CalView>, month: ReadSignal<Month>, week: ReadSignal<Week>,
-    day: ReadSignal<Day>, year: ReadSignal<Year>, decade: ReadSignal<Decade>,
-    scope_filter: RwSignal<CalendarScopeFilter>, set_day: WriteSignal<Day>,
+    ev: &web_sys::MouseEvent,
+    suppress_click: RwSignal<bool>,
+    m: AppModel,
+    view_mode: RwSignal<CalView>,
+    month: ReadSignal<Month>,
+    week: ReadSignal<Week>,
+    day: ReadSignal<Day>,
+    year: ReadSignal<Year>,
+    decade: ReadSignal<Decade>,
+    scope_filter: RwSignal<CalendarScopeFilter>,
+    set_day: WriteSignal<Day>,
     set_tasks: WriteSignal<Vec<CalendarTask>>,
 ) {
-    if suppress_click.get() { suppress_click.set(false); return; } // this click ended a chip drag
-    let Some(target) = ev.target().and_then(|t| t.dyn_ref::<web_sys::Element>().cloned()) else { return };
-    if matches!(target.closest(".cal-chip, .cal-more"), Ok(Some(_))) { return; } // chips and the overflow row keep their own clicks
-    let Ok(Some(cell)) = target.closest(".cal-cell[data-day]") else { return };
-    let Some(key) = cell.get_attribute("data-day") else { return };
+    if suppress_click.get() {
+        suppress_click.set(false);
+        return;
+    } // this click ended a chip drag
+    let Some(target) = ev
+        .target()
+        .and_then(|t| t.dyn_ref::<web_sys::Element>().cloned())
+    else {
+        return;
+    };
+    if matches!(target.closest(".cal-chip, .cal-more"), Ok(Some(_))) {
+        return;
+    } // chips and the overflow row keep their own clicks
+    let Ok(Some(cell)) = target.closest(".cal-cell[data-day]") else {
+        return;
+    };
+    let Some(key) = cell.get_attribute("data-day") else {
+        return;
+    };
     let Some(d) = Day::from_key(&key) else { return };
-    jump_to_day(m, d, view_mode, month, week, day, year, decade, scope_filter, set_day, set_tasks);
+    jump_to_day(
+        m,
+        d,
+        view_mode,
+        month,
+        week,
+        day,
+        year,
+        decade,
+        scope_filter,
+        set_day,
+        set_tasks,
+    );
 }
 
 /// Main area to the right of the sidebar (calendar tab).
@@ -936,7 +1483,8 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
 
     // How many chips fit in a day cell as `(max_full, max_with_more)` — measured
     // from the rendered grid on mount; safe defaults until then.
-    let (max_chips, set_max_chips) = signal::<(usize, usize)>((DEFAULT_MAX_CHIPS, DEFAULT_MAX_CHIPS.saturating_sub(1)));
+    let (max_chips, set_max_chips) =
+        signal::<(usize, usize)>((DEFAULT_MAX_CHIPS, DEFAULT_MAX_CHIPS.saturating_sub(1)));
     // Day keys whose cell is expanded to show every chip ("More Tasks..." click).
     let expanded_days = RwSignal::new(HashSet::new());
     // Chip capacity is re-measured from the mounted month grid after every grid
@@ -951,7 +1499,8 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
         let resize_listener = Closure::wrap(Box::new(move |_event: web_sys::Event| {
             remeasure_month_grid(set_max);
         }) as Box<dyn FnMut(_)>);
-        let _ = window.add_event_listener_with_callback("resize", resize_listener.as_ref().unchecked_ref());
+        let _ = window
+            .add_event_listener_with_callback("resize", resize_listener.as_ref().unchecked_ref());
         resize_listener.forget();
     }
 
@@ -979,7 +1528,9 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
     });
     let scope0 = untrack(|| scope_filter.get().clone());
     leptos::task::spawn_local(async move {
-        if let Ok(tags) = crate::ipc::list_all_tags().await { set_all_tags.set(tags); }
+        if let Ok(tags) = crate::ipc::list_all_tags().await {
+            set_all_tags.set(tags);
+        }
         fetch_range(m, from0, to0, &scope0, set_tasks).await;
     });
 
@@ -1213,10 +1764,18 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
 }
 
 fn DayCellView(
-    m: AppModel, c: &DayCell, suppress_click: RwSignal<bool>, set_pending_drag: WriteSignal<Option<PendingDrag>>,
-    max_chips: ReadSignal<(usize, usize)>, expanded_days: RwSignal<HashSet<String>>,
+    m: AppModel,
+    c: &DayCell,
+    suppress_click: RwSignal<bool>,
+    set_pending_drag: WriteSignal<Option<PendingDrag>>,
+    max_chips: ReadSignal<(usize, usize)>,
+    expanded_days: RwSignal<HashSet<String>>,
 ) -> impl IntoView {
-    let cls = if c.is_today { "cal-cell today" } else { "cal-cell" };
+    let cls = if c.is_today {
+        "cal-cell today"
+    } else {
+        "cal-cell"
+    };
     // Lift the cell's data so the reactive fragments below can outlive `c`; each
     // fragment moves its own copy of key/chips (the signals are Copy).
     let total = c.chips.len();
@@ -1262,7 +1821,12 @@ fn DayCellView(
     }
 }
 
-fn ChipView(m: AppModel, c: &Chip, suppress_click: RwSignal<bool>, set_pending_drag: WriteSignal<Option<PendingDrag>>) -> impl IntoView {
+fn ChipView(
+    m: AppModel,
+    c: &Chip,
+    suppress_click: RwSignal<bool>,
+    set_pending_drag: WriteSignal<Option<PendingDrag>>,
+) -> impl IntoView {
     let cls = format!(
         "{}{}{}",
         c.kind.classes(),
@@ -1312,12 +1876,23 @@ mod tests {
 
     fn task(name: &str) -> CalendarTask {
         CalendarTask {
-            id: 1, board_id: 2, board_name: "Board".into(), list_name: "List".into(),
-            name: name.into(), has_color: false, color: None, done: false,
-            is_occurrence: false, is_milestone: false,
-            has_start_date: false, start_datetime: None,
-            has_due_date: false, due_datetime: None,
-            added_datetime: None, done_datetime: None, released_datetime: None,
+            id: 1,
+            board_id: 2,
+            board_name: "Board".into(),
+            list_name: "List".into(),
+            name: name.into(),
+            has_color: false,
+            color: None,
+            done: false,
+            is_occurrence: false,
+            is_milestone: false,
+            has_start_date: false,
+            start_datetime: None,
+            has_due_date: false,
+            due_datetime: None,
+            added_datetime: None,
+            done_datetime: None,
+            released_datetime: None,
         }
     }
 
@@ -1352,7 +1927,10 @@ mod tests {
         t.added_datetime = Some("2026-09-10T09:00:00.000Z".into());
 
         let mut filter = CalendarDateFilter::default();
-        assert_eq!(chips_for_day(std::slice::from_ref(&t), &filter, "2026-09-10").len(), 1); // start only
+        assert_eq!(
+            chips_for_day(std::slice::from_ref(&t), &filter, "2026-09-10").len(),
+            1
+        ); // start only
 
         filter.added = true;
         let both = chips_for_day(std::slice::from_ref(&t), &filter, "2026-09-10");
@@ -1400,7 +1978,11 @@ mod tests {
         ms.due_datetime = Some("2026-09-20T00:00:00.000Z".into());
 
         // The milestone chip draws on its due day with the default filter…
-        let chips = chips_for_day(std::slice::from_ref(&ms), &CalendarDateFilter::default(), "2026-09-20");
+        let chips = chips_for_day(
+            std::slice::from_ref(&ms),
+            &CalendarDateFilter::default(),
+            "2026-09-20",
+        );
         assert_eq!(chips.len(), 1);
         assert_eq!(chips[0].kind, ChipKind::Milestone);
 
@@ -1409,21 +1991,38 @@ mod tests {
         let mut off = CalendarDateFilter::default();
         off.start = false;
         off.due = false;
-        assert_eq!(chips_for_day(std::slice::from_ref(&ms), &off, "2026-09-20").len(), 1);
+        assert_eq!(
+            chips_for_day(std::slice::from_ref(&ms), &off, "2026-09-20").len(),
+            1
+        );
 
         // Other days stay empty.
-        assert!(chips_for_day(std::slice::from_ref(&ms), &CalendarDateFilter::default(), "2026-09-21").is_empty());
+        assert!(chips_for_day(
+            std::slice::from_ref(&ms),
+            &CalendarDateFilter::default(),
+            "2026-09-21"
+        )
+        .is_empty());
     }
 
     #[test]
     fn reschedule_splices_the_new_day_and_keeps_the_time() {
-        assert_eq!(move_iso_to_day("2026-09-15T17:30:00.000Z", "2026-09-20"), "2026-09-20T17:30:00.000Z");
-        assert_eq!(move_iso_to_day("2026-09-15T08:00:00.000Z", "2026-10-01"), "2026-10-01T08:00:00.000Z");
+        assert_eq!(
+            move_iso_to_day("2026-09-15T17:30:00.000Z", "2026-09-20"),
+            "2026-09-20T17:30:00.000Z"
+        );
+        assert_eq!(
+            move_iso_to_day("2026-09-15T08:00:00.000Z", "2026-10-01"),
+            "2026-10-01T08:00:00.000Z"
+        );
     }
 
     #[test]
     fn reschedule_falls_back_to_a_default_time_for_malformed_input() {
-        assert_eq!(move_iso_to_day("garbage", "2026-09-20"), "2026-09-20T09:00:00.000Z");
+        assert_eq!(
+            move_iso_to_day("garbage", "2026-09-20"),
+            "2026-09-20T09:00:00.000Z"
+        );
     }
 
     #[test]
@@ -1492,18 +2091,33 @@ mod tests {
         t.due_datetime = Some("2026-09-15T17:00:00.000Z".into()); // same month as start
         let filter = CalendarDateFilter::default();
 
-        assert_eq!(month_chip_count(std::slice::from_ref(&t), &filter, 2026, 9), 1); // counted once
-        assert_eq!(month_chip_count(std::slice::from_ref(&t), &filter, 2026, 10), 0);
-        assert_eq!(month_chip_count(std::slice::from_ref(&t), &filter, 2025, 9), 0);
+        assert_eq!(
+            month_chip_count(std::slice::from_ref(&t), &filter, 2026, 9),
+            1
+        ); // counted once
+        assert_eq!(
+            month_chip_count(std::slice::from_ref(&t), &filter, 2026, 10),
+            0
+        );
+        assert_eq!(
+            month_chip_count(std::slice::from_ref(&t), &filter, 2025, 9),
+            0
+        );
 
         // A card whose only September date is a disabled field does not count.
         let mut t2 = task("Card F");
         t2.added_datetime = Some("2026-09-03T09:00:00.000Z".into());
-        assert_eq!(month_chip_count(std::slice::from_ref(&t2), &filter, 2026, 9), 0);
+        assert_eq!(
+            month_chip_count(std::slice::from_ref(&t2), &filter, 2026, 9),
+            0
+        );
 
         let mut filter_added = CalendarDateFilter::default();
         filter_added.added = true;
-        assert_eq!(month_chip_count(std::slice::from_ref(&t2), &filter_added, 2026, 9), 1);
+        assert_eq!(
+            month_chip_count(std::slice::from_ref(&t2), &filter_added, 2026, 9),
+            1
+        );
     }
 
     #[test]
@@ -1558,7 +2172,18 @@ mod tests {
     #[test]
     fn day_key_round_trips_through_from_key() {
         // Every cell key the grid can emit parses back to the same day (task 152).
-        for d in [Day { year: 2026, mon: 9, day: 15 }, Day { year: 2027, mon: 1, day: 31 }] {
+        for d in [
+            Day {
+                year: 2026,
+                mon: 9,
+                day: 15,
+            },
+            Day {
+                year: 2027,
+                mon: 1,
+                day: 31,
+            },
+        ] {
             let parsed = Day::from_key(&d.key()).expect("grid key must parse");
             assert_eq!(parsed.year, d.year);
             assert_eq!(parsed.mon, d.mon);
@@ -1600,7 +2225,10 @@ mod tests {
     #[test]
     fn decade_years_lists_all_ten_in_order() {
         let years = Decade { year: 2020 }.years();
-        assert_eq!(years, [2020, 2021, 2022, 2023, 2024, 2025, 2026, 2027, 2028, 2029]);
+        assert_eq!(
+            years,
+            [2020, 2021, 2022, 2023, 2024, 2025, 2026, 2027, 2028, 2029]
+        );
     }
 
     #[test]
@@ -1615,7 +2243,10 @@ mod tests {
         let c = task("Card C"); // no dates — never counted
 
         let filter = CalendarDateFilter::default();
-        assert_eq!(year_chip_count(&[a.clone(), b.clone(), c], &filter, 2026), 2);
+        assert_eq!(
+            year_chip_count(&[a.clone(), b.clone(), c], &filter, 2026),
+            2
+        );
         assert_eq!(year_chip_count(std::slice::from_ref(&a), &filter, 2027), 0);
 
         // A card with two enabled dates in the same year still counts once.

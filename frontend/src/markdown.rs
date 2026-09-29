@@ -98,7 +98,10 @@ enum TkToken<'a> {
 /// Report text includes card titles, so escaping first is essential: a title
 /// must never be able to inject script or markup into the WebView.
 pub fn render(source: &str) -> String {
-    let escaped = source.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let escaped = source
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
     let mut output = String::new();
     html::push_html(&mut output, Parser::new_ext(&escaped, Options::all()));
     output
@@ -125,7 +128,9 @@ fn render_with(source: &str, inline: bool, names: &TkNames) -> String {
         match event {
             Event::Start(tag) => match tag {
                 Tag::Paragraph if !inline => out.push_str("<p>"),
-                Tag::Heading { level, .. } if !inline => out.push_str(&format!("<h{}>", level as u8)),
+                Tag::Heading { level, .. } if !inline => {
+                    out.push_str(&format!("<h{}>", level as u8))
+                }
                 Tag::BlockQuote(_) => out.push_str("<blockquote>"),
                 Tag::CodeBlock(kind) => {
                     out.push_str("<pre><code");
@@ -270,16 +275,24 @@ fn push_text(out: &mut String, text: &str, inline: bool, names: &TkNames) {
     while let Some((start, end, token)) = find_tk_ref(rest) {
         push_plain(out, &rest[..start], inline);
         match token {
-            TkToken::Board(id) => push_id_ref(out, "board", id, names.boards.get(&id), &rest[start..end]),
-            TkToken::List(id) => push_id_ref(out, "list", id, names.lists.get(&id), &rest[start..end]),
-            TkToken::Task(id) => push_id_ref(out, "task", id, names.tasks.get(&id), &rest[start..end]),
+            TkToken::Board(id) => {
+                push_id_ref(out, "board", id, names.boards.get(&id), &rest[start..end])
+            }
+            TkToken::List(id) => {
+                push_id_ref(out, "list", id, names.lists.get(&id), &rest[start..end])
+            }
+            TkToken::Task(id) => {
+                push_id_ref(out, "task", id, names.tasks.get(&id), &rest[start..end])
+            }
             TkToken::WorkspaceGroup(key) => {
                 // Alias first (unique by construction), then a legacy numeric id.
                 let label = names
                     .group_aliases
                     .get(&key.to_lowercase())
                     .or_else(|| key.parse::<i64>().ok().and_then(|id| names.groups.get(&id)));
-                let text = label.map(|s| escape_html(s)).unwrap_or_else(|| escape_html(&rest[start..end]));
+                let text = label
+                    .map(|s| escape_html(s))
+                    .unwrap_or_else(|| escape_html(&rest[start..end]));
                 out.push_str(&format!(
                     "<a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"{}\">{}</a>",
                     escape_html(&key),
@@ -305,7 +318,9 @@ fn push_text(out: &mut String, text: &str, inline: bool, names: &TkNames) {
 /// Emits a numeric `#tk:` anchor: the resolved display name when known, else
 /// the raw token (unknown ids stay links — clicking surfaces "not found").
 fn push_id_ref(out: &mut String, kind: &'static str, id: i64, label: Option<&String>, raw: &str) {
-    let text = label.map(|l| escape_html(l)).unwrap_or_else(|| escape_html(raw));
+    let text = label
+        .map(|l| escape_html(l))
+        .unwrap_or_else(|| escape_html(raw));
     out.push_str(&format!(
         "<a class=\"tk-ref\" data-tk-kind=\"{kind}\" data-tk-id=\"{id}\">{text}</a>"
     ));
@@ -324,7 +339,11 @@ fn find_tk_ref<'a>(text: &'a str) -> Option<(usize, usize, TkToken<'a>)> {
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] != b'#' || !text.get(i + 1..i + 4).map_or(false, |p| p.eq_ignore_ascii_case("tk:")) {
+        if bytes[i] != b'#'
+            || !text
+                .get(i + 1..i + 4)
+                .map_or(false, |p| p.eq_ignore_ascii_case("tk:"))
+        {
             i += 1;
             continue;
         }
@@ -351,20 +370,29 @@ fn find_tk_ref<'a>(text: &'a str) -> Option<(usize, usize, TkToken<'a>)> {
                 }
                 let id = match text[digits_start..j].parse::<i64>() {
                     Ok(v) if v > 0 => v,
-                    _ => { i += 1; continue; }
+                    _ => {
+                        i += 1;
+                        continue;
+                    }
                 };
-                return Some((i, j, match kind.as_str() {
-                    "board" => TkToken::Board(id),
-                    "list" => TkToken::List(id),
-                    _ => TkToken::Task(id),
-                }));
+                return Some((
+                    i,
+                    j,
+                    match kind.as_str() {
+                        "board" => TkToken::Board(id),
+                        "list" => TkToken::List(id),
+                        _ => TkToken::Task(id),
+                    },
+                ));
             }
             // Group refs use the stable alias (or a legacy numeric id): a run of
             // word characters plus `-`/`_`, so `#tk:workspacegroup:unity-assets` is
             // one token. Trailing sentence punctuation is trimmed like workspace refs.
             "workspacegroup" => {
                 let ref_start = j;
-                while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'-' | b'_')) {
+                while j < bytes.len()
+                    && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'-' | b'_'))
+                {
                     j += 1;
                 }
                 while j > ref_start && matches!(bytes[j - 1], b'.' | b',') {
@@ -374,7 +402,11 @@ fn find_tk_ref<'a>(text: &'a str) -> Option<(usize, usize, TkToken<'a>)> {
                     i += 1;
                     continue;
                 }
-                return Some((i, j, TkToken::WorkspaceGroup(text[ref_start..j].to_string())));
+                return Some((
+                    i,
+                    j,
+                    TkToken::WorkspaceGroup(text[ref_start..j].to_string()),
+                ));
             }
             "workspace" => {
                 let ref_start = j;
@@ -398,7 +430,10 @@ fn find_tk_ref<'a>(text: &'a str) -> Option<(usize, usize, TkToken<'a>)> {
                 }
                 return Some((i, end, TkToken::Workspace(&text[ref_start..end])));
             }
-            _ => { i += 1; continue; }
+            _ => {
+                i += 1;
+                continue;
+            }
         }
     }
     None
@@ -417,10 +452,18 @@ fn is_workspace_ref_char(ch: char) -> bool {
 /// then a unique display-name match. Unknown or ambiguous refs resolve to nothing and
 /// stay plain text.
 fn resolve_workspace(names: &TkNames, ref_: &str) -> Option<(String, String)> {
-    if let Some(w) = names.workspaces.iter().find(|w| !w.alias.is_empty() && w.alias.eq_ignore_ascii_case(ref_)) {
+    if let Some(w) = names
+        .workspaces
+        .iter()
+        .find(|w| !w.alias.is_empty() && w.alias.eq_ignore_ascii_case(ref_))
+    {
         return Some((w.name.clone(), w.path.clone()));
     }
-    if let Some(w) = names.workspaces.iter().find(|w| w.path.eq_ignore_ascii_case(ref_)) {
+    if let Some(w) = names
+        .workspaces
+        .iter()
+        .find(|w| w.path.eq_ignore_ascii_case(ref_))
+    {
         return Some((w.name.clone(), w.path.clone()));
     }
     let by_name: Vec<&WorkspaceName> = names
@@ -655,7 +698,12 @@ fn read_name(chars: &[char], start: usize) -> Option<String> {
             break;
         }
     }
-    Some(chars[start..end].iter().collect::<String>().to_ascii_lowercase())
+    Some(
+        chars[start..end]
+            .iter()
+            .collect::<String>()
+            .to_ascii_lowercase(),
+    )
 }
 
 /// Skips a quoted string starting at `chars[i]` (the opening quote itself);
@@ -693,7 +741,11 @@ fn find_ignore_case(chars: &[char], from: usize, needle: &str) -> Option<usize> 
         return None;
     }
     for start in from..=chars.len() - n {
-        if chars[start..start + n].iter().collect::<String>().eq_ignore_ascii_case(needle) {
+        if chars[start..start + n]
+            .iter()
+            .collect::<String>()
+            .eq_ignore_ascii_case(needle)
+        {
             return Some(start);
         }
     }
@@ -770,7 +822,7 @@ fn push_filtered_attrs(tag: &str, raw_attrs: &str, out: &mut String) -> bool {
             }
         }
         "br" | "hr" => {} // void elements take no attributes here
-        _ => {} // unknown tag names never reach the allowlist above
+        _ => {}           // unknown tag names never reach the allowlist above
     }
     true
 }
@@ -811,7 +863,10 @@ fn parse_attr_list(raw: &str) -> Vec<(String, Option<String>)> {
             i += 1; // stray character: skip it and keep parsing
             continue;
         }
-        let name: String = chars[start..i].iter().collect::<String>().to_ascii_lowercase();
+        let name: String = chars[start..i]
+            .iter()
+            .collect::<String>()
+            .to_ascii_lowercase();
         while i < chars.len() && chars[i].is_whitespace() {
             i += 1;
         }
@@ -863,7 +918,10 @@ mod tests {
 
     #[test]
     fn plain_text_is_escaped() {
-        assert_eq!(render_rich_inline("a < b & c > d"), "a &lt; b &amp; c &gt; d");
+        assert_eq!(
+            render_rich_inline("a < b & c > d"),
+            "a &lt; b &amp; c &gt; d"
+        );
     }
 
     #[test]
@@ -876,16 +934,24 @@ mod tests {
 
     #[test]
     fn inline_mode_drops_block_wrappers() {
-        assert_eq!(render_rich_inline("hello **world**"), "hello <strong>world</strong>");
+        assert_eq!(
+            render_rich_inline("hello **world**"),
+            "hello <strong>world</strong>"
+        );
         assert_eq!(render_rich_inline("# heading text"), "heading text");
-        assert_eq!(render_rich_inline("line one\nline two"), "line one line two");
+        assert_eq!(
+            render_rich_inline("line one\nline two"),
+            "line one line two"
+        );
     }
 
     #[test]
     fn markdown_links_render_with_safe_rel() {
         let html = render_rich("[urage](https://urage.net/)");
         assert!(
-            html.contains("<a href=\"https://urage.net/\" target=\"_blank\" rel=\"noopener noreferrer\">"),
+            html.contains(
+                "<a href=\"https://urage.net/\" target=\"_blank\" rel=\"noopener noreferrer\">"
+            ),
             "{html}"
         );
     }
@@ -899,9 +965,13 @@ mod tests {
 
     #[test]
     fn raw_anchor_with_blank_target_survives() {
-        let html = render_rich_inline(r#"<a href="https://urage.net/" target="_blank">https://urage.net/</a>"#);
+        let html = render_rich_inline(
+            r#"<a href="https://urage.net/" target="_blank">https://urage.net/</a>"#,
+        );
         assert!(
-            html.contains("<a href=\"https://urage.net/\" target=\"_blank\" rel=\"noopener noreferrer\">"),
+            html.contains(
+                "<a href=\"https://urage.net/\" target=\"_blank\" rel=\"noopener noreferrer\">"
+            ),
             "{html}"
         );
     }
@@ -915,7 +985,9 @@ mod tests {
 
     #[test]
     fn event_handlers_and_unknown_tags_are_stripped() {
-        let html = render_rich_inline(r#"<div onclick="alert(1)" class="x">text <b bold="yes"><i>ok</i></b></div>"#);
+        let html = render_rich_inline(
+            r#"<div onclick="alert(1)" class="x">text <b bold="yes"><i>ok</i></b></div>"#,
+        );
         assert!(!html.contains("onclick"), "{html}");
         assert!(html.contains("<b><i>ok</i></b>"), "{html}");
     }
@@ -930,7 +1002,9 @@ mod tests {
 
     #[test]
     fn iframe_and_style_blocks_are_dropped() {
-        let html = render_rich("<iframe src=\"https://evil.example\"></iframe><style>body{display:none}</style>kept");
+        let html = render_rich(
+            "<iframe src=\"https://evil.example\"></iframe><style>body{display:none}</style>kept",
+        );
         assert!(!html.contains("iframe"), "{html}");
         assert!(!html.contains("style"), "{html}");
         assert!(html.contains("kept"), "{html}");
@@ -946,7 +1020,10 @@ mod tests {
     #[test]
     fn images_keep_http_sources_only() {
         let ok = render_rich_inline(r#"<img src="https://x.example/a.png" alt="pic">"#);
-        assert!(ok.contains("<img src=\"https://x.example/a.png\" alt=\"pic\">"), "{ok}");
+        assert!(
+            ok.contains("<img src=\"https://x.example/a.png\" alt=\"pic\">"),
+            "{ok}"
+        );
 
         // No safe http(s) source: the whole element is dropped, not just its attrs.
         let bad = render_rich_inline(r#"<img src="data:image/png;base64,AAAA">"#);
@@ -958,7 +1035,10 @@ mod tests {
         assert_eq!(hostile, "");
 
         let md = render_rich("![pic](https://x.example/a.png)");
-        assert!(md.contains("<img src=\"https://x.example/a.png\" alt=\"\" />"), "{md}");
+        assert!(
+            md.contains("<img src=\"https://x.example/a.png\" alt=\"\" />"),
+            "{md}"
+        );
     }
 
     #[test]
@@ -977,7 +1057,10 @@ mod tests {
     fn gfm_extras_render() {
         let html = render_rich("~~gone~~\n\n- [x] done item");
         assert!(html.contains("<del>gone</del>"), "{html}");
-        assert!(html.contains(r#"type="checkbox" disabled checked"#), "{html}");
+        assert!(
+            html.contains(r#"type="checkbox" disabled checked"#),
+            "{html}"
+        );
     }
 
     #[test]
@@ -1001,8 +1084,18 @@ mod tests {
     #[test]
     fn tk_ref_links_in_block_mode() {
         let html = render_rich("open #tk:list:6\nthen #tk:task:153");
-        assert!(html.contains("<a class=\"tk-ref\" data-tk-kind=\"list\" data-tk-id=\"6\">#tk:list:6</a>"), "{html}");
-        assert!(html.contains("<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"153\">#tk:task:153</a>"), "{html}");
+        assert!(
+            html.contains(
+                "<a class=\"tk-ref\" data-tk-kind=\"list\" data-tk-id=\"6\">#tk:list:6</a>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"153\">#tk:task:153</a>"
+            ),
+            "{html}"
+        );
     }
 
     #[test]
@@ -1018,7 +1111,10 @@ mod tests {
     #[test]
     fn tk_ref_is_case_insensitive_and_keeps_original_text() {
         let html = render_rich_inline("#TK:Board:7");
-        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"board\" data-tk-id=\"7\">#TK:Board:7</a>");
+        assert_eq!(
+            html,
+            "<a class=\"tk-ref\" data-tk-kind=\"board\" data-tk-id=\"7\">#TK:Board:7</a>"
+        );
     }
 
     #[test]
@@ -1034,17 +1130,30 @@ mod tests {
     fn tk_ref_inside_emphasis_still_links() {
         let html = render_rich_inline("*see #tk:task:9*");
         assert!(html.contains("<em>"), "{html}");
-        assert!(html.contains("<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"9\">#tk:task:9</a>"), "{html}");
+        assert!(
+            html.contains(
+                "<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"9\">#tk:task:9</a>"
+            ),
+            "{html}"
+        );
     }
 
     fn ws(name: &str, path: &str, alias: &str) -> WorkspaceName {
-        WorkspaceName { name: name.into(), path: path.into(), alias: alias.into() }
+        WorkspaceName {
+            name: name.into(),
+            path: path.into(),
+            alias: alias.into(),
+        }
     }
 
     #[test]
     fn tk_ref_workspace_resolves_by_unique_name() {
         let mut names = TkNames::empty();
-        names.workspaces.push(ws("Taskitty-Rust", "C:\\Data\\Taskitty-Rust.sqlite", "taskitty-rust"));
+        names.workspaces.push(ws(
+            "Taskitty-Rust",
+            "C:\\Data\\Taskitty-Rust.sqlite",
+            "taskitty-rust",
+        ));
         let html = render_rich_inline_named("open #tk:workspace:Taskitty-Rust now", &names);
         assert_eq!(
             html,
@@ -1056,7 +1165,9 @@ mod tests {
     #[test]
     fn tk_ref_workspace_resolves_by_path_case_insensitive() {
         let mut names = TkNames::empty();
-        names.workspaces.push(ws("Docs", "C:\\Data\\docs.sqlite", "docs"));
+        names
+            .workspaces
+            .push(ws("Docs", "C:\\Data\\docs.sqlite", "docs"));
         let html = render_rich_inline_named("#tk:workspace:c:\\data\\DOCS.SQLITE", &names);
         assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspace\" data-tk-path=\"C:\\Data\\docs.sqlite\">Docs</a>");
     }
@@ -1066,9 +1177,16 @@ mod tests {
         // Two workspaces share a display name whose slug matches neither alias: the
         // token is unknown as an alias and ambiguous by name, so it stays plain text.
         let mut names = TkNames::empty();
-        names.workspaces.push(ws("Documentation", "C:\\A\\Documentation.sqlite", "docs-a"));
-        names.workspaces.push(ws("Documentation", "C:\\B\\Documentation.sqlite", "docs-b"));
-        assert_eq!(render_rich_inline_named("see #tk:workspace:Documentation", &names), "see #tk:workspace:Documentation");
+        names
+            .workspaces
+            .push(ws("Documentation", "C:\\A\\Documentation.sqlite", "docs-a"));
+        names
+            .workspaces
+            .push(ws("Documentation", "C:\\B\\Documentation.sqlite", "docs-b"));
+        assert_eq!(
+            render_rich_inline_named("see #tk:workspace:Documentation", &names),
+            "see #tk:workspace:Documentation"
+        );
     }
 
     #[test]
@@ -1076,10 +1194,21 @@ mod tests {
         // The exact failure mode aliases fix: duplicate display names are unaddressable by
         // name, but each stable alias picks out one workspace (case-insensitively).
         let mut names = TkNames::empty();
-        names.workspaces.push(ws("Documentation", "C:\\A\\Documentation.sqlite", "documentation"));
-        names.workspaces.push(ws("Documentation", "C:\\B\\Documentation.sqlite", "documentation-2"));
+        names.workspaces.push(ws(
+            "Documentation",
+            "C:\\A\\Documentation.sqlite",
+            "documentation",
+        ));
+        names.workspaces.push(ws(
+            "Documentation",
+            "C:\\B\\Documentation.sqlite",
+            "documentation-2",
+        ));
 
-        let html = render_rich_inline_named("#tk:workspace:documentation and #TK:WORKSPACE:DOCUMENTATION-2", &names);
+        let html = render_rich_inline_named(
+            "#tk:workspace:documentation and #TK:WORKSPACE:DOCUMENTATION-2",
+            &names,
+        );
         assert_eq!(
             html,
             "<a class=\"tk-ref\" data-tk-kind=\"workspace\" \
@@ -1092,17 +1221,30 @@ mod tests {
     #[test]
     fn tk_ref_workspace_unknown_stays_plain() {
         // No registry data at all (browser mode) and unknown names/aliases both stay plain text.
-        assert_eq!(render_rich_inline_named("x #tk:workspace:Nope", &TkNames::empty()), "x #tk:workspace:Nope");
+        assert_eq!(
+            render_rich_inline_named("x #tk:workspace:Nope", &TkNames::empty()),
+            "x #tk:workspace:Nope"
+        );
         let mut names = TkNames::empty();
-        names.workspaces.push(ws("Foo", "C:\\Data\\foo.sqlite", "foo"));
-        assert_eq!(render_rich_inline_named("x #tk:workspace:Other", &names), "x #tk:workspace:Other");
-        assert_eq!(render_rich_inline_named("x #tk:workspace:other-alias", &names), "x #tk:workspace:other-alias");
+        names
+            .workspaces
+            .push(ws("Foo", "C:\\Data\\foo.sqlite", "foo"));
+        assert_eq!(
+            render_rich_inline_named("x #tk:workspace:Other", &names),
+            "x #tk:workspace:Other"
+        );
+        assert_eq!(
+            render_rich_inline_named("x #tk:workspace:other-alias", &names),
+            "x #tk:workspace:other-alias"
+        );
     }
 
     #[test]
     fn tk_ref_workspace_trims_sentence_punctuation() {
         let mut names = TkNames::empty();
-        names.workspaces.push(ws("Foo", "C:\\Data\\foo.sqlite", "foo"));
+        names
+            .workspaces
+            .push(ws("Foo", "C:\\Data\\foo.sqlite", "foo"));
         let html = render_rich_inline_named("done #tk:workspace:Foo.", &names);
         assert_eq!(html, "done <a class=\"tk-ref\" data-tk-kind=\"workspace\" data-tk-path=\"C:\\Data\\foo.sqlite\">Foo</a>.");
     }
@@ -1110,7 +1252,9 @@ mod tests {
     #[test]
     fn tk_ref_workspace_kind_is_case_insensitive() {
         let mut names = TkNames::empty();
-        names.workspaces.push(ws("Foo", "C:\\Data\\foo.sqlite", "foo"));
+        names
+            .workspaces
+            .push(ws("Foo", "C:\\Data\\foo.sqlite", "foo"));
         let html = render_rich_inline_named("#TK:WORKSPACE:FOO", &names);
         assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspace\" data-tk-path=\"C:\\Data\\foo.sqlite\">Foo</a>");
     }
@@ -1118,8 +1262,11 @@ mod tests {
     #[test]
     fn tk_ref_workspace_group_resolves_by_alias() {
         let mut names = TkNames::empty();
-        names.group_aliases.insert("unity-assets".into(), "Unity Assets".into());
-        let html = render_rich_inline_named("see #tk:workspacegroup:unity-assets for details", &names);
+        names
+            .group_aliases
+            .insert("unity-assets".into(), "Unity Assets".into());
+        let html =
+            render_rich_inline_named("see #tk:workspacegroup:unity-assets for details", &names);
         assert_eq!(
             html,
             "see <a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"unity-assets\">Unity Assets</a> for details"
@@ -1131,7 +1278,10 @@ mod tests {
         let mut names = TkNames::empty();
         names.group_aliases.insert("urage".into(), "URage".into());
         let html = render_rich_inline_named("#TK:WORKSPACEGROUP:URAGE.", &names);
-        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"URAGE\">URage</a>.");
+        assert_eq!(
+            html,
+            "<a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"URAGE\">URage</a>."
+        );
     }
 
     #[test]
@@ -1159,13 +1309,19 @@ mod tests {
     fn tk_ref_workspace_group_requires_a_valid_shape() {
         // An empty key stays plain text; the kind is case-insensitive. "0" is a valid
         // slug token (a group literally named "0"), so it links with its raw label.
-        assert_eq!(render_rich_inline_named("#tk:workspacegroup:", &TkNames::empty()), "#tk:workspacegroup:");
+        assert_eq!(
+            render_rich_inline_named("#tk:workspacegroup:", &TkNames::empty()),
+            "#tk:workspacegroup:"
+        );
         let html = render_rich_inline_named("#tk:workspacegroup:0", &TkNames::empty());
         assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"0\">#tk:workspacegroup:0</a>");
         let mut names = TkNames::empty();
         names.groups.insert(4, "Work".into());
         let html = render_rich_inline_named("#TK:WORKSPACEGROUP:4", &names);
-        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"4\">Work</a>");
+        assert_eq!(
+            html,
+            "<a class=\"tk-ref\" data-tk-kind=\"workspacegroup\" data-tk-id=\"4\">Work</a>"
+        );
     }
 
     #[test]
@@ -1187,7 +1343,10 @@ mod tests {
     fn tk_ref_numeric_unknown_id_keeps_raw_token_label() {
         // Unknown numeric ids stay links (clicking surfaces "not found"); only the label degrades.
         let html = render_rich_inline_named("#tk:task:999", &TkNames::empty());
-        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"999\">#tk:task:999</a>");
+        assert_eq!(
+            html,
+            "<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"999\">#tk:task:999</a>"
+        );
     }
 
     #[test]
@@ -1195,7 +1354,10 @@ mod tests {
         let mut names = TkNames::empty();
         names.tasks.insert(7, "A&B <draft>".into());
         let html = render_rich_inline_named("#tk:task:7", &names);
-        assert_eq!(html, "<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"7\">A&amp;B &lt;draft&gt;</a>");
+        assert_eq!(
+            html,
+            "<a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"7\">A&amp;B &lt;draft&gt;</a>"
+        );
     }
 
     #[test]
