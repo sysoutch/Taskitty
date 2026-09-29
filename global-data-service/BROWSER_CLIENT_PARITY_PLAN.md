@@ -42,10 +42,12 @@ the caller's expected revision still matches.
 ## Client milestones
 
 1. **In progress:** replace the compact script with the standalone
-   `web/` TypeScript/Vite application. It now has distinct API, public-board,
-   and backstage publishing modules, is built inside the service Docker image,
-   and is served same-origin at `/web/`. Continue splitting features by domain;
-   it must never import source from the desktop repository.
+  `web/` TypeScript/Vite application. It now has distinct API, public-board,
+  and backstage publishing modules, is built inside the service Docker image,
+  and is served same-origin directly at `/`; `/backstage` is its private entry.
+  The public welcome page explains Taskitty and only shows the Backstage switch
+  to browsers with a sign-in session. Continue splitting features by domain; it
+  must never import source from the desktop repository.
 2. Add task detail, comments, tags, checklist, and attachment panels first;
    these make the board usable without changing board topology.
 3. Add board/list administration and drag/drop only after revision-safe move
@@ -78,8 +80,12 @@ service assets; they never import Taskitty Rust source.
 - Done: public-dashboard/backstage routing, owner-controlled publication and
   response redaction, modular TypeScript client foundation, login/session
   handling, restored Taskitty paw/palette styling across the welcome and
-  Backstage screens, workspace discovery, public settings forms, private board/task
-  browsing, revision-fenced task editing, and revision-fenced comment creation.
+  Backstage screens, root URL serving, public product introduction, workspace
+  discovery, public settings forms, private board/task browsing, revision-fenced
+  task editing, and revision-fenced comment creation.
+- Fixed: shared-board detail queries now follow Taskitty's actual `comment`
+  schema (which has no soft-delete column); previously the comment count query
+  made populated boards fail to load.
 - Still required for browser parity: task creation, tag, checklist, member,
   board/list, and attachment APIs plus their UI; keyboard/mobile/browser smoke
   coverage.

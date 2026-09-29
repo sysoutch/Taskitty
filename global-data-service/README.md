@@ -87,16 +87,22 @@ container.
 
 ## Browser client and public boards
 
-Open `https://taskitty.urage.net/` for the public board dashboard. Only boards
-that an owner explicitly publishes appear there; the service filters hidden
-lists and any disabled task fields before returning a public response. Sign in
-and workspace administration live at `https://taskitty.urage.net/backstage`.
-The independently built TypeScript browser client is served same-origin under
-`/web/` (the root and backstage routes redirect there) and stores its issued
-bearer token in `sessionStorage` only, so it is cleared when the browser session
-ends. The public welcome, board dashboard, and Backstage use the Taskitty
+Open `https://taskitty.urage.net/` for Taskitty's public welcome page and board
+dashboard. The site is served directly from `/` without a `/web` subpage. Only
+boards that an owner explicitly publishes appear there; the service filters
+hidden lists and any disabled task fields before returning a public response.
+Open `https://taskitty.urage.net/backstage` to sign in and administer workspaces.
+The independently built TypeScript browser client stores its bearer token in
+`sessionStorage` only, so it is cleared when the browser session ends. A signed-in
+visitor sees an **Open Backstage** button on the public site; visitors without a
+session do not see it. The welcome and private screens use the Taskitty
 yellow/orange/blue palette and paw background. Backstage deliberately offers
 sign-in only: it never exposes a self-service account-creation button.
+
+Taskitty is a workspace for planning projects and managing everyday tasks. Its
+boards and lists make work visible, while task details, due dates, tags, and
+workflow states keep next steps clear. The public home page explains the product
+and lists the boards this server's owner has chosen to share.
 
 An owner can publish a board, choose its public title, hide individual lists,
 and choose whether descriptions, tags, images, and due dates are visible. These
@@ -176,8 +182,9 @@ accounts. The browser console does not show a **Create account** button, even
 when registration is temporarily enabled. The flag is read at startup, so
 changing it requires a restart/redeploy.
 
-The console reads this flag from the public `GET /v1/settings` endpoint before
-sign-in (it returns `{ "registration_enabled": true|false }` and no secrets).
+The public `GET /v1/settings` endpoint reports whether API registration is
+enabled (`{ "registration_enabled": true|false }`); the browser login page does
+not use that setting to expose account creation.
 
 ## Reset an account password
 

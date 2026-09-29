@@ -18,7 +18,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::IntoResponse,
-    routing::{get, post},
+    routing::{get, get_service, post},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::{Duration, Utc};
@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, postgres::PgPoolOptions};
-use tower_http::services::ServeDir;
+use tower_http::services::{ServeDir, ServeFile};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing::info;
 use uuid::Uuid;
@@ -1483,7 +1483,7 @@ fn shared_board_payload(
                 })?
                 .collect::<Result<_, _>>()?;
             let comment_count: i64 = db.query_row(
-                "SELECT COUNT(*) FROM comment WHERE card_id=?1 AND COALESCE(deleted,0)=0",
+                "SELECT COUNT(*) FROM comment WHERE card_id=?1",
                 [card_id],
                 |r| r.get(0),
             )?;
@@ -1559,7 +1559,7 @@ fn shared_task_comments(
     task_id: i64,
 ) -> Result<Vec<Value>, rusqlite::Error> {
     let mut statement = db.prepare(
-        "SELECT id,COALESCE(message,''),COALESCE(added_datetime,'') FROM comment WHERE card_id=?1 AND COALESCE(deleted,0)=0 ORDER BY added_datetime,rowid",
+        "SELECT id,COALESCE(message,''),COALESCE(added_datetime,'') FROM comment WHERE card_id=?1 ORDER BY added_datetime,rowid",
     )?;
     statement
         .query_map([task_id], |row| {
@@ -2157,9 +2157,9 @@ mod tests {
     }
 
     #[test]
-    fn shared_task_comments_return_only_active_comments_in_order() {
+    fn shared_task_comments_match_taskitty_schema_and_return_in_order() {
         let db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE comment (id INTEGER PRIMARY KEY,card_id INTEGER,message TEXT,added_datetime TEXT,deleted INTEGER); INSERT INTO comment VALUES (1,7,'First','2026-09-01T00:00:00Z',0),(2,7,'Hidden','2026-09-02T00:00:00Z',1),(3,7,'Second','2026-09-03T00:00:00Z',0);").unwrap();
+        db.execute_batch("CREATE TABLE comment (id INTEGER PRIMARY KEY,trelloCommentId TEXT,card_id INTEGER,author_id INTEGER,message TEXT,added_datetime TEXT,addedInVersion TEXT,edited_datetime TEXT,editedInVersion TEXT); INSERT INTO comment (id,card_id,message,added_datetime) VALUES (1,7,'First','2026-09-01T00:00:00Z'),(3,7,'Second','2026-09-03T00:00:00Z');").unwrap();
         let comments = shared_task_comments(&db, 7).unwrap();
         assert_eq!(comments.len(), 2);
         assert_eq!(comments[0]["message"], "First");
@@ -2295,16 +2295,13 @@ async fn main() {
         registration_enabled,
     };
     let app = Router::new()
-        .route("/", get(web::public_home))
-        .route("/backstage", get(web::backstage))
+        .route("/", get_service(ServeFile::new(format!("{}/index.html", web::CLIENT_ROOT))))
+        .route("/backstage", get_service(ServeFile::new(format!("{}/index.html", web::CLIENT_ROOT))))
+        .nest_service("/assets", ServeDir::new(format!("{}/assets", web::CLIENT_ROOT)))
         .route("/health", get(health))
         .route("/v1/settings", get(public_settings))
         .route("/v1/public/boards", get(list_public_boards))
         .route("/v1/public/boards/{public_id}", get(public_board))
-        .nest_service(
-            "/web",
-            ServeDir::new("/usr/local/share/global-data-service/web"),
-        )
         .route("/v1/auth/register", post(register))
         .route("/v1/auth/login", post(login))
         .route("/v1/documents", post(create_document).get(list_documents))

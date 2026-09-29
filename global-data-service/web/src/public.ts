@@ -1,7 +1,29 @@
 import type { PublicBoardGraph, PublicBoard, ServiceApi } from "./api";
 
-function shell(body: string) {
-  return `<main><a class="backstage" href="/web/?backstage=1">Backstage sign in →</a>${body}</main>`;
+const tokenKey = "taskitty-console-token";
+
+function hasActiveSession() {
+  const token = sessionStorage.getItem(tokenKey);
+  if (!token) return false;
+  try {
+    const payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const claims = JSON.parse(atob(payload)) as { exp?: number };
+    return typeof claims.exp === "number" && claims.exp * 1000 > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function navigation(backLabel?: string) {
+  const back = backLabel ? `<a href="/">${backLabel}</a>` : "";
+  const backstage = hasActiveSession()
+    ? '<a class="nav-button" href="/backstage">Open Backstage <span aria-hidden="true">→</span></a>'
+    : "";
+  return `<nav class="site-nav" aria-label="Main navigation"><a class="brand" href="/" aria-label="Taskitty home"><span class="brand-mark" aria-hidden="true">t</span>Taskitty</a><div>${back}${backstage}</div></nav>`;
+}
+
+function shell(body: string, backLabel?: string) {
+  return `<main class="site-shell">${navigation(backLabel)}${body}</main>`;
 }
 
 function status(task: PublicBoardGraph["lists"][number]["tasks"][number]) {
@@ -12,7 +34,40 @@ function status(task: PublicBoardGraph["lists"][number]["tasks"][number]) {
 }
 
 export async function renderPublicHome(root: HTMLElement, api: ServiceApi) {
-  root.innerHTML = shell('<p class="eyebrow">PUBLIC BOARDS</p><h1>Taskitty</h1><p class="muted">Published boards from this server.</p><section id="boards" class="boards">Loading public boards…</section>');
+  root.innerHTML = shell(`
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="eyebrow-dot"></span> YOUR WORK, IN GOOD ORDER</p>
+        <h1>Make room<br>for <em>good work.</em></h1>
+        <p class="hero-lede">Taskitty is a friendly workspace for planning projects, keeping everyday tasks moving, and seeing what matters next.</p>
+        <a class="hero-link" href="#public-boards">Explore public boards <span aria-hidden="true">↓</span></a>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="art-sun"></div><div class="art-board"><div class="art-board-top"><span></span><span></span><span></span><b>WEEKLY PLAN</b></div>
+          <div class="art-columns"><div><small>TO DO</small><i class="art-task yellow"></i><i class="art-task"></i></div><div><small>IN PROGRESS</small><i class="art-task orange"></i><i class="art-task"></i></div><div><small>DONE</small><i class="art-task blue"></i></div></div>
+          <span class="art-paw">🐾</span>
+        </div>
+        <span class="art-note">one thing<br>at a time ✨</span>
+      </div>
+    </section>
+
+    <section class="intro" aria-labelledby="intro-title">
+      <div><p class="eyebrow">A LITTLE ABOUT TASKITTY</p><h2 id="intro-title">Projects feel lighter<br>when they have a place.</h2></div>
+      <p>Bring your plans and tasks together in workspaces. Sort work into boards and lists, add details and due dates, and keep progress visible. Taskitty is built for focused personal work and shared projects alike.</p>
+    </section>
+
+    <section class="feature-grid" aria-label="How Taskitty helps">
+      <article class="feature-card feature-yellow"><span class="feature-icon">▤</span><h3>See the whole plan</h3><p>Boards and lists turn a busy project into clear, manageable steps.</p></article>
+      <article class="feature-card feature-orange"><span class="feature-icon">↗</span><h3>Keep work moving</h3><p>Track what is next, what is underway, and what is already finished.</p></article>
+      <article class="feature-card feature-blue"><span class="feature-icon">⌂</span><h3>Make it yours</h3><p>This Taskitty site is hosted by its owner. Only boards they choose to publish appear below.</p></article>
+    </section>
+
+    <section id="public-boards" class="public-section">
+      <div class="section-heading"><div><p class="eyebrow">OPEN TO EVERYONE</p><h2>Public boards</h2></div><p>Explore the work the owner has chosen to share.</p></div>
+      <section id="boards" class="boards" aria-live="polite">Loading public boards…</section>
+    </section>
+    <footer class="site-footer"><a class="brand" href="/" aria-label="Taskitty home"><span class="brand-mark" aria-hidden="true">t</span>Taskitty</a><span>Thoughtful plans. Happier progress.</span></footer>
+  `);
   const boards = root.querySelector<HTMLElement>("#boards");
   if (!boards) return;
   try {
@@ -20,20 +75,21 @@ export async function renderPublicHome(root: HTMLElement, api: ServiceApi) {
     boards.replaceChildren(...items.map(item => {
       const card = document.createElement("a");
       card.className = "board";
-      card.href = "/web/?board=" + encodeURIComponent(item.public_id);
-      card.innerHTML = "<strong></strong><small></small>";
+      card.href = "/?board=" + encodeURIComponent(item.public_id);
+      card.innerHTML = '<span class="board-kicker">PUBLIC BOARD</span><strong></strong><small></small><span class="board-arrow" aria-hidden="true">↗</span>';
       card.querySelector("strong")!.textContent = item.name;
       card.querySelector("small")!.textContent = item.workspace_name;
       return card;
     }));
-    if (!items.length) boards.textContent = "No boards have been published yet.";
+    if (!items.length) boards.innerHTML = '<div class="empty-state"><span aria-hidden="true">🐾</span><div><strong>No public boards yet</strong><p>When the owner publishes a board, you will find it here.</p></div></div>';
   } catch {
-    boards.textContent = "Public boards are temporarily unavailable.";
+    boards.innerHTML = '<div class="empty-state error-state"><span aria-hidden="true">!</span><div><strong>Boards could not be loaded</strong><p>Please try again in a moment.</p><button id="retry-boards" class="text-button">Try again</button></div></div>';
+    boards.querySelector<HTMLButtonElement>("#retry-boards")!.onclick = () => void renderPublicHome(root, api);
   }
 }
 
 export async function renderPublicBoard(root: HTMLElement, api: ServiceApi, id: string) {
-  root.innerHTML = shell('<a class="backstage" href="/web/">← Public boards</a><p class="eyebrow">PUBLIC TASKITTY BOARD</p><h1 id="board-title">Loading…</h1><p id="board-description" class="muted"></p><section id="lists" class="lists"></section>');
+  root.innerHTML = shell('<section class="public-board-page"><p class="eyebrow">PUBLIC TASKITTY BOARD</p><h1 id="board-title">Loading…</h1><p id="board-description" class="muted"></p><section id="lists" class="lists"></section></section>', "← All public boards");
   try {
     const board = await api.publicBoard(id);
     root.querySelector("#board-title")!.textContent = board.name;
@@ -56,6 +112,6 @@ export async function renderPublicBoard(root: HTMLElement, api: ServiceApi, id: 
       return column;
     }));
   } catch {
-    root.innerHTML = shell('<a class="backstage" href="/web/">← Public boards</a><h1>Board unavailable</h1><p class="muted">This board may have been unpublished or changed.</p>');
+    root.innerHTML = shell('<section class="empty-state error-state"><span aria-hidden="true">!</span><div><h1>Board unavailable</h1><p>This board may have been unpublished or changed.</p><a href="/">Return to the Taskitty home page</a></div></section>');
   }
 }

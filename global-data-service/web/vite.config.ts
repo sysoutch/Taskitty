@@ -1,4 +1,4 @@
 import { defineConfig } from "vite";
 
-// The Rust service mounts this independently-built application at /web/.
-export default defineConfig({ base: "/web/" });
+// The Rust service serves the built client from the site root.
+export default defineConfig({ base: "/" });

@@ -10,7 +10,7 @@ if (!root) throw new Error("Taskitty app root is missing");
 const api = new ServiceApi(() => sessionStorage.getItem("taskitty-console-token"));
 const query = new URLSearchParams(location.search);
 
-if (query.has("backstage")) {
+if (location.pathname === "/backstage" || query.has("backstage")) {
   void renderBackstage(root, api);
 } else {
   const boardId = query.get("board");
