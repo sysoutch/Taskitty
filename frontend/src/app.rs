@@ -4475,7 +4475,104 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                 <button class="btn primary" type="button" disabled=move || online_busy.get() || !online_service.get().has_token on:click=move |_| { let name = online_new_name.get_untracked(); let source = online_source_workspace.get_untracked(); if name.trim().is_empty() { online_error.set("enter a name for the online workspace".into()); return; } if source.trim().is_empty() { online_error.set("choose a local workspace to sync".into()); return; } online_busy.set(true); online_error.set(String::new()); leptos::task::spawn_local(async move { match crate::ipc::create_online_workspace(name.clone(), source).await { Ok(_) => { online_new_name.set(String::new()); refresh_workspaces(m).await; reload_workspace_data(m).await; match crate::ipc::list_online_workspaces().await { Ok(items) => online_workspaces.set(items), Err(error) => online_error.set(error), } set_status(m, format!("created and opened online workspace: {name}")); }, Err(error) => online_error.set(error), } online_busy.set(false); }); }>{move || if online_busy.get() { "Creating…" } else { "Create online from selected local workspace" }}</button>
                                 <div class="settings-online-mode"><span class="settings-private">"Local"</span><span>"Work offline with any registered SQLite workspace."</span></div>
                                 <div class="settings-online-mode"><span class="settings-safe">"Online"</span><span>"Choose a shared workspace below to use its local synchronized cache."</span></div>
-                                <div class="online-workspace-sync-actions">{move || online_workspaces.get().into_iter().map(|workspace| { let id = workspace.id.clone(); let name = workspace.name.clone(); let fetch_id = id.clone(); let fetch_name = name.clone(); let pull_id = id.clone(); let pull_name = name.clone(); view! { <div class="online-workspace-sync-row"><button class="btn" type="button" disabled=move || online_busy.get() on:click=move |_| { online_busy.set(true); online_error.set(String::new()); let id = id.clone(); let name = name.clone(); leptos::task::spawn_local(async move { match crate::ipc::push_online_workspace(id).await { Ok(updated) => { match crate::ipc::list_online_workspaces().await { Ok(items) => online_workspaces.set(items), Err(error) => online_error.set(error), } set_status(m, format!("pushed {name} to revision {}", updated.revision)); }, Err(error) => online_error.set(error), } online_busy.set(false); }); }>{format!("Push: {}", workspace.name)}</button><button class="btn" type="button" disabled=move || online_busy.get() on:click=move |_| { online_busy.set(true); online_error.set(String::new()); let id = fetch_id.clone(); let name = fetch_name.clone(); leptos::task::spawn_local(async move { match crate::ipc::fetch_online_workspace(id).await { Ok(status) => set_status(m, if status.remote_changed { format!("{name}: remote revision {} is newer than local revision {} — pull when ready", status.workspace.revision, status.local_revision) } else { format!("{name}: already current at revision {}", status.local_revision) }), Err(error) => online_error.set(error), } online_busy.set(false); }); }>{format!("Fetch: {}", workspace.name)}</button><button class="btn primary" type="button" disabled=move || online_busy.get() on:click=move |_| { online_busy.set(true); online_error.set(String::new()); let id = pull_id.clone(); let name = pull_name.clone(); leptos::task::spawn_local(async move { match crate::ipc::pull_online_workspace(id).await { Ok(updated) => { refresh_workspaces(m).await; reload_workspace_data(m).await; set_status(m, format!("pulled {name} at revision {}", updated.revision)); }, Err(error) => online_error.set(error), } online_busy.set(false); }); }>{format!("Pull: {}", workspace.name)}</button></div> } }).collect_view()}</div>
+                                <div class="online-workspace-sync-actions">
+                                    {move || online_workspaces.get().into_iter().map(|workspace| {
+                                        let id = workspace.id.clone();
+                                        let name = workspace.name.clone();
+                                        let fetch_id = id.clone();
+                                        let fetch_name = name.clone();
+                                        let pull_id = id.clone();
+                                        let pull_name = name.clone();
+                                        let delete_id = id.clone();
+                                        let delete_name = name.clone();
+                                        let can_delete = workspace.role.eq_ignore_ascii_case("owner");
+                                        view! {
+                                            <div class="online-workspace-sync-row">
+                                                <button class="btn" type="button" disabled=move || online_busy.get() on:click=move |_| {
+                                                    online_busy.set(true);
+                                                    online_error.set(String::new());
+                                                    let id = id.clone();
+                                                    let name = name.clone();
+                                                    leptos::task::spawn_local(async move {
+                                                        match crate::ipc::push_online_workspace(id).await {
+                                                            Ok(updated) => {
+                                                                match crate::ipc::list_online_workspaces().await {
+                                                                    Ok(items) => online_workspaces.set(items),
+                                                                    Err(error) => online_error.set(error),
+                                                                }
+                                                                set_status(m, format!("pushed {name} to revision {}", updated.revision));
+                                                            }
+                                                            Err(error) => online_error.set(error),
+                                                        }
+                                                        online_busy.set(false);
+                                                    });
+                                                }>{format!("Push: {}", workspace.name)}</button>
+                                                <button class="btn" type="button" disabled=move || online_busy.get() on:click=move |_| {
+                                                    online_busy.set(true);
+                                                    online_error.set(String::new());
+                                                    let id = fetch_id.clone();
+                                                    let name = fetch_name.clone();
+                                                    leptos::task::spawn_local(async move {
+                                                        match crate::ipc::fetch_online_workspace(id).await {
+                                                            Ok(status) => set_status(m, if status.remote_changed {
+                                                                format!("{name}: remote revision {} is newer than local revision {} — pull when ready", status.workspace.revision, status.local_revision)
+                                                            } else {
+                                                                format!("{name}: already current at revision {}", status.local_revision)
+                                                            }),
+                                                            Err(error) => online_error.set(error),
+                                                        }
+                                                        online_busy.set(false);
+                                                    });
+                                                }>{format!("Fetch: {}", workspace.name)}</button>
+                                                <button class="btn primary" type="button" disabled=move || online_busy.get() on:click=move |_| {
+                                                    online_busy.set(true);
+                                                    online_error.set(String::new());
+                                                    let id = pull_id.clone();
+                                                    let name = pull_name.clone();
+                                                    leptos::task::spawn_local(async move {
+                                                        match crate::ipc::pull_online_workspace(id).await {
+                                                            Ok(updated) => {
+                                                                refresh_workspaces(m).await;
+                                                                reload_workspace_data(m).await;
+                                                                set_status(m, format!("pulled {name} at revision {}", updated.revision));
+                                                            }
+                                                            Err(error) => online_error.set(error),
+                                                        }
+                                                        online_busy.set(false);
+                                                    });
+                                                }>{format!("Pull: {}", workspace.name)}</button>
+                                                {can_delete.then(|| view! {
+                                                    <button class="btn danger" type="button" title="Permanently delete only the hosted workspace" disabled=move || online_busy.get() on:click=move |_| {
+                                                        let confirmed = web_sys::window()
+                                                            .and_then(|window| window.confirm_with_message(&format!("Delete the hosted workspace “{delete_name}” permanently?\n\nIts local SQLite workspace will be kept on this device. This cannot be undone on the server.")).ok())
+                                                            .unwrap_or(false);
+                                                        if !confirmed {
+                                                            return;
+                                                        }
+                                                        online_busy.set(true);
+                                                        online_error.set(String::new());
+                                                        let id = delete_id.clone();
+                                                        let name = delete_name.clone();
+                                                        leptos::task::spawn_local(async move {
+                                                            match crate::ipc::delete_online_workspace(id).await {
+                                                                Ok(()) => {
+                                                                    refresh_workspaces(m).await;
+                                                                    match crate::ipc::list_online_workspaces().await {
+                                                                        Ok(items) => online_workspaces.set(items),
+                                                                        Err(error) => online_error.set(error),
+                                                                    }
+                                                                    set_status(m, format!("deleted hosted workspace {name}; local SQLite data was kept"));
+                                                                }
+                                                                Err(error) => online_error.set(error),
+                                                            }
+                                                            online_busy.set(false);
+                                                        });
+                                                    }>{format!("Delete online: {delete_name}")}</button>
+                                                })}
+                                            </div>
+                                        }
+                                    }).collect_view()}
+                                </div>
                             </section>
                         </div>
 

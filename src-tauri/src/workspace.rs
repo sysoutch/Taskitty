@@ -122,6 +122,12 @@ pub struct Registry {
     /// as recoverable backups but must not be re-added by startup scanning.
     #[serde(default)]
     pub suppressed: std::collections::HashSet<String>,
+    /// Remote workspace id -> original local source path for conversions made
+    /// on this device. Keeping this association lets a remote-only deletion
+    /// restore the original local workspace instead of merely exposing the
+    /// downloaded cache as the recovery copy.
+    #[serde(default)]
+    pub online_sources: std::collections::HashMap<String, String>,
 }
 
 impl Registry {
@@ -267,6 +273,23 @@ pub fn suppress_workspace(reg: &mut Registry, path: &str) {
 /// Marks an explicitly added or opened database visible again.
 pub fn unsuppress_workspace(reg: &mut Registry, path: &str) {
     reg.suppressed.retain(|known| !same_path_str(known, path));
+}
+
+/// Records the source that was converted into an online workspace. The map is
+/// intentionally local-only metadata: it is never sent to the shared service
+/// and does not affect the source SQLite file.
+pub fn remember_online_source(reg: &mut Registry, workspace_id: &str, source: &str) {
+    if !workspace_id.trim().is_empty() && !source.trim().is_empty() {
+        reg.online_sources
+            .insert(workspace_id.trim().to_string(), source.trim().to_string());
+    }
+}
+
+/// Removes and returns the original local source recorded for a remote
+/// workspace. A missing value is normal for workspaces created by older
+/// Taskitty versions or opened from another device.
+pub fn take_online_source(reg: &mut Registry, workspace_id: &str) -> Option<String> {
+    reg.online_sources.remove(workspace_id.trim())
 }
 
 /// True for file names that can be a Taskitty workspace database.
@@ -1189,6 +1212,16 @@ mod tests {
         // Unregistered paths still produce a row (ungrouped, fallback alias).
         let ungrouped = entry_for(&reg, "C:\\data\\b.sqlite", Path::new("C:\\data\\other.sqlite"));
         assert_eq!(ungrouped.group_id, None);
+    }
+
+    #[test]
+    fn online_source_mapping_survives_conversion_until_remote_delete() {
+        let source = "C:\\data\\local.sqlite";
+        let mut registry = Registry::default();
+        remember_online_source(&mut registry, "remote-1", source);
+
+        assert_eq!(take_online_source(&mut registry, "remote-1").as_deref(), Some(source));
+        assert!(take_online_source(&mut registry, "remote-1").is_none());
     }
 
     #[test]

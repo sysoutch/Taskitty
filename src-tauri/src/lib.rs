@@ -1283,6 +1283,7 @@ async fn create_online_workspace(
     workspace::set_display_name(&mut registry, &cache_path, &remote.name)?;
     if source_favorite { workspace::set_favorite(&mut registry, &cache_path, true)?; }
     if let Some(group_id) = source_group { workspace::assign_workspace(&mut registry, &cache_path, Some(group_id))?; }
+    workspace::remember_online_source(&mut registry, &remote.id, &source_workspace_path);
     // Conversion makes the cache the one visible workspace. The source database
     // remains untouched on disk and can be registered again deliberately later.
     workspace::suppress_workspace(&mut registry, &source_workspace_path);
@@ -1299,19 +1300,69 @@ async fn list_online_workspaces() -> Result<Vec<online_workspace::OnlineWorkspac
     online_workspace::list_workspaces().await
 }
 
-/// Deletes an owner-owned remote workspace and hides its managed cache from
-/// Taskitty. The cache file stays on disk as a recoverable local backup.
+/// Deletes an owner-owned remote workspace without deleting a local SQLite
+/// workspace. When this device created the remote copy, its recorded source is
+/// restored to the visible registry. Older/unmapped remote workspaces instead
+/// keep their local cache visible as a recoverable, recreatable local copy.
 #[tauri::command]
 async fn delete_online_workspace(workspace_id: String, state: State<'_, AppState>) -> Result<(), String> {
     let cache = online_workspace::cache_path(&workspace_id)?;
+    let cache_path = cache.to_string_lossy().into_owned();
     let active = { state.db.lock().unwrap_or_else(|e| e.into_inner()).path.clone() };
-    if workspace::same_path_str(&active.to_string_lossy(), &cache.to_string_lossy()) {
+    if workspace::same_path_str(&active.to_string_lossy(), &cache_path) {
         return Err("switch to another workspace before deleting this online workspace".into());
     }
     online_workspace::delete_workspace(&workspace_id).await?;
+
     let registry_file = workspace::registry_file();
     let mut registry = workspace::Registry::load(&registry_file);
-    workspace::suppress_workspace(&mut registry, &cache.to_string_lossy());
+    let cache_name = registry
+        .display_names
+        .iter()
+        .find(|(path, _)| workspace::same_path_str(path, &cache_path))
+        .map(|(_, name)| name.clone());
+    let cache_favorite = workspace::is_favorite(&registry, &cache_path);
+    let cache_group = workspace::group_id_for(&registry, &cache_path);
+    let original_source = workspace::take_online_source(&mut registry, &workspace_id);
+    let source_is_usable = original_source.as_deref().is_some_and(|source| {
+        let path = std::path::Path::new(source);
+        path.is_file() && workspace::validate_taskitty_db(path).is_ok()
+    });
+
+    if let Some(source) = original_source.filter(|_| source_is_usable) {
+        if !registry
+            .workspaces
+            .iter()
+            .any(|known| workspace::same_path_str(known, &source))
+        {
+            registry.workspaces.push(source.clone());
+        }
+        workspace::unsuppress_workspace(&mut registry, &source);
+        if let Some(name) = cache_name {
+            workspace::set_display_name(&mut registry, &source, &name)?;
+        }
+        if cache_favorite {
+            workspace::set_favorite(&mut registry, &source, true)?;
+        }
+        if let Some(group_id) = cache_group {
+            workspace::assign_workspace(&mut registry, &source, Some(group_id))?;
+        }
+        // The original source is now the visible local workspace; retain the
+        // cache only as an on-disk recovery backup, never delete either file.
+        workspace::suppress_workspace(&mut registry, &cache_path);
+    } else {
+        // Older clients did not persist source metadata. Do not guess which
+        // suppressed file belonged to this remote workspace; expose the cache
+        // as a local recovery copy instead of hiding the user's only known copy.
+        workspace::unsuppress_workspace(&mut registry, &cache_path);
+        if !registry
+            .workspaces
+            .iter()
+            .any(|known| workspace::same_path_str(known, &cache_path))
+        {
+            registry.workspaces.push(cache_path);
+        }
+    }
     registry.save(&registry_file)
 }
 
