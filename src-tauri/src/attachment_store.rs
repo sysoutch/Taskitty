@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 pub const MANAGED_PREFIX: &str = "taskitty-assets/";
+const MANAGED_MARKER: &str = ".managed";
 
 fn io_error(error: std::io::Error) -> Error { Error::ToSqlConversionFailure(Box::new(error)) }
 pub fn hash(bytes: &[u8]) -> String { format!("{:x}", Sha256::digest(bytes)) }
@@ -33,6 +34,26 @@ fn put(conn: &Connection, bytes: &[u8]) -> Result<String, Error> {
     std::fs::write(&temp, bytes).map_err(io_error)?;
     if let Err(error) = std::fs::rename(&temp, &path) { let _ = std::fs::remove_file(&temp); if !path.exists() { return Err(io_error(error)); } }
     Ok(key)
+}
+
+/// A workspace becomes filesystem-backed only through the explicit migration.
+/// The marker also preserves that decision for a workspace which had no legacy
+/// attachments at migration time.
+pub fn uses_managed_storage(conn: &Connection) -> Result<bool, Error> {
+    if root(conn)?.join(MANAGED_MARKER).is_file() {
+        return Ok(true);
+    }
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attachment WHERE file IS NULL AND filePath LIKE 'taskitty-assets/%')",
+        [],
+        |row| row.get(0),
+    )
+}
+
+/// Writes a new verified sidecar object for a workspace that has opted into
+/// filesystem-backed attachments.
+pub fn store_new(conn: &Connection, bytes: &[u8]) -> Result<String, Error> {
+    put(conn, bytes)
 }
 
 /// Returns legacy BLOB bytes unchanged, or reads and verifies a managed object.
@@ -66,13 +87,17 @@ pub fn managed_objects(conn: &Connection) -> Result<Vec<(String, Vec<u8>)>, Erro
 /// Explicitly moves embedded bytes into atomic SHA-256 objects and only then
 /// clears each BLOB. Callers must make a database backup before this operation.
 pub fn migrate_embedded_blobs(conn: &mut Connection) -> Result<usize, Error> {
+    let asset_root = root(conn)?;
+    std::fs::create_dir_all(&asset_root).map_err(io_error)?;
     let rows: Vec<(i64, Vec<u8>)> = {
         let mut statement = conn.prepare("SELECT id,file FROM attachment WHERE file IS NOT NULL AND length(file)>0")?;
         let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         rows.collect::<Result<_, _>>()?
     };
     let mut updates=Vec::with_capacity(rows.len()); for (id,bytes) in rows { updates.push((id,put(conn,&bytes)?)); }
-    let tx=conn.transaction()?; for (id,key) in &updates { tx.execute("UPDATE attachment SET file=NULL,filePath=? WHERE id=?",params![key,id])?; } tx.commit()?; Ok(updates.len())
+    let tx=conn.transaction()?; for (id,key) in &updates { tx.execute("UPDATE attachment SET file=NULL,filePath=? WHERE id=?",params![key,id])?; } tx.commit()?;
+    std::fs::write(asset_root.join(MANAGED_MARKER), b"Taskitty managed attachment storage\n").map_err(io_error)?;
+    Ok(updates.len())
 }
 
 #[cfg(test)]
@@ -88,8 +113,11 @@ mod tests {
         assert_eq!(migrate_embedded_blobs(&mut db).unwrap(), 1);
         let (bytes, key):(Option<Vec<u8>>,String)=db.query_row("SELECT file,filePath FROM attachment WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
         assert!(bytes.is_none());
+        assert!(uses_managed_storage(&db).unwrap());
         assert_eq!(read(&db, None, &key).unwrap().unwrap(), vec![0x89,0x50,0x4e,0x47]);
         assert_eq!(managed_objects(&db).unwrap(), vec![(hash(&[0x89,0x50,0x4e,0x47]), vec![0x89,0x50,0x4e,0x47])]);
+        let new_key = store_new(&db, b"new managed attachment").unwrap();
+        assert_eq!(read(&db, None, &new_key).unwrap().unwrap(), b"new managed attachment");
         drop(db);
         let _=std::fs::remove_file(&path);
         let _=std::fs::remove_dir_all(path.parent().unwrap().join(".taskitty-assets"));

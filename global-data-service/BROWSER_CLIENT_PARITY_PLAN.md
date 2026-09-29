@@ -67,6 +67,8 @@ service assets; they never import Taskitty Rust source.
   exists only through explicit owner publication and its filtered public route.
 - No token in localStorage, URLs, exports, or server logs.
 - No direct SQLite download/edit/upload from a browser.
+- Do not prefetch attachment objects during workspace/board load or pull.
+  Download them only after an explicit user action, with hash verification.
 - Browser build/static checks do not prove deployed HTTPS, authentication,
   WebView/browser rendering, or real concurrent edits.
 

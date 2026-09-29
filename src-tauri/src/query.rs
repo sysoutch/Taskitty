@@ -1557,12 +1557,20 @@ pub fn task_comment_attachments(conn: &Connection, task_id: i64) -> Result<Vec<(
             ..Default::default()
         }))
     })?;
-    rows.collect()
+    let mut attachments: Vec<(i64, Attachment)> = rows.collect::<Result<_, _>>()?;
+    for (_, attachment) in &mut attachments {
+        attachment.file = crate::attachment_store::read(conn, attachment.file.take(), &attachment.file_path)?;
+    }
+    Ok(attachments)
 }
 
 pub fn card_cover(conn: &Connection, task_id: i64) -> Result<Option<Attachment>, Error> {
-    let sql = "SELECT a.id, a.name, a.file FROM card c JOIN attachment a ON a.id = c.coverAttachmentId WHERE c.id = ? AND c.deleted = 0";
-    conn.query_row(sql, params![task_id], |r| Ok(Attachment { id: int_(r, 0)?, name: str_(r, 1)?, file: r.get(2)?, ..Default::default() })).optional()
+    let sql = "SELECT a.id, a.name, a.file, a.filePath FROM card c JOIN attachment a ON a.id = c.coverAttachmentId WHERE c.id = ? AND c.deleted = 0";
+    let mut attachment = conn.query_row(sql, params![task_id], |r| Ok(Attachment { id: int_(r, 0)?, name: str_(r, 1)?, file: r.get(2)?, file_path: str_(r, 3)?, ..Default::default() })).optional()?;
+    if let Some(attachment) = &mut attachment {
+        attachment.file = crate::attachment_store::read(conn, attachment.file.take(), &attachment.file_path)?;
+    }
+    Ok(attachment)
 }
 
 // ---------------------------------------------------------------------------

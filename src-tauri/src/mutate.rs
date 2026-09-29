@@ -947,10 +947,18 @@ pub fn add_attachment(conn: &Connection, card_id: i64, name: &str, data: &[u8]) 
     )?;
 
     let now = now_utc();
-    conn.execute(
-        "INSERT INTO attachment (name, file, addedDateTime) VALUES (?, ?, ?)",
-        params![name, data, now],
-    )?;
+    if crate::attachment_store::uses_managed_storage(conn)? {
+        let key = crate::attachment_store::store_new(conn, data)?;
+        conn.execute(
+            "INSERT INTO attachment (name, file, filePath, addedDateTime) VALUES (?, NULL, ?, ?)",
+            params![name, key, now],
+        )?;
+    } else {
+        conn.execute(
+            "INSERT INTO attachment (name, file, addedDateTime) VALUES (?, ?, ?)",
+            params![name, data, now],
+        )?;
+    }
     let id = conn.last_insert_rowid();
     conn.execute(
         "INSERT INTO card_attachment (card_id, attachment_id) VALUES (?, ?)",
@@ -976,10 +984,18 @@ pub fn add_attachment_with_default_cover(conn: &Connection, card_id: i64, name: 
 pub fn add_comment_attachment(conn: &Connection, comment_id: i64, name: &str, data: &[u8]) -> Result<i64, Error> {
     conn.query_row("SELECT id FROM comment WHERE id = ?", params![comment_id], |r| r.get::<_, i64>(0))?;
     let now = now_utc();
-    conn.execute(
-        "INSERT INTO attachment (name, file, addedDateTime) VALUES (?, ?, ?)",
-        params![name, data, now],
-    )?;
+    if crate::attachment_store::uses_managed_storage(conn)? {
+        let key = crate::attachment_store::store_new(conn, data)?;
+        conn.execute(
+            "INSERT INTO attachment (name, file, filePath, addedDateTime) VALUES (?, NULL, ?, ?)",
+            params![name, key, now],
+        )?;
+    } else {
+        conn.execute(
+            "INSERT INTO attachment (name, file, addedDateTime) VALUES (?, ?, ?)",
+            params![name, data, now],
+        )?;
+    }
     let id = conn.last_insert_rowid();
     conn.execute(
         "INSERT INTO comment_attachment (comment_id, attachment_id) VALUES (?, ?)",

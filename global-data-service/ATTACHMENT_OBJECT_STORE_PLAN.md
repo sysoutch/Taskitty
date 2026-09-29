@@ -34,8 +34,11 @@ the matching object before rendering it.
 3. It commits the SQLite snapshot with the expected workspace revision. The
    service validates every managed object key referenced by that snapshot and
    atomically advances the revision/manifest.
-4. A pulling client downloads only manifest objects absent from its local cache,
-   verifies each digest, then installs the SQLite snapshot atomically.
+4. A pulling client installs the SQLite snapshot without attachment bytes.
+   It shows managed attachment metadata and downloads an object only after the
+   user explicitly chooses to open or download that attachment; the client then
+   verifies its digest and stores it in the local cache. Pull must never fetch
+   all attachment objects automatically.
 5. Failed or stale snapshot commits leave objects harmlessly unreferenced.
    Garbage collection runs only after a grace period and only for objects not
    referenced by any retained workspace revision.
@@ -85,9 +88,11 @@ the matching object before rendering it.
   snapshot key at completion, and promotes the objects plus manifest with the
   new workspace. Direct JSON creation refuses managed attachment keys so it
   cannot bypass the staged path.
-- Not implemented: managed-object creation for newly attached desktop files,
-  object download during pull, Android cache support, browser uploads, and
-  garbage collection.
+- A migrated desktop workspace records its filesystem-storage decision. New
+  card and comment attachments then write verified sidecar objects instead of
+  regressing to SQLite BLOBs; legacy workspaces retain legacy BLOB behavior.
+- Not implemented: user-initiated object download/open actions, Android cache
+  support, browser uploads, and garbage collection.
 
 ## Security and operations
 
