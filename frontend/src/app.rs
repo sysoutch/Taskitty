@@ -3465,6 +3465,8 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
     let online_workspaces = RwSignal::new(Vec::<crate::ipc::OnlineWorkspace>::new());
     let online_busy = RwSignal::new(false);
     let online_error = RwSignal::new(String::new());
+    let attachment_migration_busy = RwSignal::new(false);
+    let attachment_migration_result = RwSignal::new(String::new());
     let online_new_name = RwSignal::new(String::new());
     let online_source_workspace = RwSignal::new(String::new());
     Effect::new(move |_| {
@@ -3836,6 +3838,22 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                         </div>
 
                         <div class="settings-api-grid" class:hidden=move || active_tab.get() != "online">
+                            <section class="settings-section settings-online-card">
+                                <header><div><h3>"Attachment storage"</h3><p class="muted">"Move legacy SQLite attachment bytes into verified files beside a local source workspace. A backup is created first. Online caches remain read-only for this migration until managed attachment upload is available."</p></div></header>
+                                <button class="btn" type="button" disabled=move || attachment_migration_busy.get() || m.workspaces.get().into_iter().find(|workspace| workspace.active).is_some_and(|workspace| workspace.online_cache) on:click=move |_| {
+                                    if !web_sys::window().and_then(|w| w.confirm_with_message("Create a SQLite backup and migrate this workspace's embedded attachments to filesystem objects?").ok()).unwrap_or(false) { return; }
+                                    attachment_migration_busy.set(true); attachment_migration_result.set(String::new());
+                                    leptos::task::spawn_local(async move {
+                                        match crate::ipc::migrate_attachments_to_filesystem().await {
+                                            Ok(result) => attachment_migration_result.set(format!("Migrated {} attachment(s). Backup: {}", result.migrated, result.backup_path)),
+                                            Err(error) => attachment_migration_result.set(format!("Migration failed: {error}")),
+                                        }
+                                        attachment_migration_busy.set(false);
+                                    });
+                                }>{move || if attachment_migration_busy.get() { "Migrating…" } else { "Migrate attachments to filesystem" }}</button>
+                                {move || m.workspaces.get().into_iter().find(|workspace| workspace.active).is_some_and(|workspace| workspace.online_cache).then(|| view! { <p class="muted">"This open workspace is an online cache. Switch to its registered local source first, migrate there, and do not push that source until managed attachment sync is released."</p> })}
+                                {move || (!attachment_migration_result.get().is_empty()).then(|| view! { <p class="muted">{attachment_migration_result.get()}</p> })}
+                            </section>
                             <section class="settings-section settings-server-card settings-online-card">
                                 <header><div><h3>"Shared workspace service"</h3><p class="muted">"Use your public Taskitty service for online workspaces. The access token is saved only in your operating system credential store."</p></div><span class=move || if online_service.get().has_token { "settings-safe" } else { "settings-private" }>{move || if online_service.get().has_token { "Signed in" } else { "Not connected" }}</span></header>
                                 <label class="field"><span>"Service URL"</span><input class="text" type="url" placeholder="https://taskitty.urage.net" prop:value=move || online_url.get() on:input=move |ev| online_url.set(event_target_value(&ev)) /></label>

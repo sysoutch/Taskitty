@@ -1,0 +1,34 @@
+export type Workspace = { id: string; name: string; revision: number; role: "owner" | "editor" | "viewer" };
+export type SharedBoard = { id: number; name: string };
+export type PublicBoard = { public_id: string; name: string; workspace_name: string };
+export type PublicTask = { name: string; description?: string; done?: boolean; doing?: boolean; on_hold?: boolean; due?: string };
+export type PublicBoardGraph = { name: string; description?: string; lists: { name: string; tasks: PublicTask[] }[] };
+export type PrivateBoardGraph = { id: number; name: string; lists: { id: number; name: string }[] };
+export type PublicBoardSettings = {
+  public_id: string; workspace_id: string; board_id: number; public_label: string;
+  hidden_list_ids: number[]; show_descriptions: boolean; show_tags: boolean;
+  show_images: boolean; show_due_dates: boolean;
+};
+export type PublicBoardUpdate = Omit<PublicBoardSettings, "public_id" | "workspace_id"> & { published: boolean };
+export class ServiceApi {
+  constructor(private readonly token: () => string | null) {}
+  async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const headers = new Headers(init.headers); headers.set("content-type", "application/json");
+    const token = this.token(); if (token) headers.set("authorization", "Bearer " + token);
+    const response = await fetch(path, { ...init, headers }); const text = await response.text();
+    const body: unknown = text ? JSON.parse(text) : {};
+    if (!response.ok) throw new Error(typeof body === "object" && body && "error" in body ? String(body.error) : "Request failed (" + response.status + ")");
+    return body as T;
+  }
+  publicBoards() { return this.request<PublicBoard[]>("/v1/public/boards"); }
+  publicBoard(id: string) { return this.request<PublicBoardGraph>("/v1/public/boards/" + encodeURIComponent(id)); }
+  workspaces() { return this.request<Workspace[]>("/v1/workspaces"); }
+  sharedBoards(workspaceId: string) { return this.request<SharedBoard[]>(`/v1/shared-workspaces/${encodeURIComponent(workspaceId)}/boards`); }
+  sharedBoard(workspaceId: string, boardId: number) { return this.request<PrivateBoardGraph>(`/v1/shared-workspaces/${encodeURIComponent(workspaceId)}/boards/${boardId}`); }
+  publicBoardSettings(workspaceId: string) { return this.request<PublicBoardSettings[]>(`/v1/workspaces/${encodeURIComponent(workspaceId)}/public-boards`); }
+  savePublicBoardSettings(workspaceId: string, update: PublicBoardUpdate) {
+    return this.request<PublicBoardSettings | { published: false }>(`/v1/workspaces/${encodeURIComponent(workspaceId)}/public-boards`, { method: "PUT", body: JSON.stringify(update) });
+  }
+  login(email: string, password: string) { return this.request<{ token: string }>("/v1/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }); }
+  register(email: string, password: string) { return this.request<{ token: string }>("/v1/auth/register", { method: "POST", body: JSON.stringify({ email, password }) }); }
+}

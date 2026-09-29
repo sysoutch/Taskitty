@@ -85,16 +85,21 @@ incomplete. Set `TASKITTY_ASSET_ROOT` only when deliberately mounting a
 different persistent directory; its default is the volume path inside the app
 container.
 
-## Browser console
+## Browser client and public boards
 
-Open `https://taskitty.urage.net/` to sign in or register, browse only the
-workspaces shared with that account, inspect their board/task metadata, create
-tasks, and edit a task's title, description, workflow flags, and due date when
-the account is an owner or editor. Task mutations use the same revision-checked
-shared-task routes as Android: a stale save is rejected rather than silently
-overwriting a newer desktop, Android, or browser change. The console stores its
-issued bearer token in `sessionStorage` only, so it is cleared when the browser
-session ends.
+Open `https://taskitty.urage.net/` for the public board dashboard. Only boards
+that an owner explicitly publishes appear there; the service filters hidden
+lists and any disabled task fields before returning a public response. Sign in
+and workspace administration live at `https://taskitty.urage.net/backstage`.
+The independently built TypeScript browser client is served same-origin under
+`/web/` (the root and backstage routes redirect there) and stores its issued
+bearer token in `sessionStorage` only, so it is cleared when the browser session
+ends.
+
+An owner can publish a board, choose its public title, hide individual lists,
+and choose whether descriptions, tags, images, and due dates are visible. These
+settings are validated against the current shared SQLite snapshot so stale list
+IDs cannot silently expose a different board after a sync.
 
 The browser console is deliberately not yet full desktop parity. It cannot
 create or reorder boards/lists, edit tags, add comments, or manage attachments,
@@ -146,6 +151,30 @@ the password. The email address is the account identifier today—there is no
 separate username field, avoiding two conflicting identities per account.
 The service limits repeated failed sign-ins for an account to eight attempts
 per five minutes.
+
+## Account creation is opt-in
+
+Self-service registration is **off by default**. A fresh install does not let
+visitors create accounts from the browser console, and `POST /v1/auth/register`
+returns `403 Forbidden`. This keeps sign-up closed unless you explicitly open it.
+
+Control it with the `ALLOW_REGISTRATION` environment variable (see `.env.example`).
+Set it to a truthy value (`true`, `1`, `yes`, or `on`) to enable; anything else —
+or leaving it unset — disables registration:
+
+```powershell
+# In your server-side .env, then redeploy/restart the service:
+ALLOW_REGISTRATION=true
+```
+
+Typical first-run flow: deploy with `ALLOW_REGISTRATION=true`, create your owner
+account (via the console or the generated `curl`), then set it back to `false` and
+redeploy so only you can add further accounts. When disabled, the console hides the
+**Create account** button; when enabled it is shown again. The flag is read at
+startup, so changing it requires a restart/redeploy.
+
+The console reads this flag from the public `GET /v1/settings` endpoint before
+sign-in (it returns `{ "registration_enabled": true|false }` and no secrets).
 
 ## Reset an account password
 

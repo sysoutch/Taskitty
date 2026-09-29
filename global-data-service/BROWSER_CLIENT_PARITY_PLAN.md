@@ -40,9 +40,11 @@ the caller's expected revision still matches.
 
 ## Client milestones
 
-1. Replace the current compact script with small state/render/API modules once
-   there are enough mutation surfaces to justify a build step. Keep it
-   same-origin and dependency-light until then.
+1. **In progress:** replace the compact script with the standalone
+   `web/` TypeScript/Vite application. It now has distinct API, public-board,
+   and backstage publishing modules, is built inside the service Docker image,
+   and is served same-origin at `/web/`. Continue splitting features by domain;
+   it must never import source from the desktop repository.
 2. Add task detail, comments, tags, checklist, and attachment panels first;
    these make the board usable without changing board topology.
 3. Add board/list administration and drag/drop only after revision-safe move
@@ -50,9 +52,19 @@ the caller's expected revision still matches.
 4. Add accessible keyboard interactions, mobile layout tests, and an
    authenticated browser smoke suite against a disposable workspace.
 
+## Public-board extension (2026-09-29)
+
+The service now has a separate public-dashboard requirement. This is an
+intentional exception to the former rule against unauthenticated boards:
+publication must be owner-controlled, opt-in per board, use opaque public IDs,
+and filter hidden lists plus every disabled field before a response leaves the
+service. The public dashboard and backstage UI remain independent TypeScript
+service assets; they never import Taskitty Rust source.
+
 ## Non-goals and safety rules
 
-- No global user directory or unauthenticated public boards.
+- No global user directory or unauthenticated private boards. A public board
+  exists only through explicit owner publication and its filtered public route.
 - No token in localStorage, URLs, exports, or server logs.
 - No direct SQLite download/edit/upload from a browser.
 - Browser build/static checks do not prove deployed HTTPS, authentication,

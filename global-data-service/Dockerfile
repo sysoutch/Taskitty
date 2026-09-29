@@ -1,3 +1,10 @@
+FROM node:22-bookworm-slim AS web-build
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web ./
+RUN npm run build
+
 FROM rust:1.88-bookworm AS build
 WORKDIR /app
 COPY Cargo.toml Cargo.lock* ./
@@ -9,6 +16,7 @@ RUN cargo build --release
 FROM debian:bookworm-slim
 RUN useradd --system --uid 10001 --create-home app
 COPY --from=build /app/target/release/global-data-service /usr/local/bin/global-data-service
+COPY --from=web-build /web/dist /usr/local/share/global-data-service/web
 USER app
 ENV RUST_LOG=global_data_service=info
 EXPOSE 8080

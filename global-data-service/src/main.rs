@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     env,
     io::Read,
     net::SocketAddr,
@@ -17,7 +17,7 @@ use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, Path, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
-    response::{Html, IntoResponse},
+    response::IntoResponse,
     routing::{get, post},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -27,9 +27,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, postgres::PgPoolOptions};
+use tower_http::services::ServeDir;
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing::info;
 use uuid::Uuid;
+
+mod web;
 
 /// A 100 MiB SQLite snapshot grows to about 133.4 MiB in base64, plus its JSON
 /// envelope. Axum's default JSON limit is only 2 MiB, which would reject large
@@ -52,6 +55,7 @@ struct AppState {
     jwt_secret: Arc<String>,
     login_failures: Arc<Mutex<HashMap<String, LoginFailures>>>,
     asset_root: Arc<PathBuf>,
+    registration_enabled: bool,
 }
 struct LoginFailures {
     first: Instant,
@@ -166,6 +170,44 @@ struct WorkspaceSnapshot {
 struct SharedBoard {
     id: i64,
     name: String,
+}
+#[derive(Clone, Serialize, sqlx::FromRow)]
+struct PublicBoard {
+    public_id: Uuid,
+    workspace_id: Uuid,
+    board_id: i64,
+    public_label: String,
+    hidden_list_ids: Value,
+    show_descriptions: bool,
+    show_tags: bool,
+    show_images: bool,
+    show_due_dates: bool,
+}
+#[derive(Serialize)]
+struct PublicBoardSummary {
+    public_id: Uuid,
+    name: String,
+    workspace_name: String,
+}
+#[derive(Deserialize)]
+struct PublicBoardUpdate {
+    board_id: i64,
+    published: bool,
+    #[serde(default)]
+    public_label: String,
+    #[serde(default)]
+    hidden_list_ids: Vec<i64>,
+    #[serde(default = "default_true")]
+    show_descriptions: bool,
+    #[serde(default = "default_true")]
+    show_tags: bool,
+    #[serde(default)]
+    show_images: bool,
+    #[serde(default = "default_true")]
+    show_due_dates: bool,
+}
+fn default_true() -> bool {
+    true
 }
 #[derive(Serialize, sqlx::FromRow)]
 struct SharedAsset {
@@ -510,13 +552,244 @@ fn password_hash(password: &str) -> ApiResult<String> {
 async fn health() -> Json<Value> {
     Json(json!({"status":"ok"}))
 }
-async fn landing() -> Html<&'static str> {
-    Html(include_str!("web_console.html"))
+
+/// Public, unauthenticated service settings. The browser console reads this
+/// before sign-in to decide whether the "Create account" button is offered; it
+/// intentionally exposes no secrets or per-user data.
+#[derive(Serialize)]
+struct PublicSettings {
+    registration_enabled: bool,
+}
+async fn public_settings(State(state): State<AppState>) -> Json<PublicSettings> {
+    Json(PublicSettings {
+        registration_enabled: state.registration_enabled,
+    })
+}
+async fn list_public_board_settings(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Vec<PublicBoard>>> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    require_workspace_owner(&state.db, id, user.sub).await?;
+    let boards = sqlx::query_as::<_, PublicBoard>("SELECT public_id,workspace_id,board_id,public_label,hidden_list_ids,show_descriptions,show_tags,show_images,show_due_dates FROM shared_public_board WHERE workspace_id=$1 ORDER BY created_at")
+        .bind(id).fetch_all(&state.db).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load public board settings".into()))?;
+    Ok(Json(boards))
+}
+
+/// Publishing is configured against the current workspace snapshot. Reject
+/// stale board/list IDs so a later snapshot upload cannot expose a different
+/// board by accident.
+async fn validate_public_board_settings(
+    db: &PgPool,
+    workspace_id: Uuid,
+    board_id: i64,
+    hidden_list_ids: &[i64],
+) -> ApiResult<()> {
+    if hidden_list_ids.len() > 200 || hidden_list_ids.iter().any(|id| *id < 1) {
+        return Err(bad("hidden list ids are invalid"));
+    }
+    let mut distinct = hidden_list_ids.to_vec();
+    distinct.sort_unstable();
+    distinct.dedup();
+    if distinct.len() != hidden_list_ids.len() {
+        return Err(bad("hidden list ids must not contain duplicates"));
+    }
+    let snapshot: Vec<u8> = sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1")
+        .bind(workspace_id)
+        .fetch_optional(db)
+        .await
+        .map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not load shared workspace".into(),
+            )
+        })?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "workspace not found".into()))?;
+    let temporary = std::env::temp_dir().join(format!(
+        "taskitty-public-config-{workspace_id}-{}.sqlite",
+        Uuid::new_v4()
+    ));
+    std::fs::write(&temporary, snapshot).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not inspect shared workspace".into(),
+        )
+    })?;
+    let result = (|| -> Result<HashSet<i64>, rusqlite::Error> {
+        let sqlite = rusqlite::Connection::open(&temporary)?;
+        let board_exists: bool = sqlite.query_row(
+            "SELECT EXISTS(SELECT 1 FROM board WHERE id=?1 AND deleted=0)",
+            [board_id],
+            |row| row.get(0),
+        )?;
+        if !board_exists {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        sqlite
+            .prepare("SELECT id FROM list WHERE board_id=?1 AND deleted=0")?
+            .query_map([board_id], |row| row.get::<_, i64>(0))?
+            .collect()
+    })();
+    let _ = std::fs::remove_file(&temporary);
+    let list_ids = result.map_err(|error| match error {
+        rusqlite::Error::QueryReturnedNoRows => {
+            bad("board does not exist in the current workspace snapshot")
+        }
+        _ => ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not inspect shared workspace board".into(),
+        ),
+    })?;
+    if hidden_list_ids.iter().any(|id| !list_ids.contains(id)) {
+        return Err(bad("a hidden list does not belong to the selected board"));
+    }
+    Ok(())
+}
+
+async fn save_public_board_settings(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<PublicBoardUpdate>,
+) -> ApiResult<Json<Value>> {
+    let user = authenticated(&headers, &state.jwt_secret)?;
+    require_workspace_owner(&state.db, id, user.sub).await?;
+    if input.board_id < 1 || input.public_label.trim().len() > 120 {
+        return Err(bad("public board settings are invalid"));
+    }
+    if !input.published {
+        sqlx::query("DELETE FROM shared_public_board WHERE workspace_id=$1 AND board_id=$2")
+            .bind(id)
+            .bind(input.board_id)
+            .execute(&state.db)
+            .await
+            .map_err(|_| {
+                ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "could not unpublish board".into(),
+                )
+            })?;
+        return Ok(Json(json!({"published":false})));
+    }
+    validate_public_board_settings(&state.db, id, input.board_id, &input.hidden_list_ids).await?;
+    let public_id = Uuid::new_v4();
+    let hidden = serde_json::to_value(input.hidden_list_ids)
+        .map_err(|_| bad("hidden list ids are invalid"))?;
+    let saved: PublicBoard = sqlx::query_as("INSERT INTO shared_public_board (public_id,workspace_id,board_id,public_label,hidden_list_ids,show_descriptions,show_tags,show_images,show_due_dates) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (workspace_id,board_id) DO UPDATE SET public_label=EXCLUDED.public_label,hidden_list_ids=EXCLUDED.hidden_list_ids,show_descriptions=EXCLUDED.show_descriptions,show_tags=EXCLUDED.show_tags,show_images=EXCLUDED.show_images,show_due_dates=EXCLUDED.show_due_dates,updated_at=now() RETURNING public_id,workspace_id,board_id,public_label,hidden_list_ids,show_descriptions,show_tags,show_images,show_due_dates")
+        .bind(public_id).bind(id).bind(input.board_id).bind(input.public_label.trim()).bind(hidden).bind(input.show_descriptions).bind(input.show_tags).bind(input.show_images).bind(input.show_due_dates).fetch_one(&state.db).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not save public board settings".into()))?;
+    Ok(Json(serde_json::to_value(saved).unwrap_or_default()))
+}
+
+fn redact_public_board_graph(mut graph: Value, board: &PublicBoard) -> Value {
+    let hidden: HashSet<i64> =
+        serde_json::from_value(board.hidden_list_ids.clone()).unwrap_or_default();
+    if let Some(lists) = graph.get_mut("lists").and_then(Value::as_array_mut) {
+        lists.retain(|list| {
+            !list
+                .get("id")
+                .and_then(Value::as_i64)
+                .is_some_and(|id| hidden.contains(&id))
+        });
+        for list in lists {
+            if let Some(list) = list.as_object_mut() {
+                list.remove("id");
+            }
+            if let Some(tasks) = list.get_mut("tasks").and_then(Value::as_array_mut) {
+                for task in tasks {
+                    if let Some(task) = task.as_object_mut() {
+                        task.remove("id");
+                        task.remove("comment_count");
+                        if !board.show_descriptions {
+                            task.remove("description");
+                        }
+                        if !board.show_tags {
+                            task.remove("tags");
+                        }
+                        if !board.show_images {
+                            task.remove("images");
+                        }
+                        if !board.show_due_dates {
+                            task.remove("due");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(graph) = graph.as_object_mut() {
+        graph.remove("id");
+    }
+    graph
+}
+
+async fn public_board(
+    State(state): State<AppState>,
+    Path(public_id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    let board: PublicBoard = sqlx::query_as("SELECT public_id,workspace_id,board_id,public_label,hidden_list_ids,show_descriptions,show_tags,show_images,show_due_dates FROM shared_public_board WHERE public_id=$1")
+        .bind(public_id).fetch_optional(&state.db).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not load public board".into()))?.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "public board not found".into()))?;
+    let snapshot: Vec<u8> = sqlx::query_scalar("SELECT snapshot FROM shared_workspace WHERE id=$1")
+        .bind(board.workspace_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not load public workspace".into(),
+            )
+        })?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "public workspace not found".into()))?;
+    let temporary = std::env::temp_dir().join(format!(
+        "taskitty-public-{public_id}-{}.sqlite",
+        Uuid::new_v4()
+    ));
+    std::fs::write(&temporary, snapshot).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not open public board".into(),
+        )
+    })?;
+    let result = (|| -> Result<Value, rusqlite::Error> {
+        shared_board_payload(&rusqlite::Connection::open(&temporary)?, board.board_id)
+    })();
+    let _ = std::fs::remove_file(&temporary);
+    let graph = result.map_err(|error| match error {
+        rusqlite::Error::QueryReturnedNoRows => {
+            ApiError(StatusCode::NOT_FOUND, "public board not found".into())
+        }
+        _ => ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "public board snapshot could not be read".into(),
+        ),
+    })?;
+    Ok(Json(redact_public_board_graph(graph, &board)))
+}
+async fn list_public_boards(
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<PublicBoardSummary>>> {
+    let boards = sqlx::query_as::<_, (Uuid, String, String)>(
+        "SELECT p.public_id,CASE WHEN p.public_label='' THEN w.name ELSE p.public_label END,w.name \
+         FROM shared_public_board p JOIN shared_workspace w ON w.id=p.workspace_id ORDER BY p.created_at DESC",
+    ).fetch_all(&state.db).await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "could not list public boards".into()))?;
+    Ok(Json(
+        boards
+            .into_iter()
+            .map(|(public_id, name, workspace_name)| PublicBoardSummary {
+                public_id,
+                name,
+                workspace_name,
+            })
+            .collect(),
+    ))
 }
 async fn register(
     State(state): State<AppState>,
     Json(input): Json<Register>,
 ) -> ApiResult<(StatusCode, Json<TokenResponse>)> {
+    if !state.registration_enabled {
+        return Err(forbidden("account creation is disabled on this server"));
+    }
     validate_credentials(&input.email, &input.password)?;
     let hash = password_hash(&input.password)?;
     let id = Uuid::new_v4();
@@ -1538,6 +1811,41 @@ mod tests {
         assert_eq!(task["on_hold"], true);
         assert_eq!(task["due"], "2026-10-01T00:00:00Z");
     }
+
+    #[test]
+    fn public_graph_removes_hidden_lists_and_disabled_fields() {
+        let board = PublicBoard {
+            public_id: Uuid::new_v4(),
+            workspace_id: Uuid::new_v4(),
+            board_id: 1,
+            public_label: String::new(),
+            hidden_list_ids: json!([2]),
+            show_descriptions: false,
+            show_tags: false,
+            show_images: false,
+            show_due_dates: false,
+        };
+        let graph = json!({
+            "id": 1,
+            "lists": [
+                {"id": 2, "name": "Private", "tasks": []},
+                {"id": 3, "name": "Public", "tasks": [{
+                    "id": 4, "name": "Ship", "description": "secret", "tags": ["internal"],
+                    "images": ["image"], "due": "tomorrow", "comment_count": 3
+                }]}
+            ]
+        });
+        let graph = redact_public_board_graph(graph, &board);
+        assert!(graph.get("id").is_none());
+        assert_eq!(graph["lists"].as_array().unwrap().len(), 1);
+        let task = &graph["lists"][0]["tasks"][0];
+        assert!(task.get("id").is_none());
+        assert!(task.get("description").is_none());
+        assert!(task.get("tags").is_none());
+        assert!(task.get("images").is_none());
+        assert!(task.get("due").is_none());
+        assert!(task.get("comment_count").is_none());
+    }
 }
 
 #[tokio::main]
@@ -1602,15 +1910,35 @@ async fn main() {
             asset_root.display()
         )
     });
+    // Self-service account creation is opt-in and defaults to off so a fresh
+    // install does not expose open sign-up. Enable it (ALLOW_REGISTRATION=true)
+    // to create the first/owner account, then disable it again and redeploy.
+    let registration_enabled = matches!(
+        env::var("ALLOW_REGISTRATION")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "1" | "true" | "yes" | "on"
+    );
     let state = AppState {
         db,
         jwt_secret: Arc::new(jwt_secret),
         login_failures: Arc::new(Mutex::new(HashMap::new())),
         asset_root: Arc::new(asset_root),
+        registration_enabled,
     };
     let app = Router::new()
-        .route("/", get(landing))
+        .route("/", get(web::public_home))
+        .route("/backstage", get(web::backstage))
         .route("/health", get(health))
+        .route("/v1/settings", get(public_settings))
+        .route("/v1/public/boards", get(list_public_boards))
+        .route("/v1/public/boards/{public_id}", get(public_board))
+        .nest_service(
+            "/web",
+            ServeDir::new("/usr/local/share/global-data-service/web"),
+        )
         .route("/v1/auth/register", post(register))
         .route("/v1/auth/login", post(login))
         .route("/v1/documents", post(create_document).get(list_documents))
@@ -1673,6 +2001,10 @@ async fn main() {
         .route(
             "/v1/workspaces/{id}/members",
             get(list_workspace_members).post(add_workspace_member),
+        )
+        .route(
+            "/v1/workspaces/{id}/public-boards",
+            get(list_public_board_settings).put(save_public_board_settings),
         )
         .route(
             "/v1/workspaces/{id}/members/{user_id}",

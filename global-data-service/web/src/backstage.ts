@@ -1,0 +1,122 @@
+import type { PublicBoardSettings, PublicBoardUpdate, ServiceApi, SharedBoard, Workspace } from "./api";
+
+const tokenKey = "taskitty-console-token";
+
+function make(tag: keyof HTMLElementTagNameMap, text?: string) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  return node;
+}
+
+function showNotice(root: HTMLElement, message: string, error = false) {
+  const notice = root.querySelector<HTMLElement>("#notice");
+  if (notice) {
+    notice.textContent = message;
+    notice.className = error ? "notice error" : "notice";
+  }
+}
+
+async function authenticate(root: HTMLElement, api: ServiceApi, register: boolean) {
+  const email = root.querySelector<HTMLInputElement>("#email")?.value.trim() || "";
+  const password = root.querySelector<HTMLInputElement>("#password")?.value || "";
+  if (!email || !password) return showNotice(root, "Enter your email and password.", true);
+  try {
+    const result = register ? await api.register(email, password) : await api.login(email, password);
+    sessionStorage.setItem(tokenKey, result.token);
+    await renderBackstage(root, api);
+  } catch (error) {
+    showNotice(root, error instanceof Error ? error.message : "Sign-in failed", true);
+  }
+}
+
+function renderAuth(root: HTMLElement, api: ServiceApi) {
+  root.innerHTML = `<main class="backstage-page"><a class="backstage" href="/web/">← Public boards</a><p class="eyebrow">PRIVATE WORKSPACE ADMINISTRATION</p><h1>Taskitty backstage</h1><section class="auth-card"><label>Email<input id="email" type="email" autocomplete="username"></label><label>Password<input id="password" type="password" autocomplete="current-password"></label><div><button id="login">Sign in</button><button id="register" class="secondary">Create account</button></div><p id="notice" class="notice"></p></section></main>`;
+  root.querySelector<HTMLButtonElement>("#login")!.onclick = () => void authenticate(root, api, false);
+  root.querySelector<HTMLButtonElement>("#register")!.onclick = () => void authenticate(root, api, true);
+}
+
+async function saveBoardSettings(root: HTMLElement, api: ServiceApi, workspace: Workspace, board: SharedBoard, form: HTMLFormElement) {
+  const data = new FormData(form);
+  const update: PublicBoardUpdate = {
+    board_id: board.id,
+    published: data.has("published"),
+    public_label: String(data.get("public_label") || "").trim(),
+    hidden_list_ids: data.getAll("hidden_list_ids").map(value => Number(value)),
+    show_descriptions: data.has("show_descriptions"),
+    show_tags: data.has("show_tags"),
+    show_images: data.has("show_images"),
+    show_due_dates: data.has("show_due_dates"),
+  };
+  try {
+    await api.savePublicBoardSettings(workspace.id, update);
+    showNotice(root, update.published ? `Saved public settings for ${board.name}.` : `${board.name} is no longer public.`);
+  } catch (error) {
+    showNotice(root, error instanceof Error ? error.message : "Could not save public board settings", true);
+  }
+}
+
+async function renderWorkspace(root: HTMLElement, api: ServiceApi, workspace: Workspace) {
+  const content = root.querySelector<HTMLElement>("#content");
+  if (!content) return;
+  content.textContent = "Loading boards…";
+  if (workspace.role !== "owner") {
+    content.textContent = "Only this workspace owner can publish boards or choose what public visitors may see.";
+    return;
+  }
+  try {
+    const [boards, savedSettings] = await Promise.all([api.sharedBoards(workspace.id), api.publicBoardSettings(workspace.id)]);
+    const byBoard = new Map(savedSettings.map(item => [item.board_id, item]));
+    content.replaceChildren();
+    for (const board of boards) {
+      const graph = await api.sharedBoard(workspace.id, board.id);
+      const saved = byBoard.get(board.id);
+      const form = make("form") as HTMLFormElement; form.className = "publish-card";
+      form.append(make("h2", board.name));
+      const published = make("label"); const enabled = document.createElement("input");
+      enabled.type = "checkbox"; enabled.name = "published"; enabled.checked = Boolean(saved);
+      published.append(enabled, document.createTextNode(" Publish this board")); form.append(published);
+      const title = make("label", "Public title"); const titleInput = document.createElement("input");
+      titleInput.name = "public_label"; titleInput.maxLength = 120; titleInput.value = saved?.public_label || ""; titleInput.placeholder = board.name;
+      title.append(titleInput); form.append(title);
+      const hidden = make("fieldset"); hidden.append(make("legend", "Hide lists from visitors"));
+      for (const list of graph.lists) {
+        const row = make("label"); const check = document.createElement("input");
+        check.type = "checkbox"; check.name = "hidden_list_ids"; check.value = String(list.id); check.checked = Boolean(saved?.hidden_list_ids.includes(list.id));
+        row.append(check, document.createTextNode(` ${list.name}`)); hidden.append(row);
+      }
+      form.append(hidden);
+      const options: Array<[keyof Pick<PublicBoardSettings, "show_descriptions" | "show_tags" | "show_images" | "show_due_dates">, string, boolean]> = [
+        ["show_descriptions", "Show task descriptions", saved?.show_descriptions ?? true], ["show_tags", "Show task tags", saved?.show_tags ?? true],
+        ["show_images", "Show task images", saved?.show_images ?? false], ["show_due_dates", "Show due dates", saved?.show_due_dates ?? true],
+      ];
+      const optionList = make("div"); optionList.className = "options";
+      for (const [name, text, checked] of options) {
+        const row = make("label"); const check = document.createElement("input"); check.type = "checkbox"; check.name = name; check.checked = checked;
+        row.append(check, document.createTextNode(` ${text}`)); optionList.append(row);
+      }
+      form.append(optionList); const save = make("button", "Save publishing settings") as HTMLButtonElement; save.type = "submit"; form.append(save);
+      form.onsubmit = event => { event.preventDefault(); void saveBoardSettings(root, api, workspace, board, form); };
+      content.append(form);
+    }
+    if (!boards.length) content.textContent = "This workspace has no boards yet.";
+  } catch (error) {
+    content.textContent = error instanceof Error ? error.message : "Could not load workspace boards.";
+  }
+}
+
+export async function renderBackstage(root: HTMLElement, api: ServiceApi) {
+  if (!sessionStorage.getItem(tokenKey)) return renderAuth(root, api);
+  root.innerHTML = `<main class="backstage-page"><a class="backstage" href="/web/">← Public boards</a><button id="logout" class="secondary">Sign out</button><p class="eyebrow">PRIVATE WORKSPACE ADMINISTRATION</p><h1>Taskitty backstage</h1><p id="notice" class="notice"></p><section class="admin-layout"><aside id="workspaces" class="workspace-list">Loading workspaces…</aside><section id="content" class="publish-list">Choose a workspace.</section></section></main>`;
+  root.querySelector<HTMLButtonElement>("#logout")!.onclick = () => { sessionStorage.removeItem(tokenKey); renderAuth(root, api); };
+  try {
+    const workspaces = await api.workspaces();
+    const list = root.querySelector<HTMLElement>("#workspaces")!;
+    list.replaceChildren(...workspaces.map(workspace => {
+      const button = make("button", workspace.name) as HTMLButtonElement; button.className = "workspace-choice";
+      button.onclick = () => void renderWorkspace(root, api, workspace); return button;
+    }));
+    if (!workspaces.length) list.textContent = "No shared workspaces are available for this account.";
+  } catch (error) {
+    showNotice(root, error instanceof Error ? error.message : "Session expired. Sign in again.", true);
+  }
+}

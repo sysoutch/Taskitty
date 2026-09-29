@@ -66,6 +66,22 @@ the matching object before rendering it.
 6. Enable validation of managed object keys during snapshot commits and then
    add conservative garbage collection/observability.
 
+## Implementation status (2026-09-29)
+
+- Server object volume, manifest migration, authenticated SHA-256 upload/list/
+  download routes, atomic writes, and integrity reads are implemented.
+- Desktop has the managed-key helper, legacy-BLOB-compatible card attachment
+  reads, and an explicit backup-producing migration action in Settings. The
+  action is intentionally available only for a registered local source
+  workspace. An online cache is not a safe migration target yet: a subsequent
+  push would create snapshot references to sidecar objects the service has not
+  received. For the current single-user testing model, migrate the local source
+  first and keep it local until managed-object upload is implemented; no object
+  download is needed before that migration.
+- Not implemented: managed-object creation for new desktop uploads, shared
+  push/pull manifest transfer, Android cache support, browser uploads,
+  snapshot-manifest validation, and garbage collection.
+
 ## Security and operations
 
 - Access to every object requires membership in that workspace; object hashes

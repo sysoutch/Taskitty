@@ -28,6 +28,11 @@ use crate::db::AppDb;
 pub struct AppState {
     db: std::sync::Mutex<AppDb>,
 }
+#[derive(serde::Serialize)]
+struct AttachmentMigrationResult {
+    migrated: usize,
+    backup_path: String,
+}
 
 /// A database supplied by Windows Explorer's "Open in Taskitty" command.
 /// Only recognised workspace files are considered, and they must pass the
@@ -660,6 +665,20 @@ async fn scan_comfyui_instances(subnet_prefix: String) -> Result<Vec<String>, St
 #[tauri::command]
 fn remove_attachment(attachment_id: i64, state: State<'_, AppState>) -> Result<(), String> {
     with_db(&state, |conn| mutate::remove_attachment(conn, attachment_id)).map_err(|e| e.to_string())
+}
+
+/// Explicit user action: backup first, then convert legacy BLOB bytes into
+/// verified workspace-relative sidecar objects.
+#[tauri::command]
+fn migrate_attachments_to_filesystem(state: State<'_, AppState>) -> Result<AttachmentMigrationResult, String> {
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let source = db.path.clone();
+    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let backup = source.with_extension(format!("before-attachment-migration-{stamp}.sqlite"));
+    std::fs::copy(&source, &backup).map_err(|e| format!("could not create attachment migration backup {}: {e}", backup.display()))?;
+    let migrated = db.with_conn(crate::attachment_store::migrate_embedded_blobs)
+        .map_err(|e| format!("attachment migration failed; original database is at {}: {e}", source.display()))?;
+    Ok(AttachmentMigrationResult { migrated, backup_path: backup.to_string_lossy().into_owned() })
 }
 
 #[tauri::command]
@@ -1968,7 +1987,7 @@ pub fn run() {
             llm::test_voice_llm_provider, llm::interpret_voice_command,
             add_list, rename_list, remove_list, set_list_hidden, set_list_color, move_all_tasks, minimize_window, start_window_drag, toggle_window_maximized, window_is_maximized, close_window, open_external_url,
             add_task, save_task, set_card_date, delete_task, copy_task, remove_all_checklists, remove_all_tags_from_card, set_task_hidden, toggle_done, toggle_doing, toggle_on_hold, toggle_released, move_task,
-            card_attachments, card_cover, add_attachment, remove_attachment, save_attachment_metadata, set_card_cover, task_comment_attachments, add_comment_attachment,
+            card_attachments, card_cover, add_attachment, remove_attachment, migrate_attachments_to_filesystem, save_attachment_metadata, set_card_cover, task_comment_attachments, add_comment_attachment,
             list_media, upload_media, media_preview, remove_media,
             add_checklist, rename_checklist, remove_checklist,
             add_todo, rename_todo, toggle_todo, remove_todo,

@@ -1082,6 +1082,22 @@ pub async fn remove_attachment(attachment_id: i64) -> Result<(), String> {
     invoke::<()>("remove_attachment", one("attachmentId", serde_json::json!(attachment_id))).await
 }
 
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentMigrationResult {
+    pub migrated: usize,
+    pub backup_path: String,
+}
+
+/// Explicit desktop-only migration. The backend creates a SQLite backup before
+/// changing any attachment rows; browser preview deliberately has no fallback.
+pub async fn migrate_attachments_to_filesystem() -> Result<AttachmentMigrationResult, String> {
+    if !is_tauri() {
+        return Err("attachment filesystem migration is available only in the desktop app".into());
+    }
+    invoke("migrate_attachments_to_filesystem", Map::new()).await
+}
+
 pub async fn save_attachment_metadata(attachment: &Attachment) -> Result<(), String> {
     let value = serde_json::to_value(attachment).map_err(|e| e.to_string())?;
     invoke("save_attachment_metadata", one("attachment", value)).await

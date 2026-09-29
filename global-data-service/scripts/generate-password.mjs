@@ -24,6 +24,8 @@ for (let index = password.length - 1; index > 0; index -= 1) {
   [password[index], password[other]] = [password[other], password[index]];
 }
 const generated = password.join("");
+console.log("# Self-service registration must be enabled (ALLOW_REGISTRATION=true) for this to work;");
+console.log("# set it in your server-side .env and redeploy before running the command below.");
 console.log("# Replace YOUR_EMAIL before running. This command contains the generated password.");
 console.log("curl -X POST 'https://taskitty.urage.net/v1/auth/register' \\");
 console.log("  -H 'content-type: application/json' \\");

@@ -1458,7 +1458,11 @@ pub fn card_attachments(conn: &Connection, task_id: i64) -> Result<Vec<Attachmen
             ..Default::default()
         })
     })?;
-    rows.collect()
+    let mut attachments: Vec<Attachment> = rows.collect::<Result<_, _>>()?;
+    for attachment in &mut attachments {
+        attachment.file = crate::attachment_store::read(conn, attachment.file.take(), &attachment.file_path)?;
+    }
+    Ok(attachments)
 }
 
 /// Guesses the MIME type of stored bytes by magic number (the DDL has no MIME
