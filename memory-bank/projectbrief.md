@@ -23,7 +23,7 @@ Desktop app built with **Tauri 2 + Leptos/wasm**, adding Unity-parity features i
 - Do not change the SQLite schema or timestamp format in ways that break Unity compatibility.
 - Release profile is tuned for wasm size (`opt-level = "z"`, lto, panic=abort) — see root `Cargo.toml`.
 
-## Workspace layout (root: `c:\Files\github\taskitty-rust`)
+## Workspace layout (root: `c:\Files\github\taskitty-suite\taskitty-rust` — moved into the taskitty-suite monorepo on 2026-09-30, was `c:\Files\github\taskitty-rust`)
 | Crate | Path | Purpose |
 | ----- | ---- | ------- |
 | `taskitty-model` | `model/` | Shared domain structs, one per table (`board.rs`, `list.rs`, `task.rs`, `tag.rs`, `member.rs`, `checklist.rs`, `comment.rs`, `milestone.rs`, `note.rs`, `attachment.rs`, `calendar.rs`, `report.rs`). Serde in/out. |
@@ -31,4 +31,4 @@ Desktop app built with **Tauri 2 + Leptos/wasm**, adding Unity-parity features i
 | `taskitty-frontend` | `frontend/` | Leptos UI → wasm via Trunk into `frontend/dist/`. |
 | `server` | `server/` | Optional axum dev server serving `frontend/dist/` in a plain browser. |
 
-Note: as of 2026-08-27 the directory is **not** a git repository (no commits possible).
+Note: as of 2026-09-30 the repo is a git repository (its own `.git`, branch `main`) nested inside the taskitty-suite folder; the suite root itself has no `.git`. Moving the checkout on disk invalidates cargo's `target/` cache (stale absolute paths in cached build-script outputs) — after any move, delete stale `build/*/output`+fingerprint entries or run `cargo clean`.
