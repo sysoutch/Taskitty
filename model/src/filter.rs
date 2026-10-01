@@ -117,6 +117,19 @@ pub struct CardFilter {
     /// `0` means unlimited.
     #[serde(default)]
     pub limit: usize,
+    /// Changelog/progress-report date range start (ISO-8601 UTC). Only events
+    /// at or after this timestamp are included in the changelog output.
+    #[serde(default)]
+    pub from_date: Option<String>,
+    /// Changelog/progress-report date range end (ISO-8601 UTC). Only events
+    /// before this timestamp are included in the changelog output.
+    #[serde(default)]
+    pub to_date: Option<String>,
+    /// Changelog state filter: only include cards that match at least one of
+    /// these states when they changed (e.g. "done", "doing", "on_hold"). Empty
+    /// means all state changes are included.
+    #[serde(default)]
+    pub state_filter: Vec<String>,
 }
 
 impl CardFilter {
@@ -175,6 +188,12 @@ impl CardFilter {
             n += 1;
         }
         if self.limit > 0 {
+            n += 1;
+        }
+        if self.from_date.is_some() || self.to_date.is_some() {
+            n += 1;
+        }
+        if !self.state_filter.is_empty() {
             n += 1;
         }
         n
@@ -249,6 +268,133 @@ impl CardFilter {
         true
     }
 
+    /// Returns `true` when the card's state change event falls within the
+    /// changelog date range and matches the optional state filter. Used by
+    /// the changelog renderer to decide which events to include.
+    pub fn matches_changelog_event(&self, task: &Task, event_datetime: Option<&str>) -> bool {
+        // Date range filter
+        if let Some(ref from) = self.from_date {
+            if let Some(dt) = event_datetime {
+                if dt < from {
+                    return false;
+                }
+            } else {
+                // No event datetime means the card was created before our range
+                return false;
+            }
+        }
+        if let Some(ref to) = self.to_date {
+            if let Some(dt) = event_datetime {
+                if dt >= to {
+                    return false;
+                }
+            } else {
+                // No event datetime means the card was created before our range
+                return false;
+            }
+        }
+        // State filter: only include events where the task's current state matches
+        if !self.state_filter.is_empty() {
+            let current_state = task.current_state();
+            if !self.state_filter.iter().any(|s| s.eq_ignore_ascii_case(&current_state)) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Returns `true` when the card was created within the changelog date range.
+    pub fn matches_changelog_created(&self, task: &Task) -> bool {
+        if let Some(ref from) = self.from_date {
+            if !task.added_datetime.is_empty() && task.added_datetime < *from {
+                return false;
+            } else if task.added_datetime.is_empty() {
+                return false;
+            }
+        }
+        if let Some(ref to) = self.to_date {
+            if !task.added_datetime.is_empty() && task.added_datetime >= *to {
+                return false;
+            } else if task.added_datetime.is_empty() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Returns `true` when the card was marked done within the changelog date range.
+    pub fn matches_changelog_done(&self, task: &Task) -> bool {
+        if let Some(ref from) = self.from_date {
+            if let Some(dt) = task.done_datetime.as_deref() {
+                if dt < from {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
+        if let Some(ref to) = self.to_date {
+            if let Some(dt) = task.done_datetime.as_deref() {
+                if dt >= to {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
+        // State filter: only include done events if "done" is in the filter
+        if !self.state_filter.is_empty() && !self.state_filter.iter().any(|s| s.eq_ignore_ascii_case("done")) {
+            return false;
+        }
+        true
+    }
+
+    /// Returns `true` when the card was released within the changelog date range.
+    pub fn matches_changelog_released(&self, task: &Task) -> bool {
+        if let Some(ref from) = self.from_date {
+            if let Some(dt) = task.released_datetime.as_deref() {
+                if dt < from {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
+        if let Some(ref to) = self.to_date {
+            if let Some(dt) = task.released_datetime.as_deref() {
+                if dt >= to {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
+        // State filter: only include released events if "released" is in the filter
+        if !self.state_filter.is_empty() && !self.state_filter.iter().any(|s| s.eq_ignore_ascii_case("released")) {
+            return false;
+        }
+        true
+    }
+
+    /// Returns `true` when the card was moved to a new list within the changelog date range.
+    pub fn matches_changelog_moved(&self, task: &Task) -> bool {
+        if let Some(ref from) = self.from_date {
+            if !task.edited_datetime.is_empty() && task.edited_datetime < *from {
+                return false;
+            } else if task.edited_datetime.is_empty() {
+                return false;
+            }
+        }
+        if let Some(ref to) = self.to_date {
+            if !task.edited_datetime.is_empty() && task.edited_datetime >= *to {
+                return false;
+            } else if task.edited_datetime.is_empty() {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Human-readable summary of the enabled sections, for export headers.
     /// `None` when no section is active (the default filter).
     pub fn describe(&self) -> Option<String> {
@@ -287,6 +433,15 @@ impl CardFilter {
         }
         if self.limit > 0 {
             parts.push(format!("limit {}", self.limit));
+        }
+        if let Some(ref from) = self.from_date {
+            parts.push(format!("from={}", day_prefix(from)));
+        }
+        if let Some(ref to) = self.to_date {
+            parts.push(format!("to={}", day_prefix(to)));
+        }
+        if !self.state_filter.is_empty() {
+            parts.push(format!("state=[{}]", self.state_filter.join(",")));
         }
         (!parts.is_empty()).then(|| parts.join(", "))
     }

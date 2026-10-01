@@ -174,6 +174,12 @@ impl Task {
                     .max_by(|a, b| a.added_datetime.cmp(&b.added_datetime).then(a.id.cmp(&b.id)))
             })
     }
+
+    /// Returns the card's current state string for changelog/state filtering.
+    pub fn current_state(&self) -> &'static str {
+        if self.done { "done" } else if self.released { "released" } else if self.on_hold { "on_hold" } else if self.doing { "doing" } else { "open" }
+    }
+
 }
 
 /// Splits a finishing-comment Todos section into task titles (card 129): one per

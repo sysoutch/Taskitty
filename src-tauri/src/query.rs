@@ -591,6 +591,8 @@ fn attach_task_details(conn: &Connection, tasks: &mut [Task]) -> Result<(), Erro
 ///   only meaningful for board scope (list/task scopes fall back to single).
 /// - [`ExportScope::Workspace`] (task 6) ignores `board_id`/`list_id`/`task_id`
 ///   and exports every board of the database.
+/// - [`ExportScope::Changelog`] renders a changelog/progress report showing task
+///   state changes over time, respecting all filter fields including date range.
 pub fn markdown_export(
     conn: &Connection,
     board_id: i64,
@@ -613,6 +615,11 @@ pub fn markdown_export(
     let board = load_board(conn, board_id).map_err(|e| e.to_string())?;
     match (scope, format) {
         (ExportScope::Board, ExportFormat::Lists) => Ok(taskitty_model::markdown::render_board_lists(&board, filter, &now_iso)),
+        (ExportScope::Changelog, _) => {
+            // Changelog always produces a single file regardless of format.
+            let markdown = taskitty_model::markdown::render_changelog(&board, filter, &now_iso);
+            Ok(vec![(format!("changelog-board-{board_id}.md"), markdown)])
+        }
         _ => {
             let markdown = taskitty_model::markdown::render_scope(&board, scope, list_id, task_id, filter, &now_iso)?;
             let filename = match scope {
@@ -621,6 +628,7 @@ pub fn markdown_export(
                 ExportScope::Task => format!("task-{}.md", task_id.unwrap_or(0)),
                 // Workspace returns above; keep the match exhaustive.
                 ExportScope::Workspace => unreachable!("workspace scope is handled before this point"),
+                ExportScope::Changelog => unreachable!("changelog scope is handled by its own arm above"),
             };
             Ok(vec![(filename, markdown)])
         }

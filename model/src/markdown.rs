@@ -299,6 +299,10 @@ pub enum ExportScope {
     /// Every board of the workspace database (task 6); `board_id`, `list_id`
     /// and `task_id` are ignored. Rendered by [`render_workspace`].
     Workspace,
+    /// Changelog / progress report: shows task state changes over a date range
+    /// (created, moved between lists, marked done/released). Accepts the same
+    /// filters as board export plus `from_date`/`to_date` and `state_filter`.
+    Changelog,
 }
 
 impl std::fmt::Display for ExportScope {
@@ -308,6 +312,7 @@ impl std::fmt::Display for ExportScope {
             ExportScope::List => "list",
             ExportScope::Task => "task",
             ExportScope::Workspace => "workspace",
+            ExportScope::Changelog => "changelog",
         };
         f.write_str(name)
     }
@@ -322,7 +327,8 @@ impl std::str::FromStr for ExportScope {
             "list" => Ok(ExportScope::List),
             "task" => Ok(ExportScope::Task),
             "workspace" => Ok(ExportScope::Workspace),
-            other => Err(format!("unknown export scope '{other}' (expected board, list, task or workspace)")),
+            "changelog" => Ok(ExportScope::Changelog),
+            other => Err(format!("unknown export scope '{other}' (expected board, list, task, workspace or changelog)")),
         }
     }
 }
@@ -334,6 +340,8 @@ impl std::str::FromStr for ExportScope {
 /// - [`ExportScope::Task`] → requires `task_id`; full card detail, no filter.
 /// - [`ExportScope::Workspace`] → rejected here; it spans every board of the
 ///   database and is rendered by [`render_workspace`].
+/// - [`ExportScope::Changelog`] → renders a changelog/progress report via
+///   [`render_changelog`], showing task state changes over time.
 pub fn render_scope(
     board: &Board,
     scope: ExportScope,
@@ -363,6 +371,7 @@ pub fn render_scope(
             Err(format!("task {id} not found on board '{}' (id={})", board.name, board.id))
         }
         ExportScope::Workspace => Err("scope 'workspace' spans every board of the database; use render_workspace".to_string()),
+        ExportScope::Changelog => Ok(render_changelog(board, filter, now_iso)),
     }
 }
 
@@ -429,6 +438,129 @@ pub fn render_workspace(boards: &[Board], format: ExportFormat, filter: &CardFil
         }
     }
     files
+}
+/// Renders a changelog / progress report for the given board. Shows task state
+/// changes (created, moved between lists, marked done/released) within the
+/// optional date range and respecting all other filters (tags, members, etc.).
+/// Output is grouped by event type with timestamps, suitable for LLM context or
+/// human-readable progress reports.
+pub fn render_changelog(board: &Board, filter: &CardFilter, now_iso: &str) -> String {
+    let mut out = format!("# Changelog / Progress Report — {} (id={})\n\n", board.name, board.id);
+    push_export_header(&mut out, now_iso, filter);
+
+    struct Event<'a> {
+        kind: &'static str,
+        task: &'a Task,
+        list_name: &'a str,
+        datetime: Option<&'a str>,
+        details: String,
+    }
+
+    let mut events: Vec<Event> = Vec::new();
+
+    for list in &board.lists {
+        if filter.hide_hidden && list.hidden {
+            continue;
+        }
+        for task in &list.tasks {
+            if filter.hide_hidden && task.hidden {
+                continue;
+            }
+            let list_name = &list.name;
+
+            // Created event
+            if !task.added_datetime.is_empty() && filter.matches_changelog_created(task) {
+                events.push(Event { kind: "created", task, list_name, datetime: Some(&task.added_datetime), details: String::new() });
+            }
+
+            // Done event
+            if let Some(ref done_dt) = task.done_datetime {
+                if !done_dt.is_empty() && filter.matches_changelog_done(task) {
+                    events.push(Event { kind: "done", task, list_name, datetime: Some(done_dt), details: format!(" (version {})", task.done_in_version.as_deref().unwrap_or("")) });
+                }
+            }
+
+            // Released event
+            if let Some(ref rel_dt) = task.released_datetime {
+                if !rel_dt.is_empty() && filter.matches_changelog_released(task) {
+                    events.push(Event { kind: "released", task, list_name, datetime: Some(rel_dt), details: format!(" (version {})", task.released_in_version.as_deref().unwrap_or("")) });
+                }
+            }
+
+            // Moved/edited event
+            if !task.edited_datetime.is_empty() && filter.matches_changelog_moved(task) {
+                events.push(Event { kind: "moved", task, list_name, datetime: Some(&task.edited_datetime), details: format!(" to **{}**", list_name) });
+            }
+        }
+    }
+
+    // Sort by datetime descending (most recent first)
+    events.sort_by(|a, b| {
+        let da = a.datetime.unwrap_or("");
+        let db = b.datetime.unwrap_or("");
+        db.cmp(da).then(b.task.id.cmp(&a.task.id))
+    });
+
+    if events.is_empty() {
+        out.push_str("_No changelog events found for the selected filters._\n");
+        return out;
+    }
+
+    let mut current_kind: Option<&str> = None;
+    for ev in &events {
+        if Some(ev.kind) != current_kind {
+            current_kind = Some(ev.kind);
+            let header = match ev.kind {
+                "created" => "## Created",
+                "done" => "## Done",
+                "released" => "## Released",
+                "moved" => "## Moved / Edited",
+                _ => "## Other",
+            };
+            out.push_str(&format!("\n{}\n\n", header));
+        }
+
+        let dt = ev.datetime.unwrap_or("unknown");
+        let day = &dt[..10];
+        let time = if dt.len() > 19 { &dt[11..19] } else { "" };
+
+        out.push_str(&format!("- **{}** (id={}) — {} at {}{}\n", inline(&ev.task.name), ev.task.id, ev.kind, day, time));
+        if !ev.details.is_empty() {
+            out.push_str(&format!("  {}\n", ev.details));
+        }
+
+        let mut meta_parts: Vec<String> = Vec::new();
+        if !ev.task.tags.is_empty() {
+            let tag_names: Vec<&str> = ev.task.tags.iter().map(|t| t.name.as_str()).collect();
+            meta_parts.push(format!("tags: {}", tag_names.join(", ")));
+        }
+        if !ev.task.members.is_empty() {
+            let member_names: Vec<&str> = ev.task.members.iter().map(|m| m.name.as_str()).collect();
+            meta_parts.push(format!("members: @{}", member_names.join(" @")));
+        }
+        if !meta_parts.is_empty() {
+            out.push_str(&format!("  {}\n", meta_parts.join(", ")));
+        }
+
+        if ev.kind == "done" {
+            if let Some(note) = ev.task.completion_note() {
+                out.push_str(&format!("  > **{}** — {}:\n{}\n", note.author_name.as_deref().unwrap_or("anonymous"), &note.added_datetime[..10], note.message.lines().map(|l| format!("  > {}", l)).collect::<Vec<_>>().join("\n")));
+            }
+        }
+        out.push('\n');
+    }
+
+    let created = events.iter().filter(|e| e.kind == "created").count();
+    let done = events.iter().filter(|e| e.kind == "done").count();
+    let released = events.iter().filter(|e| e.kind == "released").count();
+    let moved = events.iter().filter(|e| e.kind == "moved").count();
+
+    out.push_str(&format!("\n---\n\n**Summary:** {} created, {} done, {} released, {} moved/edited ({} total events)\n", created, done, released, moved, events.len()));
+    if let Some(desc) = filter.describe() {
+        out.push_str(&format!("**Filters:** {}\n", desc));
+    }
+
+    out
 }
 
 #[cfg(test)]

@@ -44,7 +44,7 @@ pub use comment::Comment;
 pub use filter::{day_prefix, CardFilter, DueMode, FilterSection, SearchFields};
 pub use flowchart::FlowChart;
 pub use list::List;
-pub use markdown::{render_board, render_board_lists, render_list, render_scope, render_task, ExportFormat, ExportScope};
+pub use markdown::{render_board, render_board_lists, render_changelog, render_list, render_scope, render_task, ExportFormat, ExportScope};
 pub use media::MediaItem;
 pub use member::Member;
 pub use mindmap::MindMapThought;
