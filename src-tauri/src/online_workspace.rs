@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{path::PathBuf, time::Duration};
 
 const KEYRING_SERVICE: &str = "Taskitty shared workspace";
+const KEYRING_LOGIN_SERVICE: &str = "Taskitty shared workspace login";
 const UPLOAD_CHUNK_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -22,6 +23,50 @@ struct SavedService {
 pub struct OnlineServiceSettings {
     pub base_url: String,
     pub has_token: bool,
+    #[serde(default)]
+    pub remembered_email: Option<String>,
+    #[serde(default)]
+    pub remember_mode: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RememberedOnlineLogin {
+    pub email: String,
+    pub password: Option<String>,
+    pub remember_mode: String,
+}
+
+fn login_entry(base_url: &str) -> Result<Entry, String> {
+    Entry::new(KEYRING_LOGIN_SERVICE, base_url)
+        .map_err(|error| format!("OS credential store is unavailable: {error}"))
+}
+
+fn read_remembered_login(base_url: &str) -> Option<RememberedOnlineLogin> {
+    if base_url.is_empty() { return None; }
+    login_entry(base_url).ok()?.get_password().ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+}
+
+pub fn remembered_login(base_url: String) -> Option<RememberedOnlineLogin> {
+    read_remembered_login(&base_url)
+}
+
+fn save_remembered_login(base_url: &str, email: &str, password: &str, mode: &str) -> Result<(), String> {
+    let entry = login_entry(base_url)?;
+    if mode == "none" {
+        return match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(error) => Err(format!("could not clear saved shared-service login: {error}")),
+        };
+    }
+    let saved = RememberedOnlineLogin {
+        email: email.trim().to_string(),
+        password: (mode == "email_password").then(|| password.to_string()),
+        remember_mode: mode.to_string(),
+    };
+    let encoded = serde_json::to_string(&saved).map_err(|error| format!("could not encode saved login: {error}"))?;
+    entry.set_password(&encoded).map_err(|error| format!("could not save login in the OS credential store: {error}"))
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -103,7 +148,13 @@ fn has_token(base_url: &str) -> bool {
 
 pub fn settings() -> OnlineServiceSettings {
     let saved = load_saved();
-    OnlineServiceSettings { has_token: has_token(&saved.base_url), base_url: saved.base_url }
+    let login = read_remembered_login(&saved.base_url);
+    OnlineServiceSettings {
+        has_token: has_token(&saved.base_url),
+        base_url: saved.base_url,
+        remembered_email: login.as_ref().map(|login| login.email.clone()),
+        remember_mode: login.map(|login| login.remember_mode).unwrap_or_else(|| "none".into()),
+    }
 }
 
 pub fn save_settings(base_url: String, token: Option<String>) -> Result<OnlineServiceSettings, String> {
@@ -132,12 +183,16 @@ pub fn save_settings(base_url: String, token: Option<String>) -> Result<OnlineSe
 }
 
 /// Exchanges an account email and password over HTTPS for a short-lived bearer
-/// token, then stores only that token in the operating-system credential vault.
-/// Passwords are never persisted in Taskitty settings or the workspace registry.
-pub async fn login_and_save(base_url: String, email: String, password: String) -> Result<OnlineServiceSettings, String> {
+/// token, then stores it in the operating-system credential vault. Depending on
+/// the user's choice, the vault also remembers the email or email and password.
+/// Passwords never appear in Taskitty settings or the workspace registry.
+pub async fn login_and_save(base_url: String, email: String, password: String, remember_mode: String) -> Result<OnlineServiceSettings, String> {
     let base_url = normalize_base_url(&base_url)?;
     if email.trim().is_empty() || password.is_empty() {
         return Err("enter your account email and password".into());
+    }
+    if !matches!(remember_mode.as_str(), "none" | "email" | "email_password") {
+        return Err("choose whether to remember the email and password".into());
     }
     let reply: TokenResponse = response(
         client()?.post(format!("{base_url}/v1/auth/login"))
@@ -146,15 +201,28 @@ pub async fn login_and_save(base_url: String, email: String, password: String) -
     if reply.token.trim().is_empty() {
         return Err("shared service returned an empty sign-in token".into());
     }
+    save_remembered_login(&base_url, email.trim(), &password, &remember_mode)?;
     save_settings(base_url, Some(reply.token))
+}
+
+pub fn sign_out() -> Result<OnlineServiceSettings, String> {
+    let saved = load_saved();
+    if !saved.base_url.is_empty() {
+        let entry = token_entry(&saved.base_url)?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => {},
+            Err(error) => return Err(format!("could not remove shared-service token: {error}")),
+        }
+    }
+    Ok(settings())
 }
 
 fn configured_token() -> Result<(String, String), String> {
     let saved = load_saved();
     if saved.base_url.is_empty() { return Err("configure the shared service URL first".into()); }
     let token = token_entry(&saved.base_url)?.get_password()
-        .map_err(|_| "sign in by saving a bearer token first".to_string())?;
-    if token.trim().is_empty() { return Err("sign in by saving a bearer token first".into()); }
+        .map_err(|_| "sign in with your account email and password first".to_string())?;
+    if token.trim().is_empty() { return Err("sign in with your account email and password first".into()); }
     Ok((saved.base_url, token))
 }
 

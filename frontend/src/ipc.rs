@@ -1560,6 +1560,18 @@ pub struct BatchOutcome {
 pub struct OnlineServiceSettings {
     pub base_url: String,
     pub has_token: bool,
+    #[serde(default)]
+    pub remembered_email: Option<String>,
+    #[serde(default)]
+    pub remember_mode: String,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RememberedOnlineLogin {
+    pub email: String,
+    pub password: Option<String>,
+    pub remember_mode: String,
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -1625,18 +1637,28 @@ pub async fn save_online_service_settings(
     invoke("save_online_service_settings", args).await
 }
 
-/// Signs in with the account email/password over HTTPS. Desktop persists only
-/// the returned short-lived token in the operating-system credential vault.
+/// Signs in with the account email/password over HTTPS. The credential vault
+/// stores the token and, if selected, the email or email and password.
 pub async fn login_online_service(
     base_url: String,
     email: String,
     password: String,
+    remember_mode: String,
 ) -> Result<OnlineServiceSettings, String> {
     let mut args = Map::new();
     args.insert("baseUrl".into(), Value::String(base_url));
     args.insert("email".into(), Value::String(email));
     args.insert("password".into(), Value::String(password));
+    args.insert("rememberMode".into(), Value::String(remember_mode));
     invoke("login_online_service", args).await
+}
+
+pub async fn online_saved_login(base_url: String) -> Result<Option<RememberedOnlineLogin>, String> {
+    invoke("online_saved_login", one("baseUrl", Value::String(base_url))).await
+}
+
+pub async fn logout_online_service() -> Result<OnlineServiceSettings, String> {
+    invoke("logout_online_service", Map::new()).await
 }
 
 pub async fn list_online_workspaces() -> Result<Vec<OnlineWorkspace>, String> {

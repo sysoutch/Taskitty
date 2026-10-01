@@ -1178,8 +1178,19 @@ async fn login_online_service(
     base_url: String,
     email: String,
     password: String,
+    remember_mode: String,
 ) -> Result<online_workspace::OnlineServiceSettings, String> {
-    online_workspace::login_and_save(base_url, email, password).await
+    online_workspace::login_and_save(base_url, email, password, remember_mode).await
+}
+
+#[tauri::command]
+fn online_saved_login(base_url: String) -> Option<online_workspace::RememberedOnlineLogin> {
+    online_workspace::remembered_login(base_url)
+}
+
+#[tauri::command]
+fn logout_online_service() -> Result<online_workspace::OnlineServiceSettings, String> {
+    online_workspace::sign_out()
 }
 
 /// Makes a transactionally consistent SQLite backup of the workspace currently
@@ -2076,7 +2087,7 @@ pub fn run() {
             link_card_to_milestone, unlink_card_from_milestone,
             calendar_tasks, list_all_tags, get_report_tasks, get_outlook_tasks,
             list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, set_workspace_group_style, delete_workspace_group, assign_workspace_to_group, toggle_workspace_favorite, create_workspaces_from_dir,
-            online_service_settings, save_online_service_settings, login_online_service, list_online_workspaces, create_online_workspace, open_online_workspace, delete_online_workspace, push_online_workspace, fetch_online_workspace, pull_online_workspace, sync_active_online_workspace,
+            online_service_settings, save_online_service_settings, login_online_service, online_saved_login, logout_online_service, list_online_workspaces, create_online_workspace, open_online_workspace, delete_online_workspace, push_online_workspace, fetch_online_workspace, pull_online_workspace, sync_active_online_workspace,
             api_status, api_start, api_stop, api_token,
             companion_status, companion_set_enabled, companion_pairing_start, companion_pairing_cancel, companion_device_revoke,
         ])

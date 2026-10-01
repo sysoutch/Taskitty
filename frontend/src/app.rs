@@ -4063,11 +4063,13 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
     let online_service = RwSignal::new(crate::ipc::OnlineServiceSettings {
         base_url: "https://taskitty.urage.net".into(),
         has_token: false,
+        remembered_email: None,
+        remember_mode: "none".into(),
     });
     let online_url = RwSignal::new("https://taskitty.urage.net".to_string());
-    let online_token = RwSignal::new(String::new());
     let online_email = RwSignal::new(String::new());
     let online_password = RwSignal::new(String::new());
+    let online_remember_mode = RwSignal::new("none".to_string());
     let online_workspaces = RwSignal::new(Vec::<crate::ipc::OnlineWorkspace>::new());
     let online_busy = RwSignal::new(false);
     let online_error = RwSignal::new(String::new());
@@ -4125,12 +4127,18 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
         match crate::ipc::online_service_settings().await {
             Ok(settings) => {
                 online_url.set(settings.base_url.clone());
+                online_email.set(settings.remembered_email.clone().unwrap_or_default());
+                online_remember_mode.set(settings.remember_mode.clone());
                 online_service.set(settings.clone());
                 if settings.has_token {
                     match crate::ipc::list_online_workspaces().await {
                         Ok(workspaces) => online_workspaces.set(workspaces),
                         Err(error) => online_error.set(error),
                     }
+                } else if let Ok(Some(login)) = crate::ipc::online_saved_login(settings.base_url.clone()).await {
+                    online_email.set(login.email);
+                    online_password.set(login.password.unwrap_or_default());
+                    online_remember_mode.set(login.remember_mode);
                 }
             }
             Err(error) => online_error.set(error),
@@ -4484,11 +4492,118 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                 {move || (!attachment_migration_result.get().is_empty()).then(|| view! { <p class="muted">{attachment_migration_result.get()}</p> })}
                             </section>
                             <section class="settings-section settings-server-card settings-online-card">
-                                <header><div><h3>"Shared workspace service"</h3><p class="muted">"Use your public Taskitty service for online workspaces. The access token is saved only in your operating system credential store."</p></div><span class=move || if online_service.get().has_token { "settings-safe" } else { "settings-private" }>{move || if online_service.get().has_token { "Signed in" } else { "Not connected" }}</span></header>
-                                <label class="field"><span>"Service URL"</span><input class="text" type="url" placeholder="https://taskitty.urage.net" prop:value=move || online_url.get() on:input=move |ev| online_url.set(event_target_value(&ev)) /></label>
-                                <div class="settings-online-signin"><label class="field"><span>"Account email"</span><input class="text" type="email" autocomplete="username" placeholder="you@example.com" prop:value=move || online_email.get() on:input=move |ev| online_email.set(event_target_value(&ev)) /></label><label class="field"><span>"Account password"</span><input class="text" type="password" autocomplete="current-password" placeholder="Not saved on this device" prop:value=move || online_password.get() on:input=move |ev| online_password.set(event_target_value(&ev)) /></label><button class="btn" type="button" disabled=move || online_busy.get() on:click=move |_| { let url = online_url.get_untracked(); let email = online_email.get_untracked(); let password = online_password.get_untracked(); online_busy.set(true); online_error.set(String::new()); leptos::task::spawn_local(async move { match crate::ipc::login_online_service(url, email, password).await { Ok(settings) => { online_service.set(settings.clone()); online_url.set(settings.base_url); match crate::ipc::list_online_workspaces().await { Ok(items) => online_workspaces.set(items), Err(error) => online_error.set(error), } }, Err(error) => online_error.set(error), } online_password.set(String::new()); online_busy.set(false); }); }>{move || if online_busy.get() { "Signing in…" } else { "Sign in with email" }}</button></div>
-                                <label class="field"><span>"Bearer token"</span><input class="text" type="password" autocomplete="off" placeholder=move || if online_service.get().has_token { "Saved securely — enter a replacement token only" } else { "Paste the token from Sign in" } prop:value=move || online_token.get() on:input=move |ev| online_token.set(event_target_value(&ev)) /></label>
-                                <div class="settings-online-actions"><button class="btn primary" type="button" disabled=move || online_busy.get() on:click=move |_| { online_busy.set(true); online_error.set(String::new()); let url = online_url.get_untracked(); let token = online_token.get_untracked(); leptos::task::spawn_local(async move { match crate::ipc::save_online_service_settings(url, (!token.trim().is_empty()).then_some(token)).await { Ok(settings) => { online_service.set(settings.clone()); online_url.set(settings.base_url); online_token.set(String::new()); if settings.has_token { match crate::ipc::list_online_workspaces().await { Ok(items) => online_workspaces.set(items), Err(error) => online_error.set(error), } } }, Err(error) => online_error.set(error), } online_busy.set(false); }); }>{move || if online_busy.get() { "Saving…" } else { "Save connection" }}</button><button class="btn" type="button" disabled=move || online_busy.get() || !online_service.get().has_token on:click=move |_| { online_busy.set(true); online_error.set(String::new()); leptos::task::spawn_local(async move { match crate::ipc::list_online_workspaces().await { Ok(items) => online_workspaces.set(items), Err(error) => online_error.set(error), } online_busy.set(false); }); }>{move || if online_busy.get() { "Loading…" } else { "Refresh workspaces" }}</button></div>
+                                <header>
+                                    <div>
+                                        <h3>"Shared workspace service"</h3>
+                                        <p class="muted">"Sign in with your Taskitty account. Tokens and saved sign-in details are encrypted in your operating system credential store."</p>
+                                    </div>
+                                    <span class=move || if online_service.get().has_token { "settings-safe" } else { "settings-private" }>
+                                        {move || if online_service.get().has_token { "Signed in" } else { "Not connected" }}
+                                    </span>
+                                </header>
+                                <label class="field">
+                                    <span>"Service URL"</span>
+                                    <input class="text" type="url" placeholder="https://taskitty.urage.net"
+                                        prop:disabled=move || online_service.get().has_token
+                                        prop:value=move || online_url.get()
+                                        on:input=move |ev| online_url.set(event_target_value(&ev)) />
+                                </label>
+                                {move || if online_service.get().has_token {
+                                    let account = online_email.get();
+                                    view! {
+                                        <div class="settings-online-signedin">
+                                            <p>{if account.trim().is_empty() { "You are signed in.".to_string() } else { format!("Signed in as {account}") }}</p>
+                                            <div class="settings-online-actions">
+                                                <button class="btn" type="button" disabled=move || online_busy.get() on:click=move |_| {
+                                                    online_busy.set(true);
+                                                    online_error.set(String::new());
+                                                    leptos::task::spawn_local(async move {
+                                                        match crate::ipc::logout_online_service().await {
+                                                            Ok(settings) => {
+                                                                online_service.set(settings.clone());
+                                                                online_url.set(settings.base_url.clone());
+                                                                online_email.set(settings.remembered_email.clone().unwrap_or_default());
+                                                                online_remember_mode.set(settings.remember_mode.clone());
+                                                                online_password.set(String::new());
+                                                                online_workspaces.set(Vec::new());
+                                                                if let Ok(Some(login)) = crate::ipc::online_saved_login(settings.base_url).await {
+                                                                    online_email.set(login.email);
+                                                                    online_password.set(login.password.unwrap_or_default());
+                                                                    online_remember_mode.set(login.remember_mode);
+                                                                }
+                                                            }
+                                                            Err(error) => online_error.set(error),
+                                                        }
+                                                        online_busy.set(false);
+                                                    });
+                                                }>{move || if online_busy.get() { "Signing out…" } else { "Sign out on this device" }}</button>
+                                                <button class="btn" type="button" disabled=move || online_busy.get() on:click=move |_| {
+                                                    online_busy.set(true);
+                                                    online_error.set(String::new());
+                                                    leptos::task::spawn_local(async move {
+                                                        match crate::ipc::list_online_workspaces().await {
+                                                            Ok(items) => online_workspaces.set(items),
+                                                            Err(error) => online_error.set(error),
+                                                        }
+                                                        online_busy.set(false);
+                                                    });
+                                                }>{move || if online_busy.get() { "Loading…" } else { "Refresh workspaces" }}</button>
+                                            </div>
+                                        </div>
+                                    }.into_any()
+                                } else {
+                                    view! {
+                                        <div class="settings-online-signin">
+                                            <label class="field">
+                                                <span>"Account email"</span>
+                                                <input class="text" type="email" autocomplete="username" placeholder="you@example.com"
+                                                    prop:value=move || online_email.get()
+                                                    on:input=move |ev| online_email.set(event_target_value(&ev)) />
+                                            </label>
+                                            <label class="field">
+                                                <span>"Account password"</span>
+                                                <input class="text" type="password" autocomplete="current-password" placeholder="Enter your password"
+                                                    prop:value=move || online_password.get()
+                                                    on:input=move |ev| online_password.set(event_target_value(&ev)) />
+                                            </label>
+                                            <button class="btn" type="button" disabled=move || online_busy.get() on:click=move |_| {
+                                                let url = online_url.get_untracked();
+                                                let email = online_email.get_untracked();
+                                                let password = online_password.get_untracked();
+                                                let remember_mode = online_remember_mode.get_untracked();
+                                                online_busy.set(true);
+                                                online_error.set(String::new());
+                                                leptos::task::spawn_local(async move {
+                                                    match crate::ipc::login_online_service(url, email.clone(), password, remember_mode).await {
+                                                        Ok(settings) => {
+                                                            online_service.set(settings.clone());
+                                                            online_url.set(settings.base_url);
+                                                            online_email.set(settings.remembered_email.unwrap_or(email));
+                                                            online_password.set(String::new());
+                                                            online_remember_mode.set(settings.remember_mode);
+                                                            match crate::ipc::list_online_workspaces().await {
+                                                                Ok(items) => online_workspaces.set(items),
+                                                                Err(error) => online_error.set(error),
+                                                            }
+                                                        }
+                                                        Err(error) => online_error.set(error),
+                                                    }
+                                                    online_busy.set(false);
+                                                });
+                                            }>{move || if online_busy.get() { "Signing in…" } else { "Sign in" }}</button>
+                                        </div>
+                                        <label class="field settings-online-remember">
+                                            <span>"Remember on this device"</span>
+                                            <select class="text" prop:value=move || online_remember_mode.get()
+                                                on:change=move |ev| online_remember_mode.set(event_target_value(&ev))>
+                                                <option value="none">"Don't save sign-in details"</option>
+                                                <option value="email">"Email only"</option>
+                                                <option value="email_password">"Email and password"</option>
+                                            </select>
+                                            <small class="muted">"Saved details are encrypted by your operating system credential store."</small>
+                                        </label>
+                                    }.into_any()
+                                }}
                                 {move || (!online_error.get().is_empty()).then(|| view! { <p class="settings-online-error">{online_error.get()}</p> })}
                             </section>
                             <section class="settings-section settings-online-card">
@@ -4730,6 +4845,7 @@ fn AppRail(m: AppModel) -> impl IntoView {
 /// Left column: board list + "new board" input.
 fn Sidebar(m: AppModel) -> impl IntoView {
     let new_name = RwSignal::new(String::new());
+    let workspace_signal = m.workspaces;
     // Card 171: sidebar workspace-group filter (None = all groups). Session-local UI state.
     let ws_group_filter: RwSignal<Option<i64>> = RwSignal::new(None);
     view! {
@@ -4822,19 +4938,20 @@ fn Sidebar(m: AppModel) -> impl IntoView {
                         <For
                             each=move || sidebar_workspace_groups(m.clone(), ws_group_filter.get())
                             key=|(label, _): &(String, Vec<crate::ipc::WorkspaceEntry>)| label.clone()
-                            children=|(label, entries): (String, Vec<crate::ipc::WorkspaceEntry>)| view! {
+                            children=move |(label, entries): (String, Vec<crate::ipc::WorkspaceEntry>)| view! {
                                 <optgroup label=label>
                                     <For
                                         each=move || entries.clone()
                                         key=|entry: &crate::ipc::WorkspaceEntry| entry.path.clone()
-                                        children=|entry: crate::ipc::WorkspaceEntry| {
+                                        children=move |entry: crate::ipc::WorkspaceEntry| {
                                             let path = entry.path;
+                                            let selected_path = path.clone();
                                             let name = if entry.favorite {
                                                 format!("\u{2605} {}", entry.name)
                                             } else {
                                                 entry.name
                                             };
-                                            view! { <option value=path>{name}</option> }
+                                            view! { <option value=path prop:selected=move || workspace_signal.get().iter().any(|workspace| workspace.active && workspace.path == selected_path)>{name}</option> }
                                         }
                                     />
                                 </optgroup>

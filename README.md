@@ -18,6 +18,13 @@ any time.
 | `server` | `server/` | Optional axum server: serves `frontend/dist/`, supplies active-workspace board reads, and permits same-origin local creation of boards, lists, and tasks. |
 | `taskitty-server` | `../taskitty-server/` | Standalone self-hosted Debian deployment: PostgreSQL-backed multi-user API and browser frontend. It is intentionally separate from Taskitty's local SQLite workspace. |
 
+In desktop Settings, the shared workspace service uses account email and password
+to obtain a bearer token. The token is kept in the operating system credential
+store and is never shown as an input field. While signed out, choose whether
+to remember no sign-in details, the email, or the email and password; any
+remembered details use the same credential store. Sign out removes the token
+while leaving the selected remembered details available for the next sign-in.
+
 ### Current entity editing coverage
 
 Desktop Taskitty supports creating, assigning, unassigning, and deleting tags;
