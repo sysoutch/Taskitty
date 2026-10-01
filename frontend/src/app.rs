@@ -11,7 +11,7 @@ use leptos::prelude::*;
 use lucide_leptos::{
     CalendarDays, ChartColumn, Check, ChevronDown, ChevronRight, CircleAlert, CircleQuestionMark,
     ClipboardCheck, Copy, Ellipsis, FileText, Flag, Folder, FolderKanban, GitBranch, House,
-    Lightbulb, ListTodo, Maximize, Minus, Moon, Network, Pin, PinOff, Save, Settings, StickyNote,
+    Lightbulb, ListTodo, Maximize, Mic, Minus, Moon, Network, Pin, PinOff, Save, Settings, StickyNote,
     Sun, Tag, TrendingUp, X,
 };
 use taskitty_model::{Board, Member, MilestoneCategory, Note, Task};
@@ -4218,22 +4218,22 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
         <div class="settings-backdrop" on:click=close>
             <section class="settings-panel" aria-label="Settings" on:click=move |ev| ev.stop_propagation()>
                 <aside class="settings-nav">
-                    <div class="settings-brand"><span class="settings-brand-mark"><Settings size=19 /></span><div><strong>"Preferences"</strong><small>{move || m.active_workspace_name.get()}</small></div></div>
+                    <div class="settings-brand"><span class="settings-brand-mark"><img src={cat_logo_src()} alt="" /></span><div><strong>"Taskitty Settings"</strong><small>{move || m.active_workspace_name.get()}</small></div></div>
                     <div class="settings-tabs" role="tablist" aria-label="Settings sections">
                         <span>"APPLICATION"</span>
                         <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "general") class:active=move || active_tab.get() == "general" on:click=move |_| active_tab.set("general")><span class="settings-tab-icon">"Aa"</span>"Appearance"</button>
                         <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "tasks") class:active=move || active_tab.get() == "tasks" on:click=move |_| active_tab.set("tasks")><span class="settings-tab-icon">"#"</span>"Tasks"</button>
                         <span>"INTEGRATIONS"</span>
-                        <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "voice") class:active=move || active_tab.get() == "voice" on:click=move |_| active_tab.set("voice")><span class="settings-tab-icon">"♪"</span>"Voice & AI"</button>
-                        <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "online") class:active=move || active_tab.get() == "online" on:click=move |_| active_tab.set("online")><span class="settings-tab-icon">"Cloud"</span>"Online workspaces"</button>
-                        <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "automation") class:active=move || active_tab.get() == "automation" on:click=move |_| active_tab.set("automation")><span class="settings-tab-icon">"<>"</span>"Automation API"</button>
+                        <button class="settings-integration-tab" type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "voice") class:active=move || active_tab.get() == "voice" on:click=move |_| active_tab.set("voice")><span class="settings-tab-icon"><Mic size=16 /></span>"Voice & AI"</button>
+                        <button class="settings-integration-tab" type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "online") class:active=move || active_tab.get() == "online" on:click=move |_| active_tab.set("online")><span class="settings-tab-icon"><FolderKanban size=16 /></span>"Online workspaces"</button>
+                        <button class="settings-integration-tab" type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "automation") class:active=move || active_tab.get() == "automation" on:click=move |_| active_tab.set("automation")><span class="settings-tab-icon"><Network size=16 /></span>"Automation API"</button>
                     </div>
                     <p class="settings-nav-note">"Preferences apply immediately and stay on this device."</p>
                 </aside>
 
                 <div class="settings-main">
                     <header class="settings-head">
-                        <div><span class="eyebrow">"APPLICATION SETTINGS"</span><h2>{move || if active_tab.get() == "general" { "Appearance" } else if active_tab.get() == "tasks" { "Tasks" } else if active_tab.get() == "voice" { "Voice & AI" } else if active_tab.get() == "online" { "Online workspaces" } else { "Automation API" }}</h2></div>
+                        <div><span class="eyebrow">"APPLICATION SETTINGS"</span><h2>{move || if active_tab.get() == "general" { "Appearance" } else if active_tab.get() == "tasks" { "Tasks" } else if active_tab.get() == "voice" { "Voice & AI" } else if active_tab.get() == "online" { "Online workspaces" } else { "Automation API" }}</h2><p class="settings-head-summary">{move || if active_tab.get() == "voice" { "Capture ideas and tailor how Taskitty understands your voice." } else if active_tab.get() == "online" { "Sign in, choose a workspace, and manage its local cache." } else if active_tab.get() == "automation" { "Connect local tools and pair your Android companion." } else { "Make Taskitty work the way you do." }}</p></div>
                         <button class="icon-btn settings-close" type="button" title="Close settings" aria-label="Close settings" on:click=close><X size=19 /></button>
                     </header>
 
@@ -4349,9 +4349,10 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                             </section>
                         </div>
 
-                        <div class="settings-api-grid" class:hidden=move || active_tab.get() != "voice">
-                            <section class="settings-section settings-server-card">
-                                <header><div><h3>"Voice engine"</h3><p class="muted">"Native Whisper and Kokoro run inside Taskitty. ComfyUI is retained as an optional transcription backend."</p></div><span class=move || if voice_backend.get() == "native" { "settings-live-badge" } else { "settings-private" }>{move || if voice_backend.get() == "native" { "Default" } else { "Optional" }}</span></header>
+                        <div class="settings-api-grid settings-integration-grid settings-voice-grid" class:hidden=move || active_tab.get() != "voice">
+                            <div class="settings-integration-hero"><span class="settings-integration-hero-icon"><Mic size=23 /></span><div><span class="eyebrow">"VOICE & AI"</span><h3>"Speak naturally, stay in control"</h3><p>"Transcribe locally with Whisper, choose a voice command provider, and add optional speech feedback."</p></div><span class="settings-integration-hero-status">"Local by default"</span></div>
+                            <section class="settings-section settings-server-card settings-integration-primary">
+                                <header><div class="settings-card-heading"><span class="settings-card-icon"><Mic size=18 /></span><div><h3>"Voice engine"</h3><p class="muted">"Native Whisper and Kokoro run inside Taskitty. ComfyUI is retained as an optional transcription backend."</p></div></div><span class=move || if voice_backend.get() == "native" { "settings-live-badge" } else { "settings-private" }>{move || if voice_backend.get() == "native" { "Default" } else { "Optional" }}</span></header>
                                 <label class="field"><span>"Speech-to-text backend"</span><select class="text" prop:value=move || voice_backend.get() on:change=move |ev| { let backend = event_target_value(&ev); save_voice_backend(&backend); voice_backend.set(backend); }><option value="native">"Native local (Whisper)"</option><option value="comfyui">"ComfyUI server"</option></select></label>
                                 <button class="dark-toggle-row tasks-toggle-row" type="button" aria-pressed=move || aria_state(spoken_confirmations.get()) on:click=move |_| { spoken_confirmations.update(|enabled| *enabled = !*enabled); save_spoken_voice_confirmations(spoken_confirmations.get_untracked()); }>
                                     <span class="dark-toggle-icon">"♪"</span>
@@ -4360,7 +4361,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                 </button>
                             </section>
                             <section class="settings-section settings-server-card">
-                                <header><div><h3>"Local models"</h3><p class="muted">"Stored outside your Taskitty databases and loaded only for voice actions."</p></div><div class=move || if native_voice.get().ready { "api-status on" } else { "api-status off" }><span class=move || if native_voice.get().ready { "api-dot on" } else { "api-dot off" }></span><strong>{move || if native_voice.get().ready { "Installed" } else { "Not installed" }}</strong></div></header>
+                                <header><div class="settings-card-heading"><span class="settings-card-icon"><Settings size=18 /></span><div><h3>"Local models"</h3><p class="muted">"Stored outside your Taskitty databases and loaded only for voice actions."</p></div></div><div class=move || if native_voice.get().ready { "api-status on" } else { "api-status off" }><span class=move || if native_voice.get().ready { "api-dot on" } else { "api-dot off" }></span><strong>{move || if native_voice.get().ready { "Installed" } else { "Not installed" }}</strong></div></header>
                                 <div class="settings-server-detail"><div><span>"WHISPER"</span><strong>{move || if native_voice.get().whisper_ready { "large-v3-turbo ready" } else { "large-v3-turbo missing" }}</strong></div><div><span>"KOKORO"</span><strong>{move || if native_voice.get().kokoro_ready { "int8 + af_heart ready" } else { "int8 + voice missing" }}</strong></div></div>
                                 <p class="muted">{move || if native_voice.get().models_dir.is_empty() { "Checking the local model folder…".to_string() } else { format!("Model folder: {}", native_voice.get().models_dir) }}</p>
                                 {move || (!native_voice_error.get().is_empty()).then(|| view! { <p class="settings-error">{native_voice_error.get()}</p> })}
@@ -4378,7 +4379,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                 }>{move || if native_installing.get() { "Downloading…" } else if native_voice.get().ready { "Models installed" } else { "Install native models (~1.7 GB)" }}</button>
                             </section>
                             <section class="settings-section settings-server-card settings-llm-card">
-                                <header><div><h3>"Voice command LLM"</h3><p class="muted">"Optionally turns natural speech into a card-title draft. The draft is always shown for review before creation."</p></div><span class=move || if llm_provider.get() == "rules" { "settings-live-badge" } else { "settings-private" }>{move || if llm_provider.get() == "rules" { "Offline" } else { "Opt-in" }}</span></header>
+                                <header><div class="settings-card-heading"><span class="settings-card-icon"><Lightbulb size=18 /></span><div><h3>"Voice command LLM"</h3><p class="muted">"Optionally turns natural speech into a card-title draft. The draft is always shown for review before creation."</p></div></div><span class=move || if llm_provider.get() == "rules" { "settings-live-badge" } else { "settings-private" }>{move || if llm_provider.get() == "rules" { "Offline" } else { "Opt-in" }}</span></header>
                                 <label class="field">
                                     <span>"Provider"</span>
                                     <select class="text" aria-label="Voice command LLM provider" prop:value=move || llm_provider.get() on:change=move |ev| {
@@ -4463,20 +4464,21 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                 </div>
                             </section>
                             <section class="settings-section settings-server-card">
-                                <header><div><h3>"ComfyUI transcription"</h3><p class="muted">"Optional fallback. Recorded task audio is sent only when ComfyUI is selected and you choose Transcribe."</p></div></header>
+                                <header><div class="settings-card-heading"><span class="settings-card-icon"><Mic size=18 /></span><div><h3>"ComfyUI transcription"</h3><p class="muted">"Optional fallback. Recorded task audio is sent only when ComfyUI is selected and you choose Transcribe."</p></div></div></header>
                                 <label class="field"><span>"ComfyUI URL"</span><input class="text" type="url" prop:value=move || comfyui_url.get() on:input=move |ev| { let url = event_target_value(&ev); comfyui_url.set(url.clone()); save_comfyui_url(&url); } /></label>
                                 <p class="muted">"Default: http://127.0.0.1:8188. This setting stays on this device."</p>
                             </section>
                             <section class="settings-section settings-server-card">
-                                <header><div><h3>"Find ComfyUI on your network"</h3><p class="muted">"Explicitly probes port 8188 in one /24 network; it never runs automatically."</p></div></header>
+                                <header><div class="settings-card-heading"><span class="settings-card-icon"><Network size=18 /></span><div><h3>"Find ComfyUI on your network"</h3><p class="muted">"Explicitly probes port 8188 in one /24 network; it never runs automatically."</p></div></div></header>
                                 <div class="row"><input class="text" aria-label="Network prefix" placeholder="192.168.1" prop:value=move || scan_prefix.get() on:input=move |ev| scan_prefix.set(event_target_value(&ev)) /><button class="btn" type="button" disabled=move || scan_busy.get() on:click=move |_| { let prefix = scan_prefix.get_untracked(); scan_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::scan_comfyui_instances(prefix).await { Ok(found) => scan_results.set(found), Err(error) => set_status(m, format!("ComfyUI scan failed: {error}")), } scan_busy.set(false); }); }>{move || if scan_busy.get() { "Scanning…" } else { "Scan network" }}</button></div>
                                 {move || scan_results.get().into_iter().map(|endpoint| { let value = endpoint.clone(); view! { <button class="settings-context-row" type="button" on:click=move |_| { comfyui_url.set(value.clone()); save_comfyui_url(&value); }><span class="settings-context-icon">"<>"</span><div><strong>{endpoint}</strong><small>"Use this ComfyUI instance"</small></div></button> } }).collect::<Vec<_>>()}
                             </section>
                         </div>
 
-                        <div class="settings-api-grid" class:hidden=move || active_tab.get() != "online">
-                            <section class="settings-section settings-online-card">
-                                <header><div><h3>"Attachment storage"</h3><p class="muted">"Move legacy SQLite attachment bytes into verified files beside a local source workspace. A backup is created first. Online caches remain read-only for this migration until managed attachment upload is available."</p></div></header>
+                        <div class="settings-api-grid settings-integration-grid settings-online-grid" class:hidden=move || active_tab.get() != "online">
+                            <div class="settings-integration-hero"><span class="settings-integration-hero-icon"><FolderKanban size=23 /></span><div><span class="eyebrow">"ONLINE WORKSPACES"</span><h3>"Your work, wherever you are"</h3><p>"Connect your account, open a shared workspace, and sync a verified local copy."</p></div><span class="settings-integration-hero-status" class:connected=move || online_service.get().has_token>{move || if online_service.get().has_token { "Signed in" } else { "Sign in to connect" }}</span></div>
+                            <section class="settings-section settings-online-card settings-online-attachment-card">
+                                <header><div class="settings-card-heading"><span class="settings-card-icon"><FileText size=18 /></span><div><h3>"Attachment storage"</h3><p class="muted">"Move legacy SQLite attachment bytes into verified files beside a local source workspace. A backup is created first. Online caches remain read-only for this migration until managed attachment upload is available."</p></div></div></header>
                                 <button class="btn" type="button" disabled=move || attachment_migration_busy.get() || m.workspaces.get().into_iter().find(|workspace| workspace.active).is_some_and(|workspace| workspace.online_cache) on:click=move |_| {
                                     if !web_sys::window().and_then(|w| w.confirm_with_message("Create a SQLite backup and migrate this workspace's embedded attachments to filesystem objects?").ok()).unwrap_or(false) { return; }
                                     attachment_migration_busy.set(true); attachment_migration_result.set(String::new());
@@ -4491,11 +4493,14 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                 {move || m.workspaces.get().into_iter().find(|workspace| workspace.active).is_some_and(|workspace| workspace.online_cache).then(|| view! { <p class="muted">"This open workspace is an online cache. Switch to its registered local source first, migrate there, and do not push that source until managed attachment sync is released."</p> })}
                                 {move || (!attachment_migration_result.get().is_empty()).then(|| view! { <p class="muted">{attachment_migration_result.get()}</p> })}
                             </section>
-                            <section class="settings-section settings-server-card settings-online-card">
+                            <section class="settings-section settings-server-card settings-online-card settings-integration-primary settings-online-account-card">
                                 <header>
-                                    <div>
-                                        <h3>"Shared workspace service"</h3>
-                                        <p class="muted">"Sign in with your Taskitty account. Tokens and saved sign-in details are encrypted in your operating system credential store."</p>
+                                    <div class="settings-card-heading">
+                                        <span class="settings-card-icon"><FolderKanban size=18 /></span>
+                                        <div>
+                                            <h3>"Account & service"</h3>
+                                            <p class="muted">"Sign in with your Taskitty account. Tokens and saved sign-in details are encrypted in your operating system credential store."</p>
+                                        </div>
                                     </div>
                                     <span class=move || if online_service.get().has_token { "settings-safe" } else { "settings-private" }>
                                         {move || if online_service.get().has_token { "Signed in" } else { "Not connected" }}
@@ -4606,8 +4611,8 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                 }}
                                 {move || (!online_error.get().is_empty()).then(|| view! { <p class="settings-online-error">{online_error.get()}</p> })}
                             </section>
-                            <section class="settings-section settings-online-card">
-                                <header><div><h3>"Choose workspace mode"</h3><p class="muted">"Local workspaces remain normal SQLite files. Opening an online workspace downloads a validated local cache, keeps a dated cache backup, and switches Taskitty to that cache."</p></div></header>
+                            <section class="settings-section settings-online-card settings-online-workspaces-card">
+                                <header><div class="settings-card-heading"><span class="settings-card-icon"><FolderKanban size=18 /></span><div><h3>"Workspaces & sync"</h3><p class="muted">"Create a shared workspace from a local SQLite source, or open an existing shared workspace as a verified local cache."</p></div></div></header>
                                 <label class="field"><span>"New online workspace name"</span><input class="text" placeholder="Shared project" prop:value=move || online_new_name.get() on:input=move |ev| online_new_name.set(event_target_value(&ev)) /></label>
                                 <label class="field"><span>"Local workspace to sync"</span><select class="text" prop:value=move || online_source_workspace.get() on:change=move |ev| online_source_workspace.set(event_target_value(&ev))><option value="">"Choose a local workspace…"</option>{move || { let remote_ids = online_workspaces.get().into_iter().map(|remote| remote.id).collect::<std::collections::HashSet<_>>(); m.workspaces.get().into_iter().filter(|workspace| !workspace.online_cache || workspace.path.rsplit(['\\', '/']).next().and_then(|name| name.strip_suffix(".sqlite")).is_some_and(|id| !remote_ids.contains(id))).map(|workspace| { let path = workspace.path.clone(); let label = if workspace.active { format!("{} (currently open)", workspace.name) } else if workspace.online_cache { format!("{} (deleted online copy — can recreate)", workspace.name) } else { workspace.name }; view! { <option value=path>{label}</option> } }).collect_view()}}</select><small class="muted">"The selected registered local SQLite workspace is copied to the shared service; it is not deleted or moved. A deleted online cache is eligible only after the service confirms that its old remote workspace is gone."</small></label>
                                 <button class="btn primary" type="button" disabled=move || online_busy.get() || !online_service.get().has_token on:click=move |_| { let name = online_new_name.get_untracked(); let source = online_source_workspace.get_untracked(); if name.trim().is_empty() { online_error.set("enter a name for the online workspace".into()); return; } if source.trim().is_empty() { online_error.set("choose a local workspace to sync".into()); return; } online_busy.set(true); online_error.set(String::new()); leptos::task::spawn_local(async move { match crate::ipc::create_online_workspace(name.clone(), source).await { Ok(_) => { online_new_name.set(String::new()); refresh_workspaces(m).await; reload_workspace_data(m).await; match crate::ipc::list_online_workspaces().await { Ok(items) => online_workspaces.set(items), Err(error) => online_error.set(error), } set_status(m, format!("created and opened online workspace: {name}")); }, Err(error) => online_error.set(error), } online_busy.set(false); }); }>{move || if online_busy.get() { "Creating…" } else { "Create online from selected local workspace" }}</button>
@@ -4714,14 +4719,15 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                             </section>
                         </div>
 
-                        <div class="settings-api-grid" class:hidden=move || active_tab.get() != "automation">
-                            <section class="settings-section settings-server-card">
-                                <header><div><h3>"Local server"</h3><p class="muted">{move || if status.get().url.is_empty() { "Loopback-only connection (status unavailable)".to_string() } else { format!("Loopback-only connection at {}", status.get().url) }}</p></div><div class=move || if !server_error.get().is_empty() { "api-status error" } else if status.get().running { "api-status on" } else { "api-status off" } role="status"><span class=move || if !server_error.get().is_empty() { "api-dot err" } else if status.get().running { "api-dot on" } else { "api-dot off" } aria-hidden="true"></span><strong>{move || if !server_error.get().is_empty() { "Error".to_string() } else if status.get().running { "Connected".to_string() } else { "Stopped".to_string() }}</strong></div></header>
+                        <div class="settings-api-grid settings-integration-grid settings-automation-grid" class:hidden=move || active_tab.get() != "automation">
+                            <div class="settings-integration-hero"><span class="settings-integration-hero-icon"><Network size=23 /></span><div><span class="eyebrow">"AUTOMATION API"</span><h3>"Connect your tools safely"</h3><p>"Run a loopback API for scripts and pair a phone through the separate companion endpoint."</p></div><span class="settings-integration-hero-status" class:connected=move || status.get().running>{move || if status.get().running { "API running" } else { "API stopped" }}</span></div>
+                            <section class="settings-section settings-server-card settings-integration-primary">
+                                <header><div class="settings-card-heading"><span class="settings-card-icon"><Network size=18 /></span><div><h3>"Local API server"</h3><p class="muted">{move || if status.get().url.is_empty() { "Loopback-only connection (status unavailable)".to_string() } else { format!("Loopback-only connection at {}", status.get().url) }}</p></div></div><div class=move || if !server_error.get().is_empty() { "api-status error" } else if status.get().running { "api-status on" } else { "api-status off" } role="status"><span class=move || if !server_error.get().is_empty() { "api-dot err" } else if status.get().running { "api-dot on" } else { "api-dot off" } aria-hidden="true"></span><strong>{move || if !server_error.get().is_empty() { "Error".to_string() } else if status.get().running { "Running".to_string() } else { "Stopped".to_string() }}</strong></div></header>
                                 <div class="settings-server-detail"><div><span>"STATUS"</span><strong class=move || if server_error.get().is_empty() { "" } else { "error" }>{move || if !server_error.get().is_empty() { server_error.get() } else { match (status.get().running, status.get().pid) { (true, Some(pid)) => format!("Running · PID {pid}"), (true, None) => "Running".to_string(), _ => "Not running".to_string() } }}</strong></div><button class="btn api-toggle" type="button" disabled=move || busy.get() on:click=move |_| if status.get().running { stop_action() } else { start_action() }>{move || if busy.get() { "Working…" } else if status.get().running { "Stop server" } else { "Start server" }}</button></div>
                             </section>
 
                             <section class="settings-section settings-token-card">
-                                <header><div><h3>"API token"</h3><p class="muted">"Stored locally. Keep this credential private."</p></div><span class="settings-private">"Private"</span></header>
+                                <header><div class="settings-card-heading"><span class="settings-card-icon"><Pin size=18 /></span><div><h3>"Access token"</h3><p class="muted">"Stored locally. Keep this credential private."</p></div></div><span class="settings-private">"Private"</span></header>
                                 <div class="token-row">
                                     <input class="text api-token" type=move || if token_visible.get() { "text" } else { "password" } readonly prop:value=move || token.get() aria-label="API token" />
                                     <button class="btn" type="button" on:click=move |_| token_visible.update(|shown| *shown = !*shown)>{move || if token_visible.get() { "Hide" } else { "Show" }}</button>
@@ -4729,7 +4735,8 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                 </div>
                             </section>
 
-                            <section class="settings-section settings-server-card settings-companion-card">
+                            <section class="settings-section settings-server-card settings-companion-card settings-companion-icon-card">
+                                <span class="settings-card-icon settings-card-floating-icon"><GitBranch size=18 /></span>
                                 <header><div><h3>"Android companion"</h3><p class="muted">{move || if companion.get().enabled { if companion.get().url.is_empty() { "Enabled — start the local server to open the listener".to_string() } else if companion.get().mode == "tls" { format!("Encrypted endpoint open at {} (phones must trust the self-signed certificate once)", companion.get().url) } else { format!("LAN endpoint open at {}", companion.get().url) } } else { "Opt-in pairing for the Android app. The desktop master token never works on this listener.".to_string() }}</p></div><div class=move || if companion.get().enabled { "api-status on" } else { "api-status off" } role="status"><span class=move || if companion.get().enabled { "api-dot on" } else { "api-dot off" } aria-hidden="true"></span><strong>{move || if companion.get().enabled { "Enabled".to_string() } else { "Disabled".to_string() }}</strong></div></header>
                                 <div class="settings-server-detail"><div><span>"Endpoint URL"</span><strong>{move || if companion.get().url.is_empty() { "—".to_string() } else { companion.get().url.clone() }}</strong></div><div class="companion-mode" role="radiogroup" aria-label="Companion transport"><button type="button" role="radio" aria-checked=move || aria_state(companion_mode.get() == "lan") disabled=move || companion_busy.get() on:click=move |_| { if companion.get_untracked().enabled && companion.get_untracked().mode != "lan" { apply_companion_mode("lan"); } else { companion_mode.set("lan".to_string()); } }>"Plain LAN"</button><button type="button" role="radio" aria-checked=move || aria_state(companion_mode.get() == "tls") disabled=move || companion_busy.get() on:click=move |_| { if companion.get_untracked().enabled && companion.get_untracked().mode != "tls" { apply_companion_mode("tls"); } else { companion_mode.set("tls".to_string()); } }>"Encrypted TLS"</button></div><button class="btn api-toggle" type="button" disabled=move || companion_busy.get() on:click=move |_| { let next = !companion.get_untracked().enabled; let mode = companion_mode.get(); companion_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::companion_set_enabled(next, &mode).await { Ok(s) => { companion_mode.set(s.mode.clone()); companion.set(s); } Err(e) => set_status(m, format!("could not update the companion endpoint: {e}")), } companion_busy.set(false); }); }>{move || if companion_busy.get() { "Working…" } else if companion.get().enabled { "Disable endpoint" } else { "Enable endpoint" }}</button></div>
                                 <div class="companion-pairing">
@@ -4753,7 +4760,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                             </section>
 
                             <section class="settings-section settings-about-card">
-                                <header><div><h3>"Connection guide"</h3><p class="muted">"Use the local /v1 endpoints from scripts and development tools."</p></div></header>
+                                <header><div class="settings-card-heading"><span class="settings-card-icon"><FileText size=18 /></span><div><h3>"Connection guide"</h3><p class="muted">"Use the local /v1 endpoints from scripts and development tools."</p></div></div></header>
                                 <div class="api-info">
                                     <p>{"The server only binds to 127.0.0.1 and never leaves this machine. Every write requires the token above."}</p>
                                     <code class="api-info-cmd">{move || format!("curl -H \"Authorization: Bearer <token>\" {}/v1/health", status.get().url)}</code>

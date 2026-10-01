@@ -25,6 +25,12 @@ to remember no sign-in details, the email, or the email and password; any
 remembered details use the same credential store. Sign out removes the token
 while leaving the selected remembered details available for the next sign-in.
 
+The three Integrations settings panels (Voice & AI, Online workspaces, and
+Automation API) share a responsive card layout with live service status and
+grouped controls. The [settings concept](docs/integrations-settings-concept.png)
+shows the visual direction; the implemented controls retain Taskitty's actual
+voice, workspace sync, local API, and Android pairing behavior.
+
 ### Current entity editing coverage
 
 Desktop Taskitty supports creating, assigning, unassigning, and deleting tags;
