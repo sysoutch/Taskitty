@@ -38,6 +38,8 @@ workspace with its project directory, then choose the Cline provider and model.
 The project must contain `taskitty.json` whose `databasePath` matches that
 workspace. The reverse workspace-to-project association is saved in
 `workspaces.json` as `project_dirs`; Cline credentials remain in Cline's store.
+Taskitty also records this reverse association when **Link this project**
+creates a `taskitty.json` from the Workspaces view or local API.
 Save settings before using **Run task** (an exact task ID) or **Run next**
 (a Doing task, then a High Priority task). Completed, hidden, and on-hold tasks
 are skipped.

@@ -889,15 +889,23 @@ pub fn write_project_config(
     author_id: Option<i64>,
     author_name: Option<&str>,
 ) -> Result<String, String> {
-    let registry = Registry::load(&registry_file());
-    write_project_config_for_registry(
+    let _guard = crate::api::REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let registry_path = registry_file();
+    let mut registry = Registry::load(&registry_path);
+    let project_dir = Path::new(dir_path.trim()).canonicalize().map_err(|e| format!("cannot resolve project folder: {e}"))?;
+    let path = write_project_config_for_registry(
         dir_path,
         workspace_path,
         replace,
         author_id,
         author_name,
         &registry,
-    )
+    )?;
+    let workspace_key = canonical_path(&registry, workspace_path).ok_or("workspace is not registered")?;
+    registry.project_dirs.retain(|known, _| !same_path_str(known, &workspace_key));
+    registry.project_dirs.insert(workspace_key, project_dir.to_string_lossy().into_owned());
+    registry.save(&registry_path)?;
+    Ok(path)
 }
 
 fn write_project_config_for_registry(
