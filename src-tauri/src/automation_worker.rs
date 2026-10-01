@@ -97,9 +97,15 @@ fn task(cfg: &WorkerConfig, requested: Option<i64>) -> Result<Task, String> {
     }).map_err(|_| if requested.is_some() { "Task is missing or completed, hidden, or on hold in the configured workspace.".into() } else { "No eligible Doing or High Priority task in the configured workspace.".into() })
 }
 
-pub fn start(requested: Option<i64>) -> Result<WorkerStatus, String> {
+pub fn start(requested: Option<i64>, prompt_override: Option<String>) -> Result<WorkerStatus, String> {
     let cfg = config()?;
     let project = validate(&cfg)?;
+    let prompt_override = prompt_override
+        .map(|prompt| prompt.trim().to_string())
+        .filter(|prompt| !prompt.is_empty());
+    if prompt_override.as_ref().is_some_and(|prompt| prompt.len() > 20_000) {
+        return Err("The custom Cline prompt is longer than 20,000 characters.".into());
+    }
     let mut state = status_lock().lock().unwrap_or_else(|e| e.into_inner());
     if state.running { return Err("Cline is already working on a task.".into()); }
     let selected = task(&cfg, requested)?;
@@ -109,15 +115,15 @@ pub fn start(requested: Option<i64>) -> Result<WorkerStatus, String> {
     lock.try_lock().map_err(|_| "Another Taskitty Cline worker is already running on this computer.".to_string())?;
     state.running = true; state.active_task_id = Some(selected.id); state.last_started_at = Some(now()); state.last_error = None; state.last_exit_code = None;
     let result = state.clone(); drop(state);
-    std::thread::spawn(move || run(cfg, project, selected, lock));
+    std::thread::spawn(move || run(cfg, project, selected, prompt_override, lock));
     Ok(result)
 }
 
-fn run(cfg: WorkerConfig, project: PathBuf, task: Task, _lock: fs::File) {
+fn run(cfg: WorkerConfig, project: PathBuf, task: Task, prompt_override: Option<String>, _lock: fs::File) {
     let log_path = workspace::data_dir().join("automation-worker.log");
     let result = (|| -> Result<i32, String> {
         let log = fs::OpenOptions::new().create(true).append(true).open(&log_path).map_err(|e| e.to_string())?;
-        let prompt = format!("Work only on Taskitty task #{id}: {name}\n\n{description}\n\nUse the Taskitty skill and the explicit project workspace from taskitty.json. Inspect this task, implement it, leave factual progress comments, and commit changes without pushing. If a human decision is required, move the task to Under Review with a comment and tag. Do not pick another task in this run.", id=task.id, name=task.name, description=task.description.unwrap_or_default());
+        let prompt = prompt_override.unwrap_or_else(|| format!("Work only on Taskitty task #{id}: {name}\n\n{description}\n\nUse the Taskitty skill and the explicit project workspace from taskitty.json. Inspect this task, implement it, leave factual progress comments, and commit changes without pushing. If a human decision is required, move the task to Under Review with a comment and tag. Do not pick another task in this run.", id=task.id, name=task.name, description=task.description.unwrap_or_default()));
         // Launch the JavaScript shim directly. Passing task text through a Windows .cmd
         // wrapper would let shell metacharacters in a task title become commands.
         let mut command = if cfg!(windows) {
@@ -165,7 +171,7 @@ pub async fn scheduler() {
             let path = config_path(); let temp = path.with_extension("json.tmp");
             if fs::write(&temp, serde_json::to_vec_pretty(&latest).unwrap_or_default()).is_err() || fs::rename(&temp, &path).is_err() { continue; }
         }
-        if let Err(error) = start(None) {
+        if let Err(error) = start(None, None) {
             let mut state = status_lock().lock().unwrap_or_else(|e| e.into_inner());
             state.last_error = Some(error);
             state.last_finished_at = Some(current);

@@ -4236,6 +4236,7 @@ fn TaskCard(m: AppModel, t: &taskitty_model::Task, list_id: i64, position: i64) 
     let overdue_now = crate::app::now_utc();
     let snapshot = t.clone();
     let details_task = snapshot.clone();
+    let llm_task = snapshot.clone();
     // Board graph rows intentionally omit avatar BLOBs for scroll performance.
     // The workspace member cache has them already, so cards can show assignees
     // without changing the paged board query or fetching one image per card.
@@ -4398,6 +4399,7 @@ leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some
             }}
                         {move || if m.select_mode.get() && m.selected_task_ids.get().contains(&snapshot.id) { view! { <span class="card-select-badge" aria-hidden="true"><Check size={14} /></span> }.into_any() } else { view! {}.into_any() }}
 <div class="card-quick-actions" on:click=move |ev| stop_propagation(&ev)>
+                <button type="button" title="Tell the LLM to work on this" aria-label="Tell the LLM to work on this" on:click=move |_| crate::automation::open_llm_prompt(m, llm_task.clone())><Send size=15 /></button>
                 <button type="button" title="Task details and comments" on:click=move |_| crate::app::open_editor(m.clone(), details_task.clone())><FileText size=15 /></button>
                 <button type="button" title="Open comments" on:click=move |_| { let m2 = m.clone(); leptos::task::spawn_local(async move { crate::app::ensure_detail(m2, snapshot.id).await }); m.comments_task_id.set(Some(snapshot.id)); m.comments_pinned.set(false); }><MessageSquare size=15 /></button>
                 <button class:active=snapshot.done type="button" title={if snapshot.done { "Unmark as done" } else { "Mark as done" }} on:click=move |_| { let m2=m.clone(); let id=snapshot.id; let source_list=list_id; leptos::task::spawn_local(async move { match crate::ipc::toggle_done(id).await { Ok(done) => { crate::app::reconcile_task(m2, id).await; if done { m2.done_note_task.set(Some(crate::app::DoneNoteTarget { task_id: id, source_list_id: source_list })); } }, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Check size=15 /></button>

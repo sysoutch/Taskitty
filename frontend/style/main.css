@@ -6378,10 +6378,18 @@ select.sr-only {
 /* Footer -------------------------------------------------------------------------- */
 .ed-footer {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 10px;
   padding-top: 15px;
   border-top: 1px solid var(--line);
+}
+
+.ed-footer .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
 }
 
 .ed-btn-ghost {
@@ -6416,6 +6424,174 @@ select.sr-only {
   background: linear-gradient(135deg, var(--accent-hover), var(--accent));
 }
 
+.ed-btn-llm {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+}
+
+.ed-btn-llm:hover {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+}
+
+/* Per-task Cline prompt composer -------------------------------------------------- */
+.llm-overlay {
+  z-index: 72;
+}
+
+.llm-dialog {
+  width: min(720px, 94vw);
+  max-height: 90vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.58);
+}
+
+.llm-dialog-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 13px;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 13%, var(--surface)), var(--surface));
+}
+
+.llm-dialog-head h3 {
+  margin: 0;
+  font-size: 19px;
+}
+
+.llm-dialog-head p {
+  margin: 3px 0 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.llm-dialog-icon {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: linear-gradient(135deg, var(--accent-gradient-start), var(--accent-gradient-end));
+  border-radius: 13px;
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.llm-dialog-body {
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  gap: 10px;
+  padding: 18px 20px;
+}
+
+.llm-dialog-copy {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.llm-prompt-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.llm-prompt {
+  width: 100%;
+  min-height: 250px;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 14px 15px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface) 92%, var(--accent) 8%);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.55;
+  outline: none;
+}
+
+.llm-prompt:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 17%, transparent);
+}
+
+.llm-dialog-note {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+
+.llm-dialog-note strong {
+  color: var(--text);
+}
+
+.llm-dialog-message {
+  margin: 0;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.llm-dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 14px 20px 18px;
+  border-top: 1px solid var(--line);
+}
+
+.llm-dialog-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+@media (max-width: 620px) {
+  .llm-overlay {
+    padding: 10px;
+    align-items: flex-end;
+  }
+  .llm-dialog {
+    width: 100%;
+    max-height: 94vh;
+    border-radius: 18px 18px 10px 10px;
+  }
+  .llm-dialog-actions {
+    flex-wrap: wrap;
+  }
+  .llm-dialog-actions .meta-spacer {
+    display: none;
+  }
+  .llm-dialog-actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}
 /* --- Workspaces manager ------------------------------------------------------ */
 .ws-view {
   height: 100%;

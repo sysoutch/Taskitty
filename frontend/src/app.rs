@@ -265,6 +265,8 @@ pub struct AppModel {
     pub rename_text: RwSignal<String>,
     /// Task currently open in the editor modal (None = closed).
     pub editing: RwSignal<Option<Task>>,
+    /// Selected task and editable prompt for the per-card Cline action.
+    pub llm_request: RwSignal<Option<crate::automation::LlmRunRequest>>,
     /// Open card context menu rendered by the stable app-root overlay (task 148); None = closed.
     pub task_context_menu: RwSignal<Option<TaskContextMenu>>,
     /// Open board/list surface context menu rendered by the stable app-root overlay (task 6); None = closed.
@@ -3036,6 +3038,7 @@ pub fn App() -> impl IntoView {
         rename_target: RwSignal::new(None),
         rename_text: RwSignal::new(String::new()),
         editing: RwSignal::new(None),
+        llm_request: RwSignal::new(None),
         task_context_menu: RwSignal::new(None),
         surface_context_menu: RwSignal::new(None),
         comments_task_id: RwSignal::new(None),
@@ -3494,6 +3497,7 @@ pub fn App() -> impl IntoView {
                         MainView::Workspaces => crate::workspace::WorkspaceArea(m.clone()).into_any(),
                     }}
                     { crate::editor::TaskEditorOverlay(m.clone()) }
+                    { crate::automation::LlmPromptOverlay(m.clone()) }
                     { DoneNoteOverlay(m.clone()) }
                     { crate::comments::CommentsSurface(m, false) }
                     { BoardSettingsOverlay(m.clone()) }
@@ -4756,7 +4760,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                 <div class="settings-worker-options"><label><input type="checkbox" prop:checked=move || worker_config.get().schedule_enabled on:change=move |ev| worker_config.update(|c| c.schedule_enabled = event_target_checked(&ev)) /><span>"Enable interval schedule"</span></label><label><input type="checkbox" prop:checked=move || worker_config.get().auto_approve on:change=move |ev| worker_config.update(|c| c.auto_approve = event_target_checked(&ev)) /><span>"Auto approve Cline actions"</span></label></div>
                                 <p class="muted">"The checkout must contain taskitty.json pointing to the selected workspace. Cline provider credentials stay in Cline. The schedule runs while the local API server is running."</p>
                                 <div class="settings-worker-actions"><button class="btn primary" type="button" disabled=move || worker_busy.get() || !status.get().running on:click=move |_| { worker_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::automation_worker_save(worker_config.get_untracked()).await { Ok(snapshot) => { worker_config.set(snapshot.config); worker_status.set(snapshot.status); worker_message.set("Worker settings saved.".into()); }, Err(e) => worker_message.set(e), } worker_busy.set(false); }); }><Pin size=15 />"Save worker settings"</button><button class="btn" type="button" disabled=move || worker_busy.get() || !status.get().running on:click=move |_| { worker_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::automation_worker_get().await { Ok(snapshot) => { worker_config.set(snapshot.config); worker_status.set(snapshot.status); worker_message.set("Status refreshed.".into()); }, Err(e) => worker_message.set(e), } worker_busy.set(false); }); }><Network size=15 />"Refresh status"</button></div>
-                                <div class="settings-worker-actions"><input class="text" type="number" min="1" placeholder="Task ID for a specific run" prop:value=move || worker_task_id.get() on:input=move |ev| worker_task_id.set(event_target_value(&ev)) /><button class="btn" type="button" disabled=move || worker_busy.get() || !status.get().running || worker_status.get().running on:click=move |_| { let id = worker_task_id.get_untracked().parse::<i64>().ok(); if id.is_none() { worker_message.set("Enter a valid task ID.".into()); return; } worker_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::automation_worker_run(id, worker_config.get_untracked().workspace).await { Ok(s) => { worker_status.set(s); worker_message.set("Cline started for the selected task.".into()); }, Err(e) => worker_message.set(e), } worker_busy.set(false); }); }><GitBranch size=15 />"Run task"</button><button class="btn" type="button" disabled=move || worker_busy.get() || !status.get().running || worker_status.get().running on:click=move |_| { worker_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::automation_worker_run(None, worker_config.get_untracked().workspace).await { Ok(s) => { worker_status.set(s); worker_message.set("Cline started for the next eligible task.".into()); }, Err(e) => worker_message.set(e), } worker_busy.set(false); }); }><GitBranch size=15 />"Run next"</button></div>
+                                <div class="settings-worker-actions"><input class="text" type="number" min="1" placeholder="Task ID for a specific run" prop:value=move || worker_task_id.get() on:input=move |ev| worker_task_id.set(event_target_value(&ev)) /><button class="btn" type="button" disabled=move || worker_busy.get() || !status.get().running || worker_status.get().running on:click=move |_| { let id = worker_task_id.get_untracked().parse::<i64>().ok(); if id.is_none() { worker_message.set("Enter a valid task ID.".into()); return; } worker_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::automation_worker_run(id, worker_config.get_untracked().workspace, None).await { Ok(s) => { worker_status.set(s); worker_message.set("Cline started for the selected task.".into()); }, Err(e) => worker_message.set(e), } worker_busy.set(false); }); }><GitBranch size=15 />"Run task"</button><button class="btn" type="button" disabled=move || worker_busy.get() || !status.get().running || worker_status.get().running on:click=move |_| { worker_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::automation_worker_run(None, worker_config.get_untracked().workspace, None).await { Ok(s) => { worker_status.set(s); worker_message.set("Cline started for the next eligible task.".into()); }, Err(e) => worker_message.set(e), } worker_busy.set(false); }); }><GitBranch size=15 />"Run next"</button></div>
                                 <p class="muted" role="status">{move || { let s = worker_status.get(); if s.running { format!("Working on task #{}", s.active_task_id.unwrap_or_default()) } else if let Some(e) = s.last_error { e } else { worker_message.get() } }}</p>
                             </section>
                             <section class="settings-section settings-server-card settings-integration-primary">

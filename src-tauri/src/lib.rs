@@ -1929,8 +1929,8 @@ async fn automation_worker_save(config: automation_worker::WorkerConfig) -> Resu
     worker_request("/v1/automation/worker", Some(serde_json::to_value(config).map_err(|e| e.to_string())?)).await
 }
 #[tauri::command]
-async fn automation_worker_run(task_id: Option<i64>, workspace: String) -> Result<serde_json::Value, String> {
-    worker_request("/v1/automation/worker/run", Some(serde_json::json!({"task_id": task_id, "workspace": workspace}))).await
+async fn automation_worker_run(task_id: Option<i64>, workspace: String, prompt: Option<String>) -> Result<serde_json::Value, String> {
+    worker_request("/v1/automation/worker/run", Some(serde_json::json!({"task_id": task_id, "workspace": workspace, "prompt": prompt}))).await
 }
 
 // ---------------------------------------------------------------------------

@@ -565,9 +565,10 @@ pub async fn automation_worker_get() -> Result<WorkerSnapshot, String> { invoke(
 pub async fn automation_worker_save(config: WorkerConfig) -> Result<WorkerSnapshot, String> {
     invoke("automation_worker_save", one("config", serde_json::to_value(config).map_err(|e| e.to_string())?)).await
 }
-pub async fn automation_worker_run(task_id: Option<i64>, workspace: String) -> Result<WorkerStatus, String> {
+pub async fn automation_worker_run(task_id: Option<i64>, workspace: String, prompt: Option<String>) -> Result<WorkerStatus, String> {
     let mut args = one("taskId", serde_json::json!(task_id));
     args.insert("workspace".into(), Value::String(workspace));
+    args.insert("prompt".into(), serde_json::json!(prompt));
     let result: Value = invoke("automation_worker_run", args).await?;
     serde_json::from_value(result.get("status").cloned().unwrap_or(Value::Null)).map_err(|e| e.to_string())
 }

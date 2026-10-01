@@ -5,6 +5,7 @@
 //! through [`ipc`] — there is no other source of truth.
 
 mod app;
+mod automation;
 mod backend;
 mod blog;
 mod board;

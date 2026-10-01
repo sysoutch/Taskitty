@@ -7,7 +7,7 @@ use leptos_shadcn_ui::{Button, ButtonSize, ButtonVariant, Checkbox, Input};
 use lucide_leptos::{
     Bold, Calendar, CalendarDays, ChartColumn, Check, ChevronRight, Clock, Code, Eye, EyeOff,
     FileText, Italic, LayoutGrid, Link, List, ListOrdered, MessageSquare, Paperclip, Plus, Repeat,
-    Save, Scissors, Tag as TagIcon, Tags, Trash2, Underline, Users, X,
+    Save, Scissors, Send, Tag as TagIcon, Tags, Trash2, Underline, Users, X,
 };
 use taskitty_model::{Attachment, Checklist, Member, Tag, Task};
 use wasm_bindgen::{closure::Closure, JsCast};
@@ -103,6 +103,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
     let is_hidden = t.hidden;
     let cover_attachment_id = t.cover_attachment_id;
     let snapshot = t.clone();
+    let llm_task = snapshot.clone();
     // Completion note (latest post-done comment, else latest pre-done — see Task::completion_note) — mirrors the Progress Report convention.
     let done_note_text: Option<String> = t.completion_note().map(|c| c.message.clone());
     // Recurrence values intentionally stay local to this editor instance. They
@@ -595,6 +596,16 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                             leptos::task::spawn_local(async move { toggle_visibility_flow(m2, id, is_hidden).await });
                         }
                     >{if is_hidden { "Show task" } else { "Hide task" }}</button>
+                    <button
+                        type="button"
+                        class="btn ed-btn-llm"
+                        on:click=move |_| {
+                            let mut task = llm_task.clone();
+                            task.name = m.edit_title.get_untracked();
+                            task.description = Some(m.edit_desc.get_untracked());
+                            crate::automation::open_llm_prompt(m, task);
+                        }
+                    ><Send size=14 />{"Tell the LLM to work on this"}</button>
                     <span class="meta-spacer"></span>
                     <button
                         type="button"

@@ -32,6 +32,7 @@ frontend/css/tailwind.css
 # =========================
 # Logs / temporary files
 # =========================
+.check-target-cline/
 *.log
 logs/
 memory-bank/exports/

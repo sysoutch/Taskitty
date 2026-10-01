@@ -72,7 +72,7 @@ impl axum::response::IntoResponse for ApiError {
 #[derive(Deserialize)]
 struct WorkspaceRequest { workspace: Option<String> }
 #[derive(Deserialize)]
-struct WorkerRunRequest { task_id: Option<i64>, workspace: Option<String> }
+struct WorkerRunRequest { task_id: Option<i64>, workspace: Option<String>, prompt: Option<String> }
 
 async fn worker_get(headers: HeaderMap, State(state): State<ApiState>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?;
@@ -93,7 +93,7 @@ async fn worker_run(headers: HeaderMap, State(state): State<ApiState>, Json(req)
         let config = automation_worker::config().map_err(ApiError::bad)?;
         if !workspace::same_path_str(expected, &config.workspace) { return Err(ApiError::bad("Worker is configured for a different workspace. Save settings for this workspace first.")); }
     }
-    Ok(Json(json!({ "status": automation_worker::start(req.task_id).map_err(ApiError::bad)? })))
+    Ok(Json(json!({ "status": automation_worker::start(req.task_id, req.prompt).map_err(ApiError::bad)? })))
 }
 
 /// Request to create a project-local configuration file. `replace` defaults
