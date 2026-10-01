@@ -1,6 +1,6 @@
 {
   "description": "Taskitty database for this project. When recording completed work as Taskitty tasks (see .agents/skills/taskitty/SKILL.md), target the database below instead of whatever workspace happens to be active globally.",
-  "databasePath": "C:\\Users\\rainer\\AppData\\Roaming\\taskitty\\Taskitty-Rust.sqlite",
+  "databasePath": "C:\\Users\\rainer\\AppData\\Roaming\\taskitty\\online-workspaces\\1ebcce88-51b1-4520-971f-4788f4fe739a.sqlite",
   "authorId": 1,
   "authorName": "Rainer",
   "apiBaseUrl": "http://127.0.0.1:38473",

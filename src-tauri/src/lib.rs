@@ -5,6 +5,7 @@
 //! original app (and vice versa).
 
 pub mod api;
+pub mod automation_worker;
 pub mod attachment_store;
 pub mod db;
 pub mod mutate;
@@ -1291,6 +1292,7 @@ async fn create_online_workspace(
     let mut registry = workspace::Registry::load(&registry_file);
     let source_favorite = workspace::is_favorite(&registry, &source_workspace_path);
     let source_group = workspace::group_id_for(&registry, &source_workspace_path);
+    let source_project = registry.project_dirs.iter().find(|(path, _)| workspace::same_path_str(path, &source_workspace_path)).map(|(_, dir)| dir.clone());
     workspace::set_display_name(&mut registry, &cache_path, &remote.name)?;
     if source_favorite { workspace::set_favorite(&mut registry, &cache_path, true)?; }
     if let Some(group_id) = source_group { workspace::assign_workspace(&mut registry, &cache_path, Some(group_id))?; }
@@ -1298,6 +1300,7 @@ async fn create_online_workspace(
     // Conversion makes the cache the one visible workspace. The source database
     // remains untouched on disk and can be registered again deliberately later.
     workspace::suppress_workspace(&mut registry, &source_workspace_path);
+    if let Some(project) = source_project { registry.project_dirs.insert(cache_path.clone(), project); }
     registry.active = Some(cache_path.clone());
     registry.save(&registry_file)?;
     let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
@@ -1334,6 +1337,7 @@ async fn delete_online_workspace(workspace_id: String, state: State<'_, AppState
         .map(|(_, name)| name.clone());
     let cache_favorite = workspace::is_favorite(&registry, &cache_path);
     let cache_group = workspace::group_id_for(&registry, &cache_path);
+    let cache_project = registry.project_dirs.iter().find(|(path, _)| workspace::same_path_str(path, &cache_path)).map(|(_, dir)| dir.clone());
     let original_source = workspace::take_online_source(&mut registry, &workspace_id);
     let source_is_usable = original_source.as_deref().is_some_and(|source| {
         let path = std::path::Path::new(source);
@@ -1361,6 +1365,7 @@ async fn delete_online_workspace(workspace_id: String, state: State<'_, AppState
         // The original source is now the visible local workspace; retain the
         // cache only as an on-disk recovery backup, never delete either file.
         workspace::suppress_workspace(&mut registry, &cache_path);
+        if let Some(project) = cache_project { registry.project_dirs.insert(source.clone(), project); }
     } else {
         // Older clients did not persist source metadata. Do not guess which
         // suppressed file belonged to this remote workspace; expose the cache
@@ -1904,6 +1909,30 @@ fn api_token() -> Result<String, String> {
     crate::api::managed_token()
 }
 
+async fn worker_request(path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    if !api_port_open(crate::api::default_port()) { return Err("Start the local Automation API server first.".into()); }
+    let token = crate::api::managed_token()?;
+    let url = format!("http://127.0.0.1:{}{path}", crate::api::default_port());
+    let client = reqwest::Client::new();
+    let request = match body { Some(value) => client.post(url).json(&value), None => client.get(url) };
+    let response = request.bearer_auth(token).send().await.map_err(|e| e.to_string())?;
+    let code = response.status();
+    let value: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+    if !code.is_success() { return Err(value.get("error").and_then(|v| v.as_str()).unwrap_or("Worker request failed").to_string()); }
+    Ok(value)
+}
+
+#[tauri::command]
+async fn automation_worker_get() -> Result<serde_json::Value, String> { worker_request("/v1/automation/worker", None).await }
+#[tauri::command]
+async fn automation_worker_save(config: automation_worker::WorkerConfig) -> Result<serde_json::Value, String> {
+    worker_request("/v1/automation/worker", Some(serde_json::to_value(config).map_err(|e| e.to_string())?)).await
+}
+#[tauri::command]
+async fn automation_worker_run(task_id: Option<i64>, workspace: String) -> Result<serde_json::Value, String> {
+    worker_request("/v1/automation/worker/run", Some(serde_json::json!({"task_id": task_id, "workspace": workspace}))).await
+}
+
 // ---------------------------------------------------------------------------
 // Android companion pairing + offline sync settings (task 194)
 //
@@ -2089,6 +2118,7 @@ pub fn run() {
             list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, set_workspace_group_style, delete_workspace_group, assign_workspace_to_group, toggle_workspace_favorite, create_workspaces_from_dir,
             online_service_settings, save_online_service_settings, login_online_service, online_saved_login, logout_online_service, list_online_workspaces, create_online_workspace, open_online_workspace, delete_online_workspace, push_online_workspace, fetch_online_workspace, pull_online_workspace, sync_active_online_workspace,
             api_status, api_start, api_stop, api_token,
+            automation_worker_get, automation_worker_save, automation_worker_run,
             companion_status, companion_set_enabled, companion_pairing_start, companion_pairing_cancel, companion_device_revoke,
         ])
         .run(tauri::generate_context!())

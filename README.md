@@ -31,6 +31,34 @@ grouped controls. The [settings concept](docs/integrations-settings-concept.png)
 shows the visual direction; the implemented controls retain Taskitty's actual
 voice, workspace sync, local API, and Android pairing behavior.
 
+### Cline task worker
+
+Open **Settings → Automation → Cline task worker** to associate a registered
+workspace with its project directory, then choose the Cline provider and model.
+The project must contain `taskitty.json` whose `databasePath` matches that
+workspace. The reverse workspace-to-project association is saved in
+`workspaces.json` as `project_dirs`; Cline credentials remain in Cline's store.
+Save settings before using **Run task** (an exact task ID) or **Run next**
+(a Doing task, then a High Priority task). Completed, hidden, and on-hold tasks
+are skipped.
+
+An optional interval schedule runs in `taskitty-api` while that server is
+running, including after the desktop window closes. The first run is due one
+interval after enabling it. Scheduled runs require **Auto approve Cline
+actions**. One Cline process runs at a time in this API process, with a
+one-hour limit; output goes to `automation-worker.log` in Taskitty's data
+directory. The paired Android app can edit settings and start a task through
+the companion endpoint when **Encrypted TLS** is enabled; the Plain LAN
+endpoint rejects worker controls. This local guard does not coordinate a separate VS
+Code Cline instance or another machine; avoid running those against the same
+task concurrently.
+
+The authenticated endpoints are `GET/POST /v1/automation/worker` and
+`POST /v1/automation/worker/run` with optional `task_id`. Only registered
+workspaces and a matching project link are accepted. This project's config
+now targets the registered Taskitty online-cache workspace; the previous
+`Taskitty-Rust.sqlite` path is suppressed after its online conversion.
+
 ### Current entity editing coverage
 
 Desktop Taskitty supports creating, assigning, unassigning, and deleting tags;
@@ -230,9 +258,9 @@ Taskitty writes a config for that registered workspace with the local API,
 token, workspace-registry defaults, and — when boards exist — the selected `boardId`/`boardName`, plus `authorId`/`authorName` when a default author is picked. Replacing an existing config always
 requires confirmation.
 
-This repository's config points at the active `Taskitty-Rust` workspace in
-`%APPDATA%\\taskitty\\Taskitty-Rust.sqlite`, rather than the stale nonexistent
-project-local path, and records board id 3 as this project's default documentation board and member 1 ("Rainer") as its default author.
+This repository's config points at the registered Taskitty online-cache
+workspace and records board id 3 as this project's default documentation
+board and member 1 ("Rainer") as its default author.
 
 After the API has started once, `token` prints the saved client token. It never
 executes `taskitty-api`; obtain a missing token from the desktop Settings surface

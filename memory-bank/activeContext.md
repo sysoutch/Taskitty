@@ -265,6 +265,7 @@ Finishing **Unity-parity features + real board drag-and-drop**. All of the follo
 3. Consider initializing git (currently no repo — nothing is version-controlled).
 
 ## Decisions & preferences to keep
+- **2026-10-01 Automation worker:** `taskitty-api` now owns a single Cline worker and interval scheduler. Desktop/Android Automation settings configure provider, model, project directory, workspace, interval, and auto approval; Android controls the desktop through its paired endpoint. Reverse workspace-to-project paths live in `workspaces.json.project_dirs`. The project `taskitty.json` was updated from suppressed `Taskitty-Rust.sqlite` to the registered online cache. The worker requires the project config to match the workspace and launches the Node Cline shim directly on Windows, avoiding batch interpretation of task text. Rust/frontend compile checks and Android debug build passed; live Cline run, device UI, and desktop visual behavior remain unverified.
 - Area entry functions stay PascalCase non-snake-case (`BoardArea`, `CalendarArea`, …) matching the pre-existing convention; the resulting style warnings are accepted.
 - All UI mutations go through `frontend/src/ipc.rs` wrappers → Tauri commands; after a mutation, refetch (e.g. milestones `refresh()`) rather than patching local state by hand.
 - Keep `taskitty-model` free of logic — one struct per table + serde only.

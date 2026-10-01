@@ -64,6 +64,8 @@ pub struct WorkspaceEntry {
     /// online workspace. It must not be offered as a source for creating a
     /// second online workspace.
     pub online_cache: bool,
+    /// Local checkout associated with this workspace, when configured.
+    pub project_dir: Option<String>,
 }
 
 /// One entry of a folder listing (workspace browser).
@@ -128,6 +130,10 @@ pub struct Registry {
     /// downloaded cache as the recovery copy.
     #[serde(default)]
     pub online_sources: std::collections::HashMap<String, String>,
+    /// Registered workspace path -> local project checkout containing taskitty.json.
+    /// This is the reverse lookup used by task automation to locate its working tree.
+    #[serde(default)]
+    pub project_dirs: std::collections::HashMap<String, String>,
 }
 
 impl Registry {
@@ -261,6 +267,7 @@ pub fn unregister_workspace(reg: &mut Registry, path: &str) {
     reg.group_of.retain(|known, _| !same_path_str(known, path));
     reg.members.retain(|known, _| !same_path_str(known, path));
     reg.display_names.retain(|known, _| !same_path_str(known, path));
+    reg.project_dirs.retain(|known, _| !same_path_str(known, path));
     forget_alias(reg, path);
 }
 
@@ -376,6 +383,7 @@ pub fn entry_for(reg: &Registry, path: &str, active_path: &Path) -> WorkspaceEnt
         group_id: group_id_for(reg, path),
         favorite: is_favorite(reg, path),
         online_cache: is_online_cache_path(Path::new(path)),
+        project_dir: reg.project_dirs.iter().find(|(known, _)| same_path_str(known, path)).map(|(_, dir)| dir.clone()),
     }
 }
 

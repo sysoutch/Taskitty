@@ -1993,6 +1993,12 @@ where
         .unwrap_or_default()
 }
 
+fn event_target_checked<T: wasm_bindgen::JsCast>(ev: &T) -> bool {
+    ev.unchecked_ref::<web_sys::Event>().target()
+        .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
+        .is_some_and(|input| input.checked())
+}
+
 /// ARIA state tokens (`aria-checked`, `aria-pressed`, `aria-selected`) must be the strings `"true"`/`"false"`.
 /// Leptos renders Rust `bool` attribute values as presence-only attributes (empty value when true, absent otherwise),
 /// so `[attr="true"]` CSS selectors and screen readers never see a checked state.
@@ -4058,6 +4064,16 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
         devices: Vec::new(),
     });
     let companion_busy = RwSignal::new(false);
+    let worker_config = RwSignal::new(crate::ipc::WorkerConfig {
+        project_dir: String::new(), workspace: String::new(), provider: "lmstudio".into(),
+        model: "unsloth/qwen3.8-27b".into(), schedule_enabled: false,
+        interval_minutes: 60, auto_approve: false, last_scheduled_at: 0,
+    });
+    let worker_status = RwSignal::new(crate::ipc::WorkerStatus::default());
+    let worker_task_id = RwSignal::new(String::new());
+    let worker_interval_unit = RwSignal::new("minutes".to_string());
+    let worker_busy = RwSignal::new(false);
+    let worker_message = RwSignal::new(String::new());
     // Online workspaces use the public service. The bearer token is accepted
     // only by the native backend and is stored in the OS credential store.
     let online_service = RwSignal::new(crate::ipc::OnlineServiceSettings {
@@ -4112,6 +4128,13 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
         match crate::ipc::api_status().await {
             Ok(s) => status.set(s),
             Err(e) => server_error.set(format!("could not check the API server: {e}")),
+        }
+    });
+    leptos::task::spawn_local(async move {
+        if let Ok(snapshot) = crate::ipc::automation_worker_get().await {
+            worker_interval_unit.set(if snapshot.config.interval_minutes % 1440 == 0 { "days" } else if snapshot.config.interval_minutes % 60 == 0 { "hours" } else { "minutes" }.into());
+            worker_config.set(snapshot.config);
+            worker_status.set(snapshot.status);
         }
     });
     leptos::task::spawn_local(async move {
@@ -4226,7 +4249,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                         <span>"INTEGRATIONS"</span>
                         <button class="settings-integration-tab" type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "voice") class:active=move || active_tab.get() == "voice" on:click=move |_| active_tab.set("voice")><span class="settings-tab-icon"><Mic size=16 /></span>"Voice & AI"</button>
                         <button class="settings-integration-tab" type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "online") class:active=move || active_tab.get() == "online" on:click=move |_| active_tab.set("online")><span class="settings-tab-icon"><FolderKanban size=16 /></span>"Online workspaces"</button>
-                        <button class="settings-integration-tab" type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "automation") class:active=move || active_tab.get() == "automation" on:click=move |_| active_tab.set("automation")><span class="settings-tab-icon"><Network size=16 /></span>"Automation API"</button>
+                        <button class="settings-integration-tab" type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "automation") class:active=move || active_tab.get() == "automation" on:click=move |_| active_tab.set("automation")><span class="settings-tab-icon"><Network size=16 /></span>"Automation"</button>
                     </div>
                     <p class="settings-nav-note">"Preferences apply immediately and stay on this device."</p>
                 </aside>
@@ -4721,6 +4744,21 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
 
                         <div class="settings-api-grid settings-integration-grid settings-automation-grid" class:hidden=move || active_tab.get() != "automation">
                             <div class="settings-integration-hero"><span class="settings-integration-hero-icon"><Network size=23 /></span><div><span class="eyebrow">"AUTOMATION API"</span><h3>"Connect your tools safely"</h3><p>"Run a loopback API for scripts and pair a phone through the separate companion endpoint."</p></div><span class="settings-integration-hero-status" class:connected=move || status.get().running>{move || if status.get().running { "API running" } else { "API stopped" }}</span></div>
+                            <section class="settings-section settings-worker-card">
+                                <header><div class="settings-card-heading"><span class="settings-card-icon"><GitBranch size=18 /></span><div><h3>"Cline task worker"</h3><p class="muted">"Run one Taskitty task in its linked project. The local API server owns the schedule."</p></div></div><span class="settings-live-badge">{move || if worker_status.get().running { "Working" } else { "Idle" }}</span></header>
+                                <div class="settings-worker-fields">
+                                    <label class="field"><span>"Taskitty workspace"</span><select class="text" prop:value=move || worker_config.get().workspace on:change=move |ev| { let path = event_target_value(&ev); let project = m.workspaces.get_untracked().into_iter().find(|w| w.path == path).and_then(|w| w.project_dir).unwrap_or_default(); worker_config.update(|c| { c.workspace = path; c.project_dir = project; }); }><option value="">"Choose a workspace"</option>{move || m.workspaces.get().into_iter().map(|w| { let path = w.path.clone(); view! { <option value=path>{w.name}</option> } }).collect_view()}</select></label>
+                                    <label class="field"><span>"Project directory"</span><input class="text" placeholder="C:\\Files\\github\\my-project" prop:value=move || worker_config.get().project_dir on:input=move |ev| worker_config.update(|c| c.project_dir = event_target_value(&ev)) /></label>
+                                    <label class="field"><span>"Cline provider"</span><input class="text" placeholder="lmstudio" prop:value=move || worker_config.get().provider on:input=move |ev| worker_config.update(|c| c.provider = event_target_value(&ev)) /></label>
+                                    <label class="field"><span>"Model"</span><input class="text" placeholder="unsloth/qwen3.8-27b" prop:value=move || worker_config.get().model on:input=move |ev| worker_config.update(|c| c.model = event_target_value(&ev)) /></label>
+                                    <label class="field"><span>"Run every"</span><div class="settings-worker-interval"><input class="text" type="number" min="1" max="525600" prop:value=move || { let factor = match worker_interval_unit.get().as_str() { "days" => 1440, "hours" => 60, _ => 1 }; (worker_config.get().interval_minutes / factor).to_string() } on:input=move |ev| { if let Ok(amount) = event_target_value(&ev).parse::<u64>() { let factor = match worker_interval_unit.get_untracked().as_str() { "days" => 1440, "hours" => 60, _ => 1 }; worker_config.update(|c| c.interval_minutes = amount.saturating_mul(factor)); } } /><select class="text" prop:value=move || worker_interval_unit.get() on:change=move |ev| { let unit = event_target_value(&ev); let factor = match unit.as_str() { "days" => 1440, "hours" => 60, _ => 1 }; worker_interval_unit.set(unit); worker_config.update(|c| c.interval_minutes = c.interval_minutes.max(factor).div_ceil(factor) * factor); }><option value="minutes">"Minutes"</option><option value="hours">"Hours"</option><option value="days">"Days"</option></select></div></label>
+                                </div>
+                                <div class="settings-worker-options"><label><input type="checkbox" prop:checked=move || worker_config.get().schedule_enabled on:change=move |ev| worker_config.update(|c| c.schedule_enabled = event_target_checked(&ev)) /><span>"Enable interval schedule"</span></label><label><input type="checkbox" prop:checked=move || worker_config.get().auto_approve on:change=move |ev| worker_config.update(|c| c.auto_approve = event_target_checked(&ev)) /><span>"Auto approve Cline actions"</span></label></div>
+                                <p class="muted">"The checkout must contain taskitty.json pointing to the selected workspace. Cline provider credentials stay in Cline. The schedule runs while the local API server is running."</p>
+                                <div class="settings-worker-actions"><button class="btn primary" type="button" disabled=move || worker_busy.get() || !status.get().running on:click=move |_| { worker_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::automation_worker_save(worker_config.get_untracked()).await { Ok(snapshot) => { worker_config.set(snapshot.config); worker_status.set(snapshot.status); worker_message.set("Worker settings saved.".into()); }, Err(e) => worker_message.set(e), } worker_busy.set(false); }); }><Pin size=15 />"Save worker settings"</button><button class="btn" type="button" disabled=move || worker_busy.get() || !status.get().running on:click=move |_| { worker_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::automation_worker_get().await { Ok(snapshot) => { worker_config.set(snapshot.config); worker_status.set(snapshot.status); worker_message.set("Status refreshed.".into()); }, Err(e) => worker_message.set(e), } worker_busy.set(false); }); }><Network size=15 />"Refresh status"</button></div>
+                                <div class="settings-worker-actions"><input class="text" type="number" min="1" placeholder="Task ID for a specific run" prop:value=move || worker_task_id.get() on:input=move |ev| worker_task_id.set(event_target_value(&ev)) /><button class="btn" type="button" disabled=move || worker_busy.get() || !status.get().running || worker_status.get().running on:click=move |_| { let id = worker_task_id.get_untracked().parse::<i64>().ok(); if id.is_none() { worker_message.set("Enter a valid task ID.".into()); return; } worker_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::automation_worker_run(id, worker_config.get_untracked().workspace).await { Ok(s) => { worker_status.set(s); worker_message.set("Cline started for the selected task.".into()); }, Err(e) => worker_message.set(e), } worker_busy.set(false); }); }><GitBranch size=15 />"Run task"</button><button class="btn" type="button" disabled=move || worker_busy.get() || !status.get().running || worker_status.get().running on:click=move |_| { worker_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::automation_worker_run(None, worker_config.get_untracked().workspace).await { Ok(s) => { worker_status.set(s); worker_message.set("Cline started for the next eligible task.".into()); }, Err(e) => worker_message.set(e), } worker_busy.set(false); }); }><GitBranch size=15 />"Run next"</button></div>
+                                <p class="muted" role="status">{move || { let s = worker_status.get(); if s.running { format!("Working on task #{}", s.active_task_id.unwrap_or_default()) } else if let Some(e) = s.last_error { e } else { worker_message.get() } }}</p>
+                            </section>
                             <section class="settings-section settings-server-card settings-integration-primary">
                                 <header><div class="settings-card-heading"><span class="settings-card-icon"><Network size=18 /></span><div><h3>"Local API server"</h3><p class="muted">{move || if status.get().url.is_empty() { "Loopback-only connection (status unavailable)".to_string() } else { format!("Loopback-only connection at {}", status.get().url) }}</p></div></div><div class=move || if !server_error.get().is_empty() { "api-status error" } else if status.get().running { "api-status on" } else { "api-status off" } role="status"><span class=move || if !server_error.get().is_empty() { "api-dot err" } else if status.get().running { "api-dot on" } else { "api-dot off" } aria-hidden="true"></span><strong>{move || if !server_error.get().is_empty() { "Error".to_string() } else if status.get().running { "Running".to_string() } else { "Stopped".to_string() }}</strong></div></header>
                                 <div class="settings-server-detail"><div><span>"STATUS"</span><strong class=move || if server_error.get().is_empty() { "" } else { "error" }>{move || if !server_error.get().is_empty() { server_error.get() } else { match (status.get().running, status.get().pid) { (true, Some(pid)) => format!("Running · PID {pid}"), (true, None) => "Running".to_string(), _ => "Not running".to_string() } }}</strong></div><button class="btn api-toggle" type="button" disabled=move || busy.get() on:click=move |_| if status.get().running { stop_action() } else { start_action() }>{move || if busy.get() { "Working…" } else if status.get().running { "Stop server" } else { "Start server" }}</button></div>

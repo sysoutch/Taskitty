@@ -1598,9 +1598,24 @@
 
 .settings-automation-grid .settings-companion-card,
 .settings-automation-grid .settings-about-card,
+.settings-automation-grid .settings-worker-card,
 .settings-voice-grid .settings-llm-card {
   grid-column: 1 / -1;
 }
+
+.settings-worker-card { display: grid; gap: 14px; }
+.settings-worker-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.settings-worker-fields .field { min-width: 0; }
+.settings-worker-fields .text { width: 100%; box-sizing: border-box; }
+.settings-worker-interval { display: flex; gap: 8px; }
+.settings-worker-interval input { min-width: 65px; flex: 1; }
+.settings-worker-interval select { min-width: 110px; flex: 1; }
+.settings-worker-options, .settings-worker-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.settings-worker-options label { display: inline-flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 12px; cursor: pointer; }
+.settings-worker-options input { width: 16px; height: 16px; accent-color: var(--accent); }
+.settings-worker-actions .btn { display: inline-flex; align-items: center; gap: 7px; }
+.settings-worker-actions .text { flex: 1 1 170px; max-width: 265px; }
+@media (max-width: 620px) { .settings-worker-fields { grid-template-columns: 1fr; } }
 
 .settings-automation-grid .settings-token-card {
   align-self: stretch;

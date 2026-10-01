@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use taskitty_model::{Board, CardFilter, ExportFormat, ExportScope, List, MediaItem, Member, Milestone, MilestoneCategory, Tag, Task};
 
-use crate::{db::AppDb, mutate, query, workspace, xworkspace};
+use crate::{automation_worker, db::AppDb, mutate, query, workspace, xworkspace};
 
 const DEFAULT_PORT: u16 = 38_473;
 
@@ -43,6 +43,8 @@ struct ApiState {
     /// True on the LAN companion listener: only paired-device tokens are accepted there, so
     /// exposing the API to a network never exposes the desktop master token.
     companion_only: bool,
+    /// Remote code execution controls require an encrypted paired connection.
+    secure_transport: bool,
 }
 
 #[derive(Debug)]
@@ -52,6 +54,7 @@ impl ApiError {
     fn bad(message: impl Into<String>) -> Self { Self(StatusCode::BAD_REQUEST, message.into()) }
     fn not_found(message: impl Into<String>) -> Self { Self(StatusCode::NOT_FOUND, message.into()) }
     fn unauthorized() -> Self { Self(StatusCode::UNAUTHORIZED, "missing or invalid bearer token".into()) }
+    fn forbidden(message: impl Into<String>) -> Self { Self(StatusCode::FORBIDDEN, message.into()) }
     /// Offline-sync conflict: the request's `expectedRevision` is stale (task 194).
     fn conflict(message: impl Into<String>) -> Self { Self(StatusCode::CONFLICT, message.into()) }
 }
@@ -68,6 +71,30 @@ impl axum::response::IntoResponse for ApiError {
 
 #[derive(Deserialize)]
 struct WorkspaceRequest { workspace: Option<String> }
+#[derive(Deserialize)]
+struct WorkerRunRequest { task_id: Option<i64>, workspace: Option<String> }
+
+async fn worker_get(headers: HeaderMap, State(state): State<ApiState>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    if state.companion_only && !state.secure_transport { return Err(ApiError::forbidden("Enable Encrypted TLS on the desktop companion endpoint for Cline automation.")); }
+    Ok(Json(json!({ "config": automation_worker::config().map_err(ApiError::bad)?, "status": automation_worker::status() })))
+}
+async fn worker_save(headers: HeaderMap, State(state): State<ApiState>, Json(config): Json<automation_worker::WorkerConfig>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    if state.companion_only && !state.secure_transport { return Err(ApiError::forbidden("Enable Encrypted TLS on the desktop companion endpoint for Cline automation.")); }
+    let config = automation_worker::save(config).map_err(ApiError::bad)?;
+    Ok(Json(json!({ "config": config, "status": automation_worker::status() })))
+}
+async fn worker_run(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<WorkerRunRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    if state.companion_only && !state.secure_transport { return Err(ApiError::forbidden("Enable Encrypted TLS on the desktop companion endpoint for Cline automation.")); }
+    if req.task_id.is_some_and(|id| id <= 0) { return Err(ApiError::bad("Enter a positive task ID.")); }
+    if let Some(expected) = req.workspace.as_deref() {
+        let config = automation_worker::config().map_err(ApiError::bad)?;
+        if !workspace::same_path_str(expected, &config.workspace) { return Err(ApiError::bad("Worker is configured for a different workspace. Save settings for this workspace first.")); }
+    }
+    Ok(Json(json!({ "status": automation_worker::start(req.task_id).map_err(ApiError::bad)? })))
+}
 
 /// Request to create a project-local configuration file. `replace` defaults
 /// to false so API clients cannot overwrite an existing config accidentally.
@@ -289,7 +316,7 @@ fn workspace_for_config(explicit: Option<&str>) -> Result<String, ApiError> {
 }
 
 /// Serializes read-modify-write cycles on `workspaces.json` across concurrent API requests.
-static REGISTRY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static REGISTRY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Resolves the target group of a request: an explicit id wins, otherwise the stable alias
 /// (`#tk:workspacegroup:<alias>` or bare alias). `(None, None)` means "no assignment requested".
@@ -1747,6 +1774,8 @@ pub fn pairing_qr_svg(base_url: &str, code: &str) -> Result<String, String> {
 /// The shared task endpoints used by both listeners (loopback and companion).
 fn task_router() -> Router<ApiState> {
     Router::new()
+        .route("/v1/automation/worker", get(worker_get).post(worker_save))
+        .route("/v1/automation/worker/run", post(worker_run))
         .route("/v1/health", get(health))
         .route("/v1/workspaces", post(workspaces))
         .route("/v1/project-config", post(write_project_config))
@@ -1851,6 +1880,7 @@ fn shared_api_stores() -> (Arc<CompanionStore>, Arc<MutationStore>, Arc<Revision
 /// always binds to 127.0.0.1; the companion listener only exists after explicit
 /// opt-in, so the default deployment never exposes anything beyond this machine.
 pub async fn serve_with_companion(port: u16, companion: Option<CompanionEndpoint>) -> Result<(), String> {
+    tokio::spawn(automation_worker::scheduler());
     install_crypto_provider();
     let token = Arc::new(token().map_err(|e| e.1)?);
     let (devices, mutations, revisions) = shared_api_stores();
@@ -1860,18 +1890,19 @@ pub async fn serve_with_companion(port: u16, companion: Option<CompanionEndpoint
     // on it — the desktop master token is rejected by `authorize`. When TLS is
     // configured, every connection is upgraded through rustls before axum sees it.
     if let Some(endpoint) = companion {
-        let state = ApiState { token: token.clone(), devices: devices.clone(), mutations: mutations.clone(), revisions: revisions.clone(), companion_only: true };
-        let app = build_companion_router(state);
+        let state = ApiState { token: token.clone(), devices: devices.clone(), mutations: mutations.clone(), revisions: revisions.clone(), companion_only: true, secure_transport: false };
         let addr = format!("{}:{}", endpoint.bind_address, endpoint.port);
         tokio::spawn(async move {
             match spawn_companion_listener(&addr, endpoint.tls.as_ref()).await {
                 Ok(CompanionListener::Plain(listener)) => {
+                    let app = build_companion_router(state.clone());
                     eprintln!("Taskitty companion endpoint listening at http://{addr} (paired devices only; the desktop token is not accepted here)");
                     if let Err(e) = axum::serve(listener, app).await {
                         eprintln!("companion endpoint error: {e}");
                     }
                 }
                 Ok(CompanionListener::Tls(listener)) => {
+                    let app = build_companion_router(ApiState { secure_transport: true, ..state });
                     eprintln!("Taskitty companion endpoint listening at https://{addr} (self-signed TLS; paired devices only)");
                     if let Err(e) = axum::serve(listener, app).await {
                         eprintln!("companion endpoint error: {e}");
@@ -1886,7 +1917,7 @@ pub async fn serve_with_companion(port: u16, companion: Option<CompanionEndpoint
         .await
         .map_err(|e| format!("failed to bind 127.0.0.1:{port}: {e}"))?;
     eprintln!("Taskitty local API listening at http://127.0.0.1:{port}");
-    axum::serve(listener, build_loopback_router(ApiState { token, devices, mutations, revisions, companion_only: false }))
+    axum::serve(listener, build_loopback_router(ApiState { token, devices, mutations, revisions, companion_only: false, secure_transport: true }))
         .await
         .map_err(|e| format!("API server error: {e}"))
 }
@@ -2138,8 +2169,9 @@ mod tests {
             mutations: Arc::new(MutationStore::new(dir.join("api-mutations.json"))),
             revisions: Arc::new(RevisionLog::new(dir.join("api-revisions.json"))),
             companion_only: false,
+            secure_transport: true,
         };
-        let lan_state = ApiState { token: loopback_state.token.clone(), devices, mutations: loopback_state.mutations.clone(), revisions: loopback_state.revisions.clone(), companion_only: true };
+        let lan_state = ApiState { token: loopback_state.token.clone(), devices, mutations: loopback_state.mutations.clone(), revisions: loopback_state.revisions.clone(), companion_only: true, secure_transport: false };
 
         let mut master_headers = HeaderMap::new();
         master_headers.insert(AUTHORIZATION, "Bearer master-token".parse().unwrap());
