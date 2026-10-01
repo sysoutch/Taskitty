@@ -705,6 +705,29 @@ pub fn workspace_select_groups(
         .collect()
 }
 
+/// Builds the current sidebar workspace options while preserving the active
+/// workspace when the selected group filter excludes it. Both the sections and
+/// database options are rendered with keyed `<For>` nodes so browser-native
+/// selected state cannot stick to a different workspace after options change.
+fn sidebar_workspace_groups(
+    m: AppModel,
+    filter: Option<i64>,
+) -> Vec<(String, Vec<crate::ipc::WorkspaceEntry>)> {
+    let list = m.workspaces.get();
+    let groups = m.workspace_groups.get();
+    let mut entries = workspaces_for_group_filter(
+        &list,
+        &groups,
+        effective_group_filter(&groups, filter),
+    );
+    if let Some(active) = list.iter().find(|workspace| workspace.active).cloned() {
+        if !entries.iter().any(|entry| entry.path == active.path) {
+            entries.push(active);
+        }
+    }
+    workspace_select_groups(entries, &groups)
+}
+
 /// Reloads the list of known workspaces, their named groups and the active workspace's name.
 pub async fn refresh_workspaces(m: AppModel) {
     match crate::ipc::list_workspaces().await {
@@ -4796,40 +4819,27 @@ fn Sidebar(m: AppModel) -> impl IntoView {
                         }>
                         // Grouped native options preserve keyboard behavior while showing each
                         // workspace beneath a titled, full-path folder section.
-                        {move || {
-                            let list = m.workspaces.get();
-                            let groups = m.workspace_groups.get();
-                            let mut entries = workspaces_for_group_filter(
-                                &list,
-                                &groups,
-                                effective_group_filter(&groups, ws_group_filter.get()),
-                            );
-                            // Keep the active workspace available when a temporary folder filter
-                            // excludes it; its own titled section makes that exception explicit.
-                            if let Some(active) = list.iter().find(|w| w.active).cloned() {
-                                if !entries.iter().any(|entry| entry.path == active.path) {
-                                    entries.push(active);
-                                }
+                        <For
+                            each=move || sidebar_workspace_groups(m.clone(), ws_group_filter.get())
+                            key=|(label, _): &(String, Vec<crate::ipc::WorkspaceEntry>)| label.clone()
+                            children=|(label, entries): (String, Vec<crate::ipc::WorkspaceEntry>)| view! {
+                                <optgroup label=label>
+                                    <For
+                                        each=move || entries.clone()
+                                        key=|entry: &crate::ipc::WorkspaceEntry| entry.path.clone()
+                                        children=|entry: crate::ipc::WorkspaceEntry| {
+                                            let path = entry.path;
+                                            let name = if entry.favorite {
+                                                format!("\u{2605} {}", entry.name)
+                                            } else {
+                                                entry.name
+                                            };
+                                            view! { <option value=path>{name}</option> }
+                                        }
+                                    />
+                                </optgroup>
                             }
-                            workspace_select_groups(entries, &groups)
-                                .into_iter()
-                                .map(|(label, entries)| {
-                                    view! {
-                                        <optgroup label=label>
-                                            {entries.into_iter().map(|entry| {
-                                                let path = entry.path;
-                                                let name = if entry.favorite {
-                                                    format!("\u{2605} {}", entry.name)
-                                                } else {
-                                                    entry.name
-                                                };
-                                                view! { <option value=path>{name}</option> }
-                                            }).collect::<Vec<_>>()}
-                                        </optgroup>
-                                    }
-                                })
-                                .collect::<Vec<_>>()
-                        }}
+                        />
                     </select>
                 </div>
                 <button class="icon-btn" title="Manage workspaces" on:click=move |_| m.active_view.set(MainView::Workspaces)>{ "•••" }</button>
