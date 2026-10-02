@@ -2054,7 +2054,8 @@ where
 /// A rendered `#tk:` reference target resolved from a `.tk-ref` anchor's data
 /// attributes. Numeric kinds carry their id; workspace refs carry the canonical
 /// registry path (workspaces are keyed by path, not numeric id); group refs
-/// carry the stable alias or a legacy numeric-id string.
+/// carry the stable alias or a legacy numeric-id string; view refs carry the
+/// resolved view key (see [`crate::markdown::resolve_view`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum TkRef {
     Board(i64),
@@ -2064,11 +2065,13 @@ pub enum TkRef {
     /// Workspace group key: the stable alias (preferred) or a legacy numeric id
     /// from cards written before aliases existed.
     WorkspaceGroup(String),
+    /// Resolved view key (see [`crate::markdown::resolve_view`]), e.g. `"calendar"`.
+    View(String),
 }
 
 /// Resolves a rendered Taskitty reference token (a `.tk-ref` anchor produced
 /// from `#tk:board:<id>` / `#tk:list:<id>` / `#tk:task:<id>` /
-/// `#tk:workspacegroup:<id>` / `#tk:workspace:<name-or-path>`) at or above the event target — mirrors
+/// `#tk:view:<name>` / `#tk:workspacegroup:<id>` / `#tk:workspace:<name-or-path>`) at or above the event target — mirrors
 /// [`anchor_url_from_event`].
 pub fn tk_ref_from_event<T>(ev: &T) -> Option<TkRef>
 where
@@ -2092,6 +2095,10 @@ pub fn tk_ref_from_element(anchor: &web_sys::Element) -> Option<TkRef> {
         "workspacegroup" => Some(TkRef::WorkspaceGroup(
             anchor.get_attribute("data-tk-id")?.to_string(),
         )),
+        // View refs carry the resolved view key, not a numeric id.
+        "view" => Some(TkRef::View(
+            anchor.get_attribute("data-tk-view")?.to_string(),
+        )),
         _ => {
             let id: i64 = anchor.get_attribute("data-tk-id")?.parse().ok()?;
             Some(match kind.as_str() {
@@ -2105,7 +2112,7 @@ pub fn tk_ref_from_element(anchor: &web_sys::Element) -> Option<TkRef> {
 }
 
 /// Intercepts a click on a rendered `#tk:` reference token and navigates to the
-/// referenced board, list, task or workspace. Swallows the event so the host
+/// referenced board, list, task, workspace or main view. Swallows the event so the host
 /// element (board card, editor preview) does not treat it as an item activation.
 /// Returns `true` when a reference was handled.
 pub fn handle_tk_ref_click<T>(ev: &T, m: AppModel) -> bool
@@ -2125,8 +2132,8 @@ where
 
 /// Navigates to a Taskitty reference target: board → Boards view + select; list
 /// → open the owning board and center on the column; task → open its board/list
-/// and focus the card in the editor; workspace → switch the active workspace.
-/// Mirrors [`go_to_moved_list`] for the jump.
+/// and focus the card in the editor; workspace → switch the active workspace;
+/// view → switch to the named main view. Mirrors [`go_to_moved_list`] for the jump.
 pub async fn navigate_tk_ref(m: AppModel, ref_: TkRef) {
     match ref_ {
         TkRef::Workspace(path) => switch_to_workspace(m, path).await,
@@ -2147,6 +2154,18 @@ pub async fn navigate_tk_ref(m: AppModel, ref_: TkRef) {
                 m.active_view.set(MainView::Workspaces);
             }
             wait_then_center_group(m, key, 25);
+        }
+        TkRef::View(key) => {
+            // Views are a closed set validated at render time, so the key is
+            // always canonical; the guard only covers stale anchors from older
+            // builds whose view set differs. Untracked: one-shot navigation read.
+            let Some(view) = main_view_from_key(&key) else {
+                set_status(m, format!("View #{key} not found"));
+                return;
+            };
+            if m.active_view.get_untracked() != view {
+                m.active_view.set(view);
+            }
         }
         TkRef::Board(id) => {
             // The sidebar summary is authoritative once loaded; only trust an
@@ -2175,6 +2194,25 @@ pub async fn navigate_tk_ref(m: AppModel, ref_: TkRef) {
             reopen_editor(m, id).await;
         }
     }
+}
+
+/// Maps a resolved view key (see [`crate::markdown::resolve_view`]) to its
+/// `MainView`. Views are a closed set, so this covers every key that
+/// `#tk:view:` parsing can produce.
+fn main_view_from_key(key: &str) -> Option<MainView> {
+    Some(match key {
+        "boards" | "board" => MainView::Boards,
+        "calendar" => MainView::Calendar,
+        "milestones" => MainView::Milestones,
+        "mindmap" => MainView::MindMap,
+        "flowchart" => MainView::Flowchart,
+        "report" => MainView::Report,
+        "outlook" => MainView::Outlook,
+        "notes" => MainView::Notes,
+        "blog" => MainView::Blog,
+        "workspaces" => MainView::Workspaces,
+        _ => return None,
+    })
 }
 
 /// Snapshots display names for resolving `#tk:` reference tokens at render time:
@@ -5230,6 +5268,7 @@ mod tests {
             group_id,
             favorite: false,
             online_cache: false,
+            project_dir: None,
         }
     }
 

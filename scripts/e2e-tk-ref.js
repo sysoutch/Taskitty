@@ -24,7 +24,8 @@
 //        - task token -> editor opens showing the REFERENCED card's title (proves navigation AND that
 //          the click is swallowed -- otherwise the host card's own editor would open),
 //        - list token -> the column ends up centered in the .lists viewport (mirrors center_on_list math),
-//        - invalid tokens -> no .tk-ref anchors at all.
+//        - view token (#tk:view:calendar) -> the app switches to the Calendar main view (<main class="cal">),
+//        - invalid tokens (incl. unknown #tk:view:<name>) -> no .tk-ref anchors at all.
 //   4. Deletes the temporary cards and fails on any wasm panic / uncaught page exception.
 //
 // Output: test-results/tk-ref-e2e/<pass>/report.json (+ screenshots)
@@ -281,8 +282,10 @@ async function main() {
         const names = {
             taskRef: `e2e-tk task-ref #tk:task:${target.targetTask.id}`,
             listRef: `e2e-tk list-ref #tk:list:${listB.id}`,
-            invalid: "e2e-tk invalid #tk:board:0 and #tk:nope:1",
+            invalid: "e2e-tk invalid #tk:board:0 and #tk:nope:1 and #tk:view:nope",
             boardRef: `e2e-tk board-ref #tk:board:${board.id} plus #tk:workspace:Nope`,
+            // Views are a closed set (no registry needed): the canonical key renders as its rail label.
+            viewRef: "e2e-tk view-ref #tk:view:calendar",
         };
         if (wsRefInfo) names.wsRef = `e2e-tk ws-ref ${wsRefInfo.ref}`;
         const hasGroupAlias = !!(group && group.alias);
@@ -403,12 +406,21 @@ async function main() {
             legacyGroupLabel = snap.anchors.find((a) => a.kind === "workspacegroup")?.text ?? null;
         }
 
+        // Views are a closed set: the anchor always resolves to the rail's display label ("Calendar").
+        const viewCardEntry = byKey("viewRef");
+        let viewLabel = null;
+        if (viewCardEntry) {
+            const snap = await pollCardLabels(viewCardEntry, (s) => s.anchors.some((a) => a.kind === "view" && a.text === "Calendar"), `view label on card ${viewCardEntry.id}`);
+            viewLabel = snap.anchors.find((a) => a.kind === "view")?.text ?? null;
+        }
+
         const labelCheck = {
             taskLabel: (taskSnap.anchors.find((a) => a.kind === "task" && a.id === String(target.targetTask.id)) || {}).text || "missing",
             listLabel: (listSnap.anchors.find((a) => a.kind === "list" && a.id === String(listB.id)) || {}).text || "missing",
             boardAnchors: boardSnap.anchors.length,
             boardLabel: (boardSnap.anchors.find((a) => a.kind === "board") || {}).text || null,
             workspacePlain: boardSnap.titleText.includes("#tk:workspace:Nope"),
+            viewLabel: viewCardEntry ? (viewLabel === null ? "missing" : viewLabel) : null,
             wsLabel: wsCardEntry ? (wsLabel === null ? "missing" : wsLabel) : null,
             groupLabel: groupCardEntry ? (groupLabel === null ? "missing" : groupLabel) : null,
             legacyGroupLabel: legacyGroupCardEntry && group ? (legacyGroupLabel === null ? "missing" : legacyGroupLabel) : null,
@@ -425,7 +437,10 @@ async function main() {
             throw new Error(`board card: ${labelCheck.boardAnchors} anchors, label="${labelCheck.boardLabel}", expected exactly one anchor named "${board.name}"`);
         }
         if (!labelCheck.workspacePlain) throw new Error("unknown workspace token did not stay plain text");
-        console.log(`[tk-ref-e2e] resolved display names: task="${labelCheck.taskLabel}" list="${labelCheck.listLabel}" board="${labelCheck.boardLabel}"${wsRefInfo ? ` workspace="${labelCheck.wsLabel}" (${wsRefInfo.via})` : ""}${groupCardEntry ? ` group="${labelCheck.groupLabel}"` : ""} [ok]`);
+        if (labelCheck.viewLabel !== "Calendar") {
+            throw new Error(`view token label is "${labelCheck.viewLabel}", expected the rail display name "Calendar"`);
+        }
+        console.log(`[tk-ref-e2e] resolved display names: task="${labelCheck.taskLabel}" list="${labelCheck.listLabel}" board="${labelCheck.boardLabel}" view="${labelCheck.viewLabel}"${wsRefInfo ? ` workspace="${labelCheck.wsLabel}" (${wsRefInfo.via})` : ""}${groupCardEntry ? ` group="${labelCheck.groupLabel}"` : ""} [ok]`);
 
         // --- task token: editor opens for the REFERENCED card -------------------------
         const t1 = created.find((c) => c.key === "taskRef");
@@ -467,6 +482,18 @@ async function main() {
         }
         console.log(`[tk-ref-e2e] list token centered column ${listB.id} (scrollLeft=${centered.actual}) [ok]`);
         await page.screenshot({ path: path.join(OUT_DIR, "list-token-centered.png") });
+
+        // --- view token: switches to the named main view ------------------------------
+        const t3 = created.find((c) => c.key === "viewRef");
+        await ensureFixtureMounted(page, t3.name);
+        const clickedView = await clickTkRef(page, t3.name, "view");
+        if (clickedView !== "clicked") throw new Error(`view-token fixture: ${clickedView}`);
+        // The Calendar view mounts as <main class="board cal">.
+        await waitFor(page, () => !!document.querySelector("main.cal"), "calendar view mounted by view token", 15000);
+        console.log("[tk-ref-e2e] view token switched to the Calendar main view [ok]");
+        await page.screenshot({ path: path.join(OUT_DIR, "view-token-calendar.png") });
+        // Back on Boards so the remaining fixtures stay reachable.
+        await backToBoards(page);
 
         // --- group token: Workspaces view + centered, flashed group block --------------
         if (groupCardEntry) {

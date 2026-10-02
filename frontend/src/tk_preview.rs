@@ -288,6 +288,22 @@ async fn build_content(m: AppModel, ref_: TkRef) -> PreviewContent {
         TkRef::Board(id) => board_content(m, id).await,
         TkRef::Workspace(path) => workspace_content(&m, &path),
         TkRef::WorkspaceGroup(key) => group_content(&m, &key),
+        TkRef::View(key) => view_content(&key),
+    }
+}
+
+/// Views are a closed set resolved at render time — nothing to fetch; the
+/// preview just names the target main view.
+fn view_content(key: &str) -> PreviewContent {
+    let label = crate::markdown::resolve_view(key).map(|(_, l)| l.to_string());
+    PreviewContent {
+        kind_label: "View",
+        title: label.unwrap_or_else(|| format!("#tk:view:{key}")),
+        badges: vec!["Main view".to_string()],
+        meta: None,
+        excerpt: None,
+        items: Vec::new(),
+        more_count: 0,
     }
 }
 
