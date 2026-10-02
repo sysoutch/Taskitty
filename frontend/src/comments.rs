@@ -26,6 +26,9 @@ fn open_comment_link<T>(ev: &T, m: AppModel)
 where
     T: wasm_bindgen::JsCast,
 {
+    if crate::app::handle_mention_click(ev, m) {
+        return;
+    }
     if crate::app::handle_tk_ref_click(ev, m) {
         return;
     }

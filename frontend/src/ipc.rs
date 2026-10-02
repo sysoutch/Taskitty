@@ -14,7 +14,7 @@ use js_sys::{Function, Object};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{Map, Value};
 use taskitty_model::{
-    Attachment, Board, CalendarTask, CardFilter, FlowChart, List, MediaItem, Member, Milestone,
+    Attachment, Board, CalendarTask, CardFilter, FlowChart, List, MediaItem, MentionEntry, Member, Milestone,
     MilestoneCategory, MindMapThought, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory,
 };
 use wasm_bindgen::{prelude::*, JsCast};
@@ -878,6 +878,12 @@ pub async fn set_my_member(member_id: Option<i64>) -> Result<(), String> {
         None => Map::new(),
     };
     invoke::<()>("set_my_member", args).await
+}
+
+/// `get_member_mentions(memberId)` → every @mention of that member (card titles,
+/// descriptions, checklist names/items and comments), newest first.
+pub async fn get_member_mentions(member_id: i64) -> Result<Vec<MentionEntry>, String> {
+    invoke("get_member_mentions", one("memberId", serde_json::json!(member_id))).await
 }
 
 // --- Board description ----------------------------------------------------------

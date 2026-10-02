@@ -282,6 +282,8 @@ pub struct AppModel {
     pub profile_open: RwSignal<bool>,
     /// Display name of the member marked as "me" in the active workspace ("?" when unset); drives the rail avatar initial.
     pub my_member_name: RwSignal<String>,
+    /// The member being viewed in the profile overlay (set by clicking a `.tk-mention`); `None` = own-profile editor. Cleared on close so the next open returns to "Who are you?".
+    pub profile_member_id: RwSignal<Option<i64>>,
     // Editor field state (mirrors `editing` while it is Some):
     pub edit_title: RwSignal<String>,
     pub edit_desc: RwSignal<String>,
@@ -2130,6 +2132,50 @@ where
     true
 }
 
+/// Resolves the member id of a rendered @mention (a `.tk-mention` span produced
+/// from `@member-name`) at or above the event target — mirrors [`tk_ref_from_event`].
+pub fn mention_member_id_from_event<T>(ev: &T) -> Option<i64>
+where
+    T: wasm_bindgen::JsCast,
+{
+    let ev = ev.unchecked_ref::<web_sys::Event>();
+    let el = ev.target()?.dyn_into::<web_sys::Element>().ok()?;
+    let span = el.closest("span.tk-mention").ok()??;
+    span.get_attribute("data-member-id")?.parse().ok()
+}
+
+/// Intercepts a click on a rendered @mention and opens that member's profile
+/// overlay (with its Mentions tab). Swallows the event so the host surface does
+/// not treat it as an item activation. Returns `true` when handled.
+pub fn handle_mention_click<T>(ev: &T, m: AppModel) -> bool
+where
+    T: wasm_bindgen::JsCast,
+{
+    let Some(member_id) = mention_member_id_from_event(ev) else {
+        return false;
+    };
+    let ev = ev.unchecked_ref::<web_sys::Event>();
+    ev.prevent_default();
+    ev.stop_propagation();
+    crate::tk_preview::hide(m); // the preview must not survive opening a profile.
+    open_profile_for_member(m, member_id);
+    true
+}
+
+/// Opens the profile overlay for `member_id` (a mention click). The overlay shows
+/// that member's info plus their Mentions tab; closing it clears the viewed id so
+/// the next open returns to the own-profile editor.
+pub fn open_profile_for_member(m: AppModel, member_id: i64) {
+    m.profile_member_id.set(Some(member_id));
+    m.profile_open.set(true);
+}
+
+/// Closes the profile overlay and clears any viewed member (see `profile_member_id`).
+pub fn close_profile_overlay(m: AppModel) {
+    m.profile_member_id.set(None);
+    m.profile_open.set(false);
+}
+
 /// Navigates to a Taskitty reference target: board → Boards view + select; list
 /// → open the owning board and center on the column; task → open its board/list
 /// and focus the card in the editor; workspace → switch the active workspace;
@@ -2235,6 +2281,12 @@ pub fn tk_names(m: &AppModel) -> crate::markdown::TkNames {
     }
     for (id, task) in m.task_details.get_untracked().iter() {
         names.tasks.insert(*id, task.name.clone());
+    }
+    // Members resolve `@name` mentions to clickable profile links.
+    for member in m.members.get_untracked().iter() {
+        if !member.name.trim().is_empty() {
+            names.members.insert(member.id, member.name.clone());
+        }
     }
     names.workspaces = m
         .workspaces
@@ -3088,6 +3140,7 @@ pub fn App() -> impl IntoView {
         board_settings_pinned: RwSignal::new(false),
         profile_open: RwSignal::new(false),
         my_member_name: RwSignal::new(String::new()),
+        profile_member_id: RwSignal::new(None),
         edit_title: RwSignal::new(String::new()),
         edit_desc: RwSignal::new(String::new()),
         edit_due: RwSignal::new(String::new()),
@@ -3950,6 +4003,8 @@ fn ProfileOverlay(m: AppModel) -> AnyView {
     let name = RwSignal::new(String::new());
     let description = RwSignal::new(String::new());
     let new_name = RwSignal::new(String::new());
+    // "profile" | "mentions"; the Mentions tab lists @mentions of the active member.
+    let active_tab = RwSignal::new("profile".to_string());
 
     async fn load_profile(
         m: AppModel,
@@ -3975,19 +4030,39 @@ fn ProfileOverlay(m: AppModel) -> AnyView {
     leptos::task::spawn_local(async move { load_profile(m, current_id, name, description).await });
 
     view! {
-        <div class="entity-overlay" on:click=move |_| m.profile_open.set(false)>
+        <div class="entity-overlay" on:click=move |_| close_profile_overlay(m)>
             <section class="entity-overlay-content" on:click=move |ev| ev.stop_propagation()>
                 <header>
-                    <div><span class="eyebrow">{"Profile"}</span><h3>{"Who are you?"}</h3></div>
-                    <button class="modal-close" title="Close" on:click=move |_| m.profile_open.set(false)><X size=18 /></button>
+                    <div><span class="eyebrow">{"Profile"}</span><h3>{ move || if m.profile_member_id.get().is_some() { "Member profile".to_string() } else { "Who are you?".to_string() }}</h3></div>
+                    <button class="modal-close" title="Close" on:click=move |_| close_profile_overlay(m)><X size=18 /></button>
                 </header>
 
-                { move || match current_id.get().and_then(|id| m.members.get().into_iter().find(|member| member.id == id)) {
+                // Avatar of the active member (the viewed one, or your own).
+                { move || { let active = m.profile_member_id.get().or(current_id.get()); match active.and_then(|id| m.members.get().into_iter().find(|member| member.id == id)) {
                     Some(member) => { let avatar = member.avatar.as_deref().and_then(crate::editor::image_data_url); view! { <div class="profile-avatar">{match avatar { Some(url) => view! { <img src=url alt="" /> }.into_any(), None => view! { <span>{member.name.chars().next().unwrap_or('?').to_ascii_uppercase()}</span> }.into_any() }}</div> }.into_any() }
                     None => view! { <div class="profile-avatar"><span>{"?"}</span></div> }.into_any(),
-                }}
+                } }}
 
-                { move || if current_id.get().is_some() {
+                // Tabs (only while a member is active — the viewed one or your own).
+                { move || if m.profile_member_id.get().is_some() || current_id.get().is_some() {
+                    view! {
+                        <div class="tabs">
+                            <button type="button" class:active=move || active_tab.get() == "profile" on:click=move |_| active_tab.set(String::from("profile"))>{"Profile"}</button>
+                            <button type="button" class:active=move || active_tab.get() == "mentions" on:click=move |_| active_tab.set(String::from("mentions"))>{"Mentions"}</button>
+                        </div>
+                    }.into_any()
+                } else { view! {}.into_any() }}
+
+                // Viewed member (a mention click): read-only info instead of the editor.
+                { move || if m.profile_member_id.get().is_some() && active_tab.get() == "profile" {
+                    let id = m.profile_member_id.get().unwrap();
+                    view! {
+                        <label class="field"><span>{"Name"}</span><input readonly prop:value=move || m.members.get().into_iter().find(|member| member.id == id).map(|member| member.name.clone()).unwrap_or_default() /></label>
+                        <label class="field"><span>{"Role or description"}</span><input readonly prop:value=move || m.members.get().into_iter().find(|member| member.id == id).map(|member| member.description.clone().unwrap_or_default()) /></label>
+                    }.into_any()
+                } else { view! {}.into_any() }}
+
+                { move || if current_id.get().is_some() && m.profile_member_id.get().is_none() {
                     let id = current_id.get().unwrap();
                     view! {
                         <label class="field"><span>{"Name"}</span><input prop:value=move || name.get() on:input=move |ev| name.set(event_target_value(&ev)) /></label>
@@ -3999,7 +4074,7 @@ fn ProfileOverlay(m: AppModel) -> AnyView {
                     }.into_any()
                 } else { view! {}.into_any() }}
 
-                { move || if current_id.get().is_none() {
+                { move || if current_id.get().is_none() && m.profile_member_id.get().is_none() {
                     let options = m.members.get().iter().map(|member| (member.id, member.name.clone())).collect::<Vec<_>>();
                     view! {
                         <label class="field"><span>{"Choose an existing member"}</span>
@@ -4015,8 +4090,60 @@ fn ProfileOverlay(m: AppModel) -> AnyView {
                     }.into_any()
                 } else { view! {}.into_any() }}
 
-                <p class="muted small">{"Your profile is stored per workspace. Tasks and comments you create are attributed to this member."}</p>
+                // Mentions tab (active member = the viewed one, or your own).
+                { move || { let active = m.profile_member_id.get().or(current_id.get()); if active_tab.get() == "mentions" && active.is_some() {
+                    MentionsList(m.clone(), active.unwrap())
+                } else if active_tab.get() == "mentions" {
+                    view! { <p class="muted small">{"Set your profile to see mentions of you."}</p> }.into_any()
+                } else { view! {}.into_any() } }}
+
+                <p class="muted small">{ move || if m.profile_member_id.get().is_some() { "Mentions are derived from card titles, descriptions, checklists and comments that mention this member.".to_string() } else { "Your profile is stored per workspace. Tasks and comments you create are attributed to this member.".to_string() } }</p>
             </section>
+        </div>
+    }.into_any()
+}
+
+/// The profile overlay's "Mentions" tab: every @mention of `member_id` (card
+/// titles/descriptions, checklist names/items and comments), newest first. Clicking
+/// a row closes the overlay and jumps to the card that contains the mention.
+fn MentionsList(m: AppModel, member_id: i64) -> AnyView {
+    let entries = RwSignal::new(Vec::<taskitty_model::MentionEntry>::new());
+    let loading = RwSignal::new(true);
+    leptos::task::spawn_local(async move {
+        match crate::ipc::get_member_mentions(member_id).await {
+            Ok(v) => entries.set(v),
+            Err(e) => set_status(m, format!("could not load mentions: {e}")),
+        }
+        loading.set(false);
+    });
+
+    view! {
+        <div class="mentions-list">
+            { move || if loading.get() { "Loading…".to_string() } else if entries.get().is_empty() { "No mentions yet.".to_string() } else { String::new() } }
+            { move || entries.get().into_iter().map(|entry| {
+                let kind = match entry.kind.as_str() {
+                    "title" => "Title",
+                    "description" => "Description",
+                    "checklist" => "Checklist",
+                    _ => "Comment",
+                };
+                // Checklist rows carry the item text as their snippet; other rows show the card title.
+                let primary = if entry.task_name.is_empty() { entry.text.clone() } else { entry.task_name.clone() };
+                let show_snippet = entry.kind != "checklist" && !entry.text.is_empty() && entry.text != primary;
+                let context: Vec<String> = vec![entry.board_name, entry.list_name].into_iter().flatten().filter(|s| !s.is_empty()).collect();
+                let when = entry.timestamp.as_deref().map(crate::editor::relative_time).unwrap_or_default();
+                let task_id = entry.task_id;
+                view! {
+                    <div class="mention-row" on:click=move |_| { leptos::task::spawn_local(async move { close_profile_overlay(m); navigate_tk_ref(m, TkRef::Task(task_id)).await }); }>
+                        <span class="mention-kind">{kind}</span>
+                        <div class="mention-main">
+                            <strong>{primary}</strong>
+                            {if show_snippet { view! { <p class="muted small">{entry.text.clone()}</p> }.into_any() } else { view! {}.into_any() }}
+                            <span class="muted small">{context.join(" • ")}{if when.is_empty() { String::new() } else { format!(" • {}", when) }}</span>
+                        </div>
+                    </div>
+                }.into_any()
+            }).collect::<Vec<_>>() }
         </div>
     }.into_any()
 }
@@ -4686,7 +4813,11 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                 <button class="btn primary" type="button" disabled=move || online_busy.get() || !online_service.get().has_token on:click=move |_| { let name = online_new_name.get_untracked(); let source = online_source_workspace.get_untracked(); if name.trim().is_empty() { online_error.set("enter a name for the online workspace".into()); return; } if source.trim().is_empty() { online_error.set("choose a local workspace to sync".into()); return; } online_busy.set(true); online_error.set(String::new()); leptos::task::spawn_local(async move { match crate::ipc::create_online_workspace(name.clone(), source).await { Ok(_) => { online_new_name.set(String::new()); refresh_workspaces(m).await; reload_workspace_data(m).await; match crate::ipc::list_online_workspaces().await { Ok(items) => online_workspaces.set(items), Err(error) => online_error.set(error), } set_status(m, format!("created and opened online workspace: {name}")); }, Err(error) => online_error.set(error), } online_busy.set(false); }); }>{move || if online_busy.get() { "Creating…" } else { "Create online from selected local workspace" }}</button>
                                 <div class="settings-online-mode"><span class="settings-private">"Local"</span><span>"Work offline with any registered SQLite workspace."</span></div>
                                 <div class="settings-online-mode"><span class="settings-safe">"Online"</span><span>"Choose a shared workspace below to use its local synchronized cache."</span></div>
-                                <div class="online-workspace-sync-actions">
+                                <div class="online-workspace-control-center">
+                                    <div class="online-workspace-explainer">
+                                        <span class="online-workspace-explainer-icon"><FolderKanban size=18 /></span>
+                                        <div><strong>"Choose the source before syncing"</strong><p>"A workspace opened from the service is a managed local cache. Its folder name is technical storage, not an ownership decision: Fetch checks the remote copy, Pull applies a newer remote copy only when it is safe, and Push publishes this device’s cache."</p></div>
+                                    </div>
                                     {move || online_workspaces.get().into_iter().map(|workspace| {
                                         let id = workspace.id.clone();
                                         let name = workspace.name.clone();
@@ -4698,7 +4829,10 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                         let delete_name = name.clone();
                                         let can_delete = workspace.role.eq_ignore_ascii_case("owner");
                                         view! {
-                                            <div class="online-workspace-sync-row">
+                                            <article class="online-workspace-control-card">
+                                                <header class="online-workspace-control-head"><div><span class="eyebrow">"SHARED WORKSPACE"</span><h4>{workspace.name.clone()}</h4><p>{format!("Cloud revision {} · {} access", workspace.revision, workspace.role)}</p></div><span class="settings-safe">"Managed local cache"</span></header>
+                                                <div class="online-workspace-source-note"><Network size=15 /><span>"This device keeps a full SQLite copy. Remote deletion never deletes that local copy."</span></div>
+                                                <div class="online-workspace-primary-actions">
                                                 <button class="btn" type="button" disabled=move || online_busy.get() on:click=move |_| {
                                                     online_busy.set(true);
                                                     online_error.set(String::new());
@@ -4717,7 +4851,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                                         }
                                                         online_busy.set(false);
                                                     });
-                                                }>{format!("Push: {}", workspace.name)}</button>
+                                                }><Network size=15 />"Push local changes"</button>
                                                 <button class="btn" type="button" disabled=move || online_busy.get() on:click=move |_| {
                                                     online_busy.set(true);
                                                     online_error.set(String::new());
@@ -4734,7 +4868,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                                         }
                                                         online_busy.set(false);
                                                     });
-                                                }>{format!("Fetch: {}", workspace.name)}</button>
+                                                }><Network size=15 />"Check remote"</button>
                                                 <button class="btn primary" type="button" disabled=move || online_busy.get() on:click=move |_| {
                                                     online_busy.set(true);
                                                     online_error.set(String::new());
@@ -4751,8 +4885,10 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                                         }
                                                         online_busy.set(false);
                                                     });
-                                                }>{format!("Pull: {}", workspace.name)}</button>
+                                                }><Check size=15 />"Pull remote changes"</button>
+                                                </div>
                                                 {can_delete.then(|| view! {
+                                                    <details class="online-workspace-advanced"><summary><Ellipsis size=16 />"Advanced & destructive actions"</summary><div class="online-workspace-danger-zone"><div><CircleAlert size=18 /><div><strong>"Delete remote copy"</strong><p>"Permanently removes the hosted workspace only. This device’s managed SQLite copy remains available and can later be republished deliberately."</p></div></div>
                                                     <button class="btn danger" type="button" title="Permanently delete only the hosted workspace" disabled=move || online_busy.get() on:click=move |_| {
                                                         let confirmed = web_sys::window()
                                                             .and_then(|window| window.confirm_with_message(&format!("Delete the hosted workspace “{delete_name}” permanently?\n\nIts local SQLite workspace will be kept on this device. This cannot be undone on the server.")).ok())
@@ -4778,9 +4914,9 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                                             }
                                                             online_busy.set(false);
                                                         });
-                                                    }>{format!("Delete online: {delete_name}")}</button>
+                                                    }><CircleAlert size=15 />"Delete remote copy"</button></div></details>
                                                 })}
-                                            </div>
+                                            </article>
                                         }
                                     }).collect_view()}
                                 </div>

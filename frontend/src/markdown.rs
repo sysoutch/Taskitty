@@ -73,12 +73,24 @@ pub struct TkNames {
     pub groups: HashMap<i64, String>,
     /// Workspace group alias (lowercase) → group name.
     pub group_aliases: HashMap<String, String>,
+    /// Member id → member name; `@name` tokens that resolve here render as mention links.
+    pub members: HashMap<i64, String>,
 }
 
 impl TkNames {
     /// No names known — every token renders as its raw text.
     pub fn empty() -> Self {
         Self::default()
+    }
+
+    /// Known member names for `@mention` resolution, as `(lowercase name, id)`
+    /// pairs; blank names are skipped so they can never match.
+    pub fn mention_targets(&self) -> Vec<(String, i64)> {
+        self.members
+            .iter()
+            .filter(|(_, n)| !n.trim().is_empty())
+            .map(|(id, n)| (n.to_lowercase(), *id))
+            .collect()
     }
 }
 
@@ -293,17 +305,42 @@ fn push_plain(out: &mut String, text: &str, inline: bool) {
 
 /// Pushes text while turning Taskitty reference tokens (`#tk:board:<id>`,
 /// `#tk:list:<id>`, `#tk:task:<id>`, `#tk:workspacegroup:<alias>` and
-/// `#tk:workspace:<name-or-path>`) into clickable anchors. When a token resolves against `names` the anchor shows
-/// the referenced item's display name; numeric refs that do not resolve keep
-/// the raw token as label (clicking surfaces "not found"), while workspace
-/// refs without a registry hit stay plain text. The host surface (card title,
-/// editor preview) intercepts clicks on `.tk-ref` to navigate; everything else
-/// is escaped exactly like plain text.
+/// `#tk:workspace:<name-or-path>`) into clickable anchors, and `@member`
+/// mentions (resolved against [`TkNames::members`]) into `.tk-mention` spans.
+/// When a token resolves against `names` the anchor shows the referenced item's
+/// display name; numeric refs that do not resolve keep the raw token as label
+/// (clicking surfaces "not found"), while workspace refs without a registry hit
+/// stay plain text. The host surface (card title, editor preview) intercepts
+/// clicks on `.tk-ref` / `.tk-mention` to navigate; everything else is escaped
+/// exactly like plain text.
 fn push_text(out: &mut String, text: &str, inline: bool, names: &TkNames) {
+    let mentions = names.mention_targets();
     let mut rest = text;
-    while let Some((start, end, token)) = find_tk_ref(rest) {
-        push_plain(out, &rest[..start], inline);
-        match token {
+    loop {
+        let tk = find_tk_ref(rest);
+        let men = find_mention(rest, &mentions);
+        // Tokens cannot overlap (distinct leading characters), so the earliest
+        // start wins; a tie goes to the tk-ref.
+        let mention_first = match (tk.as_ref().map(|t| t.0), men.as_ref().map(|m| m.0)) {
+            (Some(a), Some(b)) => a > b,
+            (None, Some(_)) => true,
+            _ => false,
+        };
+        if mention_first {
+            let (start, end, id) = men.unwrap();
+            push_plain(out, &rest[..start], inline);
+            // The anchor shows the canonical member name; unknown ids cannot
+            // happen (the token only exists when a member matched).
+            let label = names.members.get(&id).cloned().unwrap_or_default();
+            out.push_str(&format!(
+                "<span class=\"tk-mention\" data-member-id=\"{}\">{}</span>",
+                id,
+                escape_html(&format!("@{}", label))
+            ));
+            rest = &rest[end..];
+        } else if let Some((start, end, token)) = tk {
+            push_plain(out, &rest[..start], inline);
+            match token {
             TkToken::Board(id) => {
                 push_id_ref(out, "board", id, names.boards.get(&id), &rest[start..end])
             }
@@ -349,9 +386,40 @@ fn push_text(out: &mut String, text: &str, inline: bool, names: &TkNames) {
                 None => push_plain(out, &rest[start..end], inline),
             },
         }
-        rest = &rest[end..];
+            rest = &rest[end..];
+        } else {
+            break;
+        }
     }
     push_plain(out, rest, inline);
+}
+
+/// Finds the first `@mention` in `text` among `mentions` (lowercase member
+/// names with ids). Matching is case-insensitive with word boundaries on both
+/// sides — see [`taskitty_model::member::find_mention_range`] for the exact
+/// rules. Returns `(start, end, member_id)` of the earliest matching token;
+/// when several members could match at the same position (e.g. names "John"
+/// and "John Doe"), the longest name wins so `@John Doe` never degrades to a
+/// mention of "John".
+fn find_mention(
+    text: &str,
+    mentions: &[(String, i64)],
+) -> Option<(usize, usize, i64)> {
+    let mut best: Option<(usize, usize, i64)> = None; // (start, end, id)
+    for (name, id) in mentions {
+        if let Some((s, e)) = taskitty_model::member::find_mention_range(text, name) {
+            match &best {
+                Some((bs, be, _)) => {
+                    // Prefer the earliest start; on a tie prefer the longer span.
+                    if s < *bs || (s == *bs && e - s > be - bs) {
+                        best = Some((s, e, *id));
+                    }
+                }
+                None => best = Some((s, e, *id)),
+            }
+        }
+    }
+    best
 }
 
 /// Emits a numeric `#tk:` anchor: the resolved display name when known, else
@@ -1533,5 +1601,90 @@ mod tests {
         assert!(safe_web_url("//evil.example/x").is_none());
         // control characters are not allowed in task links
         assert!(safe_web_url("https://ok.net/\u{1}").is_none());
+    }
+
+    #[test]
+    fn mention_renders_as_span_with_member_id() {
+        let mut names = TkNames::empty();
+        names.members.insert(42, "Rainer".into());
+        let html = render_rich_inline_named("ping @Rainer please", &names);
+        assert_eq!(
+            html,
+            "ping <span class=\"tk-mention\" data-member-id=\"42\">@Rainer</span> please"
+        );
+    }
+
+    #[test]
+    fn mention_is_case_insensitive_and_uses_canonical_name() {
+        let mut names = TkNames::empty();
+        names.members.insert(7, "John Doe".into());
+        let html = render_rich_inline_named("ask @jOhN dOe!", &names);
+        assert_eq!(
+            html,
+            "ask <span class=\"tk-mention\" data-member-id=\"7\">@John Doe</span>!"
+        );
+    }
+
+    #[test]
+    fn unknown_or_boundaryless_mentions_stay_plain() {
+        let mut names = TkNames::empty();
+        names.members.insert(1, "Rainer".into());
+        // No member matches the token: plain text.
+        assert_eq!(render_rich_inline_named("hi @nobody", &names), "hi @nobody");
+        // Word char before `@` (email) and a longer token after the name are not mentions.
+        let html = render_rich_inline_named("mail x@Rainer.com and @Rainersquad", &names);
+        assert_eq!(html, "mail x@Rainer.com and @Rainersquad");
+    }
+
+    #[test]
+    fn longest_member_name_wins_on_overlap() {
+        let mut names = TkNames::empty();
+        names.members.insert(1, "John".into());
+        names.members.insert(2, "John Doe".into());
+        let html = render_rich_inline_named("see @John Doe now", &names);
+        assert_eq!(
+            html,
+            "see <span class=\"tk-mention\" data-member-id=\"2\">@John Doe</span> now"
+        );
+    }
+
+    #[test]
+    fn mention_and_tk_ref_interleave_in_order() {
+        let mut names = TkNames::empty();
+        names.members.insert(9, "Rainer".into());
+        names.tasks.insert(153, "Ship it".into());
+        let html = render_rich_inline_named("@Rainer and #tk:task:153 then @rainer", &names);
+        assert_eq!(
+            html,
+            "<span class=\"tk-mention\" data-member-id=\"9\">@Rainer</span> and \
+             <a class=\"tk-ref\" data-tk-kind=\"task\" data-tk-id=\"153\">Ship it</a> then \
+             <span class=\"tk-mention\" data-member-id=\"9\">@Rainer</span>"
+        );
+    }
+
+    #[test]
+    fn mention_in_block_mode_renders() {
+        let mut names = TkNames::empty();
+        names.members.insert(3, "Ada".into());
+        let html = render_rich_named("line one\n@Ada line two", &names);
+        assert!(
+            html.contains("<span class=\"tk-mention\" data-member-id=\"3\">@Ada</span>"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn mention_label_is_html_escaped() {
+        let mut names = TkNames::empty();
+        names.members.insert(5, "A&B".into());
+        let html = render_rich_inline_named("hi @A&B", &names);
+        assert_eq!(html, "hi <span class=\"tk-mention\" data-member-id=\"5\">@A&amp;B</span>");
+    }
+
+    #[test]
+    fn mention_targets_skip_blank_names() {
+        let mut names = TkNames::empty();
+        names.members.insert(1, "   ".into());
+        assert!(names.mention_targets().is_empty());
     }
 }

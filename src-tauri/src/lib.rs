@@ -20,7 +20,7 @@ pub mod xworkspace;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
-use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, ExportFormat, ExportScope, FlowChart, List, MediaItem, Member, MindMapThought, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
+use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, ExportFormat, ExportScope, FlowChart, List, MediaItem, MentionEntry, Member, MindMapThought, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
 
 use crate::db::AppDb;
 
@@ -943,6 +943,15 @@ fn set_my_member(member_id: Option<i64>, state: State<'_, AppState>) -> Result<(
     let mut reg = workspace::Registry::load(&workspace::registry_file());
     reg.set_my_member(path.to_string_lossy().as_ref(), member_id);
     reg.save(&workspace::registry_file()).map_err(|e| e)
+}
+
+/// Every @mention of a member across card titles/descriptions, checklist
+/// names/items and comments — newest first. The profile "Mentions" tab uses this
+/// for both the own-profile and viewed-member cases (the id comes from the
+/// clicked `.tk-mention` span or the profile header).
+#[tauri::command]
+fn get_member_mentions(member_id: i64, state: State<'_, AppState>) -> Result<Vec<MentionEntry>, String> {
+    with_db(&state, |conn| query::get_member_mentions(conn, member_id)).map_err(|e| e.to_string())
 }
 
 // --- List ordering (Unity: MoveListPanel / list drag & drop) ---------------------
@@ -2108,7 +2117,7 @@ pub fn run() {
             create_tag, save_tag, remove_tag, add_tag_to_card, remove_tag_from_card,
             list_members, create_member, save_member, remove_member, save_member_avatar,
             add_member_to_card, remove_member_from_card,
-            add_member_to_board, remove_member_from_board, get_my_member, set_my_member,
+            add_member_to_board, remove_member_from_board, get_my_member, set_my_member, get_member_mentions,
             move_list, move_list_to_board, move_board,
             list_milestones, add_milestone_category, rename_milestone_category,
             remove_milestone_category, add_milestone, save_milestone,

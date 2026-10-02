@@ -71,6 +71,9 @@ where
 {
     // Taskitty reference tokens (`#tk:` links) navigate inside the app instead
     // of opening a browser.
+    if crate::app::handle_mention_click(ev, m) {
+        return;
+    }
     if crate::app::handle_tk_ref_click(ev, m) {
         return;
     }
@@ -390,9 +393,11 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                                     let done = c.todos.iter().filter(|todo| todo.done).count();
                                     let total = c.todos.len();
                                     let pct = if total == 0 { 0.0 } else { done as f64 / total as f64 * 100.0 };
+                                    // Checklist names render rich text so @mentions and #tk: refs are clickable (task 223).
+                                    let head_html = crate::markdown::render_rich_inline_named(&c.name, &crate::app::tk_names(&m));
                                     view! {
                                         <div class="ed-checklist">
-                                            <div class="ed-checklist-head"><strong>{c.name.clone()}</strong><span class="muted small">{format!("{done}/{total}")}</span></div>
+                                            <div class="ed-checklist-head" on:click=move |ev| open_editor_rich_link(&ev, m.clone())><strong inner_html=head_html></strong><span class="muted small">{format!("{done}/{total}")}</span></div>
                                             <div class="ed-progress"><i style:width=format!("{pct:.0}%")></i></div>
                                         </div>
                                     }
@@ -827,8 +832,8 @@ fn apply_markdown(m: AppModel, kind: MdKind) {
     el.focus();
 }
 
-/// Relative "x ago" label for the Activity card's latest comment.
-fn relative_time(iso_utc: &str) -> String {
+/// Relative "x ago" label for the Activity card's latest comment (also used by the profile Mentions tab).
+pub(crate) fn relative_time(iso_utc: &str) -> String {
     let seconds = iso_utc.parse::<i64>().ok().or_else(|| {
         // ISO-8601 UTC ("2025-01-02T03:04:05Z" or with fractional seconds).
         let digits: String = iso_utc
@@ -1219,7 +1224,9 @@ fn todo_view(m: AppModel, td: &taskitty_model::Todo) -> AnyView {
                     />
                 }.into_any()
             } else {
-                view! { <span class=name_class>{name0.to_string()}</span> }.into_any()
+                // Todo names render rich text so @mentions and #tk: refs are clickable (task 223).
+                let name_html = crate::markdown::render_rich_inline_named(&name0, &crate::app::tk_names(&m));
+                view! { <span class=name_class on:click=move |ev| open_editor_rich_link(&ev, m.clone()) inner_html=name_html></span> }.into_any()
             }}
             { move || if renaming.get() {
                 view! {}.into_any()

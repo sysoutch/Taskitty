@@ -1737,6 +1737,72 @@
   margin: 4px 0 0;
 }
 
+/* Profile overlay tabs (Profile | Mentions) — task 223. */
+.entity-overlay-content .tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 16px;
+
+  button {
+    padding: 6px 14px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--line) 35%, transparent);
+    cursor: pointer;
+
+    &.active {
+      background: color-mix(in srgb, var(--accent) 18%, transparent);
+      font-weight: 600;
+    }
+  }
+}
+
+/* Mentions tab rows (newest first) — task 223. */
+.mentions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.mention-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+
+  &:hover {
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+}
+
+.mention-kind {
+  flex-shrink: 0;
+  margin-top: 2px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.mention-main {
+  min-width: 0;
+
+  strong {
+    display: block;
+    font-size: 13px;
+  }
+
+  .muted.small {
+    margin: 2px 0 0;
+    word-break: break-word;
+  }
+}
+
 .overlay-actions {
   justify-content: flex-end;
   margin-top: 16px;

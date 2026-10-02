@@ -727,6 +727,146 @@ pub fn find_task_for_comment(conn: &Connection, comment_id: i64) -> Result<i64, 
     conn.query_row("SELECT card_id FROM comment WHERE id = ?", params![comment_id], |r| r.get(0))
 }
 
+/// Every place member `member_id` is @mentioned in the active workspace — a
+/// derived scan of card titles/descriptions, checklist names/items and comments.
+/// Matching follows [`taskitty_model::text_mentions`] so this always agrees with
+/// what the frontend renders as a mention link. Rows come back newest first:
+/// ISO-8601 UTC timestamps compare chronologically, rows without one sort last.
+pub fn get_member_mentions(conn: &Connection, member_id: i64) -> Result<Vec<MentionEntry>, Error> {
+    let name = conn.query_row("SELECT name FROM member WHERE id = ?", params![member_id], |r| r.get::<_, String>(0))?;
+    if name.trim().is_empty() {
+        return Ok(Vec::new()); // blank names never match (see text_mentions)
+    }
+
+    let mut entries: Vec<MentionEntry> = Vec::new();
+
+    // Card titles + descriptions -------------------------------------------
+    {
+        let sql = "SELECT c.id, c.name, c.description, c.last_activity_datetime, l.name, b.name \
+                  FROM card c JOIN list l ON l.id = c.list_id JOIN board b ON b.id = l.board_id \
+                  WHERE c.deleted = 0 AND l.deleted = 0 AND b.deleted = 0";
+        let mut st = conn.prepare(sql)?;
+        let rows = st.query_map([], |r| {
+            Ok((int_(r, 0)?, str_(r, 1)?, opt_str(r, 2)?, opt_str(r, 3)?, str_(r, 4)?, str_(r, 5)?))
+        })?;
+        for row in rows {
+            let (task_id, title, desc, ts, list_name, board_name) = row?;
+            if text_mentions(&title, &name) {
+                entries.push(MentionEntry {
+                    kind: "title".into(), task_id, task_name: title.clone(),
+                    list_name: Some(list_name.clone()), board_name: Some(board_name.clone()),
+                    text: mention_snippet(&title, &name), timestamp: ts.clone(),
+                });
+            }
+            if let Some(d) = &desc {
+                if text_mentions(d, &name) {
+                    entries.push(MentionEntry {
+                        kind: "description".into(), task_id, task_name: title.clone(),
+                        list_name: Some(list_name.clone()), board_name: Some(board_name.clone()),
+                        text: mention_snippet(d, &name), timestamp: ts.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    // Checklist names + todo items ------------------------------------------
+    {
+        let sql = "SELECT ck.card_id, ck.name, c.last_activity_datetime, l.name, b.name \
+                  FROM checklist ck JOIN card c ON c.id = ck.card_id \
+                  JOIN list l ON l.id = c.list_id JOIN board b ON b.id = l.board_id \
+                  WHERE c.deleted = 0 AND l.deleted = 0 AND b.deleted = 0";
+        let mut st = conn.prepare(sql)?;
+        let rows = st.query_map([], |r| {
+            Ok((int_(r, 0)?, str_(r, 1)?, opt_str(r, 2)?, str_(r, 3)?, str_(r, 4)?))
+        })?;
+        for row in rows {
+            let (task_id, ck_name, ts, list_name, board_name) = row?;
+            if text_mentions(&ck_name, &name) {
+                entries.push(MentionEntry {
+                    kind: "checklist".into(), task_id, task_name: String::new(),
+                    list_name: Some(list_name), board_name: Some(board_name),
+                    text: mention_snippet(&ck_name, &name), timestamp: ts,
+                });
+            }
+        }
+    }
+    {
+        let sql = "SELECT ck.card_id, t.name, c.last_activity_datetime, l.name, b.name \
+                  FROM todo t JOIN checklist ck ON ck.id = t.checklist_id \
+                  JOIN card c ON c.id = ck.card_id \
+                  JOIN list l ON l.id = c.list_id JOIN board b ON b.id = l.board_id \
+                  WHERE c.deleted = 0 AND l.deleted = 0 AND b.deleted = 0";
+        let mut st = conn.prepare(sql)?;
+        let rows = st.query_map([], |r| {
+            Ok((int_(r, 0)?, str_(r, 1)?, opt_str(r, 2)?, str_(r, 3)?, str_(r, 4)?))
+        })?;
+        for row in rows {
+            let (task_id, todo_name, ts, list_name, board_name) = row?;
+            if text_mentions(&todo_name, &name) {
+                entries.push(MentionEntry {
+                    kind: "checklist".into(), task_id, task_name: String::new(),
+                    list_name: Some(list_name), board_name: Some(board_name),
+                    text: mention_snippet(&todo_name, &name), timestamp: ts,
+                });
+            }
+        }
+    }
+
+    // Comments ----------------------------------------------------------------
+    {
+        let sql = "SELECT cm.card_id, c.name, cm.message, COALESCE(cm.edited_datetime, cm.added_datetime), l.name, b.name \
+                  FROM comment cm JOIN card c ON c.id = cm.card_id \
+                  JOIN list l ON l.id = c.list_id JOIN board b ON b.id = l.board_id \
+                  WHERE c.deleted = 0 AND l.deleted = 0 AND b.deleted = 0";
+        let mut st = conn.prepare(sql)?;
+        let rows = st.query_map([], |r| {
+            Ok((int_(r, 0)?, str_(r, 1)?, str_(r, 2)?, opt_str(r, 3)?, str_(r, 4)?, str_(r, 5)?))
+        })?;
+        for row in rows {
+            let (task_id, task_name, message, ts, list_name, board_name) = row?;
+            if text_mentions(&message, &name) {
+                entries.push(MentionEntry {
+                    kind: "comment".into(), task_id, task_name: task_name.clone(),
+                    list_name: Some(list_name), board_name: Some(board_name),
+                    text: mention_snippet(&message, &name), timestamp: ts,
+                });
+            }
+        }
+    }
+
+    // Newest first; rows without a timestamp sort last. Task id + kind break
+    // ties deterministically so the list is stable across refreshes.
+    entries.sort_by(|a, b| {
+        let by_ts = match (&a.timestamp, &b.timestamp) {
+            (Some(x), Some(y)) => y.cmp(x),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        };
+        by_ts.then_with(|| a.task_id.cmp(&b.task_id)).then_with(|| a.kind.cmp(&b.kind))
+    });
+
+    Ok(entries)
+}
+
+/// A short excerpt of `text` centred on its first mention of `name` — what a
+/// Mentions row shows without opening the card (the full text when it fits).
+fn mention_snippet(text: &str, name: &str) -> String {
+    const MAX_CHARS: usize = 120;
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= MAX_CHARS {
+        return text.to_string();
+    }
+    // Centre the excerpt on the mention: up to 50 chars before it, then fill
+    // the remainder after. (Callers only invoke this for matching rows.)
+    let (s, _) = find_mention_range(text, name).unwrap_or((0, 0));
+    let s_chars = text[..s].chars().count();
+    let start = s_chars.saturating_sub(50);
+    let end = (start + MAX_CHARS).min(chars.len());
+    chars[start..end].iter().collect()
+}
+
 // ---------------------------------------------------------------------------
 // Milestones (global — Unity's milestones panel spans all boards)
 // ---------------------------------------------------------------------------

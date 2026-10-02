@@ -4351,7 +4351,7 @@ leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some
             }
         >
             {move || crate::app::cover_cached(m.clone(), snapshot.id).filter(|src| !src.is_empty()).map(|src| view! { <img class="card-cover" src=src alt="" /> }.into_any()).unwrap_or_else(|| view! {}.into_any())}
-            <div class="card-top"><div class="card-title" on:click=move |ev| { if !crate::app::handle_tk_ref_click(&ev, m.clone()) { let _ = crate::app::handle_rich_link_click(&ev); } } inner_html=title_html></div><span class="drag-grip">{ "⠿" }</span>
+            <div class="card-top"><div class="card-title" on:click=move |ev| { if !crate::app::handle_mention_click(&ev, m.clone()) && !crate::app::handle_tk_ref_click(&ev, m.clone()) { let _ = crate::app::handle_rich_link_click(&ev); } } inner_html=title_html></div><span class="drag-grip">{ "⠿" }</span>
                 <button class="context-menu task-context" title="Task options" on:click=move |ev| { stop_propagation(&ev); if m.task_context_menu.get_untracked().is_some_and(|ctx| ctx.task.id == snapshot.id) { crate::app::close_task_context(m); } else { open_task_context_menu(m, context_btn_seed.clone(), list_id, &ev); } }><EllipsisVertical size=17 /></button>
             </div>
             { if !t.tags.is_empty() {

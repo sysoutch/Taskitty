@@ -622,3 +622,16 @@ button {
     background: var(--surface);
     font-size: 11px;
 }
+
+/* @member mentions — clickable profile links rendered by markdown.rs (task 223). */
+span.tk-mention {
+    padding: 0 4px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+span.tk-mention:hover {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
