@@ -750,6 +750,69 @@ pub async fn refresh_workspaces(m: AppModel) {
     }
 }
 
+/// Browser-shell preference key. Values are a map because board ids are only
+/// unique inside one SQLite workspace, not across the whole Taskitty registry.
+const LAST_SELECTED_BOARD_STORAGE_KEY: &str = "taskitty.last-selected-board.v1";
+
+/// Returns a persisted board only when it still belongs to the active
+/// workspace. Corrupt storage and deleted boards fall back to the caller's
+/// normal first-board behavior.
+fn saved_board_for_workspace(raw: &str, workspace_path: &str, boards: &[Board]) -> Option<i64> {
+    serde_json::from_str::<HashMap<String, i64>>(raw)
+        .ok()?
+        .get(workspace_path)
+        .copied()
+        .filter(|id| boards.iter().any(|board| board.id == *id))
+}
+
+fn active_workspace_path(m: AppModel) -> Option<String> {
+    m.workspaces
+        .get_untracked()
+        .into_iter()
+        .find(|workspace| workspace.active)
+        .map(|workspace| workspace.path)
+}
+
+fn restored_board_id(m: AppModel, boards: &[Board]) -> Option<i64> {
+    let workspace_path = active_workspace_path(m)?;
+    let raw = web_sys::window()
+        .and_then(|window| window.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item(LAST_SELECTED_BOARD_STORAGE_KEY).ok().flatten())?;
+    saved_board_for_workspace(&raw, &workspace_path, boards)
+}
+
+fn persist_selected_board(m: AppModel, board_id: i64) {
+    // A detached comments window selects its task's board only to render that
+    // popout; it must not overwrite the main window's navigation preference.
+    if detached_comments_context().is_some() {
+        return;
+    }
+    let Some(workspace_path) = active_workspace_path(m) else {
+        return;
+    };
+    let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) else {
+        return;
+    };
+    let mut saved = storage
+        .get_item(LAST_SELECTED_BOARD_STORAGE_KEY)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<HashMap<String, i64>>(&raw).ok())
+        .unwrap_or_default();
+    saved.insert(workspace_path, board_id);
+    if let Ok(raw) = serde_json::to_string(&saved) {
+        let _ = storage.set_item(LAST_SELECTED_BOARD_STORAGE_KEY, &raw);
+    }
+}
+
+fn select_restored_or_first_board(m: AppModel, boards: &[Board]) {
+    if let Some(id) = restored_board_id(m, boards).or_else(|| boards.first().map(|board| board.id)) {
+        select_board(m, id);
+    } else {
+        m.selected.set(0);
+    }
+}
+
 /// Reloads everything that belongs to the active workspace (boards, milestones,
 /// members) and re-selects its first board — used after a workspace switch.
 pub async fn reload_workspace_data(m: AppModel) {
@@ -775,12 +838,12 @@ pub async fn reload_workspace_data(m: AppModel) {
             return;
         }
     };
+    // Board ids are scoped to a workspace. Force a real selection transition
+    // even when the restored board happens to reuse the previous workspace's
+    // numeric id, so filters and lazy loads cannot leak across databases.
+    m.selected.set(0);
     m.boards.set(boards.clone());
-    if let Some(first) = boards.first() {
-        select_board(m, first.id);
-    } else {
-        m.selected.set(0);
-    }
+    select_restored_or_first_board(m, &boards);
     leptos::task::spawn_local(async move {
         if let Ok(v) = crate::ipc::list_milestones().await {
             m.milestones.set(v);
@@ -1293,6 +1356,7 @@ pub fn select_board(m: AppModel, id: i64) {
         return;
     }
     m.selected.set(id);
+    persist_selected_board(m, id);
     // A card context menu belongs to the board it was opened on; switching boards closes it.
     close_task_context(m);
     // Surface (board/list) menus belong to the previous board too — same cleanup rule.
@@ -3499,25 +3563,22 @@ pub fn App() -> impl IntoView {
     }
 
     let detached_comments = detached_comments_context();
-    // Initial load: sidebar + auto-open the requested board for a detached
-    // comments window, otherwise the most recently listed board.
+    // Load workspace metadata first so last-board restoration is scoped to the
+    // correct SQLite database. A detached comments window keeps its explicit board.
     leptos::task::spawn_local(async move {
+        refresh_workspaces(m).await;
         match crate::ipc::list_boards().await {
             Ok(boards) => {
                 m.boards.set(boards.clone());
                 if let Some((_, board_id)) = detached_comments {
                     select_board(m, board_id);
-                } else if let Some(first) = boards.first() {
-                    select_board(m, first.id);
+                } else {
+                    select_restored_or_first_board(m, &boards);
                 }
             }
             Err(e) => set_status(m, format!("failed to load boards: {e}")),
         }
     });
-
-    // Known workspaces + groups (drives the Workspaces view, sidebar header and
-    // #tk: ref resolution) — desktop via Tauri IPC, browser mode via /browser-api.
-    leptos::task::spawn_local(async move { refresh_workspaces(m).await });
 
     if crate::ipc::is_tauri() {
         // Workspace-wide data (Unity loads milestones/members for the whole app).
@@ -5683,5 +5744,23 @@ mod tests {
         let plain = vec![ws_entry("a", None, false), ws_entry("b", None, true)];
         let names: Vec<_> = favorites_first(plain).into_iter().map(|w| w.name).collect();
         assert_eq!(names, ["a", "b"]);
+    }
+
+    #[test]
+    fn saved_board_restores_only_a_known_board_in_its_own_workspace() {
+        let boards = vec![
+            Board { id: 7, name: "General".into(), ..Default::default() },
+            Board { id: 9, name: "Planning".into(), ..Default::default() },
+        ];
+        let saved = serde_json::json!({
+            "C:\\work\\alpha.sqlite": 9,
+            "C:\\work\\beta.sqlite": 7,
+        })
+        .to_string();
+        assert_eq!(saved_board_for_workspace(&saved, "C:\\work\\alpha.sqlite", &boards), Some(9));
+        assert_eq!(saved_board_for_workspace(&saved, "C:\\work\\beta.sqlite", &boards), Some(7));
+        assert_eq!(saved_board_for_workspace(&saved, "C:\\work\\gamma.sqlite", &boards), None);
+        assert_eq!(saved_board_for_workspace(r#"{\"C:\\\\work\\\\alpha.sqlite\":99}"#, "C:\\work\\alpha.sqlite", &boards), None);
+        assert_eq!(saved_board_for_workspace("not json", "C:\\work\\alpha.sqlite", &boards), None);
     }
 }
