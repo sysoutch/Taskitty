@@ -27,11 +27,20 @@ use crate::app::{
 };
 
 /// Opens the stable app-root surface context menu for a board or list column (task 6), anchored at the cursor. Board and list options used to be inline `<details>` in the header/column; they now render outside every keyed subtree, driven by [`AppModel::surface_context_menu`]. Exactly one context surface is visible: peers are swept before this opens, and a previously open surface overlay of its own is deliberately NOT swept so a Some→Some state change patches it in place instead of desyncing model/DOM.
+///
+/// Editable descendants deliberately keep the platform context menu. A board
+/// or list owns the surrounding canvas, but an input, textarea, select, or
+/// contenteditable descendant owns selection, spelling, paste, and clipboard
+/// operations; opening Taskitty options there would be both surprising and
+/// destructive to normal text editing.
 pub fn open_surface_context_menu(
     m: AppModel,
     menu: crate::app::SurfaceContextMenu,
     ev: &web_sys::MouseEvent,
 ) {
+    if context_target_is_editable(ev) {
+        return;
+    }
     ev.prevent_default();
     // Close any other open <details> context menu so exactly one is visible at a time (same rule as before). The surface overlay itself is excluded from the sweep and closed through model state below.
     if let Some(document) = web_sys::window().and_then(|window| window.document()) {
@@ -69,6 +78,20 @@ pub fn open_surface_context_menu(
     }
     // A descendant handler already opened the right menu for this gesture (e.g. a list column's own contextmenu). Letting the event keep bubbling would run an ancestor handler whose peer sweep closes the menu in the same millisecond it was opened.
     ev.stop_propagation();
+}
+
+/// Returns true for an editable element or a descendant of one. `closest`
+/// covers rich-text children as well as ordinary input/textarea targets.
+fn context_target_is_editable(ev: &web_sys::MouseEvent) -> bool {
+    ev.target()
+        .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+        .and_then(|element| {
+            element
+                .closest("input, textarea, select, [contenteditable], [role='textbox']")
+                .ok()
+                .flatten()
+        })
+        .is_some()
 }
 
 /// The context popover is `position:fixed` and anchored to the cursor through CSS custom

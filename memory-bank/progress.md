@@ -1,8 +1,10 @@
 # Progress — Taskitty (Rust)
 
-_Last updated: 2026-10-02_
+_Last updated: 2026-10-03_
 
 ## What works (verified by compiling + tests, not yet eyeballed live for the newest bits)
+**Editable-field context menus (2026-10-03):** Card id=243 on `General` (id=3) no longer lets a right-click inside an input, textarea, select, contenteditable field, or rich-text textbox open the enclosing board/list context menu. `open_surface_context_menu` now recognizes editable targets (including nested rich-text children) before it prevents the browser default or changes Taskitty menu state; native selection, spelling, paste, and clipboard menus remain available. The board/list menu still opens on surrounding canvas. Verified with the wasm32 frontend check and 137 frontend unit tests; desktop WebView interaction remains uneyeballed.
+
 **Release CLI packaging follow-up (2026-10-02):** The repository then removed the `.agents/skills` submodule but kept its `.gitmodules` entry and release-copy dependency. Removed the stale declaration and made release staging fall back to the suite-level skill scripts. Full `npm.cmd run build` passes, including CSS generation, optimized WASM, native release compilation, and copying all four scripts. CSS generation required elevated filesystem access after the default run returned `EPERM`. Existing Rust warnings remain.
 
 **Report generation build repair (2026-10-02):** Restored report DTO Serde traits and API handler boundaries; report text now uses the selected workspace and applies an inclusive `from_date` / exclusive `to_date` range. The CLI and MCP paths now generate Progress, Changelog, and Roadmap Markdown through `/v1/report/text`. Verified: `cargo check -p taskitty`, full `npm.cmd run build`, and `node --check` on suite/project Taskitty launchers and MCP servers. The build emitted existing Rust warnings; no live API request was made.
