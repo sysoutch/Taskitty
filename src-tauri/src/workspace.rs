@@ -299,7 +299,7 @@ pub fn take_online_source(reg: &mut Registry, workspace_id: &str) -> Option<Stri
     reg.online_sources.remove(workspace_id.trim())
 }
 
-/// Replaces a retired online cache registration with a real local workspace.
+/// Replaces a legacy managed-cache registration with a real local workspace.
 /// The caller is responsible for creating `destination` from a consistent
 /// SQLite backup first. Keeping this registry move separate means a failed
 /// filesystem write can never leave the cache hidden without a local source.

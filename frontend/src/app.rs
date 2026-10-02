@@ -4259,7 +4259,6 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
     let online_password = RwSignal::new(String::new());
     let online_remember_mode = RwSignal::new("none".to_string());
     let online_workspaces = RwSignal::new(Vec::<crate::ipc::OnlineWorkspace>::new());
-    let online_workspaces_loaded = RwSignal::new(false);
     let online_busy = RwSignal::new(false);
     let online_error = RwSignal::new(String::new());
     let attachment_migration_busy = RwSignal::new(false);
@@ -4329,7 +4328,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                 online_service.set(settings.clone());
                 if settings.has_token {
                     match crate::ipc::list_online_workspaces().await {
-                        Ok(workspaces) => { online_workspaces.set(workspaces); online_workspaces_loaded.set(true); }
+                        Ok(workspaces) => online_workspaces.set(workspaces),
                         Err(error) => online_error.set(error),
                     }
                 } else if let Ok(Some(login)) = crate::ipc::online_saved_login(settings.base_url.clone()).await {
@@ -4817,32 +4816,30 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                 <div class="settings-online-mode"><span class="settings-safe">"Online"</span><span>"Choose a shared workspace below to use its local synchronized cache."</span></div>
                                 <div class="online-workspace-control-center">
                                     {move || {
-                                        if !online_workspaces_loaded.get() { return ().into_any(); }
-                                        let remote_ids = online_workspaces.get().into_iter().map(|remote| remote.id).collect::<std::collections::HashSet<_>>();
-                                        let retired = m.workspaces.get().into_iter().filter_map(|workspace| {
+                                        let managed_caches = m.workspaces.get().into_iter().filter_map(|workspace| {
                                             let id = workspace.path.rsplit(['\\', '/']).next()?.strip_suffix(".sqlite")?.to_string();
-                                            (workspace.online_cache && !remote_ids.contains(&id)).then_some((workspace, id))
+                                            workspace.online_cache.then_some((workspace, id))
                                         }).collect::<Vec<_>>();
-                                        if retired.is_empty() { return ().into_any(); }
+                                        if managed_caches.is_empty() { return ().into_any(); }
                                         view! {
                                             <section class="online-workspace-control-card online-workspace-recovery-card">
-                                                <header class="online-workspace-control-head"><div><span class="eyebrow">"REMOTE COPY RETIRED"</span><h4>"Make the local source explicit"</h4><p>"The hosted workspace is gone. Promote its retained cache into a normal named local workspace so the technical cache folder no longer defines its identity."</p></div><span class="settings-private">"Local source"</span></header>
-                                                <div class="online-workspace-source-note"><Folder size=15 /><span>"Promotion creates a consistent SQLite copy and keeps both the old database and technical cache as recovery copies. Nothing is overwritten or deleted."</span></div>
+                                                <header class="online-workspace-control-head"><div><span class="eyebrow">"LOCAL SOURCE OWNERSHIP"</span><h4>"Give this local workspace its real name"</h4><p>"The online-workspaces folder is only legacy local storage. Promote this database so its folder name no longer suggests a remote source of truth."</p></div><span class="settings-private">"Local source"</span></header>
+                                                <div class="online-workspace-source-note"><Folder size=15 /><span>"Promotion is entirely local: it creates a consistent SQLite copy and retains both the legacy cache and any older same-named database as recovery copies."</span></div>
                                                 <label class="field"><span>"New local workspace name"</span><input class="text" prop:value=move || online_promote_name.get() on:input=move |ev| online_promote_name.set(event_target_value(&ev)) /></label>
                                                 <div class="online-workspace-primary-actions">
-                                                    {retired.into_iter().map(|(workspace, id)| {
+                                                    {managed_caches.into_iter().map(|(workspace, id)| {
                                                         let workspace_name = workspace.name;
                                                         let button_label = workspace_name.clone();
                                                         let promote_id = id.clone();
                                                         view! { <button class="btn primary" type="button" disabled=move || online_busy.get() || online_promote_name.get().trim().is_empty() on:click=move |_| {
                                                             let workspace_name = workspace_name.clone();
                                                             let local_name = online_promote_name.get_untracked();
-                                                            let confirmed = web_sys::window().and_then(|window| window.confirm_with_message(&format!("Promote the retained local copy of “{workspace_name}” to a normal workspace named “{local_name}”?\n\nIf that name already exists, Taskitty will archive the old database beside it with a timestamp. It will not delete either database or the technical cache.")).ok()).unwrap_or(false);
+                                                            let confirmed = web_sys::window().and_then(|window| window.confirm_with_message(&format!("Make the local database “{workspace_name}” a normal workspace named “{local_name}”?\n\nThis is local only. If that name already exists, Taskitty will archive the old database beside it with a timestamp. It will not delete either database or the legacy cache.")).ok()).unwrap_or(false);
                                                             if !confirmed { return; }
                                                             online_busy.set(true); online_error.set(String::new());
                                                             let id = promote_id.clone();
                                                             leptos::task::spawn_local(async move {
-                                                                match crate::ipc::promote_retired_online_workspace(id, local_name.clone(), true).await {
+                                                                match crate::ipc::promote_online_cache_to_local(id, local_name.clone(), true).await {
                                                                     Ok(workspace) => { refresh_workspaces(m).await; reload_workspace_data(m).await; set_status(m, format!("promoted {} as local workspace {}", workspace_name, workspace.name)); }
                                                                     Err(error) => online_error.set(error),
                                                                 }
