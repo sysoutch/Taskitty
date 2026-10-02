@@ -1177,6 +1177,8 @@ select.sr-only {
 .ed-date-field { flex: 1; min-width: 190px; }
 .ed-date-wrap { position: relative; display: flex; align-items: center; gap: 8px; color: var(--muted); }
 .ed-date-wrap svg { flex: none; opacity: .85; }
+/* Native `datetime-local` input (was shadcn `<Input>`): keep the full value visible. */
+.ed-date-wrap input { min-width: 15rem; }
 
 .ed-state-group { display: flex; gap: 6px; flex-wrap: wrap; }
 

@@ -2553,8 +2553,11 @@ pub fn iso_to_local_input(iso: Option<&str>) -> String {
     if f64::is_nan(d.get_time()) {
         return String::new();
     }
+    // `datetime-local` values use a colon between hour and minute; the browser
+    // treats any other separator as an invalid value (renders blank) and
+    // `local_input_to_due` cannot parse it back (`new Date("…T16-30")` is NaN).
     format!(
-        "{:04}-{}-{}T{}-{}",
+        "{:04}-{}-{}T{}:{}",
         d.get_full_year(),
         pad2(d.get_month() as u32 + 1),
         pad2(d.get_date()),

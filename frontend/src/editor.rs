@@ -211,11 +211,11 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                 <div class="ed-dates">
                     <label class="field ed-date-field">
                         <span>"Start date"</span>
-                        <span class="ed-date-wrap"><Calendar size=15 /><Input input_type="datetime-local" value=m.edit_start on_change=Callback::new(move |v: String| m.edit_start.set(v)) /></span>
+                        <span class="ed-date-wrap"><Calendar size=15 /><input type="datetime-local" aria-label="Start date" prop:value=move || m.edit_start.get() on:input=move |ev| m.edit_start.set(crate::app::event_target_value(&ev)) /></span>
                     </label>
                     <label class="field ed-date-field">
                         <span>"Due date"</span>
-                        <span class="ed-date-wrap"><Calendar size=15 /><Input input_type="datetime-local" value=m.edit_due on_change=Callback::new(move |v: String| m.edit_due.set(v)) /></span>
+                        <span class="ed-date-wrap"><Calendar size=15 /><input type="datetime-local" aria-label="Due date" prop:value=move || m.edit_due.get() on:input=move |ev| m.edit_due.set(crate::app::event_target_value(&ev)) /></span>
                     </label>
                     <div class="ed-state-group" aria-label="Task state">
                         <button type="button" class:active=move || m.edit_due.get().is_empty() title="Clear the due date (saved with this card)" on:click=move |_| m.edit_due.set(String::new())>{"No date"}</button>
@@ -293,7 +293,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                                                     <label class="field"><span>"Weekday (0-6)"</span><Input input_type="number" value=repeat_day_of_week on_change=Callback::new(move |v: String| repeat_day_of_week.set(v)) /></label>
                                                     <label class="field"><span>"Month ordinal"</span><Input input_type="number" value=repeat_ordinal_in_month on_change=Callback::new(move |v: String| repeat_ordinal_in_month.set(v)) /></label>
                                                     <label class="field"><span>"Month (1-12)"</span><Input input_type="number" value=repeat_month_of_year on_change=Callback::new(move |v: String| repeat_month_of_year.set(v)) /></label>
-                                                    <label class="field"><span>"Ends"</span><Input input_type="datetime-local" value=repeat_end on_change=Callback::new(move |v: String| repeat_end.set(v)) /></label>
+                                                    <label class="field"><span>"Ends"</span><input type="datetime-local" aria-label="Recurrence end date" prop:value=move || repeat_end.get() on:input=move |ev| repeat_end.set(crate::app::event_target_value(&ev)) /></label>
                                                 </div>
                                                 <p class="muted small">"The schedule is saved with this card. Completing it does not create a new card automatically."</p>
                                             }.into_any()
@@ -759,9 +759,11 @@ enum MdKind {
 
 /// Current local time as a value for `<input type="datetime-local">`.
 fn now_local_input() -> String {
-    let d = js_sys::Date::new(&wasm_bindgen::JsValue::UNDEFINED); // new Date() → now
+    // `Date::new(&JsValue::UNDEFINED)` maps to `new Date(undefined)` → Invalid Date;
+    // `new_0()` is the real zero-argument constructor (same fix as `now_utc`).
+    let d = js_sys::Date::new_0(); // new Date() → now
     format!(
-        "{:04}-{:02}-{:02}T{:02}-{:02}",
+        "{:04}-{:02}-{:02}T{:02}:{:02}",
         d.get_full_year(),
         d.get_month() as u32 + 1,
         d.get_date(),
