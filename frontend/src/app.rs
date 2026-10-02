@@ -5764,3 +5764,18 @@ mod tests {
         assert_eq!(saved_board_for_workspace("not json", "C:\\work\\alpha.sqlite", &boards), None);
     }
 }
+
+/// Guards card deletion from every desktop UI entry point. A recurring card is
+/// the source for all of its generated calendar occurrences, so removing it is
+/// more consequential than removing an ordinary card. Keep the ordinary
+/// confirmation first, then require an explicit second acknowledgement only
+/// for persisted recurring cards.
+pub fn confirm_task_deletion(is_recurring: bool) -> bool {
+    if !confirm("Delete this task?") {
+        return false;
+    }
+    !is_recurring
+        || confirm(
+            "This is a recurring task. Deleting it permanently removes its recurrence and all future occurrences. Delete it?",
+        )
+}

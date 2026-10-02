@@ -13,7 +13,8 @@ use taskitty_model::{Attachment, Checklist, Member, Tag, Task};
 use wasm_bindgen::{closure::Closure, JsCast};
 
 use crate::app::{
-    confirm, due_to_local_input, local_input_to_due, now_ms, reopen_editor, set_status, AppModel,
+    confirm, confirm_task_deletion, due_to_local_input, local_input_to_due, now_ms, reopen_editor,
+    set_status, AppModel,
 };
 
 /// Renders the modal overlay while `m.editing` is Some.
@@ -104,6 +105,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
     // Pre-copy everything the 'static closures below will need.
     let id = t.id;
     let is_hidden = t.hidden;
+    let is_recurring = t.repeat;
     let cover_attachment_id = t.cover_attachment_id;
     let snapshot = t.clone();
     let llm_task = snapshot.clone();
@@ -587,7 +589,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                         type="button"
                         class="btn ed-btn-danger"
                         on:click=move |_| {
-                            if confirm("Delete this task?") {
+                            if confirm_task_deletion(is_recurring) {
                                 let m2 = m.clone();
                                 leptos::task::spawn_local(async move { delete_task_flow(m2, id).await });
                             }

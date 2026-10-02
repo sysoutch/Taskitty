@@ -22,8 +22,9 @@ use taskitty_model::{Board, Tag, Task};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 
 use crate::app::{
-    confirm, event_target_value, now_ms, refresh_board, refresh_boards, set_busy_status,
-    set_error_status, set_status, stop_propagation, AppModel, PointerDrag, RenameTarget,
+    confirm, confirm_task_deletion, event_target_value, now_ms, refresh_board, refresh_boards,
+    set_busy_status, set_error_status, set_status, stop_propagation, AppModel, PointerDrag,
+    RenameTarget,
 };
 
 /// Opens the stable app-root surface context menu for a board or list column (task 6), anchored at the cursor. Board and list options used to be inline `<details>` in the header/column; they now render outside every keyed subtree, driven by [`AppModel::surface_context_menu`]. Exactly one context surface is visible: peers are swept before this opens, and a previously open surface overlay of its own is deliberately NOT swept so a Some→Some state change patches it in place instead of desyncing model/DOM.
@@ -4132,6 +4133,7 @@ pub fn TaskContextMenuOverlay(m: AppModel) -> impl IntoView {
                 let task_done = task.done;
                 let task_doing = task.doing;
                 let task_on_hold = task.on_hold;
+                let task_is_recurring = task.repeat;
                 // Same derivations the in-card menu used to do, now from the stable snapshot.
                 let has_color = task.has_color;
                 let custom_value: String = task.color.clone().filter(|c| c.starts_with('#') && c.len() == 7).unwrap_or_else(|| TASK_COLOR_PRESETS[0].to_string());
@@ -4164,7 +4166,7 @@ pub fn TaskContextMenuOverlay(m: AppModel) -> impl IntoView {
                             <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { if let Some(board_id) = m2.board.get().map(|b| b.id) { match crate::ipc::export_markdown(board_id, "task", "single", None, Some(task_id), &m2.card_filter.get()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&format!("taskitty-task-{task_id}.md"), &f.markdown).is_ok()) { set_status(m2, "Task markdown export started"); } else { set_status(m2, "could not start task export download"); } }, Err(e) => set_status(m2, format!("could not export task: {e}")) } } }); }><FileText size=14 />{"Export as markdown"}</button>
                             <button class="danger" type="button" on:click=move |_| { if confirm("Remove every checklist from this task?") { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::remove_all_checklists(task_id).await { Ok(_) => crate::app::refresh_task_details(m2, task_id).await, Err(e) => set_status(m2, format!("could not remove checklists: {e}")) } }); } }><ListX size=14 />{"Remove all checklists"}</button>
                             <button class="danger" type="button" on:click=move |_| { if confirm("Remove every tag from this task?") { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::remove_all_tags_from_card(task_id).await { Ok(_) => crate::app::refresh_task_details(m2, task_id).await, Err(e) => set_status(m2, format!("could not remove tags: {e}")) } }); } }><Tags size=14 />{"Remove all tags"}</button>
-                            <button class="danger" type="button" on:click=move |_| { if confirm("Delete this task?") { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::delete_task(task_id).await { Ok(()) => { // The row is resident (we just clicked it) — drop it locally, then refetch only its column's window.
+                            <button class="danger" type="button" on:click=move |_| { if confirm_task_deletion(task_is_recurring) { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::delete_task(task_id).await { Ok(()) => { // The row is resident (we just clicked it) — drop it locally, then refetch only its column's window.
     let lid = m2.board.get_untracked().and_then(|b| b.lists.iter().find_map(|l| l.tasks.iter().find(|t| t.id == task_id)).map(|l| l.id));
     crate::app::remove_task_local(m2.clone(), task_id); if let Some(l) = lid { crate::app::refresh_one_list(m2, l).await; } }, Err(e) => set_status(m2, format!("could not delete task: {e}")) } }); } }><Trash2 size=14 />{"Remove task"}</button>
                         </div>
