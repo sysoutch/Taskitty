@@ -2065,11 +2065,16 @@ pub async fn serve(port: u16) -> Result<(), String> {
     if !config.enabled {
         return serve_with_companion(port, None).await;
     }
-    let tls = config.tls().map_err(|error| format!("companion TLS configuration is invalid: {error}"))?;
-    serve_with_companion(
-        port,
-        Some(CompanionEndpoint { bind_address: config.bind_address, port: config.port, tls }),
-    ).await
+    let companion = match config.tls() {
+        Ok(tls) => Some(CompanionEndpoint { bind_address: config.bind_address, port: config.port, tls }),
+        Err(error) => {
+            // Keep the desktop's loopback API usable, but never reinterpret a
+            // broken TLS request as permission to open a plaintext LAN port.
+            eprintln!("companion listener disabled: invalid TLS configuration: {error}");
+            None
+        }
+    };
+    serve_with_companion(port, companion).await
 }
 
 /// Bind address + port of the opt-in companion listener. `tls` selects the
