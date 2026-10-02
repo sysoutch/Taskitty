@@ -299,6 +299,41 @@ pub fn take_online_source(reg: &mut Registry, workspace_id: &str) -> Option<Stri
     reg.online_sources.remove(workspace_id.trim())
 }
 
+/// Replaces a retired online cache registration with a real local workspace.
+/// The caller is responsible for creating `destination` from a consistent
+/// SQLite backup first. Keeping this registry move separate means a failed
+/// filesystem write can never leave the cache hidden without a local source.
+pub fn promote_online_cache_to_local(
+    reg: &mut Registry,
+    cache_path: &str,
+    destination: &str,
+    display_name: &str,
+) -> Result<(), String> {
+    if !reg.workspaces.iter().any(|known| same_path_str(known, cache_path)) {
+        return Err("the managed cache is not registered".into());
+    }
+    if reg.workspaces.iter().any(|known| same_path_str(known, destination)) {
+        return Err("the local workspace destination is already registered".into());
+    }
+
+    let favorite = is_favorite(reg, cache_path);
+    let group = group_id_for(reg, cache_path);
+    let project = reg.project_dirs.iter()
+        .find(|(known, _)| same_path_str(known, cache_path))
+        .map(|(_, project)| project.clone());
+
+    // The cache is retained on disk as an emergency recovery copy, but should
+    // no longer appear as a second workspace or be rediscovered at startup.
+    suppress_workspace(reg, cache_path);
+    reg.workspaces.push(destination.to_string());
+    unsuppress_workspace(reg, destination);
+    set_display_name(reg, destination, display_name)?;
+    if favorite { set_favorite(reg, destination, true)?; }
+    if let Some(group) = group { assign_workspace(reg, destination, Some(group))?; }
+    if let Some(project) = project { reg.project_dirs.insert(destination.to_string(), project); }
+    Ok(())
+}
+
 /// True for file names that can be a Taskitty workspace database.
 pub fn is_workspace_file(file_name: &str) -> bool {
     let lower = file_name.to_lowercase();
@@ -1238,6 +1273,28 @@ mod tests {
 
         assert_eq!(take_online_source(&mut registry, "remote-1").as_deref(), Some(source));
         assert!(take_online_source(&mut registry, "remote-1").is_none());
+    }
+
+    #[test]
+    fn promoting_retired_cache_keeps_recovery_copy_and_transfers_metadata() {
+        let cache = "C:\\data\\online-workspaces\\remote-1.sqlite";
+        let local = "C:\\data\\Taskitty-Rust.sqlite";
+        let mut reg = Registry { workspaces: vec![cache.into()], ..Default::default() };
+        let group = create_group(&mut reg, "Studio", None).unwrap();
+        set_display_name(&mut reg, cache, "Shared planning").unwrap();
+        set_favorite(&mut reg, cache, true).unwrap();
+        assign_workspace(&mut reg, cache, Some(group.id)).unwrap();
+        reg.project_dirs.insert(cache.into(), "C:\\code\\taskitty-rust".into());
+
+        promote_online_cache_to_local(&mut reg, cache, local, "Taskitty-Rust").unwrap();
+
+        assert!(!reg.workspaces.iter().any(|path| same_path_str(path, cache)));
+        assert!(reg.suppressed.iter().any(|path| same_path_str(path, cache)));
+        assert!(reg.workspaces.iter().any(|path| same_path_str(path, local)));
+        assert_eq!(entry_for(&reg, local, Path::new(local)).name, "Taskitty-Rust");
+        assert!(is_favorite(&reg, local));
+        assert_eq!(group_id_for(&reg, local), Some(group.id));
+        assert_eq!(reg.project_dirs.get(local).map(String::as_str), Some("C:\\code\\taskitty-rust"));
     }
 
     #[test]

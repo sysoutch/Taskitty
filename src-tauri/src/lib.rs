@@ -1391,6 +1391,86 @@ async fn delete_online_workspace(workspace_id: String, state: State<'_, AppState
     registry.save(&registry_file)
 }
 
+/// Turns a cache whose hosted workspace has already been deleted into a normal
+/// named local workspace. This is intentionally a copy-and-promote operation:
+/// it takes a SQLite backup, retains the cache as a suppressed recovery copy,
+/// and never overwrites another local database.
+#[tauri::command]
+async fn promote_retired_online_workspace(
+    workspace_id: String,
+    local_name: String,
+    archive_existing: bool,
+    state: State<'_, AppState>,
+) -> Result<workspace::WorkspaceEntry, String> {
+    let id = workspace_id.trim();
+    if id.is_empty() { return Err("missing online workspace id".into()); }
+    if online_workspace::list_workspaces().await?.iter().any(|remote| remote.id == id) {
+        return Err("the hosted workspace still exists; pull or delete the remote copy before promoting its cache".into());
+    }
+
+    let display_name = local_name.trim();
+    if display_name.is_empty() { return Err("enter a local workspace name".into()); }
+    let clean_name = workspace::sanitize_workspace_name(display_name);
+    let destination = workspace::data_dir().join(format!("{clean_name}.sqlite"));
+    if destination.exists() && !archive_existing {
+        return Err(format!("{} already exists; choose a different local workspace name", destination.display()));
+    }
+    let cache = online_workspace::cache_path(id)?;
+    workspace::validate_taskitty_db(&cache)?;
+    let cache_path = cache.to_string_lossy().into_owned();
+
+    let snapshot = {
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        if workspace::same_path_str(&db.path.to_string_lossy(), &cache_path) {
+            let mut snapshot = None;
+            db.with_conn(|source| {
+                snapshot = Some(snapshot_from_connection(source));
+                Ok::<(), rusqlite::Error>(())
+            }).map_err(|error| format!("could not create a consistent workspace snapshot: {error}"))?;
+            snapshot.expect("workspace snapshot closure always runs")?
+        } else {
+            let source = Connection::open(&cache)
+                .map_err(|error| format!("could not open managed cache: {error}"))?;
+            snapshot_from_connection(&source)?
+        }
+    };
+    let pending = destination.with_extension(format!("sqlite.promoting-{}", std::process::id()));
+    std::fs::write(&pending, snapshot)
+        .map_err(|error| format!("could not write local workspace copy: {error}"))?;
+    if destination.exists() {
+        let active = { state.db.lock().unwrap_or_else(|e| e.into_inner()).path.clone() };
+        if workspace::same_path_str(&active.to_string_lossy(), &destination.to_string_lossy()) {
+            let _ = std::fs::remove_file(&pending);
+            return Err("switch away from the existing local workspace before archiving it".into());
+        }
+        let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+        let archive = destination.with_extension(format!("before-local-promotion-{stamp}.sqlite"));
+        if let Err(error) = std::fs::rename(&destination, &archive) {
+            let _ = std::fs::remove_file(&pending);
+            return Err(format!("could not archive existing local workspace: {error}"));
+        }
+    }
+    if let Err(error) = std::fs::rename(&pending, &destination) {
+        let _ = std::fs::remove_file(&pending);
+        return Err(format!("could not finalize local workspace copy: {error}"));
+    }
+
+    let destination_path = destination.to_string_lossy().into_owned();
+    let mut db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let cache_is_active = workspace::same_path_str(&db.path.to_string_lossy(), &cache_path);
+    let replacement = if cache_is_active {
+        Some(AppDb::open(&destination).map_err(|error| format!("could not open promoted local workspace: {error}"))?)
+    } else { None };
+    let registry_file = workspace::registry_file();
+    let mut registry = workspace::Registry::load(&registry_file);
+    workspace::promote_online_cache_to_local(&mut registry, &cache_path, &destination_path, display_name)?;
+    registry.online_sources.remove(id);
+    if cache_is_active { registry.active = Some(destination_path.clone()); }
+    registry.save(&registry_file)?;
+    if let Some(replacement) = replacement { *db = replacement; }
+    Ok(workspace::entry_for(&registry, &destination_path, &db.path))
+}
+
 /// Downloads the chosen online workspace into Taskitty's per-user cache,
 /// validates it as a Unity-compatible Taskitty SQLite database, preserves a
 /// dated cache backup, then opens the cache as the active workspace.
@@ -2125,7 +2205,7 @@ pub fn run() {
             link_card_to_milestone, unlink_card_from_milestone,
             calendar_tasks, list_all_tags, get_report_tasks, get_outlook_tasks,
             list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, set_workspace_group_style, delete_workspace_group, assign_workspace_to_group, toggle_workspace_favorite, create_workspaces_from_dir,
-            online_service_settings, save_online_service_settings, login_online_service, online_saved_login, logout_online_service, list_online_workspaces, create_online_workspace, open_online_workspace, delete_online_workspace, push_online_workspace, fetch_online_workspace, pull_online_workspace, sync_active_online_workspace,
+            online_service_settings, save_online_service_settings, login_online_service, online_saved_login, logout_online_service, list_online_workspaces, create_online_workspace, open_online_workspace, delete_online_workspace, promote_retired_online_workspace, push_online_workspace, fetch_online_workspace, pull_online_workspace, sync_active_online_workspace,
             api_status, api_start, api_stop, api_token,
             automation_worker_get, automation_worker_save, automation_worker_run,
             companion_status, companion_set_enabled, companion_pairing_start, companion_pairing_cancel, companion_device_revoke,

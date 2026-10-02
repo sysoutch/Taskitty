@@ -933,18 +933,28 @@
   .btn { flex: 0 0 auto; }
 }
 
-.online-workspace-sync-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-
-.online-workspace-sync-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  align-items: center;
-}
+.online-workspace-control-center { display: grid; gap: 12px; }
+.online-workspace-explainer { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
+.online-workspace-explainer-icon { display: grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px; border-radius: 9px; color: var(--accent); background: var(--surface); }
+.online-workspace-explainer strong, .online-workspace-explainer p { display: block; margin: 0; }
+.online-workspace-explainer strong { color: var(--text); font-size: 13px; }
+.online-workspace-explainer p { margin-top: 3px; color: var(--text-soft); font-size: 12px; line-height: 1.45; }
+.online-workspace-control-card { display: grid; gap: 11px; padding: 14px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); box-shadow: 0 5px 15px color-mix(in srgb, var(--text) 5%, transparent); }
+.online-workspace-control-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.online-workspace-control-head h4, .online-workspace-control-head p { margin: 0; }
+.online-workspace-control-head h4 { margin-top: 2px; color: var(--text); font-size: 15px; }
+.online-workspace-control-head p { margin-top: 3px; color: var(--text-soft); font-size: 12px; }
+.online-workspace-source-note { display: flex; gap: 7px; align-items: center; padding: 9px 10px; border-radius: 9px; color: var(--text-soft); background: color-mix(in srgb, var(--success) 7%, var(--surface-2)); font-size: 12px; line-height: 1.35; }
+.online-workspace-primary-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.online-workspace-primary-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
+.online-workspace-advanced { border-top: 1px solid var(--line); padding-top: 10px; }
+.online-workspace-advanced summary { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--text-soft); font-size: 12px; font-weight: 650; }
+.online-workspace-danger-zone { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; padding: 11px; border: 1px solid color-mix(in srgb, var(--danger) 34%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--danger) 6%, var(--surface)); }
+.online-workspace-danger-zone > div { display: flex; gap: 8px; align-items: flex-start; color: var(--danger); }
+.online-workspace-danger-zone strong, .online-workspace-danger-zone p { display: block; margin: 0; }
+.online-workspace-danger-zone strong { color: var(--text); font-size: 12px; }
+.online-workspace-danger-zone p { margin-top: 2px; color: var(--text-soft); font-size: 11px; line-height: 1.35; }
+@media (max-width: 640px) { .online-workspace-control-head, .online-workspace-danger-zone { align-items: stretch; flex-direction: column; } .online-workspace-primary-actions .btn, .online-workspace-danger-zone .btn { justify-content: center; flex: 1 1 150px; } }
 
 .settings-online-signin {
   display: grid;

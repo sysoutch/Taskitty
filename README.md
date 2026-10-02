@@ -31,6 +31,17 @@ grouped controls. The [settings concept](docs/integrations-settings-concept.png)
 shows the visual direction; the implemented controls retain Taskitty's actual
 voice, workspace sync, local API, and Android pairing behavior.
 
+Online workspace sync is presented as a per-workspace control center: a managed
+local cache remains on the device even if its hosted copy is deleted. **Check
+remote**, **Pull remote changes**, and **Push local changes** stay together,
+while remote deletion is deliberately isolated behind an advanced danger zone.
+The on-disk `online-workspaces` folder is a cache location, not a statement
+about which copy is authoritative. When a hosted copy has been retired,
+**Promote locally** creates a new named SQLite workspace (for example
+`Taskitty-Rust.sqlite`) from a consistent backup and retains the technical cache
+as a recovery copy. If that local name already exists, the explicit confirmation
+archives the older database beside it with a timestamp; it never deletes it.
+
 ### Cline task worker
 
 Open **Settings → Automation → Cline task worker** to associate a registered
@@ -226,6 +237,10 @@ bearer token that is displayed only on the phone during pairing and is never ret
 the desktop UI or IPC, logged, or written anywhere else. The desktop master token is
 rejected by the companion listener, devices can be revoked at any time from Settings, and
 offline sync stays opt-in per request via `clientMutationId` / `expectedRevision`.
+API-driven Markdown exports are confined to the registered project's
+`memory-bank/exports` folder; arbitrary output paths are rejected. Project
+configuration generation is loopback-only, so a paired LAN device cannot create
+or replace `taskitty.json` in a desktop project.
 
 **ADB reverse development flow.** While developing the Android app against a desktop
 instance on your machine, keep both connected over USB and forward the phone's loopback

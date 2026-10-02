@@ -392,6 +392,9 @@ async fn health(headers: HeaderMap, State(state): State<ApiState>) -> Result<Jso
 /// must be registered; callers must explicitly opt into replacement.
 async fn write_project_config(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<WriteProjectConfig>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?;
+    if state.companion_only {
+        return Err(ApiError::forbidden("project configuration can only be written through the loopback API"));
+    }
     let workspace_path = workspace_for_config(req.workspace.as_deref())?;
     let path = workspace::write_project_config(
         &req.directory,
@@ -583,8 +586,7 @@ async fn export_markdown(headers: HeaderMap, State(state): State<ApiState>, Json
 async fn export_markdown_save(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<ExportMarkdownSave>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
     let filter = req.filter.unwrap_or_default();
-    let output_dir = PathBuf::from(req.output_dir.unwrap_or_else(|| "./markdown-exports".to_string()));
-    std::fs::create_dir_all(&output_dir).map_err(|e| ApiError::bad(format!("cannot create output dir: {e}")))?;
+    let output_dir = safe_export_output_dir(req.workspace.as_deref(), req.output_dir.as_deref())?;
     let files = db.with_conn(|conn| query::markdown_export(conn, req.board_id, req.scope, req.format, req.list_id, req.task_id, &filter))
         .map_err(ApiError::bad)?;
     let mut saved_files: Vec<Value> = vec![];
@@ -594,6 +596,39 @@ async fn export_markdown_save(headers: HeaderMap, State(state): State<ApiState>,
         saved_files.push(json!({ "filename": filename.clone(), "path": path.to_str().unwrap_or_default() }));
     }
     Ok(Json(json!({ "board_id": req.board_id, "scope": req.scope.to_string(), "format": req.format.to_string(), "output_dir": output_dir.to_str().unwrap_or_default(), "saved_files": saved_files })))
+}
+
+/// Resolves the only writable destination for API-driven exports. A bearer
+/// token authorizes Taskitty data access, not arbitrary writes anywhere on the
+/// device; exports therefore stay under the selected project's dedicated
+/// `memory-bank/exports` folder. The default root is created on demand, while
+/// caller-selected folders must already exist so path traversal cannot create
+/// directories outside that root.
+fn safe_export_output_dir(workspace_hint: Option<&str>, requested: Option<&str>) -> Result<PathBuf, ApiError> {
+    let workspace_path = workspace_for_config(workspace_hint)?;
+    let registry = workspace::Registry::load(&workspace::registry_file());
+    let project = registry.project_dirs.iter()
+        .find(|(known, _)| workspace::same_path_str(known, &workspace_path))
+        .map(|(_, project)| PathBuf::from(project))
+        .ok_or_else(|| ApiError::bad("the selected workspace has no registered project directory; use the desktop workspace setup first"))?;
+    let root = project.join("memory-bank").join("exports");
+    std::fs::create_dir_all(&root).map_err(|error| ApiError::bad(format!("cannot create export root: {error}")))?;
+    let root = std::fs::canonicalize(&root).map_err(|error| ApiError::bad(format!("cannot resolve export root: {error}")))?;
+    let requested = requested.map(str::trim).filter(|path| !path.is_empty());
+    let output = match requested {
+        None => root.clone(),
+        Some(path) => {
+            let candidate = PathBuf::from(path);
+            if !candidate.is_absolute() {
+                return Err(ApiError::bad("output_dir must be an absolute existing path inside the project's memory-bank/exports folder"));
+            }
+            std::fs::canonicalize(&candidate).map_err(|_| ApiError::bad("output_dir must be an existing directory inside the project's memory-bank/exports folder"))?
+        }
+    };
+    if !output.is_dir() || !output.starts_with(&root) {
+        return Err(ApiError::bad("output_dir must stay inside the project's memory-bank/exports folder"));
+    }
+    Ok(output)
 }
 
 /// Progress Reporter text generation endpoint. Filters apply across one selected

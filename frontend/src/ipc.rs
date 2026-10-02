@@ -1736,6 +1736,20 @@ pub async fn delete_online_workspace(workspace_id: String) -> Result<(), String>
     .await
 }
 
+/// Makes a remote-deleted managed cache into an ordinary named local workspace.
+/// The native backend confirms the remote is gone, makes a consistent SQLite
+/// copy, and retains the technical cache only as a hidden recovery copy.
+pub async fn promote_retired_online_workspace(
+    workspace_id: String,
+    local_name: String,
+    archive_existing: bool,
+) -> Result<WorkspaceEntry, String> {
+    let mut args = one("workspaceId", Value::String(workspace_id));
+    args.insert("localName".into(), Value::String(local_name));
+    args.insert("archiveExisting".into(), Value::Bool(archive_existing));
+    invoke("promote_retired_online_workspace", args).await
+}
+
 pub async fn push_online_workspace(workspace_id: String) -> Result<OnlineWorkspace, String> {
     invoke(
         "push_online_workspace",
