@@ -22,7 +22,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use getrandom::fill;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use taskitty_model::{Board, CardFilter, ExportFormat, ExportScope, List, MediaItem, Member, Milestone, MilestoneCategory, Tag, Task};
+use taskitty_model::{Board, CardFilter, ExportFormat, ExportScope, List, MediaItem, Member, Milestone, MilestoneCategory, ReportKind, ReportFilter, Tag, Task};
 
 use crate::{automation_worker, db::AppDb, mutate, query, workspace, xworkspace};
 
@@ -188,6 +188,10 @@ struct TaskMember { member_id: i64, workspace: Option<String> }
 #[derive(Deserialize)]
 struct UploadAttachment { name: String, data_base64: String, workspace: Option<String> }
 
+/// Free-form note creation request for the Notes tab.
+#[derive(Deserialize)]
+struct CreateNote { title: String, content: Option<String>, workspace: Option<String> }
+
 /// Request to create a new workflow database in Taskitty's data directory and register it
 /// (mirrors the desktop "New workspace" action). `group_id` / `group_alias` optionally assign
 /// the fresh workspace to a named group right away; the alias accepts `web-tools` or
@@ -243,7 +247,8 @@ struct SetGroupStyle {
 /// matching id (`list_id` / `task_id`) must be present for list/task scope.
 /// `format` is `"single"` (one combined file) or `"lists"` (one file per list,
 /// board scope only). `filter` accepts any subset of the GUI filter fields
-/// (missing = off).
+/// (missing = off). `output_dir` is optional; when provided the handler writes
+/// files to disk instead of returning them in the response body.
 #[derive(Deserialize)]
 struct ExportMarkdown {
     board_id: i64,
@@ -254,6 +259,20 @@ struct ExportMarkdown {
     task_id: Option<i64>,
     filter: Option<CardFilter>,
     workspace: Option<String>,
+}
+
+/// Variant of ExportMarkdown that writes generated files to disk.
+#[derive(Deserialize)]
+struct ExportMarkdownSave {
+    board_id: i64,
+    scope: ExportScope,
+    #[serde(default = "default_export_format")]
+    format: ExportFormat,
+    list_id: Option<i64>,
+    task_id: Option<i64>,
+    filter: Option<CardFilter>,
+    workspace: Option<String>,
+    output_dir: Option<String>,
 }
 
 fn default_export_format() -> ExportFormat {
@@ -559,6 +578,92 @@ async fn export_markdown(headers: HeaderMap, State(state): State<ApiState>, Json
     Ok(Json(json!({ "board_id": req.board_id, "scope": req.scope.to_string(), "format": req.format.to_string(), "files": items })))
 }
 
+/// Variant of export_markdown that writes generated files to disk under `output_dir`
+/// (defaults to `./markdown-exports`). Returns the saved paths alongside filenames.
+async fn export_markdown_save(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<ExportMarkdownSave>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    let filter = req.filter.unwrap_or_default();
+    let output_dir = PathBuf::from(req.output_dir.unwrap_or_else(|| "./markdown-exports".to_string()));
+    std::fs::create_dir_all(&output_dir).map_err(|e| ApiError::bad(format!("cannot create output dir: {e}")))?;
+    let files = db.with_conn(|conn| query::markdown_export(conn, req.board_id, req.scope, req.format, req.list_id, req.task_id, &filter))
+        .map_err(ApiError::bad)?;
+    let mut saved_files: Vec<Value> = vec![];
+    for (filename, markdown) in files {
+        let path = output_dir.join(&filename);
+        std::fs::write(&path, &markdown).map_err(|e| ApiError::bad(format!("cannot write {}: {e}", path.display())))?;
+        saved_files.push(json!({ "filename": filename.clone(), "path": path.to_str().unwrap_or_default() }));
+    }
+    Ok(Json(json!({ "board_id": req.board_id, "scope": req.scope.to_string(), "format": req.format.to_string(), "output_dir": output_dir.to_str().unwrap_or_default(), "saved_files": saved_files })))
+}
+
+/// Progress Reporter text generation endpoint. Filters apply across one selected
+/// workspace; the date interval is inclusive at the start and exclusive at the end.
+#[derive(Deserialize)]
+struct ReportTextRequest {
+    pub workspace: Option<String>,
+    pub kind: String,
+    #[serde(default)]
+    pub boards: Vec<i64>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub milestones: Vec<i64>,
+    #[serde(default)]
+    pub versions: Vec<String>,
+    #[serde(default)]
+    pub date_from: Option<String>,
+    #[serde(default)]
+    pub date_to: Option<String>,
+    #[serde(default = "default_true")]
+    pub include_hidden_cards: bool,
+    #[serde(default = "default_true")]
+    pub include_hidden_lists: bool,
+    #[serde(default)]
+    pub prefer_done_message: bool,
+    #[serde(default)]
+    pub include_upcoming: bool,
+}
+fn default_true() -> bool { true }
+
+async fn report_text(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<ReportTextRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    // Parse kind from string (frontend sends "progress", "changelog", "roadmap")
+    let kind = match req.kind.to_lowercase().as_str() {
+        "progress" => ReportKind::Progress,
+        "changelog" => ReportKind::Changelog,
+        "roadmap" => ReportKind::Roadmap,
+        _ => return Err(ApiError::bad("kind must be progress, changelog, or roadmap")),
+    };
+    // Build filter from request params. Date bounds below are inclusive/exclusive,
+    // matching the changelog API's established range semantics.
+    let filter = ReportFilter {
+        all_boards: req.boards.is_empty(),
+        boards: req.boards,
+        tags: req.tags,
+        milestones: req.milestones,
+        versions: req.versions,
+        date: String::new(),
+        include_upcoming: req.include_upcoming,
+        include_hidden_cards: req.include_hidden_cards,
+        include_hidden_lists: req.include_hidden_lists,
+        prefer_done_message: req.prefer_done_message,
+    };
+    // Fetch all report tasks and generate text
+    let mut rows = db.with_conn(|conn| query::get_report_tasks(conn)).map_err(ApiError::from)?;
+    if req.date_from.is_some() || req.date_to.is_some() {
+        let in_range = |date: &str| {
+            req.date_from.as_deref().is_none_or(|from| date >= from)
+                && req.date_to.as_deref().is_none_or(|to| date < to)
+        };
+        rows.retain(|task| {
+            [task.added_datetime.as_deref(), task.done_datetime.as_deref(), task.released_datetime.as_deref()]
+                .into_iter().flatten().any(in_range)
+        });
+    }
+    let text = taskitty_model::report_text(kind, &filter, &rows);
+    Ok(Json(json!({ "kind": req.kind, "text": text })))
+}
+
 async fn create_task(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<CreateTask>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?; if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
     let db = db_for(req.workspace.as_deref())?; let id = db.with_conn(|conn| mutate::add_task_with_author(conn, req.list_id, &req.name, req.author_id))?;
@@ -835,6 +940,15 @@ async fn delete_comment(headers: HeaderMap, State(state): State<ApiState>, Path(
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
     let removed = db.with_conn(|conn| mutate::delete_comment(conn, id))?;
     if removed == 0 { return Err(ApiError::not_found("comment not found")); }
+    Ok(Json(json!({ "id": id })))
+}
+
+/// Creates a free-form note for the Notes tab (not a task). The note is stored in the `note` table
+/// and will be visible in the desktop app's Notes view / Blog Posts tab.
+async fn create_note_api(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<CreateNote>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; if req.title.trim().is_empty() { return Err(ApiError::bad("title is required")); }
+    let db = db_for(req.workspace.as_deref())?;
+    let id = db.with_conn(|conn| mutate::create_note(conn, req.title.trim(), req.content.as_deref()))?;
     Ok(Json(json!({ "id": id })))
 }
 
@@ -1826,6 +1940,9 @@ fn task_router() -> Router<ApiState> {
         .route("/v1/boards/{id}/members", post(add_board_member))
         .route("/v1/boards/{id}/members/{member_id}", axum::routing::delete(remove_board_member))
         .route("/v1/export/markdown", post(export_markdown))
+        .route("/v1/export/markdown/save", post(export_markdown_save))
+        .route("/v1/report/text", post(report_text))
+        .route("/v1/notes/create", post(create_note_api))
         .route("/v1/changes", post(changes))
 }
 

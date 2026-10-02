@@ -8,6 +8,7 @@ edition = "2021"
 # both native targets and wasm32-unknown-unknown.
 [dependencies]
 serde = { workspace = true }
+chrono = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 serde_json = { workspace = true }
