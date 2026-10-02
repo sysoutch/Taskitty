@@ -1325,7 +1325,7 @@ pub struct CompanionConfig {
     #[serde(default = "default_companion_port")]
     pub port: u16,
     /// PEM certificate for the TLS transport. Both paths must be set together;
-    /// a missing file means the endpoint falls back to plain HTTP with a log note.
+    /// unusable material prevents the companion listener from starting.
     #[serde(default)]
     pub tls_cert_path: Option<String>,
     /// PEM private key matching `tls_cert_path`.
@@ -1343,16 +1343,20 @@ impl Default for CompanionConfig {
 }
 
 impl CompanionConfig {
-    /// `"lan"` (plain HTTP) or `"tls"`. TLS is selected when both PEM paths are set.
+    /// `"lan"` (plain HTTP) or `"tls"`. A partial TLS configuration remains
+    /// visibly TLS-requested and is rejected during listener setup rather than
+    /// silently becoming a plaintext endpoint.
     pub fn mode(&self) -> &'static str {
-        if self.tls_cert_path.is_some() && self.tls_key_path.is_some() { "tls" } else { "lan" }
+        if self.tls_cert_path.is_some() || self.tls_key_path.is_some() { "tls" } else { "lan" }
     }
 
-    /// The persisted TLS material, when configured (paths may still be missing on disk).
-    pub fn tls(&self) -> Option<CompanionTls> {
+    /// The persisted TLS material, when configured. Partial TLS configuration
+    /// is invalid: serving plain HTTP in that case would expose pairing tokens.
+    pub fn tls(&self) -> Result<Option<CompanionTls>, String> {
         match (&self.tls_cert_path, &self.tls_key_path) {
-            (Some(cert), Some(key)) => Some(CompanionTls { cert_path: cert.clone(), key_path: key.clone() }),
-            _ => None,
+            (Some(cert), Some(key)) => Ok(Some(CompanionTls { cert_path: cert.clone(), key_path: key.clone() })),
+            (None, None) => Ok(None),
+            _ => Err("both the companion TLS certificate and private key must be configured".into()),
         }
     }
 }
@@ -1496,12 +1500,28 @@ pub struct CompanionDevice {
 
 #[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
 struct CompanionFile {
-    /// One-time pairing code currently accepted by `/v1/pair` (None = not pairing).
+    /// Legacy pre-expiry code format. It is deliberately not accepted after
+    /// upgrading: without a creation timestamp it cannot be safely bounded.
     #[serde(default)]
     pairing_code: Option<String>,
+    /// One-time pairing session currently accepted by `/v1/pair`.
+    #[serde(default)]
+    pairing: Option<PairingSession>,
     #[serde(default)]
     devices: Vec<CompanionDevice>,
 }
+
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+struct PairingSession {
+    code: String,
+    expires_at_ms: i64,
+    failed_attempts: u8,
+}
+
+const PAIRING_CODE_TTL_MS: i64 = 5 * 60 * 1000;
+const MAX_PAIRING_ATTEMPTS: u8 = 5;
+
+fn now_ms() -> i64 { chrono::Utc::now().timestamp_millis() }
 
 /// File-backed registry of paired companion devices plus the active one-time
 /// pairing code. Shared by both listeners through an `Arc`; every operation
@@ -1532,15 +1552,23 @@ impl CompanionStore {
     /// The pairing code currently on offer (None when not pairing). Read-only.
     pub fn active_pairing_code(&self) -> Result<Option<String>, String> {
         let _guard = COMPANION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(self.load()?.pairing_code)
+        let mut file = self.load()?;
+        // A legacy bare code has no safe TTL, so invalidate it on read.
+        if file.pairing_code.take().is_some() { self.save(&file)?; }
+        if file.pairing.as_ref().is_some_and(|pairing| pairing.expires_at_ms <= now_ms()) {
+            file.pairing = None;
+            self.save(&file)?;
+        }
+        Ok(file.pairing.map(|pairing| pairing.code))
     }
 
     /// Cancels the pairing flow: the pending code stops working immediately.
     pub fn clear_pairing_code(&self) -> Result<(), String> {
         let _guard = COMPANION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut file = self.load()?;
-        if file.pairing_code.is_some() {
+        if file.pairing_code.is_some() || file.pairing.is_some() {
             file.pairing_code = None;
+            file.pairing = None;
             self.save(&file)?;
         }
         Ok(())
@@ -1550,8 +1578,9 @@ impl CompanionStore {
     pub fn rotate_pairing_code(&self) -> Result<String, String> {
         let _guard = COMPANION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut file = self.load()?;
-        let raw = random_hex(4); // 32 bits of entropy is plenty for a short-lived code
-        file.pairing_code = Some(raw.clone());
+        let raw = random_hex(4)?; // 32 bits of entropy plus a 5-minute TTL
+        file.pairing_code = None;
+        file.pairing = Some(PairingSession { code: raw.clone(), expires_at_ms: now_ms() + PAIRING_CODE_TTL_MS, failed_attempts: 0 });
         self.save(&file)?;
         Ok(format!("{}-{}", &raw[..4], &raw[4..]))
     }
@@ -1562,18 +1591,30 @@ impl CompanionStore {
     pub fn pair_device(&self, presented_code: &str, name: &str) -> Result<CompanionDevice, String> {
         let _guard = COMPANION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut file = self.load()?;
-        let expected = file.pairing_code.as_deref().unwrap_or("");
+        // Never accept pre-TTL legacy state after an upgrade.
+        file.pairing_code = None;
         // Stored codes are lowercase hex; normalize the presented code (which may be
         // typed or scanned in any case, with or without the display dash) before compare.
         let presented = presented_code.replace('-', "").to_ascii_lowercase();
-        if expected.is_empty() || !ct_eq(expected, &presented) {
+        let Some(pairing) = file.pairing.as_mut() else {
+            return Err("invalid or expired pairing code".to_string());
+        };
+        if pairing.expires_at_ms <= now_ms() {
+            file.pairing = None;
+            self.save(&file)?;
             return Err("invalid or expired pairing code".to_string());
         }
-        file.pairing_code = None;
+        if !ct_eq(&pairing.code, &presented) {
+            pairing.failed_attempts = pairing.failed_attempts.saturating_add(1);
+            if pairing.failed_attempts >= MAX_PAIRING_ATTEMPTS { file.pairing = None; }
+            self.save(&file)?;
+            return Err("invalid or expired pairing code".to_string());
+        }
+        file.pairing = None;
         let device = CompanionDevice {
-            id: random_hex(8),
+            id: random_hex(8)?,
             name: sanitize_device_name(name),
-            token: random_hex(32), // 256-bit bearer, valid on the LAN listener only
+            token: random_hex(32)?, // 256-bit bearer, valid on the LAN listener only
             created_at: crate::db::now_utc(),
             last_seen_at: None,
         };
@@ -1623,14 +1664,19 @@ fn sanitize_device_name(name: &str) -> String {
 }
 
 /// `n` random bytes as lowercase hex (pairing codes, device ids, tokens).
-fn random_hex(bytes: usize) -> String {
+fn random_hex(bytes: usize) -> Result<String, String> {
+    random_hex_with(bytes, |buf| fill(buf).map_err(|error| format!("secure randomness unavailable: {error}")))
+}
+
+/// Small injectable seam keeps entropy failure testable without ever accepting
+/// a non-cryptographic fallback in production pairing/token paths.
+fn random_hex_with(
+    bytes: usize,
+    fill_bytes: impl FnOnce(&mut [u8]) -> Result<(), String>,
+) -> Result<String, String> {
     let mut buf = vec![0u8; bytes];
-    if fill(&mut buf).is_err() {
-        // Fall back to a time-seeded mix rather than failing pairing outright.
-        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0) as u64;
-        for (i, b) in buf.iter_mut().enumerate() { *b = ((seed >> ((i % 8) * 8)) ^ i as u64) as u8; }
-    }
-    buf.iter().map(|b| format!("{b:02x}")).collect()
+    fill_bytes(&mut buf)?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Constant-time string compare so token/code checks do not leak timing.
@@ -1989,11 +2035,24 @@ fn build_loopback_router(state: ApiState) -> Router {
         .with_state(state)
 }
 
-/// The opt-in LAN companion listener (task 194): the same task endpoints plus
-/// the pairing flow, but only paired-device tokens are accepted — the desktop
-/// master token is rejected here so network exposure never exposes it.
+/// The opt-in LAN companion listener deliberately exposes only the Android
+/// companion's workspace/board/task sync surface. Administrative, filesystem,
+/// reporting, media, cross-workspace and automation-worker routes stay on the
+/// loopback API even when a paired device has a valid device token.
 fn build_companion_router(state: ApiState) -> Router {
-    task_router()
+    Router::new()
+        .route("/v1/health", get(health))
+        .route("/v1/workspaces", post(workspaces))
+        .route("/v1/workspace-groups", post(workspace_groups))
+        .route("/v1/boards", post(boards))
+        .route("/v1/boards/{id}", post(board).patch(edit_board))
+        .route("/v1/lists/{id}/tasks", post(list_tasks))
+        .route("/v1/tasks", post(create_task))
+        .route("/v1/tasks/{id}", post(task_detail).patch(edit_task).delete(delete_task))
+        .route("/v1/tasks/{id}/comments", post(create_comment))
+        .route("/v1/comments/{id}", patch(edit_comment).delete(delete_comment))
+        .route("/v1/tasks/{id}/move", post(move_task_api))
+        .route("/v1/changes", post(changes))
         .route("/v1/pair", get(pair_get).post(pair_post))
         .layer(axum::middleware::from_fn_with_state(state.clone(), offline_sync_middleware))
         .with_state(state)
@@ -2006,7 +2065,7 @@ pub async fn serve(port: u16) -> Result<(), String> {
     if !config.enabled {
         return serve_with_companion(port, None).await;
     }
-    let tls = config.tls();
+    let tls = config.tls().map_err(|error| format!("companion TLS configuration is invalid: {error}"))?;
     serve_with_companion(
         port,
         Some(CompanionEndpoint { bind_address: config.bind_address, port: config.port, tls }),
@@ -2014,8 +2073,8 @@ pub async fn serve(port: u16) -> Result<(), String> {
 }
 
 /// Bind address + port of the opt-in companion listener. `tls` selects the
-/// self-signed-TLS transport (task 194); when set but unreadable, serving falls
-/// back to plain HTTP with a log note so pairing still works on trusted LANs.
+/// self-signed-TLS transport (task 194). Configured TLS is fail-closed: unreadable
+/// or invalid material prevents the companion listener from starting.
 #[derive(Debug, Clone)]
 pub struct CompanionEndpoint { pub bind_address: String, pub port: u16, pub tls: Option<CompanionTls> }
 
@@ -2078,19 +2137,16 @@ pub async fn serve_with_companion(port: u16, companion: Option<CompanionEndpoint
 /// rustls-upgraded listener for TLS mode.
 enum CompanionListener { Plain(tokio::net::TcpListener), Tls(TlsListener) }
 
-/// Binds the companion endpoint at `addr`. When `tls` material is configured it
-/// loads the PEM cert/key and wraps the socket in a rustls acceptor; unreadable
-/// material degrades to plain TCP with a log note so pairing still works.
-async fn spawn_companion_listener(addr: &str, tls: Option<&CompanionTls>) -> std::io::Result<CompanionListener> {
-    let inner = tokio::net::TcpListener::bind(addr).await?;
+/// Binds the companion endpoint at `addr`. When TLS material is configured it
+/// loads the PEM cert/key and wraps the socket in a rustls acceptor. Invalid
+/// material is an error, never an instruction to downgrade to plain TCP.
+async fn spawn_companion_listener(addr: &str, tls: Option<&CompanionTls>) -> Result<CompanionListener, String> {
+    let inner = tokio::net::TcpListener::bind(addr).await.map_err(|error| error.to_string())?;
     match tls {
-        Some(material) => match load_companion_server_config(&material.cert_path, &material.key_path) {
-            Ok(config) => Ok(CompanionListener::Tls(TlsListener { inner, acceptor: tokio_rustls::server::TlsAcceptor::from(Arc::new(config)) })),
-            Err(e) => {
-                eprintln!("companion TLS material unusable ({e}); serving plain HTTP on {addr} instead");
-                Ok(CompanionListener::Plain(inner))
-            }
-        },
+        Some(material) => {
+            let config = load_companion_server_config(&material.cert_path, &material.key_path)?;
+            Ok(CompanionListener::Tls(TlsListener { inner, acceptor: tokio_rustls::server::TlsAcceptor::from(Arc::new(config)) }))
+        }
         None => Ok(CompanionListener::Plain(inner)),
     }
 }
@@ -2142,6 +2198,7 @@ pub fn managed_token() -> Result<String, String> { token().map_err(|e| e.1) }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tower::ServiceExt;
 
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -2179,10 +2236,16 @@ mod tests {
 
     #[test]
     fn random_hex_is_lowercase_hex_of_requested_length() {
-        let a = random_hex(4);
+        let a = random_hex(4).unwrap();
         assert_eq!(a.len(), 8);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
-        assert_ne!(a, random_hex(4)); // 32 bits of entropy: collisions are negligible
+        assert_ne!(a, random_hex(4).unwrap()); // 32 bits of entropy: collisions are negligible
+    }
+
+    #[test]
+    fn random_hex_refuses_entropy_failure() {
+        let error = random_hex_with(4, |_| Err("CSPRNG unavailable".into())).unwrap_err();
+        assert_eq!(error, "CSPRNG unavailable");
     }
 
     #[test]
@@ -2236,6 +2299,75 @@ mod tests {
         assert!(store.pair_device(&format!("{}-ffff", &display[..4]), "wrong").is_err());
         let device = store.pair_device(&display, "real phone").unwrap();
         assert_eq!(device.name, "real phone");
+    }
+
+    #[test]
+    fn pairing_code_expires_and_locks_after_bounded_wrong_attempts() {
+        let store = store_in(&temp_dir());
+        let expired = store.rotate_pairing_code().unwrap();
+        let mut file = store.load().unwrap();
+        file.pairing.as_mut().unwrap().expires_at_ms = now_ms() - 1;
+        store.save(&file).unwrap();
+        assert!(store.pair_device(&expired, "late phone").is_err());
+        assert_eq!(store.active_pairing_code().unwrap(), None);
+
+        let valid = store.rotate_pairing_code().unwrap();
+        for _ in 0..MAX_PAIRING_ATTEMPTS {
+            assert!(store.pair_device("0000-0000", "attacker").is_err());
+        }
+        assert_eq!(store.active_pairing_code().unwrap(), None);
+        assert!(store.pair_device(&valid, "real phone").is_err());
+    }
+
+    #[test]
+    fn partial_tls_configuration_is_rejected() {
+        let config = CompanionConfig {
+            enabled: true,
+            tls_cert_path: Some("missing-cert.pem".into()),
+            ..Default::default()
+        };
+        assert!(config.tls().is_err());
+        assert_eq!(config.mode(), "tls");
+    }
+
+    #[tokio::test]
+    async fn companion_router_omits_admin_and_filesystem_routes() {
+        let dir = temp_dir();
+        let state = ApiState {
+            token: Arc::new("desktop-token".into()),
+            devices: Arc::new(store_in(&dir)),
+            mutations: Arc::new(MutationStore::new(dir.join("mutations.json"))),
+            revisions: Arc::new(RevisionLog::new(dir.join("revisions.json"))),
+            companion_only: true,
+            secure_transport: true,
+        };
+        let app = build_companion_router(state);
+        for path in ["/v1/export/markdown/save", "/v1/project-config", "/v1/automation/worker/run"] {
+            let response = app.clone().oneshot(
+                Request::builder().method("POST").uri(path).body(Body::empty()).unwrap(),
+            ).await.unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path} must stay loopback-only");
+        }
+    }
+
+    #[test]
+    fn export_save_stays_inside_registered_project_root() {
+        let dir = temp_dir();
+        let _env = with_data_dir(&dir);
+        let workspace_path = dir.join("source.sqlite").to_string_lossy().into_owned();
+        let project = dir.join("project");
+        let allowed = project.join("memory-bank").join("exports").join("nested");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(&allowed).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let mut registry = workspace::Registry { workspaces: vec![workspace_path.clone()], ..Default::default() };
+        registry.project_dirs.insert(workspace_path.clone(), project.to_string_lossy().into_owned());
+        registry.save(&workspace::registry_file()).unwrap();
+
+        let default_root = safe_export_output_dir(Some(&workspace_path), None).unwrap();
+        assert!(default_root.ends_with("memory-bank\\exports") || default_root.ends_with("memory-bank/exports"));
+        assert_eq!(safe_export_output_dir(Some(&workspace_path), Some(&allowed.to_string_lossy())).unwrap(), std::fs::canonicalize(&allowed).unwrap());
+        assert!(safe_export_output_dir(Some(&workspace_path), Some(&outside.to_string_lossy())).is_err());
     }
 
     #[test]
@@ -2368,7 +2500,7 @@ mod tests {
         // Old-format files (no tls fields) still load and report LAN mode.
         let legacy: CompanionConfig = serde_json::from_str(r#"{"enabled": true, "bind_address": "0.0.0.0", "port": 38474}"#).unwrap();
         assert_eq!(legacy.mode(), "lan");
-        assert!(legacy.tls().is_none());
+        assert!(legacy.tls().unwrap().is_none());
 
         let mut config = CompanionConfig::default();
         config.enabled = true;
@@ -2376,11 +2508,12 @@ mod tests {
         config.tls_key_path = Some("key.pem".into());
         let parsed: CompanionConfig = serde_json::from_str(&serde_json::to_string(&config).unwrap()).unwrap();
         assert_eq!(parsed.mode(), "tls");
-        assert_eq!(parsed.tls().unwrap().cert_path, "cert.pem");
+        assert_eq!(parsed.tls().unwrap().unwrap().cert_path, "cert.pem");
 
-        // Only one of the two paths set → incomplete material, treated as LAN.
+        // Only one path set is still TLS-requested, but fail-closed.
         let partial: CompanionConfig = serde_json::from_str(r#"{"enabled": true, "tls_cert_path": "cert.pem"}"#).unwrap();
-        assert_eq!(partial.mode(), "lan");
+        assert_eq!(partial.mode(), "tls");
+        assert!(partial.tls().is_err());
     }
 
     #[test]

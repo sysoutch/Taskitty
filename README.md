@@ -59,11 +59,10 @@ running, including after the desktop window closes. The first run is due one
 interval after enabling it. Scheduled runs require **Auto approve Cline
 actions**. One Cline process runs at a time in this API process, with a
 one-hour limit; output goes to `automation-worker.log` in Taskitty's data
-directory. The paired Android app can edit settings and start a task through
-the companion endpoint when **Encrypted TLS** is enabled; the Plain LAN
-endpoint rejects worker controls. This local guard does not coordinate a separate VS
-Code Cline instance or another machine; avoid running those against the same
-task concurrently.
+directory. Automation-worker controls are loopback-only: a paired Android
+device cannot edit its settings or start a local coding process, even over
+Encrypted TLS. This local guard does not coordinate a separate VS Code Cline
+instance or another machine; avoid running those against the same task concurrently.
 
 The authenticated endpoints are `GET/POST /v1/automation/worker` and
 `POST /v1/automation/worker/run` with optional `task_id`. Only registered
@@ -229,13 +228,14 @@ generates a self-signed certificate at `%APPDATA%\taskitty\api-companion-cert.pe
 `api-companion-key.pem` (SANs cover `localhost`, `127.0.0.1`, and the machine's primary
 LAN IPv4) and serves the endpoint over HTTPS; existing files are preserved, so you can
 drop in your own certificate/key at any time by pointing `tls_cert_path`/`tls_key_path`
-at them. Incomplete or unreadable TLS material falls back to plain LAN mode with a log
-note rather than failing to start. Devices pair once through the QR code / pairing code
+at them. Incomplete or unreadable TLS material prevents the companion listener
+from starting; it never falls back to plain LAN mode. Devices pair once through the QR code / pairing code
 shown in Settings (the QR encodes the scheme-aware URL); each paired device gets its own
 bearer token that is displayed only on the phone during pairing and is never returned to
 the desktop UI or IPC, logged, or written anywhere else. The desktop master token is
 rejected by the companion listener, devices can be revoked at any time from Settings, and
-offline sync stays opt-in per request via `clientMutationId` / `expectedRevision`.
+offline sync stays opt-in per request via `clientMutationId` / `expectedRevision`. Pairing
+codes expire after five minutes and are invalidated after five failed attempts.
 API-driven Markdown exports are confined to the registered project's
 `memory-bank/exports` folder; arbitrary output paths are rejected. Project
 configuration generation is loopback-only, so a paired LAN device cannot create
