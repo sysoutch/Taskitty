@@ -14,7 +14,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
-const srcDir = path.join(root, ".agents", "skills", "taskitty", "scripts");
+const cliSourceDirs = [
+  path.join(root, ".agents", "skills", "taskitty", "scripts"),
+  path.resolve(root, "..", ".agents", "skills", "taskitty", "scripts"),
+];
+const srcDir = cliSourceDirs.find((directory) => fs.existsSync(path.join(directory, "taskitty-launcher.cjs")));
 const destDir = path.join(root, "target", "release");
 
 if (!fs.existsSync(path.join(destDir, process.platform === "win32" ? "taskitty.exe" : "taskitty"))) {
@@ -23,6 +27,9 @@ if (!fs.existsSync(path.join(destDir, process.platform === "win32" ? "taskitty.e
 }
 
 const clients = ["taskitty-launcher.cjs", "taskitty.ps1", "taskitty.bat", "taskitty.sh"];
+if (!srcDir) {
+  throw new Error(`Taskitty CLI scripts were not found. Checked: ${cliSourceDirs.map((directory) => path.relative(root, directory)).join(", ")}`);
+}
 for (const name of clients) {
   const src = path.join(srcDir, name);
   if (!fs.existsSync(src)) throw new Error(`missing ${path.relative(root, src)}`);
