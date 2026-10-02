@@ -549,8 +549,22 @@ use crate::query::{opt_str, str_};
 /// Persists the scalar fields of a task. The UI sends back the full object it
 /// loaded plus user edits; nested join data is ignored here on purpose.
 pub fn save_task(conn: &Connection, t: &taskitty_model::Task) -> Result<(), Error> {
+    save_task_if_current(conn, t, None).map(|_| ())
+}
+
+/// Persists scalar task fields only if the caller's edit timestamp still
+/// matches the stored row. Desktop editors hold a snapshot while an MCP/API
+/// client can change the same SQLite database, so an unconditional full-row
+/// save would otherwise restore stale fields and silently lose that change.
+/// `None` retains the server-side read-modify-write behavior used by API
+/// handlers that have just loaded the authoritative row.
+pub fn save_task_if_current(
+    conn: &Connection,
+    t: &taskitty_model::Task,
+    expected_edited_datetime: Option<&str>,
+) -> Result<bool, Error> {
     let now = now_utc();
-    conn.execute(
+    let changed = conn.execute(
         "UPDATE card SET \
             name = ?, description = ?, hasColor = ?, color = ?, \
             hidden = ?, done = ?, doing = ?, onhold = ?, released = ?, \
@@ -561,7 +575,7 @@ pub fn save_task(conn: &Connection, t: &taskitty_model::Task) -> Result<(), Erro
             maxEstimatedCompletionTimeUnit = ?, maxEstimatedCompletionTime = ?, \
             doneInVersion = ?, releasedInVersion = ?, \
             edited_datetime = ?, last_activity_datetime = ? \
-         WHERE id = ?",
+         WHERE id = ? AND (? IS NULL OR edited_datetime = ?)",
         params![
             t.name, t.description, t.has_color as i64, t.color,
             t.hidden as i64, t.done as i64, t.doing as i64, t.on_hold as i64, t.released as i64,
@@ -573,10 +587,33 @@ pub fn save_task(conn: &Connection, t: &taskitty_model::Task) -> Result<(), Erro
             t.min_estimated_completion_time_unit, t.min_estimated_completion_time,
             t.max_estimated_completion_time_unit, t.max_estimated_completion_time,
             t.done_in_version, t.released_in_version,
-            now, now, t.id,
+            now, now, t.id, expected_edited_datetime, expected_edited_datetime,
         ],
     )?;
-    Ok(())
+    Ok(changed == 1)
+}
+
+#[cfg(test)]
+mod stale_save_tests {
+    use super::*;
+    use rusqlite::Connection;
+    use taskitty_model::Task;
+
+    #[test]
+    fn conditional_save_refuses_a_stale_editor_snapshot() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(crate::schema::SCHEMA).unwrap();
+        conn.execute(
+            "INSERT INTO card (id, name, edited_datetime, last_activity_datetime) VALUES (1, 'MCP update', 'newer', 'newer')",
+            [],
+        )
+        .unwrap();
+        let stale = Task { id: 1, name: "desktop draft".into(), edited_datetime: "older".into(), ..Default::default() };
+
+        assert!(!save_task_if_current(&conn, &stale, Some(&stale.edited_datetime)).unwrap());
+        let name: String = conn.query_row("SELECT name FROM card WHERE id = 1", [], |row| row.get(0)).unwrap();
+        assert_eq!(name, "MCP update");
+    }
 }
 
 // --- Checklists / todos ---------------------------------------------------------

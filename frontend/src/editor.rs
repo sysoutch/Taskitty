@@ -1332,7 +1332,16 @@ async fn save_task_flow(
     match crate::ipc::save_task(&t).await {
         Ok(()) => {}
         Err(e) => {
-            set_status(m, format!("could not save card: {e}"));
+            if e.contains("task changed elsewhere") {
+                // Replace the stale editor snapshot with the authoritative
+                // card. Keeping the old snapshot would make every retry fail
+                // the same compare-and-swap guard.
+                crate::app::refresh_task_details(m, t.id).await;
+                crate::app::reopen_editor(m, t.id).await;
+                set_status(m, "This card changed elsewhere. The latest card was reloaded; review and reapply your edit before saving.");
+            } else {
+                set_status(m, format!("could not save card: {e}"));
+            }
             return;
         }
     }

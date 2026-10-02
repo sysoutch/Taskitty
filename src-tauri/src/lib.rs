@@ -453,7 +453,14 @@ fn add_task(list_id: i64, name: String, state: State<'_, AppState>) -> Result<i6
 /// by the frontend is ignored.
 #[tauri::command]
 fn save_task(task: Task, state: State<'_, AppState>) -> Result<(), String> {
-    with_db(&state, |conn| mutate::save_task(conn, &task)).map_err(|e| e.to_string())
+    let expected = (!task.edited_datetime.is_empty()).then_some(task.edited_datetime.as_str());
+    let saved = with_db(&state, |conn| mutate::save_task_if_current(conn, &task, expected))
+        .map_err(|e| e.to_string())?;
+    if saved {
+        Ok(())
+    } else {
+        Err("task changed elsewhere; reload it before saving so no fields are overwritten".into())
+    }
 }
 
 /// Partial date update for calendar drag-rescheduling: only the given start/due
