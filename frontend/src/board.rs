@@ -2353,12 +2353,19 @@ pub fn BoardArea(m: AppModel) -> impl IntoView {
                         {move || { let _f = m.card_filter.get(); let _v = m.visible_lists.get(); let _s = m.column_space.get(); schedule_card_window_update(m); view! {} }}
                         <For each=move || column_list_keys(m.clone()) key=|id: &i64| *id children=move |lid: i64| ListView(m.clone(), lid) />
                         <div class="list quick-new-list" aria-label="Add a new list">
-                            <button class="quick-new-list-button" type="button" on:click=move |_| {
-                                let m2 = m.clone();
-                                let board_id = m.selected.get_untracked();
-                                leptos::task::spawn_local(async move { add_list_flow(m2, board_id, "New List".into()).await; });
-                            }><Plus size=18 />"New List"</button>
-                            <p>"Create a list and rename it right away."</p>
+                            {move || if m.quick_new_list_open.get() {
+                                view! {
+                                    <input class="text quick-new-list-input" aria-label="New list name" prop:value=move || m.new_list_text.get() on:input=move |ev| m.new_list_text.set(event_target_value(&ev)) on:keydown=move |ev| {
+                                        if ev.key() == "Escape" { m.quick_new_list_open.set(false); m.new_list_text.set(String::new()); }
+                                        if ev.key() == "Enter" { let name = m.new_list_text.get_untracked().trim().to_string(); if !name.is_empty() { ev.prevent_default(); let m2 = m.clone(); m.quick_new_list_open.set(false); m.new_list_text.set(String::new()); let board_id = m.selected.get_untracked(); leptos::task::spawn_local(async move { add_list_flow(m2, board_id, name).await; }); } }
+                                    } />
+                                    <div class="quick-new-list-actions"><button class="btn primary" type="button" on:click=move |_| { let name = m.new_list_text.get_untracked().trim().to_string(); if name.is_empty() { return; } let m2 = m.clone(); m.quick_new_list_open.set(false); m.new_list_text.set(String::new()); let board_id = m.selected.get_untracked(); leptos::task::spawn_local(async move { add_list_flow(m2, board_id, name).await; }); }>
+                                        "Create list"
+                                    </button><button class="btn quiet" type="button" on:click=move |_| { m.quick_new_list_open.set(false); m.new_list_text.set(String::new()); }>
+                                        "Cancel"
+                                    </button></div>
+                                }.into_any()
+                            } else { view! { <button class="quick-new-list-button" type="button" on:click=move |_| { m.new_list_text.set("New List".into()); m.quick_new_list_open.set(true); if let Some(window) = web_sys::window() { let focus_window = window.clone(); let callback = Closure::once_into_js(move || { if let Some(document) = focus_window.document() { if let Ok(Some(input)) = document.query_selector(".quick-new-list-input") { if let Some(element) = input.dyn_ref::<web_sys::HtmlInputElement>() { let _ = element.focus(); let _ = element.select(); } } } }); let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0); } }><Plus size=18 />"New List"</button><p>"Create a list without leaving the board."</p> }.into_any() }}
                         </div>
                     </div>
                 }.into_any()
@@ -2747,26 +2754,6 @@ async fn add_list_flow(m: AppModel, board_id: i64, name: String) {
             m.move_notice
                 .set(Some(crate::app::MoveNotice { board_id, list_id }));
             refresh_board(m).await;
-            // The quick end-of-board action creates a predictable placeholder
-            // name, then opens the normal inline rename input and selects it.
-            if name == "New List" {
-                m.rename_text.set(name);
-                m.rename_target.set(Some(RenameTarget::List(list_id)));
-                if let Some(window) = web_sys::window() {
-                    let focus_window = window.clone();
-                    let callback = Closure::once_into_js(move || {
-                        if let Some(document) = focus_window.document() {
-                            if let Ok(Some(input)) = document.query_selector(".list-head input.rename") {
-                                if let Some(element) = input.dyn_ref::<web_sys::HtmlInputElement>() {
-                                    let _ = element.focus();
-                                    let _ = element.select();
-                                }
-                            }
-                        }
-                    });
-                    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0);
-                }
-            }
             crate::ipc::dbg_log(&format!("add_list applied board={board_id}")).await;
         }
         Err(e) => set_status(m, format!("could not add list: {e}")),

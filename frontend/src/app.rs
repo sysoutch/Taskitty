@@ -260,6 +260,9 @@ pub struct AppModel {
     pub suppress_card_click: RwSignal<bool>,
     /// Draft text for the "New list" input in the board header.
     pub new_list_text: RwSignal<String>,
+    /// Whether the end-of-board list-shaped draft is open. It is intentionally
+    /// UI-only until the user confirms a name.
+    pub quick_new_list_open: RwSignal<bool>,
     /// Inline rename target (board or list id, tagged by kind — see [`RenameTarget`]) + current text; None = idle.
     pub rename_target: RwSignal<Option<RenameTarget>>,
     pub rename_text: RwSignal<String>,
@@ -3192,6 +3195,7 @@ pub fn App() -> impl IntoView {
         board_pan_viewport: RwSignal::new(None),
         suppress_card_click: RwSignal::new(false),
         new_list_text: RwSignal::new(String::new()),
+        quick_new_list_open: RwSignal::new(false),
         rename_target: RwSignal::new(None),
         rename_text: RwSignal::new(String::new()),
         editing: RwSignal::new(None),

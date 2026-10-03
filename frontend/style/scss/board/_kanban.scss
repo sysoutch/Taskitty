@@ -260,6 +260,10 @@
     text-align: center;
 }
 
+.quick-new-list-input { width: 100%; }
+.quick-new-list-actions { display: flex; gap: 7px; }
+.quick-new-list-actions .btn { flex: 1; }
+
 /* Four cards fit in a tall board but not after the app window is shortened.
    Keep that boundary case compact until it actually needs scroll room. */
 .list-scroll-candidate .cards-scrollbar {
