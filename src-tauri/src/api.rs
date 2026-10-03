@@ -2061,6 +2061,10 @@ fn build_companion_router(state: ApiState) -> Router {
         .route("/v1/lists/{id}/tasks", post(list_tasks))
         .route("/v1/tasks", post(create_task))
         .route("/v1/tasks/{id}", post(task_detail).patch(edit_task).delete(delete_task))
+        // Paired devices may attach a bounded file to an existing task. The
+        // handler reuses the same authorization, registered-workspace and
+        // 20 MiB decoded-byte checks as the loopback API.
+        .route("/v1/tasks/{id}/attachments", post(attach_task))
         .route("/v1/tasks/{id}/comments", post(create_comment))
         .route("/v1/comments/{id}", patch(edit_comment).delete(delete_comment))
         .route("/v1/tasks/{id}/move", post(move_task_api))
