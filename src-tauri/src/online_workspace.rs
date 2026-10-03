@@ -234,7 +234,12 @@ fn client() -> Result<Client, String> {
 async fn response<T: serde::de::DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T, String> {
     let response = request.send().await.map_err(|error| format!("shared service is unreachable: {error}"))?;
     let status = response.status();
+    let retry_after = response.headers().get(reqwest::header::RETRY_AFTER).and_then(|value| value.to_str().ok()).and_then(|value| value.parse::<u64>().ok());
     let body = response.text().await.map_err(|error| format!("could not read shared service response: {error}"))?;
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let wait = retry_after.map(|seconds| format!(" Retry after {seconds} seconds.")).unwrap_or_else(|| " Retry later; no delay was provided.".into());
+        return Err(format!("shared service is rate-limiting this request.{wait}"));
+    }
     if !status.is_success() { return Err(format!("shared service returned {status}: {}", body.chars().take(300).collect::<String>())); }
     serde_json::from_str(&body).map_err(|error| format!("shared service returned invalid JSON: {error}"))
 }
