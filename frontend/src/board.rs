@@ -15,7 +15,7 @@ use js_sys::{Array, Float32Array, Function, Object, Promise, Reflect};
 use leptos::prelude::*;
 use lucide_leptos::{
     Check, Copy, Download, EllipsisVertical, Eye, FileText, GitMerge, ListX, MessageSquare, Mic,
-    Pause, Play, Search, Send, SquareCheckBig, Star, Tags, Trash2, X,
+    Pause, Play, Plus, Search, Send, SquareCheckBig, Star, Tags, Trash2, X,
 };
 use std::sync::Arc;
 use taskitty_model::{Board, Tag, Task};
@@ -2352,6 +2352,14 @@ pub fn BoardArea(m: AppModel) -> impl IntoView {
                         // mounted windows against the live scrollers and measure freshly mounted rows.
                         {move || { let _f = m.card_filter.get(); let _v = m.visible_lists.get(); let _s = m.column_space.get(); schedule_card_window_update(m); view! {} }}
                         <For each=move || column_list_keys(m.clone()) key=|id: &i64| *id children=move |lid: i64| ListView(m.clone(), lid) />
+                        <div class="list quick-new-list" aria-label="Add a new list">
+                            <button class="quick-new-list-button" type="button" on:click=move |_| {
+                                let m2 = m.clone();
+                                let board_id = m.selected.get_untracked();
+                                leptos::task::spawn_local(async move { add_list_flow(m2, board_id, "New List".into()).await; });
+                            }><Plus size=18 />"New List"</button>
+                            <p>"Create a list and rename it right away."</p>
+                        </div>
                     </div>
                 }.into_any()
             } else {
@@ -2730,7 +2738,7 @@ fn board_html(board: &Board) -> String {
 
 async fn add_list_flow(m: AppModel, board_id: i64, name: String) {
     crate::ipc::dbg_log(&format!("add_list start board={board_id} name={name:?}")).await;
-    match crate::ipc::add_list(board_id, name).await {
+    match crate::ipc::add_list(board_id, name.clone()).await {
         Ok(list_id) => {
             set_status(m, "List added");
             // Offer a "Go there…" jump to the new list (card 150), like card moves.
@@ -2739,6 +2747,26 @@ async fn add_list_flow(m: AppModel, board_id: i64, name: String) {
             m.move_notice
                 .set(Some(crate::app::MoveNotice { board_id, list_id }));
             refresh_board(m).await;
+            // The quick end-of-board action creates a predictable placeholder
+            // name, then opens the normal inline rename input and selects it.
+            if name == "New List" {
+                m.rename_text.set(name);
+                m.rename_target.set(Some(RenameTarget::List(list_id)));
+                if let Some(window) = web_sys::window() {
+                    let focus_window = window.clone();
+                    let callback = Closure::once_into_js(move || {
+                        if let Some(document) = focus_window.document() {
+                            if let Ok(Some(input)) = document.query_selector(".list-head input.rename") {
+                                if let Some(element) = input.dyn_ref::<web_sys::HtmlInputElement>() {
+                                    let _ = element.focus();
+                                    let _ = element.select();
+                                }
+                            }
+                        }
+                    });
+                    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0);
+                }
+            }
             crate::ipc::dbg_log(&format!("add_list applied board={board_id}")).await;
         }
         Err(e) => set_status(m, format!("could not add list: {e}")),
