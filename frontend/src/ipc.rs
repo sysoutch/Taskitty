@@ -626,6 +626,8 @@ pub struct CompanionStatus {
     pub port: u16,
     /// LAN URL phones connect to once the endpoint is enabled and the server runs.
     pub url: String,
+    #[serde(default)]
+    pub tls_fingerprint: Option<String>,
     /// One-time pairing code currently on offer (display form), if any.
     #[serde(default)]
     pub pairing_code: Option<String>,

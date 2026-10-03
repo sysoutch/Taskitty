@@ -19,6 +19,7 @@ use axum::{
     Json, Router,
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use sha2::{Digest, Sha256};
 use getrandom::fill;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -1509,6 +1510,17 @@ struct CompanionFile {
     pairing: Option<PairingSession>,
     #[serde(default)]
     devices: Vec<CompanionDevice>,
+}
+
+/// SHA-256 of the leaf certificate DER, formatted for a human to compare while
+/// pairing. This is public certificate identity, never a key or device token.
+pub fn companion_tls_fingerprint(cert_path: &str) -> Result<String, String> {
+    use std::io::BufReader;
+    let mut reader = BufReader::new(std::fs::File::open(cert_path).map_err(|e| format!("cannot open TLS certificate {cert_path}: {e}"))?);
+    let cert = rustls_pemfile::certs(&mut reader).next()
+        .ok_or_else(|| format!("no certificates found in {cert_path}"))?
+        .map_err(|e| format!("invalid PEM certificate in {cert_path}: {e}"))?;
+    Ok(Sha256::digest(cert.as_ref()).iter().map(|byte| format!("{byte:02X}")).collect::<Vec<_>>().join(":"))
 }
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]

@@ -4326,6 +4326,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
         bind_address: String::new(),
         port: 0,
         url: String::new(),
+        tls_fingerprint: None,
         pairing_code: None,
         qr_svg: None,
         devices: Vec::new(),
@@ -5096,6 +5097,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                         Some(code) => view! { <div class="companion-pairing-active">
                                             <div class="companion-qr" inner_html=move || companion.get().qr_svg.clone().unwrap_or_default() />
                                             <div><span>"PAIRING CODE"</span><strong class="companion-code">{code}</strong><p class="muted">"Scan the QR or type the code in Taskitty on your phone. The code is single-use and never shown again."</p></div>
+                                            {move || companion.get().tls_fingerprint.clone().map(|fingerprint| view! { <div><span>"TLS FINGERPRINT"</span><strong class="companion-code">{fingerprint}</strong><p class="muted">"Copy this value into Android to pin this desktop certificate."</p></div> })}
                                             <button class="btn" type="button" disabled=move || companion_busy.get() on:click=move |_| { companion_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::companion_pairing_cancel().await { Ok(s) => companion.set(s), Err(e) => set_status(m, format!("could not cancel pairing: {e}")), } companion_busy.set(false); }); }>"Cancel pairing"</button>
                                         </div> }.into_any(),
                                     }}

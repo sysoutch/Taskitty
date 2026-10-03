@@ -2069,6 +2069,9 @@ pub struct CompanionStatus {
     pub port: u16,
     /// URL phones connect to once the endpoint is enabled and the server runs.
     pub url: String,
+    /// SHA-256 leaf-certificate fingerprint in TLS mode. Android pins this
+    /// certificate per companion instead of trusting every user-installed CA.
+    pub tls_fingerprint: Option<String>,
     /// One-time pairing code currently on offer (display form), if any.
     pub pairing_code: Option<String>,
     /// QR SVG encoding the pairing URL; present while a code is on offer.
@@ -2109,6 +2112,9 @@ fn companion_status_inner() -> Result<CompanionStatus, String> {
     let mode = config.mode().to_string();
     let scheme = if mode == "tls" { "https" } else { "http" };
     let url = companion_endpoint_url(scheme, &config.bind_address, config.port);
+    let tls_fingerprint = config.tls().ok().flatten()
+        .map(|tls| crate::api::companion_tls_fingerprint(&tls.cert_path))
+        .transpose()?;
     let (pairing_code, qr_svg) = match &code {
         Some(raw) => (Some(display_pairing_code(raw)), crate::api::pairing_qr_svg(&url, raw).ok()),
         None => (None, None),
@@ -2116,7 +2122,7 @@ fn companion_status_inner() -> Result<CompanionStatus, String> {
     let devices = store.list_devices()?.into_iter().map(|d| CompanionDeviceView {
         id: d.id, name: d.name, created_at: d.created_at, last_seen_at: d.last_seen_at,
     }).collect();
-    Ok(CompanionStatus { enabled: config.enabled, mode, bind_address: config.bind_address, port: config.port, url, pairing_code, qr_svg, devices })
+    Ok(CompanionStatus { enabled: config.enabled, mode, bind_address: config.bind_address, port: config.port, url, tls_fingerprint, pairing_code, qr_svg, devices })
 }
 
 /// Current state of the opt-in Android companion endpoint (task 194).
