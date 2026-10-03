@@ -124,6 +124,19 @@ fn list_boards(state: State<'_, AppState>) -> Result<Vec<Board>, String> {
     with_db(&state, |conn| query::list_boards(conn)).map_err(|e| e.to_string())
 }
 
+/// A cheap workspace-wide change marker for the desktop's idle-board refresh.
+#[tauri::command]
+fn workspace_activity_stamp(state: State<'_, AppState>) -> Result<String, String> {
+    with_db(&state, |conn| {
+        conn.query_row(
+            "SELECT COALESCE(MAX(last_activity_datetime), '') FROM card WHERE deleted = 0",
+            [],
+            |row| row.get(0),
+        )
+    })
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn open_board(board_id: i64, state: State<'_, AppState>) -> Result<Board, String> {
     eprintln!("[debug ipc] open_board board_id={board_id}");
@@ -2181,7 +2194,7 @@ pub fn run() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             dbg_log,
-            list_boards, open_board, board_lists, list_page, task_detail, task_for_comment, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, save_board_auto_assign_tags, save_board_color_cards_by_first_tag, remove_board,
+            list_boards, workspace_activity_stamp, open_board, board_lists, list_page, task_detail, task_for_comment, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, save_board_auto_assign_tags, save_board_color_cards_by_first_tag, remove_board,
             list_notes, create_note, save_note, remove_note,
             list_mindmap_thoughts, create_mindmap_thought, save_mindmap_thought, remove_mindmap_thought,
             load_flow_chart, save_flow_chart,

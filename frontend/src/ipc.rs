@@ -156,6 +156,15 @@ pub async fn list_boards() -> Result<Vec<Board>, String> {
     invoke("list_boards", Map::new()).await
 }
 
+/// Latest task activity in the active workspace. Desktop-only callers use this
+/// cheap marker to notice MCP/API changes while the board is idle.
+pub async fn workspace_activity_stamp() -> Result<String, String> {
+    if !is_tauri() {
+        return Ok(String::new());
+    }
+    invoke("workspace_activity_stamp", Map::new()).await
+}
+
 /// `open_board(boardId)` → the full board graph (lists → tasks → ...). Kept for
 /// small boards and diagnostics; the UI normally opens lazily below. In browser
 /// mode this resolves through the lists endpoint — same board row (description,

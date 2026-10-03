@@ -3580,6 +3580,36 @@ pub fn App() -> impl IntoView {
         }
     });
 
+    // MCP/API writes share this SQLite workspace but do not run through the
+    // desktop's reactive signals. Poll only an inexpensive activity marker,
+    // only while Boards is idle, then refresh the bounded board data if it
+    // changed. An open editor is deliberately excluded: its save guard reports
+    // a conflict rather than replacing an in-progress draft.
+    if crate::ipc::is_tauri() {
+        let observed = RwSignal::new(String::new());
+        if let Some(window) = web_sys::window() {
+            let callback = Closure::wrap(Box::new(move || {
+                if m.active_view.get_untracked() != MainView::Boards || m.editing.get_untracked().is_some() {
+                    return;
+                }
+                leptos::task::spawn_local(async move {
+                    let Ok(stamp) = crate::ipc::workspace_activity_stamp().await else { return; };
+                    let prior = observed.get_untracked();
+                    if prior.is_empty() {
+                        observed.set(stamp);
+                    } else if stamp != prior {
+                        observed.set(stamp);
+                        let _ = refresh_boards(m).await;
+                        refresh_board(m).await;
+                        set_status(m, "Board refreshed after an external Taskitty change");
+                    }
+                });
+            }) as Box<dyn FnMut()>);
+            let _ = window.set_interval_with_callback_and_timeout_and_arguments_0(callback.as_ref().unchecked_ref(), 3_000);
+            callback.forget();
+        }
+    }
+
     if crate::ipc::is_tauri() {
         // Workspace-wide data (Unity loads milestones/members for the whole app).
         leptos::task::spawn_local(async move {
