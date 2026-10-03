@@ -8271,6 +8271,17 @@ select.sr-only {
   margin: 9px 0 2px;
 }
 
+.blog-credential-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.blog-credential-actions .btn {
+  flex: 1 1 150px;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;

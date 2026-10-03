@@ -25,6 +25,21 @@ use crate::backend::{
     delete as browser_delete, get as browser_get, post as browser_post, put as browser_put,
 };
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlogCredentialStatus {
+    pub username: Option<String>,
+    pub has_application_password: bool,
+    pub remember_mode: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedBlogCredentials {
+    pub username: String,
+    pub application_password: Option<String>,
+}
+
 /// Converts a `serde_json` value into the matching JS value. Tauri's invoke
 /// expects its arguments as a plain JSON object in the payload.
 fn to_js(v: &Value) -> JsValue {
@@ -1674,6 +1689,28 @@ pub async fn forget_workspace(path: String) -> Result<(), String> {
 /// `list_workspace_groups()` → named groups in registry order.
 pub async fn online_service_settings() -> Result<OnlineServiceSettings, String> {
     invoke("online_service_settings", Map::new()).await
+}
+
+pub async fn blog_credential_status(endpoint: String) -> Result<BlogCredentialStatus, String> {
+    invoke("blog_credential_status", one("endpoint", Value::String(endpoint))).await
+}
+
+pub async fn load_blog_credentials(endpoint: String) -> Result<Option<LoadedBlogCredentials>, String> {
+    invoke("load_blog_credentials", one("endpoint", Value::String(endpoint))).await
+}
+
+pub async fn save_blog_credentials(
+    endpoint: String,
+    username: String,
+    application_password: String,
+    remember_mode: String,
+) -> Result<BlogCredentialStatus, String> {
+    let mut args = Map::new();
+    args.insert("endpoint".into(), Value::String(endpoint));
+    args.insert("username".into(), Value::String(username));
+    args.insert("applicationPassword".into(), Value::String(application_password));
+    args.insert("rememberMode".into(), Value::String(remember_mode));
+    invoke("save_blog_credentials", args).await
 }
 
 pub async fn save_online_service_settings(
