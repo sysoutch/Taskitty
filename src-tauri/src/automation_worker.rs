@@ -3,7 +3,7 @@
 use std::{fs, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Mutex, OnceLock}, time::{SystemTime, UNIX_EPOCH}};
 use serde::{Deserialize, Serialize};
 use taskitty_model::Task;
-use crate::{api, db::AppDb, query, workspace};
+use crate::{api, db::AppDb, mutate, query, workspace};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -109,6 +109,15 @@ pub fn start(requested: Option<i64>, prompt_override: Option<String>) -> Result<
     let mut state = status_lock().lock().unwrap_or_else(|e| e.into_inner());
     if state.running { return Err("Cline is already working on a task.".into()); }
     let selected = task(&cfg, requested)?;
+    // Starting an LLM run is a workflow transition in its own right. Mark the
+    // chosen task Doing before exposing the worker as running, but never toggle
+    // an already-Doing card back to idle. The existing mutation also applies
+    // any board routing configured for the Doing flag.
+    if !selected.doing {
+        let db = AppDb::open(Path::new(&cfg.workspace)).map_err(|e| e.to_string())?;
+        db.with_conn(|conn| mutate::toggle_card_flag(conn, selected.id, mutate::CardFlag::Doing))
+            .map_err(|e| e.to_string())?;
+    }
     fs::create_dir_all(workspace::data_dir()).map_err(|e| e.to_string())?;
     let lock = fs::OpenOptions::new().read(true).write(true).create(true)
         .open(workspace::data_dir().join("automation-worker.lock")).map_err(|e| e.to_string())?;
