@@ -1560,6 +1560,61 @@ input.rename {
   max-height: 100%;
 }
 
+/* Compact end-of-board creation affordance: list-shaped, but never a tall
+   empty column merely because the board viewport is tall. */
+.list.quick-new-list {
+  align-self: flex-start;
+  height: auto;
+  min-height: 0;
+  padding: 11px;
+  gap: 7px;
+  border-style: dashed;
+  border-top-color: var(--accent);
+  background: color-mix(in srgb, var(--list-bg) 84%, var(--accent) 16%);
+}
+
+.quick-new-list-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid color-mix(in srgb, var(--accent) 52%, var(--line));
+  border-radius: 8px;
+  color: var(--accent-ink);
+  background: var(--surface-raised);
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.quick-new-list-button:hover,
+.quick-new-list-button:focus-visible {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+.quick-new-list p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.quick-new-list-input {
+  width: 100%;
+}
+
+.quick-new-list-actions {
+  display: flex;
+  gap: 7px;
+}
+
+.quick-new-list-actions .btn {
+  flex: 1;
+}
+
 /* Four cards fit in a tall board but not after the app window is shortened.
    Keep that boundary case compact until it actually needs scroll room. */
 .list-scroll-candidate .cards-scrollbar {
