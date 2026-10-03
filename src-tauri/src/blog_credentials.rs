@@ -36,8 +36,11 @@ struct SavedBlogCredentials {
 fn endpoint_key(endpoint: &str) -> Result<String, String> {
     let mut url = Url::parse(endpoint.trim())
         .map_err(|_| "blog posts endpoint is not a valid URL".to_string())?;
-    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+    if url.host_str().is_none() {
         return Err("blog posts endpoint must be an http(s) URL".into());
+    }
+    if url.scheme() != "https" && !(url.scheme() == "http" && matches!(url.host_str(), Some("localhost") | Some("127.0.0.1"))) {
+        return Err("saved blog credentials require HTTPS (HTTP is allowed only for localhost development)".into());
     }
     if !url.username().is_empty() || url.password().is_some() {
         return Err("put blog credentials in the username and password fields, not in the endpoint URL".into());
@@ -153,6 +156,7 @@ mod tests {
     #[test]
     fn endpoint_key_rejects_embedded_credentials_and_removes_fragments() {
         assert!(endpoint_key("https://name:secret@example.com/api/posts").is_err());
+        assert!(endpoint_key("http://example.com/api/posts").is_err());
         assert_eq!(endpoint_key("https://example.com/api/posts#compose").unwrap(), "https://example.com/api/posts");
     }
 
