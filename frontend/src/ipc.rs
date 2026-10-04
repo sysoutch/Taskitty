@@ -1499,19 +1499,22 @@ pub async fn remove_note(note_id: i64) -> Result<(), String> {
 pub async fn list_mindmap_thoughts() -> Result<Vec<MindMapThought>, String> {
     invoke("list_mindmap_thoughts", Map::new()).await
 }
-pub async fn create_mindmap_thought(title: String, body: Option<String>) -> Result<i64, String> {
+pub async fn create_mindmap_thought(title: String, body: Option<String>, x: f64, y: f64) -> Result<i64, String> {
     let mut args = one("title", Value::String(title));
     args.insert("body".into(), body.map_or(Value::Null, Value::String));
+    args.insert("x".into(), serde_json::json!(x)); args.insert("y".into(), serde_json::json!(y));
     invoke("create_mindmap_thought", args).await
 }
 pub async fn save_mindmap_thought(
     thought_id: i64,
     title: String,
     body: Option<String>,
+    parent_id: Option<i64>, x: f64, y: f64,
 ) -> Result<(), String> {
     let mut args = one("thoughtId", serde_json::json!(thought_id));
     args.insert("title".into(), Value::String(title));
     args.insert("body".into(), body.map_or(Value::Null, Value::String));
+    args.insert("parentId".into(), serde_json::json!(parent_id)); args.insert("x".into(), serde_json::json!(x)); args.insert("y".into(), serde_json::json!(y));
     invoke("save_mindmap_thought", args).await
 }
 pub async fn remove_mindmap_thought(thought_id: i64) -> Result<(), String> {

@@ -26,8 +26,8 @@ pub fn list_notes(conn: &Connection) -> Result<Vec<Note>, Error> {
 /// never leak into the Notes view. Creation order is preserved — unlike notes,
 /// which list newest first — because the canvas reads top-to-bottom like a map.
 pub fn list_mindmap_thoughts(conn: &Connection) -> Result<Vec<MindMapThought>, Error> {
-    let mut statement = conn.prepare("SELECT id, title, body FROM mindmap_thought ORDER BY rowid ASC")?;
-    let rows = statement.query_map([], |row| Ok(MindMapThought { id: row.get(0)?, title: str_(row, 1)?, body: opt_str(row, 2)? }))?;
+    let mut statement = conn.prepare("SELECT id, title, body, parent_id, x, y FROM mindmap_thought ORDER BY rowid ASC")?;
+    let rows = statement.query_map([], |row| Ok(MindMapThought { id: row.get(0)?, title: str_(row, 1)?, body: opt_str(row, 2)?, parent_id: row.get(3)?, x: row.get(4)?, y: row.get(5)? }))?;
     rows.collect()
 }
 

@@ -38,6 +38,8 @@ pub fn MindMapArea(m: crate::app::AppModel) -> impl IntoView {
                 Ok(_) => match crate::ipc::create_mindmap_thought(
                     DEMO_TITLE.into(),
                     Some(DEMO_BODY.into()),
+                    342.0,
+                    238.0,
                 )
                 .await
                 {
@@ -46,6 +48,9 @@ pub fn MindMapArea(m: crate::app::AppModel) -> impl IntoView {
                             id,
                             title: DEMO_TITLE.into(),
                             body: Some(DEMO_BODY.into()),
+                            parent_id: None,
+                            x: 342.0,
+                            y: 238.0,
                         }]);
                         load_selected.set(Some(id));
                     }
@@ -136,13 +141,19 @@ fn add_thought(
     set_dirty: WriteSignal<bool>,
 ) {
     spawn_local(async move {
-        match crate::ipc::create_mindmap_thought("New thought".into(), None).await {
+        let index = thoughts.get().len() as f64;
+        let x = 72.0 + (index % 3.0) * 270.0;
+        let y = 110.0 + (index / 3.0).floor() * 190.0;
+        match crate::ipc::create_mindmap_thought("New thought".into(), None, x, y).await {
             Ok(id) => {
                 thoughts.update(|items| {
                     items.push(MindMapThought {
                         id,
                         title: "New thought".into(),
                         body: None,
+                        parent_id: None,
+                        x,
+                        y,
                     })
                 });
                 selected.set(Some(id));
@@ -172,6 +183,9 @@ fn save_thought(
             t.id,
             t.title.clone(),
             t.body.filter(|b| !b.is_empty()),
+            t.parent_id,
+            t.x,
+            t.y,
         )
         .await
         {

@@ -30,6 +30,7 @@ impl AppDb {
         migrate_card_attachments(&conn)?;
         migrate_board_auto_assign_tags(&conn)?;
         migrate_board_color_cards_by_first_tag(&conn)?;
+        migrate_mindmap_thought_layout(&conn)?;
         Ok(Self { path: path.to_path_buf(), conn: Mutex::new(conn) })
     }
 
@@ -118,6 +119,21 @@ fn migrate_board_color_cards_by_first_tag(conn: &Connection) -> Result<(), rusql
         return Ok(());
     }
     conn.execute_batch("ALTER TABLE board ADD COLUMN colorCardsByFirstTag BOOLEAN DEFAULT 0")?;
+    Ok(())
+}
+
+fn migrate_mindmap_thought_layout(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let has_x: i64 = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('mindmap_thought') WHERE name = 'x'", [], |r| r.get(0))?;
+    if has_x > 0 { return Ok(()); }
+    conn.execute_batch("ALTER TABLE mindmap_thought ADD COLUMN parent_id INTEGER; ALTER TABLE mindmap_thought ADD COLUMN x REAL NOT NULL DEFAULT 0; ALTER TABLE mindmap_thought ADD COLUMN y REAL NOT NULL DEFAULT 0;")?;
+    let ids: Vec<i64> = {
+        let mut st = conn.prepare("SELECT id FROM mindmap_thought ORDER BY rowid ASC")?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for (index, id) in ids.into_iter().enumerate() {
+        conn.execute("UPDATE mindmap_thought SET x = ?, y = ? WHERE id = ?", params![72.0 + (index % 3) as f64 * 270.0, 110.0 + (index / 3) as f64 * 190.0, id])?;
+    }
     Ok(())
 }
 

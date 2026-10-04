@@ -303,13 +303,13 @@ fn list_mindmap_thoughts(state: State<'_, AppState>) -> Result<Vec<MindMapThough
 }
 
 #[tauri::command]
-fn create_mindmap_thought(title: String, body: Option<String>, state: State<'_, AppState>) -> Result<i64, String> {
-    with_db(&state, |conn| mutate::create_mindmap_thought(conn, &title, body.as_deref())).map_err(|e| e.to_string())
+fn create_mindmap_thought(title: String, body: Option<String>, x: f64, y: f64, state: State<'_, AppState>) -> Result<i64, String> {
+    with_db(&state, |conn| mutate::create_mindmap_thought(conn, &title, body.as_deref(), x, y)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn save_mindmap_thought(thought_id: i64, title: String, body: Option<String>, state: State<'_, AppState>) -> Result<(), String> {
-    with_db(&state, |conn| mutate::save_mindmap_thought(conn, thought_id, &title, body.as_deref())).map_err(|e| e.to_string())
+fn save_mindmap_thought(thought_id: i64, title: String, body: Option<String>, parent_id: Option<i64>, x: f64, y: f64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db(&state, |conn| mutate::save_mindmap_thought(conn, thought_id, &title, body.as_deref(), parent_id, x, y)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -3556,19 +3556,20 @@ mod compatibility_tests {
         assert_eq!(has_table, 1);
         assert!(dbh.with_conn(|c| query::list_mindmap_thoughts(c)).unwrap().is_empty());
 
-        let id = dbh.with_conn(|c| mutate::create_mindmap_thought(c, "Central idea", Some("Start collecting thoughts here."))).unwrap();
-        let second = dbh.with_conn(|c| mutate::create_mindmap_thought(c, "Side branch", None)).unwrap();
+        let id = dbh.with_conn(|c| mutate::create_mindmap_thought(c, "Central idea", Some("Start collecting thoughts here."), 42.0, 84.0)).unwrap();
+        let second = dbh.with_conn(|c| mutate::create_mindmap_thought(c, "Side branch", None, 168.0, 84.0)).unwrap();
 
         // Creation order is preserved (rowid ASC), unlike notes which list newest first.
         let thoughts = dbh.with_conn(|c| query::list_mindmap_thoughts(c)).unwrap();
         assert_eq!(thoughts.len(), 2);
         assert_eq!(thoughts[0].id, id);
-        assert_eq!(thoughts[1], MindMapThought { id: second, title: "Side branch".into(), body: None });
+        assert_eq!(thoughts[1], MindMapThought { id: second, title: "Side branch".into(), body: None, parent_id: None, x: 168.0, y: 84.0 });
 
-        dbh.with_conn(|c| mutate::save_mindmap_thought(c, id, "Refined idea", Some("Sharper."))).unwrap();
+        dbh.with_conn(|c| mutate::save_mindmap_thought(c, id, "Refined idea", Some("Sharper."), Some(second), 96.0, 128.0)).unwrap();
         let updated = &dbh.with_conn(|c| query::list_mindmap_thoughts(c)).unwrap()[0];
         assert_eq!(updated.title, "Refined idea");
         assert_eq!(updated.body.as_deref(), Some("Sharper."));
+        assert_eq!(updated.parent_id, Some(second));
 
         dbh.with_conn(|c| mutate::remove_mindmap_thought(c, id)).unwrap();
         let remaining = dbh.with_conn(|c| query::list_mindmap_thoughts(c)).unwrap();

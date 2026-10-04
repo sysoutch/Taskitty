@@ -96,13 +96,14 @@ pub fn remove_note(conn: &Connection, id: i64) -> Result<(), Error> {
 
 /// Creates a thought and returns its new row id (the UI seeds the demo content
 /// through this path on first load of an empty map).
-pub fn create_mindmap_thought(conn: &Connection, title: &str, body: Option<&str>) -> Result<i64, Error> {
-    conn.execute("INSERT INTO mindmap_thought (title, body) VALUES (?, ?)", params![title, body])?;
+pub fn create_mindmap_thought(conn: &Connection, title: &str, body: Option<&str>, x: f64, y: f64) -> Result<i64, Error> {
+    conn.execute("INSERT INTO mindmap_thought (title, body, x, y) VALUES (?, ?, ?, ?)", params![title, body, x, y])?;
     Ok(conn.last_insert_rowid())
 }
 
-pub fn save_mindmap_thought(conn: &Connection, id: i64, title: &str, body: Option<&str>) -> Result<(), Error> {
-    conn.execute("UPDATE mindmap_thought SET title = ?, body = ? WHERE id = ?", params![title, body, id]).map(|_| ())
+pub fn save_mindmap_thought(conn: &Connection, id: i64, title: &str, body: Option<&str>, parent_id: Option<i64>, x: f64, y: f64) -> Result<(), Error> {
+    if parent_id == Some(id) || parent_id.is_some_and(|parent| conn.query_row("SELECT EXISTS(SELECT 1 FROM mindmap_thought WHERE id = ?)", params![parent], |row| row.get::<_, bool>(0)).map(|exists| !exists).unwrap_or(true)) { return Err(Error::QueryReturnedNoRows); }
+    conn.execute("UPDATE mindmap_thought SET title = ?, body = ?, parent_id = ?, x = ?, y = ? WHERE id = ?", params![title, body, parent_id, x, y, id]).map(|_| ())
 }
 
 pub fn remove_mindmap_thought(conn: &Connection, id: i64) -> Result<(), Error> {
