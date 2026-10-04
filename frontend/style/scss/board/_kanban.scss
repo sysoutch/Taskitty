@@ -1,3 +1,4 @@
+@use "../base/view-header" as header;
 /* Main board */
 .board {
     flex: 1;
@@ -9,13 +10,8 @@
 }
 
 .board-header {
-    min-height: 112px;
-    display: flex;
+    @include header.frame;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 24px;
-    padding: 22px 30px;
-    border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
 .board-title-block {
@@ -29,11 +25,8 @@
 }
 
 .board-title-row h2 {
-    margin: 0;
-    color: var(--shell-text);
-    font-size: 26px;
+    @include header.title;
     line-height: 1.2;
-    letter-spacing: -.035em;
 }
 
 .star-btn {
@@ -44,9 +37,7 @@
 }
 
 .board-title-block p {
-    margin: 8px 0 0;
-    color: var(--shell-soft);
-    font-size: 13px;
+    @include header.description;
 }
 
 .board-summary {

@@ -1,3 +1,4 @@
+@use "../base/view-header" as header;
 .blog-view {
     flex: 1;
     min-width: 0;
@@ -6,13 +7,7 @@
 }
 
 .blog-head {
-    min-height: 112px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 18px;
-    padding: 22px 30px;
-    border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
+    @include header.frame;
 }
 
 .blog-view h2 {
@@ -22,14 +17,12 @@
 }
 
 .blog-head h2 {
-    margin: 4px 0 0;
-    letter-spacing: -.035em;
+    @include header.title;
 }
 
 .blog-head p {
     max-width: 720px;
-    margin: 7px 0 0;
-    color: var(--shell-soft);
+    @include header.description;
 }
 
 .blog-head-meta {

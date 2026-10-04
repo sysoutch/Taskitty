@@ -1,0 +1,27 @@
+// The single visual contract for every top-level Taskitty view header. Views
+// may add only content/layout exceptions after including this mixin.
+@mixin frame {
+  min-height: 112px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 22px 30px;
+  background: var(--surface);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
+}
+
+@mixin title {
+  margin: 0;
+  color: var(--shell-text);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -.035em;
+}
+
+@mixin description {
+  margin: 7px 0 0;
+  color: var(--shell-soft);
+  font-size: 13px;
+}

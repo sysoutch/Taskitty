@@ -6,14 +6,30 @@
   .cal-head,
   .ms-head,
   .rep-head,
-  .notes-head {
+  .notes-head,
+  .ws-head,
+  .blog-head,
+  .settings-head,
+  .mind-map-head,
+  .flow-editor-head,
+  .outlook-head {
     padding-left: 30px;
     padding-right: 30px;
   }
 }
 
 @media (max-width:1200px) {
-  .board-header {
+  .board-header,
+  .cal-head,
+  .ms-head,
+  .rep-head,
+  .notes-head,
+  .ws-head,
+  .blog-head,
+  .settings-head,
+  .mind-map-head,
+  .flow-editor-head,
+  .outlook-head {
     min-height: 0;
     align-items: center;
     flex-wrap: wrap;
@@ -63,17 +79,6 @@
     padding: 0 0 2px;
   }
 
-  .cal-head,
-  .ms-head,
-  .rep-head,
-  .notes-head,
-  .blog-head {
-    min-height: 0;
-    flex-wrap: wrap;
-    gap: 10px 14px;
-    padding: 14px 18px;
-  }
-
   .cal-head>div:first-child,
   .ms-head>div:first-child,
   .rep-head>div:first-child,
@@ -96,13 +101,6 @@
     order: 3;
   }
 
-  .ws-head {
-    min-height: 0;
-    flex-wrap: wrap;
-    gap: 10px 14px;
-    padding: 14px 18px;
-  }
-
   .ws-head>div {
     flex: 1 1 220px;
   }
@@ -121,7 +119,11 @@
   .rep-head,
   .notes-head,
   .ws-head,
-  .blog-head {
+  .blog-head,
+  .settings-head,
+  .mind-map-head,
+  .flow-editor-head,
+  .outlook-head {
     padding: 12px 16px;
     gap: 8px 10px;
   }
@@ -132,7 +134,11 @@
   .rep-head h2,
   .notes-head h2,
   .ws-head h3,
-  .blog-head h2 {
+  .blog-head h2,
+  .settings-head h2,
+  .mind-map-head h2,
+  .flow-title-block input,
+  .outlook-head h2 {
     font-size: 22px;
   }
 
@@ -144,7 +150,12 @@
   .cal-head p,
   .ms-head p,
   .rep-head p,
-  .notes-head p {
+  .notes-head p,
+  .blog-head p,
+  .settings-head-summary,
+  .mind-map-head p,
+  .flow-title-block p,
+  .outlook-head p {
     margin-top: 4px;
     line-height: 1.35;
   }

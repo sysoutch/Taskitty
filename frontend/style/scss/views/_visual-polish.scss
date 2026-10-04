@@ -1,3 +1,4 @@
+@use "../base/view-header" as header;
 // A quiet product-wide language for the secondary workspaces.  These rules are
 // intentionally additive: each view retains its own interaction model while
 // sharing the same visual rhythm as the board.
@@ -39,15 +40,8 @@
 }
 
 .flow-editor-head {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 22px;
-  min-height: 92px;
-  padding: 15px 22px;
-  border-bottom: 1px solid var(--line);
-  background: linear-gradient(90deg, color-mix(in srgb, var(--surface) 96%, var(--accent)), var(--surface))
+  @include header.frame;
+  flex: 0 0 auto
 }
 
 .flow-title-block {
@@ -55,24 +49,21 @@
 }
 
 .flow-title-block input {
+  @include header.title;
   display: block;
   width: min(520px, 50vw);
   height: auto;
-  margin: 2px 0 3px;
+  margin: 0;
   padding: 0;
-  color: var(--text);
   border: 0;
   outline: 0;
   background: transparent;
-  font-size: 25px;
   font-weight: 760;
-  letter-spacing: -.035em
+  line-height: 1.2
 }
 
 .flow-title-block p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 10px
+  @include header.description;
 }
 
 .flow-head-actions,
@@ -1407,27 +1398,6 @@
   box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 7%, transparent);
 }
 
-.ws-head {
-  position: relative;
-}
-
-.ws-head::after {
-  content: "WORKSPACE DIRECTORY";
-  position: absolute;
-  top: 24px;
-  right: 30px;
-  color: color-mix(in srgb, var(--accent) 72%, var(--text-soft));
-  font-size: 10px;
-  font-weight: 750;
-  letter-spacing: .11em;
-  pointer-events: none;
-}
-
-.ws-head p {
-  max-width: 510px;
-  padding-right: 170px;
-}
-
 .ws-section {
   gap: 11px;
   padding-top: 17px;
@@ -1496,16 +1466,6 @@
 .ws-entry:hover {
   border-color: color-mix(in srgb, var(--line) 74%, var(--accent));
   background: color-mix(in srgb, var(--surface-raised) 88%, var(--accent));
-}
-
-@media (max-width: 760px) {
-  .ws-head::after {
-    display: none;
-  }
-
-  .ws-head p {
-    padding-right: 0;
-  }
 }
 
 .rep-group-head,

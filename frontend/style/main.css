@@ -1357,11 +1357,13 @@ input.rename {
 .board-header {
   min-height: 112px;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 24px;
+  justify-content: space-between;
+  gap: 18px;
   padding: 22px 30px;
+  background: var(--surface);
   border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
+  flex-wrap: wrap;
 }
 
 .board-title-block {
@@ -1378,8 +1380,10 @@ input.rename {
   margin: 0;
   color: var(--shell-text);
   font-size: 26px;
+  font-weight: 700;
   line-height: 1.2;
   letter-spacing: -0.035em;
+  line-height: 1.2;
 }
 
 .star-btn {
@@ -1390,7 +1394,7 @@ input.rename {
 }
 
 .board-title-block p {
-  margin: 8px 0 0;
+  margin: 7px 0 0;
   color: var(--shell-soft);
   font-size: 13px;
 }
@@ -2978,8 +2982,10 @@ textarea {
   min-height: 112px;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 18px;
   padding: 22px 30px;
+  background: var(--surface);
   border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
@@ -2989,6 +2995,8 @@ textarea {
   margin: 0;
   color: var(--shell-text);
   font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
   letter-spacing: -0.035em;
 }
 
@@ -3917,6 +3925,7 @@ textarea {
   justify-content: space-between;
   gap: 18px;
   padding: 22px 30px;
+  background: var(--surface);
   border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
@@ -3924,6 +3933,8 @@ textarea {
   margin: 0;
   color: var(--shell-text);
   font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
   letter-spacing: -0.035em;
 }
 
@@ -4203,11 +4214,6 @@ textarea {
   }
 }
 @media (max-width: 720px) {
-  .outlook-head {
-    min-height: 0;
-    flex-wrap: wrap;
-    padding: 14px 16px;
-  }
   .outlook-summary,
   .outlook-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -6740,13 +6746,16 @@ select.sr-only {
   justify-content: space-between;
   gap: 18px;
   padding: 22px 30px;
+  background: var(--surface);
   border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
 .ws-head h3 {
-  margin: 4px 0 0;
+  margin: 0;
   color: var(--shell-text);
   font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
   letter-spacing: -0.035em;
 }
 
@@ -6922,16 +6931,6 @@ select.sr-only {
 }
 
 /* Workspace directory dashboard ------------------------------------------- */
-.ws-head {
-  min-height: 96px;
-  align-items: center;
-  padding: 20px 30px;
-}
-
-.ws-head h3 {
-  font-size: 26px;
-}
-
 .ws-overview {
   display: grid;
   grid-template-columns: minmax(130px, 0.55fr) minmax(250px, 1.4fr) minmax(170px, 0.75fr);
@@ -7352,6 +7351,7 @@ select.sr-only {
   justify-content: space-between;
   gap: 18px;
   padding: 22px 30px;
+  background: var(--surface);
   border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
@@ -7359,6 +7359,8 @@ select.sr-only {
   margin: 0;
   color: var(--shell-text);
   font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
   letter-spacing: -0.035em;
 }
 
@@ -7784,6 +7786,7 @@ select.sr-only {
   justify-content: space-between;
   gap: 18px;
   padding: 22px 30px;
+  background: var(--surface);
   border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
@@ -7794,7 +7797,11 @@ select.sr-only {
 }
 
 .blog-head h2 {
-  margin: 4px 0 0;
+  margin: 0;
+  color: var(--shell-text);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
   letter-spacing: -0.035em;
 }
 
@@ -7802,6 +7809,7 @@ select.sr-only {
   max-width: 720px;
   margin: 7px 0 0;
   color: var(--shell-soft);
+  font-size: 13px;
 }
 
 .blog-head-meta {
@@ -8702,16 +8710,24 @@ select.sr-only {
 }
 
 .settings-head {
-  flex: 0 0 auto;
   min-height: 112px;
-  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
   padding: 22px 30px;
+  background: var(--surface);
   border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
+  flex: 0 0 auto;
+  margin: 0;
 }
 
 .settings-head h2 {
-  margin: 5px 0 0;
+  margin: 0;
+  color: var(--shell-text);
   font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
   letter-spacing: -0.035em;
 }
 
@@ -9845,9 +9861,9 @@ select.sr-only {
 }
 
 .settings-head-summary {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 12px;
+  margin: 7px 0 0;
+  color: var(--shell-soft);
+  font-size: 13px;
   line-height: 1.45;
 }
 
@@ -10341,21 +10357,32 @@ select.sr-only {
 }
 
 .mind-map-head {
+  min-height: 112px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 22px 30px;
+  background: var(--surface);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
   flex: 0 0 auto;
   min-width: 0;
-  min-height: 104px;
   margin: 0;
-  padding: 20px 30px;
 }
 
 .mind-map-head h2 {
-  margin: 4px 0 0;
+  margin: 0;
+  color: var(--shell-text);
   font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
   letter-spacing: -0.035em;
 }
 
 .mind-map-head p {
   margin: 7px 0 0;
+  color: var(--shell-soft);
+  font-size: 13px;
 }
 
 .mind-workspace {
@@ -10749,15 +10776,15 @@ select.sr-only {
 }
 
 .flow-editor-head {
-  flex: 0 0 auto;
+  min-height: 112px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 22px;
-  min-height: 92px;
-  padding: 15px 22px;
-  border-bottom: 1px solid var(--line);
-  background: linear-gradient(90deg, color-mix(in srgb, var(--surface) 96%, var(--accent)), var(--surface));
+  gap: 18px;
+  padding: 22px 30px;
+  background: var(--surface);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
+  flex: 0 0 auto;
 }
 
 .flow-title-block {
@@ -10765,24 +10792,28 @@ select.sr-only {
 }
 
 .flow-title-block input {
+  margin: 0;
+  color: var(--shell-text);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.035em;
   display: block;
   width: min(520px, 50vw);
   height: auto;
-  margin: 2px 0 3px;
+  margin: 0;
   padding: 0;
-  color: var(--text);
   border: 0;
   outline: 0;
   background: transparent;
-  font-size: 25px;
   font-weight: 760;
-  letter-spacing: -0.035em;
+  line-height: 1.2;
 }
 
 .flow-title-block p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 10px;
+  margin: 7px 0 0;
+  color: var(--shell-soft);
+  font-size: 13px;
 }
 
 .flow-head-actions,
@@ -12117,27 +12148,6 @@ select.sr-only {
   box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 7%, transparent);
 }
 
-.ws-head {
-  position: relative;
-}
-
-.ws-head::after {
-  content: "WORKSPACE DIRECTORY";
-  position: absolute;
-  top: 24px;
-  right: 30px;
-  color: color-mix(in srgb, var(--accent) 72%, var(--text-soft));
-  font-size: 10px;
-  font-weight: 750;
-  letter-spacing: 0.11em;
-  pointer-events: none;
-}
-
-.ws-head p {
-  max-width: 510px;
-  padding-right: 170px;
-}
-
 .ws-section {
   gap: 11px;
   padding-top: 17px;
@@ -12208,14 +12218,6 @@ select.sr-only {
   background: color-mix(in srgb, var(--surface-raised) 88%, var(--accent));
 }
 
-@media (max-width: 760px) {
-  .ws-head::after {
-    display: none;
-  }
-  .ws-head p {
-    padding-right: 0;
-  }
-}
 .rep-group-head,
 .roadmap-quarter header,
 .outlook-panel summary,
@@ -14389,13 +14391,29 @@ select.sr-only {
   .cal-head,
   .ms-head,
   .rep-head,
-  .notes-head {
+  .notes-head,
+  .ws-head,
+  .blog-head,
+  .settings-head,
+  .mind-map-head,
+  .flow-editor-head,
+  .outlook-head {
     padding-left: 30px;
     padding-right: 30px;
   }
 }
 @media (max-width: 1200px) {
-  .board-header {
+  .board-header,
+  .cal-head,
+  .ms-head,
+  .rep-head,
+  .notes-head,
+  .ws-head,
+  .blog-head,
+  .settings-head,
+  .mind-map-head,
+  .flow-editor-head,
+  .outlook-head {
     min-height: 0;
     align-items: center;
     flex-wrap: wrap;
@@ -14437,16 +14455,6 @@ select.sr-only {
     justify-content: flex-start;
     padding: 0 0 2px;
   }
-  .cal-head,
-  .ms-head,
-  .rep-head,
-  .notes-head,
-  .blog-head {
-    min-height: 0;
-    flex-wrap: wrap;
-    gap: 10px 14px;
-    padding: 14px 18px;
-  }
   .cal-head > div:first-child,
   .ms-head > div:first-child,
   .rep-head > div:first-child,
@@ -14465,12 +14473,6 @@ select.sr-only {
   .rep-head > .btn {
     order: 3;
   }
-  .ws-head {
-    min-height: 0;
-    flex-wrap: wrap;
-    gap: 10px 14px;
-    padding: 14px 18px;
-  }
   .ws-head > div {
     flex: 1 1 220px;
   }
@@ -14486,7 +14488,11 @@ select.sr-only {
   .rep-head,
   .notes-head,
   .ws-head,
-  .blog-head {
+  .blog-head,
+  .settings-head,
+  .mind-map-head,
+  .flow-editor-head,
+  .outlook-head {
     padding: 12px 16px;
     gap: 8px 10px;
   }
@@ -14496,7 +14502,11 @@ select.sr-only {
   .rep-head h2,
   .notes-head h2,
   .ws-head h3,
-  .blog-head h2 {
+  .blog-head h2,
+  .settings-head h2,
+  .mind-map-head h2,
+  .flow-title-block input,
+  .outlook-head h2 {
     font-size: 22px;
   }
   .board-title-block {
@@ -14506,7 +14516,12 @@ select.sr-only {
   .cal-head p,
   .ms-head p,
   .rep-head p,
-  .notes-head p {
+  .notes-head p,
+  .blog-head p,
+  .settings-head-summary,
+  .mind-map-head p,
+  .flow-title-block p,
+  .outlook-head p {
     margin-top: 4px;
     line-height: 1.35;
   }

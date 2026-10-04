@@ -1,3 +1,4 @@
+@use "../base/view-header" as header;
 /* Calendar / milestones / report areas -------------------------------------- */
 
 /* Non-board visual-review pass: give data-heavy views the same clear surface
@@ -63,29 +64,19 @@
 .cal-head,
 .ms-head,
 .rep-head {
-  min-height: 112px;
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 22px 30px;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
+  @include header.frame;
 }
 
 .cal-head h2,
 .ms-head h2,
 .rep-head h2 {
-  margin: 0;
-  color: var(--shell-text);
-  font-size: 26px;
-  letter-spacing: -.035em;
+  @include header.title;
 }
 
 .cal-head p,
 .ms-head p,
 .rep-head p {
-  margin: 7px 0 0;
-  color: var(--shell-soft);
-  font-size: 13px;
+  @include header.description;
 }
 
 .cal-nav {
@@ -999,26 +990,15 @@
 }
 
 .outlook-head {
-  min-height: 112px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 22px 30px;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
+  @include header.frame;
 }
 
 .outlook-head h2 {
-  margin: 0;
-  color: var(--shell-text);
-  font-size: 26px;
-  letter-spacing: -.035em;
+  @include header.title;
 }
 
 .outlook-head p {
-  margin: 7px 0 0;
-  color: var(--shell-soft);
-  font-size: 13px;
+  @include header.description;
 }
 
 .outlook-loading {
@@ -1294,12 +1274,6 @@
 }
 
 @media (max-width: 720px) {
-  .outlook-head {
-    min-height: 0;
-    flex-wrap: wrap;
-    padding: 14px 16px;
-  }
-
   .outlook-summary,
   .outlook-grid {
     grid-template-columns: minmax(0, 1fr);

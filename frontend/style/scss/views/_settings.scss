@@ -1,3 +1,4 @@
+@use "../base/view-header" as header;
 // Settings overlay (rail-footer gear button). Currently hosts the local
 // automation API controls; future app settings land here.
 
@@ -298,17 +299,13 @@
 }
 
 .settings-head {
+  @include header.frame;
   flex: 0 0 auto;
-  min-height: 112px;
   margin: 0;
-  padding: 22px 30px;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
 }
 
 .settings-head h2 {
-  margin: 5px 0 0;
-  font-size: 26px;
-  letter-spacing: -.035em;
+  @include header.title;
 }
 
 .settings-close {
@@ -1323,9 +1320,7 @@
 }
 
 .settings-head-summary {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 12px;
+  @include header.description;
   line-height: 1.45;
 }
 
