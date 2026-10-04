@@ -273,3 +273,6 @@ Finishing **Unity-parity features + real board drag-and-drop**. All of the follo
 - Area entry functions stay PascalCase non-snake-case (`BoardArea`, `CalendarArea`, …) matching the pre-existing convention; the resulting style warnings are accepted.
 - All UI mutations go through `frontend/src/ipc.rs` wrappers → Tauri commands; after a mutation, refetch (e.g. milestones `refresh()`) rather than patching local state by hand.
 - Keep `taskitty-model` free of logic — one struct per table + serde only.
+# Member mention tokens (2026-10-04)
+
+Task 252 is in progress: member-aware rich text now renders stored `#tk:user:<name>` as clickable `@name`, and task title/description plus new/edited comments convert visible `@name` to the stored token. Editable task fields and comment edit prompts decode known tokens back to `@name`. Mention lookup accepts both legacy visible mentions and stored tokens. Model/frontend unit tests pass; browser/UI behavior and remaining authoring surfaces still need review before marking the card Done.

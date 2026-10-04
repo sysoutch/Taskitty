@@ -1989,8 +1989,9 @@ pub async fn commit_rename_board(m: AppModel, id: i64) {
 
 /// Opens the editor modal for `task`, initialising the field signals.
 pub fn open_editor(m: AppModel, t: Task) {
-    m.edit_title.set(t.name.clone());
-    m.edit_desc.set(t.description.clone().unwrap_or_default());
+    let names = tk_names(&m);
+    m.edit_title.set(crate::markdown::display_mentions(&t.name, &names));
+    m.edit_desc.set(crate::markdown::display_mentions(&t.description.clone().unwrap_or_default(), &names));
     m.edit_due.set(due_to_local_input(&t));
     m.edit_start.set(start_to_local_input(&t));
     m.edit_done.set(t.done);

@@ -74,10 +74,10 @@ pub fn find_mention_range(text: &str, name: &str) -> Option<(usize, usize)> {
             continue;
         }
         let after = &text[at.0 + 1..];
-        if after.chars().count() < lower_name.len() {
+        if after.chars().count() < name.chars().count() {
             continue;
         }
-        let candidate: String = after.chars().take(lower_name.len()).collect();
+        let candidate: String = after.chars().take(name.chars().count()).collect();
         if candidate.to_lowercase() != lower_name {
             continue;
         }
@@ -94,10 +94,37 @@ pub fn find_mention_range(text: &str, name: &str) -> Option<(usize, usize)> {
     None
 }
 
+/// Finds a persisted `#tk:user:<member-name>` token. Names are matched using
+/// the same case-insensitive, whole-token rule as visible `@name` mentions.
+pub fn find_user_ref_range(text: &str, name: &str) -> Option<(usize, usize)> {
+    if name.trim().is_empty() {
+        return None;
+    }
+    for (start, _) in text.match_indices('#') {
+        if text[..start].chars().next_back().is_some_and(is_mention_word_char) {
+            continue;
+        }
+        let Some(prefix) = text.get(start..start + 9) else { continue };
+        if !prefix.eq_ignore_ascii_case("#tk:user:") {
+            continue;
+        }
+        let after = &text[start + 9..];
+        let candidate: String = after.chars().take(name.chars().count()).collect();
+        if candidate.to_lowercase() != name.to_lowercase() {
+            continue;
+        }
+        let end = start + 9 + candidate.len();
+        if text[end..].chars().next().is_none_or(|c| !is_mention_word_char(c)) {
+            return Some((start, end));
+        }
+    }
+    None
+}
+
 /// True when `text` contains an @mention of member name `name` (see
 /// [`find_mention_range`]).
 pub fn text_mentions(text: &str, name: &str) -> bool {
-    find_mention_range(text, name).is_some()
+    find_mention_range(text, name).is_some() || find_user_ref_range(text, name).is_some()
 }
 
 #[cfg(test)]
@@ -137,6 +164,14 @@ mod tests {
         let t2 = "@rainer then @RAINER again";
         let (s2, e2) = find_mention_range(t2, "Rainer").unwrap();
         assert_eq!(&t2[s2..e2], "@rainer");
+    }
+
+    #[test]
+    fn persisted_user_refs_count_as_mentions_without_matching_longer_names() {
+        assert!(text_mentions("see #tk:user:Rainer", "Rainer"));
+        assert!(text_mentions("see #TK:USER:rainer!", "Rainer"));
+        assert!(!text_mentions("see #tk:user:Rainersquad", "Rainer"));
+        assert!(text_mentions("ask #tk:user:John Doe", "John Doe"));
     }
 
     #[test]

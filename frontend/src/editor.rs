@@ -1292,9 +1292,10 @@ async fn save_task_flow(
         set_status(m, "Title cannot be empty");
         return;
     }
-    t.name = title;
+    let names = crate::app::tk_names(&m);
+    t.name = crate::markdown::encode_mentions(&title, &names);
     let desc = m.edit_desc.get().trim().to_string();
-    t.description = if desc.is_empty() { None } else { Some(desc) };
+    t.description = if desc.is_empty() { None } else { Some(crate::markdown::encode_mentions(&desc, &names)) };
     let start = local_input_to_due(&m.edit_start.get());
     t.has_start_date = start.is_some();
     t.start_datetime = start;

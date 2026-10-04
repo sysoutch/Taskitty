@@ -94,6 +94,40 @@ impl TkNames {
     }
 }
 
+/// Store resolved mentions as stable Taskitty tokens while keeping the editor human-readable.
+pub fn encode_mentions(text: &str, names: &TkNames) -> String {
+    convert_mentions(text, names, true)
+}
+
+/// Show persisted user tokens as @names in editable fields.
+pub fn display_mentions(text: &str, names: &TkNames) -> String {
+    convert_mentions(text, names, false)
+}
+
+fn convert_mentions(text: &str, names: &TkNames, encode: bool) -> String {
+    let targets = names.mention_targets();
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((start, end, id)) = if encode {
+        find_mention(rest, &targets)
+    } else {
+        find_user_ref(rest, &targets)
+    } {
+        out.push_str(&rest[..start]);
+        if let Some(name) = names.members.get(&id) {
+            if encode {
+                out.push_str("#tk:user:");
+            } else {
+                out.push('@');
+            }
+            out.push_str(name);
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// A `#tk:` reference token found in text (see [`find_tk_ref`]).
 enum TkToken<'a> {
     Board(i64),
@@ -318,7 +352,7 @@ fn push_text(out: &mut String, text: &str, inline: bool, names: &TkNames) {
     let mut rest = text;
     loop {
         let tk = find_tk_ref(rest);
-        let men = find_mention(rest, &mentions);
+        let men = earliest_mention(find_mention(rest, &mentions), find_user_ref(rest, &mentions));
         // Tokens cannot overlap (distinct leading characters), so the earliest
         // start wins; a tie goes to the tk-ref.
         let mention_first = match (tk.as_ref().map(|t| t.0), men.as_ref().map(|m| m.0)) {
@@ -420,6 +454,27 @@ fn find_mention(
         }
     }
     best
+}
+
+fn find_user_ref(text: &str, mentions: &[(String, i64)]) -> Option<(usize, usize, i64)> {
+    let mut best: Option<(usize, usize, i64)> = None;
+    for (name, id) in mentions {
+        if let Some((s, e)) = taskitty_model::member::find_user_ref_range(text, name) {
+            best = earliest_mention(best, Some((s, e, *id)));
+        }
+    }
+    best
+}
+
+fn earliest_mention(
+    a: Option<(usize, usize, i64)>,
+    b: Option<(usize, usize, i64)>,
+) -> Option<(usize, usize, i64)> {
+    match (a, b) {
+        (Some(left), Some(right)) if right.0 < left.0 || (right.0 == left.0 && right.1 > left.1) => Some(right),
+        (Some(left), _) => Some(left),
+        (None, right) => right,
+    }
 }
 
 /// Emits a numeric `#tk:` anchor: the resolved display name when known, else
@@ -1686,5 +1741,21 @@ mod tests {
         let mut names = TkNames::empty();
         names.members.insert(1, "   ".into());
         assert!(names.mention_targets().is_empty());
+    }
+
+    #[test]
+    fn persisted_mentions_round_trip_and_render() {
+        let mut names = TkNames::empty();
+        names.members.insert(1, "Rainer".into());
+        names.members.insert(2, "John Doe".into());
+        names.members.insert(3, "John".into());
+        let visible = "Hi @Rainer and @John Doe; @Nobody stays plain.";
+        let stored = encode_mentions(visible, &names);
+        assert_eq!(stored, "Hi #tk:user:Rainer and #tk:user:John Doe; @Nobody stays plain.");
+        assert_eq!(display_mentions(&stored, &names), visible);
+        assert_eq!(encode_mentions(&stored, &names), stored);
+        let html = render_rich_inline_named(&stored, &names);
+        assert!(html.contains("data-member-id=\"1\">@Rainer</span>"), "{html}");
+        assert!(html.contains("data-member-id=\"2\">@John Doe</span>"), "{html}");
     }
 }
