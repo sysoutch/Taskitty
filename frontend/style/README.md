@@ -3,7 +3,7 @@
 Every top-level view header carries the `view-header` class. Its authoritative
 rendered styles live in `scss/base/_view-header.scss`, loaded last by
 `scss/main.scss`. View-specific styles may arrange actions and content, but
-must not redefine the shared header surface, border, padding, typography,
+must not redefine the shared shell-gradient header surface, border, padding, typography,
 kicker, description spacing, or responsive breakpoints.
 
 After changing a header, run `npm run css`, `npm run wasm`, and

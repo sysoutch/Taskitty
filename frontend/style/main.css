@@ -14260,7 +14260,7 @@ body::after {
   justify-content: space-between;
   gap: 18px;
   padding: 22px 30px;
-  background: var(--surface);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 42%, var(--shell)) 0, var(--shell) 220px), var(--shell);
   border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
   width: 100%;
   max-width: none;

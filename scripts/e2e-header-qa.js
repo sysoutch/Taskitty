@@ -49,7 +49,8 @@ async function run() {
             return {
               sharedClass: el.classList.contains("view-header"),
               minHeight: h.minHeight, padding: h.padding, gap: h.gap,
-              background: h.backgroundColor, borderBottom: h.borderBottom,
+              background: h.backgroundColor, backgroundImage: h.backgroundImage,
+              borderBottom: h.borderBottom,
               borderRadius: h.borderRadius, boxShadow: h.boxShadow,
               titleFont: t && t.fontFamily, titleSize: t && t.fontSize,
               titleWeight: t && t.fontWeight, titleLineHeight: t && t.lineHeight,
@@ -78,7 +79,7 @@ async function run() {
     await browser.close();
     fs.writeFileSync(path.join(out, "report.json"), JSON.stringify(results, null, 2));
   }
-  const fields = ["minHeight", "padding", "gap", "background", "borderBottom", "borderRadius", "boxShadow", "titleFont", "titleSize", "titleWeight", "titleLineHeight", "descriptionSize", "descriptionMargin", "kickerSize", "kickerWeight", "kickerMargin"];
+  const fields = ["minHeight", "padding", "gap", "background", "backgroundImage", "borderBottom", "borderRadius", "boxShadow", "titleFont", "titleSize", "titleWeight", "titleLineHeight", "descriptionSize", "descriptionMargin", "kickerSize", "kickerWeight", "kickerMargin"];
   const mismatches = [];
   for (const [width, theme] of cases) {
     const samples = results.filter((x) => x.width === width && x.theme === theme && !x.error);
@@ -86,7 +87,7 @@ async function run() {
       if (new Set(samples.map((x) => x[field])).size > 1) mismatches.push(`${theme}-${width}:${field}`);
     }
   }
-  if (results.some((x) => x.error || !x.sharedClass) || mismatches.length) {
+  if (results.some((x) => x.error || !x.sharedClass || !x.backgroundImage?.includes("linear-gradient")) || mismatches.length) {
     throw new Error(`header QA failed: ${results.filter((x) => x.error).length} view errors, mismatched fields: ${mismatches.join(", ")}`);
   }
   console.log(`PASS: ${results.length} header samples; report and screenshots in ${out}`);
