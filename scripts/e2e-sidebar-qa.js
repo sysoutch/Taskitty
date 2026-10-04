@@ -15,17 +15,19 @@ async function run() {
     await page.locator(".sidebar .note-item").first().waitFor();
     if (await page.locator(".notes-view .notes-list").count()) throw new Error("Duplicate Notes navigation remains");
     if (await page.locator(".sidebar .note-item").count() < 2) throw new Error("Notes did not load in sidebar");
-    if (await page.locator(".sidebar .board-search:visible, .sidebar .workspace-head:visible").count()) throw new Error("Board controls shown in Notes");
+    if (await page.locator(".sidebar .board-search:visible").count()) throw new Error("Board search shown in Notes");
+    if (await page.locator(".sidebar .ws-group-picker:visible").count() !== 1 || await page.locator(".sidebar .ws-select:visible").count() !== 1) throw new Error("Workspace group or workspace selector missing in Notes");
     const firstTitle = (await page.locator(".sidebar .note-item strong").first().textContent()).trim();
     await page.locator(".sidebar .note-item").first().click();
     if ((await page.locator(".note-title").inputValue()).trim() !== firstTitle) throw new Error("Sidebar note selection did not open editor");
     await page.locator(".sidebar .note-filter").fill(firstTitle);
     if (await page.locator(".sidebar .note-item").count() !== 1) throw new Error("Notes filter did not narrow the list");
     await page.locator('.rail-btn[title="Calendar"]').click();
-    if (await page.locator(".sidebar .board-search:visible, .sidebar .workspace-head:visible").count()) throw new Error("Board controls shown in Calendar");
+    if (await page.locator(".sidebar .board-search:visible").count()) throw new Error("Board search shown in Calendar");
+    if (await page.locator(".sidebar .ws-group-picker:visible").count() !== 1 || await page.locator(".sidebar .ws-select:visible").count() !== 1) throw new Error("Workspace group or workspace selector missing in Calendar");
     await page.locator('.rail-btn[title="Boards"]').click();
-    if (await page.locator(".sidebar .board-search:visible").count() !== 1 || await page.locator(".sidebar .workspace-head:visible").count() !== 1) throw new Error("Board controls missing in Boards");
-    console.log("PASS: single Notes navigation, selection, filter, and board-only controls");
+    if (await page.locator(".sidebar .board-search:visible").count() !== 1 || await page.locator(".sidebar .ws-group-picker:visible").count() !== 1 || await page.locator(".sidebar .ws-select:visible").count() !== 1) throw new Error("Board search or workspace selectors missing in Boards");
+    console.log("PASS: single Notes navigation, selection, filter, shared workspace selectors, and board-only search");
   } finally {
     await browser.close();
   }

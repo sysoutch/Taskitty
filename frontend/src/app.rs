@@ -5213,13 +5213,14 @@ fn Sidebar(m: AppModel) -> impl IntoView {
     view! {
         <aside class="sidebar">
             <div class="sidebar-brand"><img class="brand-wordmark" src=move || taskitty_wordmark_src(&m.theme.get(), &m.wordmark.get()) alt="Taskitty" /></div>
-            <div class="board-navigation" hidden=move || m.active_view.get() != MainView::Boards>
+            <div class="board-search-only" hidden=move || m.active_view.get() != MainView::Boards>
             <label class="board-search">
                 <span aria-hidden="true">{ "⌕" }</span>
                 <input type="search" placeholder="Search boards…"
                     prop:value=move || m.board_search.get()
                     on:input=move |ev| m.board_search.set(event_target_value(&ev)) />
             </label>
+            </div>
             <div class="workspace-head">
                 <div class="workspace-selects">
                     <span class="eyebrow">Workspace</span>
@@ -5323,7 +5324,6 @@ fn Sidebar(m: AppModel) -> impl IntoView {
                     </select>
                 </div>
                 <button class="icon-btn" title="Manage workspaces" on:click=move |_| m.active_view.set(MainView::Workspaces)>{ "•••" }</button>
-            </div>
             </div>
             <div class="boards-only" hidden=move || m.active_view.get() != MainView::Boards>
             <div class="sidebar-section-title"><span>Boards</span><span>{move || m.boards.get().len()}</span></div>

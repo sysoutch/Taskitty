@@ -936,7 +936,7 @@ span.tk-mention:hover {
   flex-direction: column;
 }
 
-.board-navigation[hidden] {
+.board-search-only[hidden] {
   display: none;
 }
 

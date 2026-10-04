@@ -16,7 +16,7 @@ The Flow Chart header shows the fixed view title; its editable diagram name
 lives in a separate labeled bar below the header. Blog posts keeps the shared
 header flush with the view edges; only the workbench has inner content padding.
 
-The left sidebar is contextual: board search and workspace switching are shown
-only in Boards. Notes uses that same sidebar for its single filterable note list
+The left sidebar keeps workspace group and workspace selection in every view,
+while board search appears only in Boards. Notes uses that same sidebar for its single filterable note list
 with title, snippet, and selection state; the Notes editor has no second list.
 Run `node scripts/e2e-sidebar-qa.js` to check this navigation in the browser.
