@@ -159,6 +159,14 @@
     min-width: 720px;
     min-height: 610px;
     padding: 76px 45px 55px;
+    transform-origin: center top;
+    transition: transform .16s ease-out;
+}
+
+.mind-viewport {
+    min-width: max-content;
+    min-height: 610px;
+    padding: 0 0 30px;
 }
 
 .mind-notes-root {

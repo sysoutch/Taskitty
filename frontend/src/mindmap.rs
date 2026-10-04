@@ -2,7 +2,7 @@
 //! workspace database (`mindmap_thought` table) via IPC (card 61), so they
 //! survive reloads and restarts; demo content is seeded only when empty.
 use leptos::prelude::*;
-use lucide_leptos::{Plus, Save, Trash2};
+use lucide_leptos::{Plus, RotateCcw, Save, Trash2, ZoomIn, ZoomOut};
 use wasm_bindgen_futures::spawn_local;
 
 use crate::app::{confirm, event_target_value, set_status};
@@ -11,11 +11,19 @@ use taskitty_model::MindMapThought;
 /// Demo content seeded into an empty map on first load (card 61).
 const DEMO_TITLE: &str = "Central idea";
 const DEMO_BODY: &str = "Start collecting thoughts here.";
+const MIN_ZOOM: f64 = 0.5;
+const MAX_ZOOM: f64 = 1.5;
+const ZOOM_STEP: f64 = 0.1;
+
+fn next_zoom(current: f64, direction: f64) -> f64 {
+    (current + direction * ZOOM_STEP).clamp(MIN_ZOOM, MAX_ZOOM)
+}
 
 pub fn MindMapArea(m: crate::app::AppModel) -> impl IntoView {
     let thoughts = RwSignal::new(Vec::<MindMapThought>::new());
     let selected = RwSignal::new(Option::<i64>::None);
     let (is_dirty, set_dirty) = signal(false);
+    let zoom = RwSignal::new(1.0_f64);
 
     // Load persisted thoughts on mount; seed demo content only when empty.
     {
@@ -57,24 +65,26 @@ pub fn MindMapArea(m: crate::app::AppModel) -> impl IntoView {
 
             <div class="mind-workspace">
                 <section class="mind-stage" aria-label="Mind map canvas">
-                    <div class="mind-canvas-toolbar"><div><button class="icon-btn" type="button" title="Zoom out">"-"</button><span>"100%"</span><button class="icon-btn" type="button" title="Zoom in">"+"</button></div><span>"Drag-free focus canvas"</span></div>
-                    <div class="mind-network">
-                        <div class="mind-connector-lines" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-                        <div class="mind-notes-root"><span>"FOCUS"</span><strong>"Ideas"</strong><small>{move || format!("{} connected", thoughts.get().len())}</small></div>
-                        <div class="mind-node-grid">
-                            {move || thoughts.get().into_iter().map(|t| {
-                                let id = t.id;
-                                let preview = match &t.body { Some(b) if !b.trim().is_empty() => b.clone(), _ => "Add supporting detail in the inspector.".to_string() };
-                                view! {
-                                    <button class="mind-node-card" class:active=move || selected.get() == Some(id) type="button" on:click=move |_| selected.set(Some(id))>
-                                        <span class="mind-node-index">{format!("{:02}", id)}</span>
-                                        <strong>{t.title}</strong>
-                                        <p>{preview}</p>
-                                        <small>"THOUGHT"</small>
-                                    </button>
-                                }
-                            }).collect_view()}
-                            <button class="mind-node-card add" type="button" on:click=move |_| add_thought(m.clone(), thoughts, selected, set_dirty)><Plus size=18 /><strong>"Add another thought"</strong><p>"Grow this map with a connected idea."</p></button>
+                    <div class="mind-canvas-toolbar"><div><button class="icon-btn" type="button" aria-label="Zoom out" title="Zoom out" on:click=move |_| zoom.update(|value| *value = next_zoom(*value, -1.0))><ZoomOut size=15 /></button><span aria-live="polite">{move || format!("{}%", (zoom.get() * 100.0).round())}</span><button class="icon-btn" type="button" aria-label="Zoom in" title="Zoom in" on:click=move |_| zoom.update(|value| *value = next_zoom(*value, 1.0))><ZoomIn size=15 /></button><button class="icon-btn" type="button" aria-label="Reset canvas zoom" title="Reset canvas zoom" on:click=move |_| zoom.set(1.0)><RotateCcw size=14 /></button></div><span>"Canvas navigation · view only"</span></div>
+                    <div class="mind-viewport">
+                        <div class="mind-network" style=move || format!("transform: scale({});", zoom.get())>
+                            <div class="mind-connector-lines" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+                            <div class="mind-notes-root"><span>"FOCUS"</span><strong>"Ideas"</strong><small>{move || format!("{} connected", thoughts.get().len())}</small></div>
+                            <div class="mind-node-grid">
+                                {move || thoughts.get().into_iter().map(|t| {
+                                    let id = t.id;
+                                    let preview = match &t.body { Some(b) if !b.trim().is_empty() => b.clone(), _ => "Add supporting detail in the inspector.".to_string() };
+                                    view! {
+                                        <button class="mind-node-card" class:active=move || selected.get() == Some(id) type="button" on:click=move |_| selected.set(Some(id))>
+                                            <span class="mind-node-index">{format!("{:02}", id)}</span>
+                                            <strong>{t.title}</strong>
+                                            <p>{preview}</p>
+                                            <small>"THOUGHT"</small>
+                                        </button>
+                                    }
+                                }).collect_view()}
+                                <button class="mind-node-card add" type="button" on:click=move |_| add_thought(m.clone(), thoughts, selected, set_dirty)><Plus size=18 /><strong>"Add another thought"</strong><p>"Grow this map with a connected idea."</p></button>
+                            </div>
                         </div>
                     </div>
                 </section>
@@ -103,6 +113,18 @@ pub fn MindMapArea(m: crate::app::AppModel) -> impl IntoView {
                 </aside>
             </div>
         </main>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_is_bounded_and_steps_in_tenths() {
+        assert_eq!(next_zoom(1.0, 1.0), 1.1);
+        assert_eq!(next_zoom(MIN_ZOOM, -1.0), MIN_ZOOM);
+        assert_eq!(next_zoom(MAX_ZOOM, 1.0), MAX_ZOOM);
     }
 }
 
