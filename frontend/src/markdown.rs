@@ -63,10 +63,16 @@ pub struct WorkspaceName {
 pub struct TkNames {
     /// Board id → board name.
     pub boards: HashMap<i64, String>,
+    /// Board id → picker context (when board detail is loaded).
+    pub board_previews: HashMap<i64, String>,
     /// List id → list name.
     pub lists: HashMap<i64, String>,
+    /// List id → owning board context.
+    pub list_previews: HashMap<i64, String>,
     /// Task id → task title.
     pub tasks: HashMap<i64, String>,
+    /// Task id → owning board/list context.
+    pub task_previews: HashMap<i64, String>,
     /// Registered workspaces in registry order.
     pub workspaces: Vec<WorkspaceName>,
     /// Workspace group id → group name (legacy numeric refs from before aliases).

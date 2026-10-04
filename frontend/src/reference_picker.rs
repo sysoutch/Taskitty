@@ -90,26 +90,30 @@ fn choices_for(text: &str, cursor: usize, names: &TkNames) -> Option<Match> {
                     }
                 }
                 "view" => {
-                    for (key, label) in [
-                        ("boards", "Boards"),
-                        ("calendar", "Calendar"),
-                        ("milestones", "Milestones"),
-                        ("mindmap", "Mind map"),
-                        ("flowchart", "Flow Chart"),
-                        ("report", "Progress report"),
-                        ("outlook", "Project Outlook"),
-                        ("notes", "Notes"),
-                        ("blog", "Blog posts"),
-                        ("workspaces", "Workspaces"),
+                    for (key, label, detail) in [
+                        ("boards", "Boards", "Browse task boards"),
+                        ("calendar", "Calendar", "Schedule and dates"),
+                        ("milestones", "Milestones", "Project milestones"),
+                        ("mindmap", "Mind map", "Connected ideas"),
+                        ("flowchart", "Flow Chart", "Visual system diagrams"),
+                        ("report", "Progress report", "Progress and roadmap"),
+                        ("outlook", "Project Outlook", "Project estimates"),
+                        ("notes", "Notes", "Workspace notebook"),
+                        ("blog", "Blog posts", "Publishing studio"),
+                        ("workspaces", "Workspaces", "Workspace manager"),
                     ] {
-                        add(label.into(), "View".into(), format!("#tk:view:{key}"));
+                        add(label.into(), detail.into(), format!("#tk:view:{key}"));
                     }
                 }
                 "board" => {
                     for (id, name) in &names.boards {
                         add(
                             name.clone(),
-                            format!("Board · {id}"),
+                            names
+                                .board_previews
+                                .get(id)
+                                .cloned()
+                                .unwrap_or_else(|| format!("Board · {id}")),
                             format!("#tk:board:{id}"),
                         );
                     }
@@ -118,7 +122,11 @@ fn choices_for(text: &str, cursor: usize, names: &TkNames) -> Option<Match> {
                     for (id, name) in &names.lists {
                         add(
                             name.clone(),
-                            format!("List · {id}"),
+                            names
+                                .list_previews
+                                .get(id)
+                                .cloned()
+                                .unwrap_or_else(|| format!("List · {id}")),
                             format!("#tk:list:{id}"),
                         );
                     }
@@ -127,7 +135,11 @@ fn choices_for(text: &str, cursor: usize, names: &TkNames) -> Option<Match> {
                     for (id, name) in &names.tasks {
                         add(
                             name.clone(),
-                            format!("Task · {id}"),
+                            names
+                                .task_previews
+                                .get(id)
+                                .cloned()
+                                .unwrap_or_else(|| format!("Task · {id}")),
                             format!("#tk:task:{id}"),
                         );
                     }
@@ -158,9 +170,14 @@ fn choices_for(text: &str, cursor: usize, names: &TkNames) -> Option<Match> {
     }
     choices.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
     choices.truncate(8);
+    let suffix_bytes: usize = text[cursor..]
+        .chars()
+        .take_while(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_'))
+        .map(char::len_utf8)
+        .sum();
     (!choices.is_empty()).then_some(Match {
         start,
-        end: cursor,
+        end: cursor + suffix_bytes,
         choices,
     })
 }
@@ -188,12 +205,13 @@ fn insert_choice(value: RwSignal<String>, field_id: &'static str, matched: Match
     let cursor = next[..before.len() + choice.insert.len()]
         .encode_utf16()
         .count() as u32;
-    value.set(next);
+    value.set(next.clone());
     if let Some(field) = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.get_element_by_id(field_id))
         .and_then(|e| e.dyn_into::<web_sys::HtmlTextAreaElement>().ok())
     {
+        field.set_value(&next);
         let _ = field.focus();
         let _ = field.set_selection_range(cursor, cursor);
     }
@@ -224,6 +242,21 @@ pub fn reference_textarea(
                     selected.set(0);
                     value.set(text);
                 }
+                on:click=move |ev| {
+                    let Some(field) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlTextAreaElement>().ok()) else { return; };
+                    let text = field.value();
+                    let cursor = utf16_to_byte(&text, field.selection_start().ok().flatten().unwrap_or_default());
+                    matched.set(choices_for(&text, cursor, &crate::app::tk_names(&m)));
+                    selected.set(0);
+                }
+                on:keyup=move |ev| {
+                    if !matches!(ev.key().as_str(), "ArrowLeft" | "ArrowRight" | "Home" | "End") { return; }
+                    let Some(field) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlTextAreaElement>().ok()) else { return; };
+                    let text = field.value();
+                    let cursor = utf16_to_byte(&text, field.selection_start().ok().flatten().unwrap_or_default());
+                    matched.set(choices_for(&text, cursor, &crate::app::tk_names(&m)));
+                    selected.set(0);
+                }
                 on:keydown=move |ev| {
                     let Some(current) = matched.get_untracked() else { return; };
                     match ev.key().as_str() {
@@ -249,11 +282,11 @@ pub fn reference_textarea(
                     {current.choices.clone().into_iter().enumerate().map(|(index, choice)| {
                         let picked = choice.clone();
                         let span = current.clone();
-                        view! { <button type="button" role="option" class:active=move || selected.get() == index
+                        view! { <button type="button" role="option" aria-selected=move || selected.get() == index class:active=move || selected.get() == index
                             on:mousedown=move |ev| ev.prevent_default()
                             on:click=move |_| { let next_cursor = span.start + picked.insert.len(); let next_kind = picked.insert.ends_with(':'); insert_choice(value, field_id, span.clone(), picked.clone()); matched.set(if next_kind { choices_for(&value.get_untracked(), next_cursor, &crate::app::tk_names(&m)) } else { None }); }>
                             {if choice.insert.starts_with('@') { view! { <AtSign size=15 /> }.into_any() } else { view! { <Hash size=15 /> }.into_any() }}
-                            <span>{choice.label}</span><small>{choice.detail}</small>
+                            <span class="tk-picker-copy"><strong>{choice.label}</strong><small>{choice.detail}</small></span><code>{choice.insert}</code>
                         </button> }
                     }).collect::<Vec<_>>()}
                 </div>
@@ -271,6 +304,7 @@ mod tests {
         let mut names = TkNames::empty();
         names.members.insert(1, "Rainer".into());
         names.boards.insert(3, "General".into());
+        names.board_previews.insert(3, "4 lists · 12 cards".into());
         assert_eq!(
             choices_for("hi @rai", 7, &names).unwrap().choices[0].insert,
             "@Rainer"
@@ -295,9 +329,14 @@ mod tests {
         );
         assert_eq!(
             choices_for("#tk:board:", 10, &names).unwrap().choices[0].detail,
-            "Board · 3"
+            "4 lists · 12 cards"
         );
         assert!(choices_for("mail@example", 12, &names).is_none());
         assert_eq!(utf16_to_byte("🐱 @R", 5), "🐱 @R".len());
+        let moved_caret = choices_for("#tk:board:genX", 13, &names).unwrap();
+        assert_eq!(
+            &"#tk:board:genX"[moved_caret.start..moved_caret.end],
+            "#tk:board:genX"
+        );
     }
 }

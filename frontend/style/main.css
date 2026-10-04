@@ -6056,17 +6056,38 @@ select.sr-only {
   background: color-mix(in srgb, var(--accent) 18%, var(--surface));
 }
 
-.tk-picker button span {
+.tk-picker button .tk-picker-copy {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-width: 0;
+  gap: 2px;
+}
+
+.tk-picker button .tk-picker-copy strong, .tk-picker button .tk-picker-copy small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.tk-picker button small {
+.tk-picker button .tk-picker-copy strong {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.tk-picker button .tk-picker-copy small {
   color: var(--muted);
+  font-size: 10px;
+}
+
+.tk-picker button code {
+  flex: none;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--accent);
+  font-size: 10px;
 }
 
 .ed-title {

@@ -2342,10 +2342,16 @@ pub fn tk_names(m: &AppModel) -> crate::markdown::TkNames {
     let open_board = m.board.get_untracked();
     for board in m.boards.get_untracked().iter().chain(open_board.as_ref()) {
         names.boards.insert(board.id, board.name.clone());
+        if !board.lists.is_empty() {
+            let card_count: i64 = board.lists.iter().map(|list| list.task_total).sum();
+            names.board_previews.insert(board.id, format!("{} lists · {card_count} cards", board.lists.len()));
+        }
         for list in &board.lists {
             names.lists.insert(list.id, list.name.clone());
+            names.list_previews.insert(list.id, format!("{} · {} cards", board.name, list.task_total));
             for task in &list.tasks {
                 names.tasks.insert(task.id, task.name.clone());
+                names.task_previews.insert(task.id, format!("{} / {}", board.name, list.name));
             }
         }
     }
