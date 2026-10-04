@@ -607,7 +607,7 @@
     min-height: 0;
     flex: 1;
     display: grid;
-    grid-template-columns: 250px minmax(0, 1fr) 190px;
+    grid-template-columns: minmax(0, 1fr) 190px;
 }
 
 .notes-list {
@@ -852,7 +852,7 @@
 
 @media (max-width: 980px) {
     .notes-layout {
-        grid-template-columns: 215px minmax(0, 1fr);
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .note-inspector {
@@ -864,10 +864,6 @@
     .notes-layout {
         grid-template-columns: minmax(0, 1fr);
         overflow-y: auto;
-    }
-
-    .notes-list {
-        display: none;
     }
 
     .note-editor {

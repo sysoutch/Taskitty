@@ -208,6 +208,46 @@
     flex-direction: column;
 }
 
+.board-navigation[hidden] {
+    display: none;
+}
+
+.notes-only .notes-list-head {
+    padding: 4px 5px 11px;
+}
+
+.sidebar-note-filter {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 10px;
+    padding: 0 9px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--muted);
+}
+
+.sidebar-note-filter .note-filter {
+    min-width: 0;
+    min-height: 35px;
+    margin: 0;
+    padding: 7px 0;
+    border: 0;
+    background: transparent;
+    outline: 0;
+}
+
+.sidebar-note-filter:focus-within {
+    border-color: var(--accent);
+}
+
+.notes-only .note-list-items {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+
 
 .boards {
     flex: 1;

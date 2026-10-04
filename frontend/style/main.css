@@ -936,6 +936,46 @@ span.tk-mention:hover {
   flex-direction: column;
 }
 
+.board-navigation[hidden] {
+  display: none;
+}
+
+.notes-only .notes-list-head {
+  padding: 4px 5px 11px;
+}
+
+.sidebar-note-filter {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 10px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.sidebar-note-filter .note-filter {
+  min-width: 0;
+  min-height: 35px;
+  margin: 0;
+  padding: 7px 0;
+  border: 0;
+  background: transparent;
+  outline: 0;
+}
+
+.sidebar-note-filter:focus-within {
+  border-color: var(--accent);
+}
+
+.notes-only .note-list-items {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .boards {
   flex: 1;
   min-height: 0;
@@ -7232,7 +7272,7 @@ select.sr-only {
   min-height: 0;
   flex: 1;
   display: grid;
-  grid-template-columns: 250px minmax(0, 1fr) 190px;
+  grid-template-columns: minmax(0, 1fr) 190px;
 }
 
 .notes-list {
@@ -7478,7 +7518,7 @@ select.sr-only {
 
 @media (max-width: 980px) {
   .notes-layout {
-    grid-template-columns: 215px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
   }
   .note-inspector {
     display: none;
@@ -7488,9 +7528,6 @@ select.sr-only {
   .notes-layout {
     grid-template-columns: minmax(0, 1fr);
     overflow-y: auto;
-  }
-  .notes-list {
-    display: none;
   }
   .note-editor {
     min-height: calc(100vh - 160px);

@@ -11,7 +11,7 @@ use leptos::prelude::*;
 use lucide_leptos::{
     CalendarDays, ChartColumn, Check, ChevronDown, ChevronRight, CircleAlert, CircleQuestionMark,
     ClipboardCheck, Copy, Ellipsis, FileText, Flag, Folder, FolderKanban, GitBranch, House,
-    Lightbulb, ListTodo, Maximize, Mic, Minus, Moon, Network, Pin, PinOff, Save, Settings, StickyNote,
+    Lightbulb, ListTodo, Maximize, Mic, Minus, Moon, Network, Pin, PinOff, Save, Search, Settings, StickyNote,
     Sun, Tag, TrendingUp, X,
 };
 use taskitty_model::{Board, Member, MilestoneCategory, Note, Task};
@@ -5206,12 +5206,14 @@ fn AppRail(m: AppModel) -> impl IntoView {
 /// Left column: board list + "new board" input.
 fn Sidebar(m: AppModel) -> impl IntoView {
     let new_name = RwSignal::new(String::new());
+    let note_filter = RwSignal::new(String::new());
     let workspace_signal = m.workspaces;
     // Card 171: sidebar workspace-group filter (None = all groups). Session-local UI state.
     let ws_group_filter: RwSignal<Option<i64>> = RwSignal::new(None);
     view! {
         <aside class="sidebar">
             <div class="sidebar-brand"><img class="brand-wordmark" src=move || taskitty_wordmark_src(&m.theme.get(), &m.wordmark.get()) alt="Taskitty" /></div>
+            <div class="board-navigation" hidden=move || m.active_view.get() != MainView::Boards>
             <label class="board-search">
                 <span aria-hidden="true">{ "⌕" }</span>
                 <input type="search" placeholder="Search boards…"
@@ -5322,6 +5324,7 @@ fn Sidebar(m: AppModel) -> impl IntoView {
                 </div>
                 <button class="icon-btn" title="Manage workspaces" on:click=move |_| m.active_view.set(MainView::Workspaces)>{ "•••" }</button>
             </div>
+            </div>
             <div class="boards-only" hidden=move || m.active_view.get() != MainView::Boards>
             <div class="sidebar-section-title"><span>Boards</span><span>{move || m.boards.get().len()}</span></div>
             <div class="boards">
@@ -5362,8 +5365,18 @@ fn Sidebar(m: AppModel) -> impl IntoView {
             </div>
             </div>
             <div class="notes-only" hidden=move || m.active_view.get() != MainView::Notes>
-                <div class="sidebar-section-title"><span>{"Notes"}</span><span>{move || m.notes.get().len()}</span></div>
-                <div class="boards">{move || m.notes.get().into_iter().map(|note| { let id=note.id; let title=if note.title.is_empty(){"Untitled note".to_string()}else{note.title}; view!{<button class="note-item" class:active=move || m.selected_note.get()==Some(id) on:click=move |_| m.selected_note.set(Some(id))>{title}</button>} }).collect_view()}</div>
+                <div class="notes-list-head"><span>"NOTES"</span><strong>{move || m.notes.get().len().to_string()}</strong></div>
+                <label class="sidebar-note-filter"><Search size=15 /><input class="text note-filter" type="search" aria-label="Filter notes" placeholder="Filter notes..." prop:value=move || note_filter.get() on:input=move |ev| note_filter.set(event_target_value(&ev)) /></label>
+                <div class="note-list-items">{move || {
+                    let query = note_filter.get().trim().to_ascii_lowercase();
+                    let notes = m.notes.get().into_iter().filter(|note| query.is_empty() || note.title.to_ascii_lowercase().contains(&query) || note.content.as_deref().unwrap_or_default().to_ascii_lowercase().contains(&query)).collect::<Vec<_>>();
+                    if notes.is_empty() { view! { <p class="note-list-empty">{if query.is_empty() { "No notes yet. Start a useful one." } else { "No notes match this filter." }}</p> }.into_any() } else { notes.into_iter().map(|note| {
+                        let id = note.id;
+                        let title = if note.title.is_empty() { "Untitled note".to_string() } else { note.title };
+                        let snippet = note.content.unwrap_or_default().split_whitespace().take(15).collect::<Vec<_>>().join(" ");
+                        view! { <button class="note-item" class:active=move || m.selected_note.get() == Some(id) on:click=move |_| m.selected_note.set(Some(id))><strong>{title}</strong><span>{if snippet.is_empty() { "Empty note".to_string() } else { snippet }}</span><small>"Workspace note"</small></button> }.into_any()
+                    }).collect::<Vec<_>>().into_any() }
+                }}</div>
             </div>
             <div class="sidekitty-foot"><img src={sidekitty_src()} alt="" aria-hidden="true" /></div>
 

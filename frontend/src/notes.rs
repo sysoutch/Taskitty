@@ -13,7 +13,6 @@
 use std::sync::{Arc, Mutex};
 
 use leptos::prelude::*;
-use taskitty_model::Note;
 use wasm_bindgen::{closure::Closure, JsCast};
 
 use crate::app::{confirm, event_target_value, set_error_status, set_status, AppModel};
@@ -363,7 +362,6 @@ pub fn NotesArea(m: AppModel) -> impl IntoView {
     let title = RwSignal::new(String::new());
     let content = RwSignal::new(String::new());
     let preview = RwSignal::new(false);
-    let filter = RwSignal::new(String::new());
     // Last-persisted values (trimmed, exactly as stored in the database). The
     // editor is dirty whenever its current text differs from these baselines.
     let saved_title = RwSignal::new(String::new());
@@ -480,15 +478,6 @@ pub fn NotesArea(m: AppModel) -> impl IntoView {
                 <button class="btn primary" type="button" on:click=move |_| { flush_pending(m, selected, title, content, saved_title, saved_content, saving, &timer_new); selected.set(None); title.set(String::new()); content.set(String::new()); *lock(&pending_new) = None; }>"New note"</button>
             </header>
             <div class="notes-layout">
-                <aside class="notes-list" aria-label="Workspace notes">
-                    <div class="notes-list-head"><span>"NOTES"</span><strong>{move || m.notes.get().len().to_string()}</strong></div>
-                    <input class="text note-filter" placeholder="Filter notes..." prop:value=move || filter.get() on:input=move |ev| filter.set(event_target_value(&ev)) />
-                    <div class="note-list-items">{move || {
-                        let query = filter.get().trim().to_ascii_lowercase();
-                        let notes = m.notes.get().into_iter().filter(|note| query.is_empty() || note.title.to_ascii_lowercase().contains(&query) || note.content.as_deref().unwrap_or_default().to_ascii_lowercase().contains(&query)).collect::<Vec<_>>();
-                        if notes.is_empty() { view! { <p class="note-list-empty">{if query.is_empty() { "No notes yet. Start a useful one." } else { "No notes match this filter." }}</p> }.into_any() } else { notes.into_iter().map(|note| note_button(m, selected, title, content, saved_title, saved_content, saving, Arc::clone(&timer_handle), Arc::clone(&pending), note).into_any()).collect::<Vec<_>>().into_any() }
-                    }}</div>
-                </aside>
                 <section class="note-editor">
                     <label class="note-title-field"><span>"NOTE TITLE"</span><input class="text note-title" placeholder="Give this note a useful name…" prop:value=move || title.get() on:input=move |ev| { let value = event_target_value(&ev); title.set(value.clone()); *lock(&pending_title) = Some(PendingEdit { target: selected.get(), title: value, content: content.get(), saved_title: saved_title.get(), saved_content: saved_content.get() }); schedule_autosave(m, selected, Arc::clone(&pending_title), title, content, saved_title, saved_content, saving, Arc::clone(&timer_title)); } /></label>
                     <div class="note-editor-toolbar">
@@ -521,43 +510,6 @@ pub fn NotesArea(m: AppModel) -> impl IntoView {
             </div>
         </main>
     }
-}
-
-fn note_button(
-    m: AppModel,
-    selected: RwSignal<Option<i64>>,
-    title: RwSignal<String>,
-    content: RwSignal<String>,
-    saved_title: RwSignal<String>,
-    saved_content: RwSignal<String>,
-    saving: RwSignal<bool>,
-    timer_handle: Arc<Mutex<Option<i32>>>,
-    pending: Arc<Mutex<Option<PendingEdit>>>,
-    note: Note,
-) -> impl IntoView {
-    let id = note.id;
-    let raw_title = note.title;
-    let body = note.content.unwrap_or_default();
-    let display = if raw_title.is_empty() {
-        "Untitled note".to_string()
-    } else {
-        raw_title.clone()
-    };
-    let snippet = body
-        .split_whitespace()
-        .take(15)
-        .collect::<Vec<_>>()
-        .join(" ");
-    view! { <button class="note-item" class:active=move || selected.get() == Some(id) on:click=move |_| {
-        // Flush edits to the previously open note before switching so nothing is lost.
-        flush_pending(m, selected, title, content, saved_title, saved_content, saving, &timer_handle);
-        selected.set(Some(id));
-        title.set(display.clone());
-        content.set(body.clone());
-        saved_title.set(raw_title.clone());
-        saved_content.set(body.clone());
-        *lock(&pending) = None;
-    }><strong>{display.clone()}</strong><span>{if snippet.is_empty() { "Empty note".to_string() } else { snippet }}</span><small>"Workspace note"</small></button> }
 }
 
 fn delete_button(
