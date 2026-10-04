@@ -17,7 +17,7 @@
 use std::collections::HashSet;
 
 use leptos::prelude::*;
-use lucide_leptos::{CalendarDays, ChevronLeft, ChevronRight};
+use lucide_leptos::{CalendarDays, ChevronLeft, ChevronRight, X};
 use serde::{Deserialize, Serialize};
 use taskitty_model::{CalendarTask, Tag};
 use wasm_bindgen::closure::Closure;
@@ -112,10 +112,22 @@ impl Month {
         d.get_date()
     }
 
+    /// Complete Monday-first week rows required by this month's day cells.
+    fn weeks(self) -> usize {
+        month_week_rows(self.lead(), self.days())
+    }
+
     /// `YYYY-MM-DD` key for one day (matches the first 10 chars of a stored ISO date).
     fn day_key(self, day: u32) -> String {
         format!("{:04}-{:02}-{day:02}", self.year, self.mon)
     }
+}
+
+/// Grid rows needed for `lead` blank Monday-first cells plus `days` real cells.
+/// Kept pure so the browser-derived `Month::lead` calculation is testable on
+/// native targets too.
+fn month_week_rows(lead: usize, days: u32) -> usize {
+    (lead + days as usize + 6) / 7
 }
 
 /// The visible week, anchored on its Monday (local calendar convention).
@@ -1250,16 +1262,6 @@ fn schedule_grid_remeasure(set_max: WriteSignal<(usize, usize)>) {
 
 /// Toggles a day cell's expanded state: all chips visible instead of the capped
 /// list with its "More Tasks..." line (and back again).
-fn toggle_day_expansion(key: &str, expanded_days: &RwSignal<HashSet<String>>) {
-    expanded_days.update(|set| {
-        if set.contains(key) {
-            set.remove(key);
-        } else {
-            set.insert(key.to_string());
-        }
-    });
-}
-
 /// A chip gesture that has not yet crossed the movement threshold — it may still
 /// be a plain click, which must keep opening the editor instead of rescheduling.
 #[derive(Clone)]
@@ -1485,8 +1487,9 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
     // from the rendered grid on mount; safe defaults until then.
     let (max_chips, set_max_chips) =
         signal::<(usize, usize)>((DEFAULT_MAX_CHIPS, DEFAULT_MAX_CHIPS.saturating_sub(1)));
-    // Day keys whose cell is expanded to show every chip ("More Tasks..." click).
-    let expanded_days = RwSignal::new(HashSet::new());
+    // The day selected through a "+N More Tasks" control. Its full list lives
+    // in an overlay so every month-grid cell stays the same height.
+    let more_tasks_day = RwSignal::new(None::<String>);
     // Chip capacity is re-measured from the mounted month grid after every grid
     // render (see `schedule_grid_remeasure`, called from the month-grid closure)
     // and on window resize — rows fill the available height (minmax(0, 1fr)), so
@@ -1657,7 +1660,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                             // Re-measure chip capacity after this render's DOM patch lands.
                             schedule_grid_remeasure(set_max_chips);
                             let cell = DayCell { day: d.day, is_today: key == today_day_key(), chips: chips_for_day(&ts, &df, &key), key };
-                            vec![DayCellView(m.clone(), &cell, suppress_click, set_pending_drag, max_chips, expanded_days).into_any()]
+                            vec![DayCellView(m.clone(), &cell, suppress_click, set_pending_drag, max_chips, more_tasks_day).into_any()]
                         }}
                         </div>
                     </section> }.into_any(),
@@ -1669,7 +1672,11 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                                 .collect::<Vec<_>>()
                         }</div>
 
-                        <div class="cal-grid" on:click=move |ev| open_day_from_grid(&ev, suppress_click, m.clone(), view_mode, month, week, day, year, decade, scope_filter, set_day, set_tasks)>{move || {
+                        <div class=move || {
+                            let visible = month.get();
+                            let weeks = visible.weeks();
+                            format!("cal-grid cal-month-weeks-{weeks}")
+                        } on:click=move |ev| open_day_from_grid(&ev, suppress_click, m.clone(), view_mode, month, week, day, year, decade, scope_filter, set_day, set_tasks)>{move || {
                             let mth = month.get();
                             let ts = tasks.get();
                             let now = js_sys::Date::new_0();
@@ -1690,7 +1697,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                             schedule_grid_remeasure(set_max_chips);
                             cells.iter().map(|cell| match cell {
                                 None => view! { <div class="cal-cell other"></div> }.into_any(),
-                                Some(c) => DayCellView(m.clone(), c, suppress_click, set_pending_drag, max_chips, expanded_days).into_any(),
+                                Some(c) => DayCellView(m.clone(), c, suppress_click, set_pending_drag, max_chips, more_tasks_day).into_any(),
                             }).collect::<Vec<_>>()
                         }}
                         </div>
@@ -1710,7 +1717,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                             let today_key = today_day_key();
                             wk.days().iter().enumerate().map(|(i, key)| {
                                 let cell = DayCell { day: wk.day_num(i), is_today: *key == today_key, chips: chips_for_day(&ts, &d, key), key: key.clone() };
-                                DayCellView(m.clone(), &cell, suppress_click, set_pending_drag, max_chips, expanded_days).into_any()
+                                DayCellView(m.clone(), &cell, suppress_click, set_pending_drag, max_chips, more_tasks_day).into_any()
                             }).collect::<Vec<_>>()
                         }}
                         </div>
@@ -1759,6 +1766,24 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                     }}
                 </aside>
             </div>
+            {move || more_tasks_day.get().map(|key| {
+                let shown = chips_for_day(&tasks.get(), &dates.get(), &key);
+                let title = format!("Tasks on {key}");
+                let aria_label = title.clone();
+                view! {
+                    <div class="modal-backdrop cal-more-backdrop" on:click=move |_| more_tasks_day.set(None)>
+                        <section class="cal-more-overlay" role="dialog" aria-modal="true" aria-label=aria_label on:click=move |ev| ev.stop_propagation()>
+                            <header>
+                                <div><span class="cal-kicker">"DAY TASKS"</span><h3>{title}</h3><p>{format!("{} date marker{}", shown.len(), if shown.len() == 1 { "" } else { "s" })}</p></div>
+                                <button class="modal-close" type="button" title="Close task list" aria-label="Close task list" on:click=move |_| more_tasks_day.set(None)><X size=18 /></button>
+                            </header>
+                            <div class="cal-more-list">
+                                {shown.iter().map(|chip| ChipView(m.clone(), chip, suppress_click, set_pending_drag).into_any()).collect::<Vec<_>>()}
+                            </div>
+                        </section>
+                    </div>
+                }.into_any()
+            })}
         </main>
     }.into_any()
 }
@@ -1769,7 +1794,7 @@ fn DayCellView(
     suppress_click: RwSignal<bool>,
     set_pending_drag: WriteSignal<Option<PendingDrag>>,
     max_chips: ReadSignal<(usize, usize)>,
-    expanded_days: RwSignal<HashSet<String>>,
+    more_tasks_day: RwSignal<Option<String>>,
 ) -> impl IntoView {
     let cls = if c.is_today {
         "cal-cell today"
@@ -1779,23 +1804,17 @@ fn DayCellView(
     // Lift the cell's data so the reactive fragments below can outlive `c`; each
     // fragment moves its own copy of key/chips (the signals are Copy).
     let total = c.chips.len();
-    let key_cls = c.key.clone();
     let chips_f = c.chips.clone();
-    let key_f = c.key.clone();
     let key_l = c.key.clone();
     view! {
-        <div class=move || format!("{}{}", cls, if expanded_days.get().contains(&key_cls) { " expanded" } else { "" }) data-day=c.key.clone()>
+        <div class=cls data-day=c.key.clone()>
             <div class="cal-dayhead"><span class="cal-daynum">{c.day.to_string()}</span>{if total == 0 { None } else { Some(view! { <span class="cal-item-count">{total.to_string()}</span> }) }}</div>
             <div class="cal-chips">
                 {move || {
-                    // Capped to what fits (measured from the grid) unless this cell
-                    // is expanded, in which case every chip renders.
-                    let shown = if expanded_days.get().contains(&key_f) {
-                        chips_f.len()
-                    } else {
-                        let (max_full, max_with_more) = max_chips.get();
-                        chip_visibility(chips_f.len(), max_full, max_with_more).0
-                    };
+                    // Capped to what fits in the uniform cell. Overflow moves to
+                    // the day-task overlay instead of expanding this cell.
+                    let (max_full, max_with_more) = max_chips.get();
+                    let shown = chip_visibility(chips_f.len(), max_full, max_with_more).0;
                     chips_f.iter().take(shown)
                         .map(|chip| ChipView(m.clone(), chip, suppress_click, set_pending_drag).into_any())
                         .collect::<Vec<_>>()
@@ -1807,12 +1826,10 @@ fn DayCellView(
                 // in chip dragging — it only toggles this cell's expansion. A fresh
                 // key clone per render lets each click handler own its copy.
                 let line_key = key_l.clone();
-                let line: Option<AnyView> = if total == 0 { None } else if expanded_days.get().contains(&key_l) {
-                    Some(view! { <span class="cal-more" on:click=move |_| toggle_day_expansion(&line_key, &expanded_days)> "Show less" </span> }.into_any())
-                } else {
+                let line: Option<AnyView> = if total == 0 { None } else {
                     let (max_full, max_with_more) = max_chips.get();
                     chip_visibility(total, max_full, max_with_more).1.map(|hidden| {
-                        view! { <span class="cal-more" title=format!("{hidden} more tasks") on:click=move |_| toggle_day_expansion(&line_key, &expanded_days)>{format!("+{hidden} More Tasks...")}</span> }.into_any()
+                        view! { <button class="cal-more" type="button" title=format!("Show {hidden} more tasks") on:click=move |ev| { ev.stop_propagation(); more_tasks_day.set(Some(line_key.clone())); }>{format!("+{hidden} More Tasks...")}</button> }.into_any()
                     })
                 };
                 line
@@ -1894,6 +1911,13 @@ mod tests {
             done_datetime: None,
             released_datetime: None,
         }
+    }
+
+    #[test]
+    fn month_week_count_matches_rendered_calendar_rows() {
+        assert_eq!(month_week_rows(0, 28), 4); // Monday-first February
+        assert_eq!(month_week_rows(2, 31), 5); // October 2026
+        assert_eq!(month_week_rows(5, 31), 6); // Saturday-first 31-day month
     }
 
     #[test]

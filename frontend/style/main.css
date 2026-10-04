@@ -3144,11 +3144,26 @@ textarea {
      is tall and shrinking (down to zero) when it is short, so the calendar never
      needs a scrollbar. min-height: 0 stops an expanded cell's long chip list from
      inflating its row back up. */
-  grid-template-rows: repeat(7, minmax(0, 1fr));
+  grid-template-rows: repeat(6, minmax(0, 1fr));
   gap: 6px;
   padding: 4px 30px 28px;
   flex: 1;
   min-height: 0;
+}
+
+/* Months render four, five, or six complete weeks. Matching the row count to
+   the actual cell count prevents unused grid tracks from leaving a blank band
+   below a short month such as October 2026. */
+.cal-month-panel .cal-grid.cal-month-weeks-4 {
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+}
+
+.cal-month-panel .cal-grid.cal-month-weeks-5 {
+  grid-template-rows: repeat(5, minmax(0, 1fr));
+}
+
+.cal-month-panel .cal-grid.cal-month-weeks-6 {
+  grid-template-rows: repeat(6, minmax(0, 1fr));
 }
 
 /* Week view: a single row of seven day cells filling the panel's full height. */
@@ -3367,6 +3382,10 @@ textarea {
    (measured from the stretched row height) keeps every day cell uniform — no
    per-cell scrollbars. */
 .cal-more {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
   padding: 0 7px;
   line-height: 16px;
   font-size: 10px;
@@ -3383,14 +3402,50 @@ textarea {
   color: var(--accent);
 }
 
-/* Expanded day cell ("More Tasks..." clicked): stays exactly as tall as its
-   neighbours (uniform rows) and reveals every chip by scrolling inside
-   `.cal-chips` instead of growing out of shape. The "Show less" line reuses the
-   `.cal-more` styling and sits pinned below the scroll area, so it is always
-   reachable even when chips fill the whole cell. */
-.cal-cell.expanded .cal-chips {
-  overflow-y: auto;
+/* Overflow opens a day-task overlay instead of stretching or scrolling an
+   individual calendar cell. */
+.cal-more-overlay {
+  width: min(520px, 100vw - 32px);
+  max-height: min(78vh, 680px);
+  display: flex;
+  flex-direction: column;
+  padding: 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.52);
+}
+
+.cal-more-overlay header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.cal-more-overlay h3 {
+  margin: 4px 0;
+}
+
+.cal-more-overlay p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cal-more-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-height: 0;
+  overflow-y: auto;
+  padding-right: 3px;
+}
+
+.cal-more-list .cal-chip {
+  flex: 0 0 auto;
+  text-align: left;
 }
 
 /* Milestones */
