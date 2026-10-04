@@ -19,6 +19,7 @@ mod milestones;
 mod mindmap;
 mod notes;
 mod outlook;
+mod reference_picker;
 mod report;
 mod tk_preview;
 mod workspace;

@@ -194,15 +194,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                 <div class="ed-field">
                     <label class="ed-label" for="ed-title">"Title"<span class="req">*</span></label>
                     <div class="ed-input-row">
-                        <textarea
-                            id="ed-title"
-                            class="task-title-input ed-title"
-                            rows="1"
-                            maxlength="255"
-                            placeholder="Task title"
-                            prop:value=move || m.edit_title.get()
-                            on:input=move |ev| m.edit_title.set(crate::app::event_target_value(&ev))
-                        ></textarea>
+                        {crate::reference_picker::reference_textarea(m, m.edit_title, "ed-title", "task-title-input ed-title", "Task title", 1, Some(255))}
                         <span class="ed-count">{move || format!("{}/255", m.edit_title.get().chars().count())}</span>
                     </div>
                     {move || if m.edit_title.get().trim().is_empty() { view! {}.into_any() } else { let html = crate::markdown::render_rich_inline_named(&m.edit_title.get(), &crate::app::tk_names(&m)); view! { <div class="field-preview" on:click=move |ev| open_editor_rich_link(&ev, m.clone()) inner_html=html></div> }.into_any() }}
@@ -242,15 +234,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                         view! { <div class="field-preview ed-desc-preview" on:click=move |ev| open_editor_rich_link(&ev, m.clone()) inner_html=html></div> }.into_any()
                     } else {
                         view! {
-                            <textarea
-                                id="ed-desc"
-                                class="ed-textarea ed-desc-area"
-                                rows="5"
-                                maxlength="5000"
-                                placeholder="Add a more detailed description…"
-                                prop:value=move || m.edit_desc.get()
-                                on:input=move |ev| m.edit_desc.set(crate::app::event_target_value(&ev))
-                            ></textarea>
+                            {crate::reference_picker::reference_textarea(m, m.edit_desc, "ed-desc", "ed-textarea ed-desc-area", "Add a more detailed description…", 5, Some(5000))}
                         }.into_any()
                     }}
                     <div class="ed-toolbar" class:previewing=move || desc_preview.get()>

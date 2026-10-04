@@ -276,3 +276,5 @@ Finishing **Unity-parity features + real board drag-and-drop**. All of the follo
 # Member mention tokens (2026-10-04)
 
 Task 252 is in progress: member-aware rich text now renders stored `#tk:user:<name>` as clickable `@name`, and task title/description plus new/edited comments convert visible `@name` to the stored token. Editable task fields and comment edit prompts decode known tokens back to `@name`. Mention lookup accepts both legacy visible mentions and stored tokens. Model/frontend unit tests pass; browser/UI behavior and remaining authoring surfaces still need review before marking the card Done.
+
+The same task now has a reusable reference picker in task title, description, and new-comment textareas. `@` filters loaded members; `#tk:` offers reference kinds, then type-specific suggestions for user, view, board, list, task, workspace, and workspace group. Arrow keys/Enter/Tab/Escape and pointer selection are supported. The picker inserts `@name` for members, which the existing save boundary persists as `#tk:user:<name>`. Focused picker tests, WASM check, and CSS generation pass; desktop visual/interaction acceptance remains open.
