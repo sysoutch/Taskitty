@@ -1,4 +1,3 @@
-@use "../base/view-header" as header;
 
 .flowchart-view {
     flex: 1;
@@ -95,18 +94,9 @@
 }
 
 .mind-map-head {
-    @include header.frame;
     flex: 0 0 auto;
     min-width: 0;
     margin: 0;
-}
-
-.mind-map-head h2 {
-    @include header.title;
-}
-
-.mind-map-head p {
-    @include header.description;
 }
 
 .mind-workspace {

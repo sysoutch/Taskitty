@@ -4524,7 +4524,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                 </aside>
 
                 <div class="settings-main">
-                    <header class="settings-head">
+                    <header class="settings-head view-header">
                         <div><span class="eyebrow">"APPLICATION SETTINGS"</span><h2>{move || if active_tab.get() == "general" { "Appearance" } else if active_tab.get() == "tasks" { "Tasks" } else if active_tab.get() == "voice" { "Voice & AI" } else if active_tab.get() == "online" { "Online workspaces" } else { "Automation API" }}</h2><p class="settings-head-summary">{move || if active_tab.get() == "voice" { "Capture ideas and tailor how Taskitty understands your voice." } else if active_tab.get() == "online" { "Sign in, choose a workspace, and manage its local cache." } else if active_tab.get() == "automation" { "Connect local tools and pair your Android companion." } else { "Make Taskitty work the way you do." }}</p></div>
                         <button class="icon-btn settings-close" type="button" title="Close settings" aria-label="Close settings" on:click=close><X size=19 /></button>
                     </header>

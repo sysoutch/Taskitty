@@ -2406,8 +2406,9 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
     // reactive block below so that closure never captures the non-Copy `b` by value.
     let show_tag_preset = b.tags.is_empty();
     view! {
-        <header class="board-header" on:contextmenu=move |ev| open_surface_context_menu(m, crate::app::SurfaceContextMenu::Board { x: ev.client_x() as f64, y: ev.client_y() as f64 }, &ev)>
+        <header class="board-header view-header" on:contextmenu=move |ev| open_surface_context_menu(m, crate::app::SurfaceContextMenu::Board { x: ev.client_x() as f64, y: ev.client_y() as f64 }, &ev)>
             <div class="board-title-block">
+                <span class="eyebrow">"PROJECT BOARD"</span>
                 <div class="board-title-row"><h2>{b.name.clone()}</h2><button class="star-btn" title="Favourite board" aria-label="Favourite board"><Star size=18 /></button></div>
                 <p>{description}</p>
             </div>

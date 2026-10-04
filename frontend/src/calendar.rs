@@ -1555,7 +1555,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
             on:pointerup=move |ev| { set_pending_drag.set(None); finish_chip_drag(m, &ev, chip_drag, set_chip_drag, hover_day, view_mode, month, week, day, year, decade, scope_filter, set_tasks); }
             on:pointercancel=move |_| { set_pending_drag.set(None); set_chip_drag.set(None); hover_day.set(String::new()); suppress_click.set(false); set_drop_highlight(""); }
         >
-            <header class="cal-head">
+            <header class="cal-head view-header">
                 <div>
                     <span class="cal-kicker">{move || match view_mode.get() { CalView::Day => "DAILY PLANNING", CalView::Week => "WEEKLY PLANNING", CalView::Month => "MONTHLY PLANNING", CalView::Year => "YEARLY PLANNING", CalView::Decade => "DECADE PLANNING" }}</span>
                     <h2>{move || match view_mode.get() { CalView::Day => day.get().label(), CalView::Week => week.get().label(), CalView::Month => month.get().label(), CalView::Year => year.get().label(), CalView::Decade => decade.get().label() }}</h2>

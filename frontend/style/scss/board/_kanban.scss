@@ -1,4 +1,3 @@
-@use "../base/view-header" as header;
 /* Main board */
 .board {
     flex: 1;
@@ -10,7 +9,6 @@
 }
 
 .board-header {
-    @include header.frame;
     flex-wrap: wrap;
 }
 
@@ -24,20 +22,11 @@
     gap: 8px;
 }
 
-.board-title-row h2 {
-    @include header.title;
-    line-height: 1.2;
-}
-
 .star-btn {
     width: 30px;
     height: 30px;
     color: var(--shell-soft);
     font-size: 20px;
-}
-
-.board-title-block p {
-    @include header.description;
 }
 
 .board-summary {

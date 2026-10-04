@@ -475,7 +475,7 @@ pub fn NotesArea(m: AppModel) -> impl IntoView {
     let timer_save = Arc::clone(&timer_handle);
     view! {
         <main class="board notes-view">
-            <header class="notes-head">
+            <header class="notes-head view-header">
                 <div><span class="notes-kicker">"WORKSPACE NOTEBOOK"</span><h2>"Notes"</h2><p>"Free-form workspace notes, stored in the compatible Taskitty database."</p></div>
                 <button class="btn primary" type="button" on:click=move |_| { flush_pending(m, selected, title, content, saved_title, saved_content, saving, &timer_new); selected.set(None); title.set(String::new()); content.set(String::new()); *lock(&pending_new) = None; }>"New note"</button>
             </header>

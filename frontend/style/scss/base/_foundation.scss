@@ -486,25 +486,10 @@ select {
     font: inherit;
 }
 
-// Stylized display face (card 104, completed on every view header in card 115):
-// Luckiest Guy on the prominent headings — board title, all rail-view headers
-// (calendar/milestones/reports/outlook/notes/workspaces/blog/mind map), the
-// FlowChart document-title input, settings dialog title and kanban column
-// titles. Falls back to Quicksand/system if the bundled font is unavailable;
-// body text stays on the Quicksand UI face above.
+// Column titles retain the display face. Top-level view title typography is
+// owned by the shared view-header module.
 $font-display: "Quicksand", ui-sans-serif, system-ui, sans-serif;
 
-.board-title-row h2,
-.cal-head h2,
-.ms-head h2,
-.rep-head h2,
-.outlook-head h2,
-.notes-head h2,
-.ws-head h3,
-.blog-head h2,
-.mind-map-head h2,
-.flow-title-block input,
-.settings-head h2,
 .list-head .row-name {
     font-family: $font-display;
 }

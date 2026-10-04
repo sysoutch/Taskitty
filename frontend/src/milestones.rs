@@ -86,7 +86,7 @@ pub fn MilestonesArea(m: AppModel) -> impl IntoView {
 
     view! {
         <main class="board ms">
-            <header class="ms-head">
+            <header class="ms-head view-header">
                 <div>
                     <span class="ms-kicker">"DELIVERY MAP"</span>
                     <h2>Milestones</h2>

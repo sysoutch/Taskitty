@@ -1,13 +1,8 @@
-@use "../base/view-header" as header;
 .blog-view {
     flex: 1;
     min-width: 0;
     overflow: auto;
     background: var(--shell);
-}
-
-.blog-head {
-    @include header.frame;
 }
 
 .blog-view h2 {
@@ -16,13 +11,8 @@
     font-size: 26px;
 }
 
-.blog-head h2 {
-    @include header.title;
-}
-
 .blog-head p {
     max-width: 720px;
-    @include header.description;
 }
 
 .blog-head-meta {

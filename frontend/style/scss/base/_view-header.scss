@@ -1,5 +1,5 @@
-// The single visual contract for every top-level Taskitty view header. Views
-// may add only content/layout exceptions after including this mixin.
+// The single visual contract for every top-level Taskitty view header. Only
+// this module emits shared header styles; views may arrange their own actions.
 @mixin frame {
   min-height: 112px;
   display: flex;
@@ -24,4 +24,71 @@
   margin: 7px 0 0;
   color: var(--shell-soft);
   font-size: 13px;
+}
+
+// Authoritative rendered header contract. Keep this stylesheet last in main.scss
+// so view-specific content layout cannot silently redefine the visual shell.
+.view-header.view-header {
+  @include frame;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  flex-direction: row;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.view-header.view-header::after {
+  display: none;
+}
+
+.view-header.view-header :is(h2, h3, .flow-title-block input) {
+  @include title;
+  font-family: "Quicksand", ui-sans-serif, system-ui, sans-serif;
+}
+
+.view-header.view-header > p,
+.view-header.view-header > div:first-child > p,
+.view-header.view-header .board-title-block > p {
+  @include description;
+}
+
+.view-header.view-header :is(.eyebrow, [class$="-kicker"]) {
+  display: block;
+  margin-bottom: 7px;
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 750;
+  line-height: 1.2;
+  letter-spacing: .11em;
+  text-transform: uppercase;
+}
+
+@media (max-width: 1200px) {
+  .view-header.view-header {
+    min-height: 0;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    padding: 14px 18px;
+  }
+}
+
+@media (max-width: 900px) {
+  .view-header.view-header {
+    gap: 8px 10px;
+    padding: 12px 16px;
+  }
+
+  .view-header.view-header :is(h2, h3, .flow-title-block input) {
+    font-size: 22px;
+  }
+
+  .view-header.view-header > p,
+  .view-header.view-header > div:first-child > p,
+  .view-header.view-header .board-title-block > p {
+    margin-top: 4px;
+    line-height: 1.35;
+  }
 }

@@ -740,9 +740,8 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
 
     view! {
         <div class="ws-view">
-            <header class="ws-head">
-                <div><span class="eyebrow">Data</span><h3>Workspaces</h3></div>
-                <p>A workspace is one Taskitty database file. Switching it changes every board, milestone and member you see.</p>
+            <header class="ws-head view-header">
+                <div><span class="eyebrow">Data</span><h2>Workspaces</h2><p>A workspace is one Taskitty database file. Switching it changes every board, milestone and member you see.</p></div>
             </header>
 
             <section class="ws-overview">

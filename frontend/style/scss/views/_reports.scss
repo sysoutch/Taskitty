@@ -1,4 +1,3 @@
-@use "../base/view-header" as header;
 /* Calendar / milestones / report areas -------------------------------------- */
 
 /* Non-board visual-review pass: give data-heavy views the same clear surface
@@ -59,24 +58,6 @@
 .notes-view:focus-within,
 .ws-view:focus-within {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 54%, transparent), 0 12px 30px rgba(0, 0, 0, .18);
-}
-
-.cal-head,
-.ms-head,
-.rep-head {
-  @include header.frame;
-}
-
-.cal-head h2,
-.ms-head h2,
-.rep-head h2 {
-  @include header.title;
-}
-
-.cal-head p,
-.ms-head p,
-.rep-head p {
-  @include header.description;
 }
 
 .cal-nav {
@@ -987,18 +968,6 @@
 .outlook {
   min-height: 0;
   overflow: auto;
-}
-
-.outlook-head {
-  @include header.frame;
-}
-
-.outlook-head h2 {
-  @include header.title;
-}
-
-.outlook-head p {
-  @include header.description;
 }
 
 .outlook-loading {
