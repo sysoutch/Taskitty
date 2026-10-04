@@ -802,7 +802,19 @@ const BOARD_HOVER_GRACE: std::time::Duration = std::time::Duration::from_millis(
 /// Promotes a held pointer to a drag after a small threshold and scrolls the
 /// board while it is near an edge. This replaces unreliable physical HTML5 DnD
 /// initiation in WebView2 while retaining the same move flows on release.
-pub fn pointer_drag_move(m: AppModel, x: i32, y: i32) {
+pub fn pointer_drag_move(m: AppModel, x: i32, y: i32, primary_button_down: bool) {
+    // A release outside the WebView does not dispatch pointerup to the app.
+    // The first move back inside has no primary button held; discard every
+    // pending pan/drag before it can use stale coordinates to scroll again.
+    if !primary_button_down {
+        if m.list_scroll_drag.get_untracked().is_some()
+            || m.board_pan.get_untracked().is_some()
+            || m.pointer_drag.get_untracked().is_some()
+        {
+            pointer_drag_cancel(m);
+        }
+        return;
+    }
     if let Some((list_id, pointer_id, _last_y, grab_offset)) = m.list_scroll_drag.get_untracked() {
         m.list_scroll_drag
             .set(Some((list_id, pointer_id, y, grab_offset)));

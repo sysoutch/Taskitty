@@ -3652,9 +3652,10 @@ pub fn App() -> impl IntoView {
                     .is_some();
                 if !is_inside_open_popover { close_open_popovers(); close_task_context(m); close_surface_context(m); }
             }
-            on:pointermove=move |ev| crate::board::pointer_drag_move(m, ev.client_x(), ev.client_y())
+            on:pointermove=move |ev| crate::board::pointer_drag_move(m, ev.client_x(), ev.client_y(), ev.buttons() & 1 != 0)
             on:pointerup=move |ev| crate::board::pointer_drag_finish(m, ev.client_x(), ev.client_y())
             on:pointercancel=move |_| crate::board::pointer_drag_cancel(m)
+            on:pointerleave=move |_| crate::board::pointer_drag_cancel(m)
             on:pointerover=move |ev| crate::tk_preview::pointer_over(m, &*ev)
             on:pointerout=move |ev| crate::tk_preview::pointer_out(m, &*ev)
         >
