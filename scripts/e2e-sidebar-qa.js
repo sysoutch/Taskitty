@@ -27,7 +27,17 @@ async function run() {
     if (await page.locator(".sidebar .ws-group-picker:visible").count() !== 1 || await page.locator(".sidebar .ws-select:visible").count() !== 1) throw new Error("Workspace group or workspace selector missing in Calendar");
     await page.locator('.rail-btn[title="Boards"]').click();
     if (await page.locator(".sidebar .board-search:visible").count() !== 1 || await page.locator(".sidebar .ws-group-picker:visible").count() !== 1 || await page.locator(".sidebar .ws-select:visible").count() !== 1) throw new Error("Board search or workspace selectors missing in Boards");
-    console.log("PASS: single Notes navigation, selection, filter, shared workspace selectors, and board-only search");
+    await page.locator('.rail-btn[title="Flow Chart"]').click();
+    await page.locator(".flow-card").first().waitFor();
+    if (await page.locator(".flow-editor-shell .flow-palette").count()) throw new Error("Duplicate Flow Chart palette remains");
+    if (await page.locator(".sidebar .flowchart-only .flow-palette-grid button:visible").count() !== 6) throw new Error("Flow Chart component palette missing from sidebar");
+    const nodes = await page.locator(".flow-card").count();
+    await page.locator(".sidebar .flow-palette-grid button").first().click();
+    await page.waitForFunction((before) => document.querySelectorAll(".flow-card").length === before + 1, nodes);
+    const groups = await page.locator(".flow-group").count();
+    await page.locator(".sidebar .flow-palette-section button").first().click();
+    await page.waitForFunction((before) => document.querySelectorAll(".flow-group").length === before + 1, groups);
+    console.log("PASS: Notes and Flow Chart use the contextual sidebar; palette actions work; workspace selectors stay global");
   } finally {
     await browser.close();
   }

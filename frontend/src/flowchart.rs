@@ -3,7 +3,7 @@
 //! with the workspace across machines and profiles; the demo document is a first-run
 //! fallback, and legacy localStorage documents are migrated once on load.
 use leptos::prelude::*;
-use lucide_leptos::{Copy, FileText, Grid3X3, Minus, Plus, Save, Trash2, ZoomIn, ZoomOut};
+use lucide_leptos::{Copy, FileText, Grid3X3, Minus, Save, Trash2, ZoomIn, ZoomOut};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen_futures::spawn_local;
 
@@ -66,6 +66,12 @@ enum Selection {
 enum Tool {
     Select,
     Connect,
+}
+/// A palette command from the persistent sidebar to the mounted Flow Chart editor.
+#[derive(Clone, Copy, PartialEq)]
+pub enum FlowPaletteAction {
+    Node(&'static str, &'static str, &'static str),
+    Group,
 }
 #[derive(Clone, Copy)]
 struct DragState {
@@ -438,7 +444,7 @@ pub fn FlowchartArea(m: crate::app::AppModel) -> impl IntoView {
         tool.set(Tool::Select);
         saved.set(false);
     };
-    let add_group = move |_| {
+    let add_group = move || {
         let id = next_group.get();
         next_group.set(id + 1);
         groups.update(|items| {
@@ -456,14 +462,24 @@ pub fn FlowchartArea(m: crate::app::AppModel) -> impl IntoView {
         saved.set(false);
     };
 
+    // Palette UI lives in the persistent app sidebar; the mounted editor owns
+    // document mutations so switching views cannot create detached flow nodes.
+    Effect::new(move |_| {
+        if let Some(action) = m.flow_palette_action.get() {
+            m.flow_palette_action.set(None);
+            match action {
+                FlowPaletteAction::Node(kind, icon, color) => add_node(kind, icon, color),
+                FlowPaletteAction::Group => add_group(),
+            }
+        }
+    });
+    on_cleanup(move || m.flow_palette_action.set(None));
+
     view! {
       <main class="flowchart-view">
         <header class="flow-editor-head view-header"><div class="flow-title-block"><span class="eyebrow">"VISUAL SYSTEM DESIGN"</span><h2>"Flow Chart"</h2><p>"Build a diagram from independent components—not from boards or tasks."</p></div></header>
         <div class="flow-document-bar"><label class="flow-document-name"><span><FileText size=14/>"Diagram name"</span><input class="flow-document-input" aria-label="Diagram name" prop:value=move||title.get() on:input=move|e|{title.set(event_target_value(&e));saved.set(false)}/></label><div class="flow-head-actions"><span class="flow-document-stat"><strong>{move||nodes.get().len()}</strong>" nodes · "<strong>{move||edges.get().len()}</strong>" links"</span><button class="btn" type="button" on:click=move |_|persist_document(m.clone(),&title,&nodes,&edges,&groups,&saved)><Save size=15/>{move||if saved.get(){"Saved"}else{"Save"}}</button></div></div>
         <div class="flow-editor-shell">
-          <aside class="flow-palette"><header><span class="eyebrow">"COMPONENTS"</span><h3>"Add to canvas"</h3></header><div class="flow-palette-grid">
-            <button type="button" on:click=move |_|add_node("Service","◆","#8c78ff")><i class="purple">"◆"</i><span>"Service"</span></button><button type="button" on:click=move |_|add_node("Database","▱","#f4bc5b")><i class="amber">"▱"</i><span>"Database"</span></button><button type="button" on:click=move |_|add_node("Queue","⇢","#ff7f72")><i class="coral">"⇢"</i><span>"Queue"</span></button><button type="button" on:click=move |_|add_node("Worker","⚙","#43c998")><i class="green">"⚙"</i><span>"Worker"</span></button><button type="button" on:click=move |_|add_node("Interface","◫","#35c8dd")><i class="cyan">"◫"</i><span>"Interface"</span></button><button type="button" on:click=move |_|add_node("Cloud","☁","#6fa8ff")><i class="blue">"☁"</i><span>"Cloud"</span></button>
-          </div><div class="flow-palette-section"><span>"STRUCTURE"</span><button type="button" on:click=add_group><Plus size=14/>"System group"</button><button type="button" on:click=move |_|add_node("Note","✦","#f4bc5b")><Plus size=14/>"Sticky note"</button></div><div class="flow-help-card"><strong>"Connect mode"</strong><p>"Choose a source node, then a destination. Select mode lets you move and edit components."</p></div></aside>
           <section class="flow-stage-editor" class:no-grid=move||!grid.get() aria-label="Flow chart canvas" on:pointermove=move|event|if let Some(active)=drag.get(){let scale=zoom.get();nodes.update(|items|if let Some(node)=items.iter_mut().find(|n|n.id==active.id){node.x=(active.node_x+(event.client_x()as f64-active.pointer_x)/scale).max(12.);node.y=(active.node_y+(event.client_y()as f64-active.pointer_y)/scale).max(12.)});saved.set(false)} on:pointerup=move |_|drag.set(None) on:pointerleave=move |_|drag.set(None)>
             <div class="flow-canvas-tools"><div class="flow-mode-switch"><button type="button" class:active=move||tool.get()==Tool::Select on:click=move |_|{tool.set(Tool::Select);connect_from.set(None)}><span>"↖"</span>"Select"</button><button type="button" class:active=move||tool.get()==Tool::Connect on:click=move |_|{tool.set(Tool::Connect);connect_from.set(None)}><span>"⌁"</span>"Connect"</button></div><div><button class="icon-btn" type="button" title="Zoom out" on:click=move |_|zoom.update(|v|*v=(*v-0.1).max(0.45))><ZoomOut size=15/></button><span>{move||format!("{}%",(zoom.get()*100.).round())}</span><button class="icon-btn" type="button" title="Zoom in" on:click=move |_|zoom.update(|v|*v=(*v+0.1).min(1.4))><ZoomIn size=15/></button><button class="icon-btn" type="button" title="Toggle grid" class:active=move||grid.get() on:click=move |_|grid.update(|v|*v=!*v)><Grid3X3 size=15/></button></div></div>
             <div class="flow-viewport"><div class="flow-board" style=move||format!("transform:scale({});",zoom.get())>

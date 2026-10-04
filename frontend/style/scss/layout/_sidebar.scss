@@ -248,6 +248,47 @@
     overflow-y: auto;
 }
 
+.flowchart-only:not([hidden]) {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.flow-sidebar-head {
+    padding: 4px 3px 12px;
+    border-bottom: 1px solid var(--line);
+}
+
+.flow-sidebar-head h3 {
+    margin: 3px 0 0;
+    color: var(--text);
+    font-size: 16px;
+    letter-spacing: -.02em;
+}
+
+.flowchart-only .flow-palette-grid button {
+    min-height: 56px;
+    gap: 4px;
+    padding: 5px 4px;
+}
+
+.flowchart-only .flow-palette-grid i {
+    width: 28px;
+    height: 28px;
+}
+
+.flowchart-only .flow-palette-grid {
+    padding: 10px 0;
+}
+
+.flowchart-only .flow-palette-section {
+    padding: 10px 0;
+}
+
+.flowchart-only .flow-palette-section button {
+    min-height: 31px;
+}
+
 
 .boards {
     flex: 1;

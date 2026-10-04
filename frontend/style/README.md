@@ -20,3 +20,5 @@ The left sidebar keeps workspace group and workspace selection in every view,
 while board search appears only in Boards. Notes uses that same sidebar for its single filterable note list
 with title, snippet, and selection state; the Notes editor has no second list.
 Run `node scripts/e2e-sidebar-qa.js` to check this navigation in the browser.
+Flow Chart uses the same left sidebar for its component and structure palette;
+the diagram canvas starts beside it, while the inspector remains on the right.

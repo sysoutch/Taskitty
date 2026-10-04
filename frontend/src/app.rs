@@ -11,7 +11,7 @@ use leptos::prelude::*;
 use lucide_leptos::{
     CalendarDays, ChartColumn, Check, ChevronDown, ChevronRight, CircleAlert, CircleQuestionMark,
     ClipboardCheck, Copy, Ellipsis, FileText, Flag, Folder, FolderKanban, GitBranch, House,
-    Lightbulb, ListTodo, Maximize, Mic, Minus, Moon, Network, Pin, PinOff, Save, Search, Settings, StickyNote,
+    Lightbulb, ListTodo, Maximize, Mic, Minus, Moon, Network, Pin, PinOff, Plus, Save, Search, Settings, StickyNote,
     Sun, Tag, TrendingUp, X,
 };
 use taskitty_model::{Board, Member, MilestoneCategory, Note, Task};
@@ -217,6 +217,8 @@ pub struct AppModel {
     /// Shared Notes view/sidebar source of truth.
     pub notes: RwSignal<Vec<Note>>,
     pub selected_note: RwSignal<Option<i64>>,
+    /// Commands for the mounted Flow Chart editor from the contextual sidebar.
+    pub flow_palette_action: RwSignal<Option<crate::flowchart::FlowPaletteAction>>,
     /// Currently selected board id (0 = none).
     pub selected: RwSignal<i64>,
     /// Sidebar "Search boards…" query; non-empty hides non-matching board rows.
@@ -3179,6 +3181,7 @@ pub fn App() -> impl IntoView {
         boards: RwSignal::new(Vec::new()),
         notes: RwSignal::new(Vec::new()),
         selected_note: RwSignal::new(None),
+        flow_palette_action: RwSignal::new(None),
         selected: RwSignal::new(0),
         board: RwSignal::new(None),
         drafts: RwSignal::new(HashMap::new()),
@@ -5377,6 +5380,22 @@ fn Sidebar(m: AppModel) -> impl IntoView {
                         view! { <button class="note-item" class:active=move || m.selected_note.get() == Some(id) on:click=move |_| m.selected_note.set(Some(id))><strong>{title}</strong><span>{if snippet.is_empty() { "Empty note".to_string() } else { snippet }}</span><small>"Workspace note"</small></button> }.into_any()
                     }).collect::<Vec<_>>().into_any() }
                 }}</div>
+            </div>
+            <div class="flowchart-only" hidden=move || m.active_view.get() != MainView::Flowchart>
+                <header class="flow-sidebar-head"><span class="eyebrow">"COMPONENTS"</span><h3>"Add to canvas"</h3></header>
+                <div class="flow-palette-grid">
+                    <button type="button" on:click=move |_| m.flow_palette_action.set(Some(crate::flowchart::FlowPaletteAction::Node("Service", "◆", "#8c78ff")))><i class="purple">"◆"</i><span>"Service"</span></button>
+                    <button type="button" on:click=move |_| m.flow_palette_action.set(Some(crate::flowchart::FlowPaletteAction::Node("Database", "▱", "#f4bc5b")))><i class="amber">"▱"</i><span>"Database"</span></button>
+                    <button type="button" on:click=move |_| m.flow_palette_action.set(Some(crate::flowchart::FlowPaletteAction::Node("Queue", "⇢", "#ff7f72")))><i class="coral">"⇢"</i><span>"Queue"</span></button>
+                    <button type="button" on:click=move |_| m.flow_palette_action.set(Some(crate::flowchart::FlowPaletteAction::Node("Worker", "⚙", "#43c998")))><i class="green">"⚙"</i><span>"Worker"</span></button>
+                    <button type="button" on:click=move |_| m.flow_palette_action.set(Some(crate::flowchart::FlowPaletteAction::Node("Interface", "◫", "#35c8dd")))><i class="cyan">"◫"</i><span>"Interface"</span></button>
+                    <button type="button" on:click=move |_| m.flow_palette_action.set(Some(crate::flowchart::FlowPaletteAction::Node("Cloud", "☁", "#6fa8ff")))><i class="blue">"☁"</i><span>"Cloud"</span></button>
+                </div>
+                <div class="flow-palette-section"><span>"STRUCTURE"</span>
+                    <button type="button" on:click=move |_| m.flow_palette_action.set(Some(crate::flowchart::FlowPaletteAction::Group))><Plus size=14/>"System group"</button>
+                    <button type="button" on:click=move |_| m.flow_palette_action.set(Some(crate::flowchart::FlowPaletteAction::Node("Note", "✦", "#f4bc5b")))><Plus size=14/>"Sticky note"</button>
+                </div>
+                <div class="flow-help-card"><strong>"Connect mode"</strong><p>"Choose a source node, then a destination. Select mode lets you move and edit components."</p></div>
             </div>
             <div class="sidekitty-foot"><img src={sidekitty_src()} alt="" aria-hidden="true" /></div>
 
