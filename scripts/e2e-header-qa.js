@@ -40,7 +40,7 @@ async function run() {
           await header.waitFor({ state: "visible", timeout: 10000 });
           const metrics = await header.evaluate((el) => {
             const h = getComputedStyle(el);
-            const title = el.querySelector("h2, h3, .flow-title-block input");
+            const title = el.querySelector("h2, h3");
             const t = title && getComputedStyle(title);
             const description = el.querySelector(":scope > p, :scope > div:first-child > p, .board-title-block > p");
             const d = description && getComputedStyle(description);
@@ -61,6 +61,16 @@ async function run() {
           });
           await page.screenshot({ path: path.join(out, `${theme}-${width}-${name.toLowerCase().replaceAll(" ", "-")}.png`), timeout: 10000 });
           results.push({ width, theme, name, ...metrics });
+          if (name === "Flow Chart") {
+            const heading = await header.locator("h2").textContent();
+            if (heading?.trim() !== "Flow Chart" || await header.locator("input").count() || !await page.locator(".flow-document-bar input.flow-document-input").count()) {
+              throw new Error("Flow Chart heading and separate diagram-name control are missing");
+            }
+          }
+          if (name === "Blog posts") {
+            const outerPadding = await page.locator(".blog-view").evaluate((el) => getComputedStyle(el).padding);
+            if (outerPadding !== "0px") throw new Error(`Blog view has outer padding: ${outerPadding}`);
+          }
           console.log(`${theme} ${width} ${name}: ${JSON.stringify(metrics)}`);
           if (name === "Settings") await page.locator(".settings-close").click().catch(() => {});
         } catch (error) {

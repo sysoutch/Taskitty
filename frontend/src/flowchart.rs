@@ -3,7 +3,7 @@
 //! with the workspace across machines and profiles; the demo document is a first-run
 //! fallback, and legacy localStorage documents are migrated once on load.
 use leptos::prelude::*;
-use lucide_leptos::{Copy, Grid3X3, Minus, Plus, Save, Trash2, ZoomIn, ZoomOut};
+use lucide_leptos::{Copy, FileText, Grid3X3, Minus, Plus, Save, Trash2, ZoomIn, ZoomOut};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen_futures::spawn_local;
 
@@ -458,7 +458,8 @@ pub fn FlowchartArea(m: crate::app::AppModel) -> impl IntoView {
 
     view! {
       <main class="flowchart-view">
-        <header class="flow-editor-head view-header"><div class="flow-title-block"><span class="eyebrow">"VISUAL SYSTEM DESIGN"</span><input aria-label="Flow chart title" prop:value=move||title.get() on:input=move|e|{title.set(event_target_value(&e));saved.set(false)}/><p>"Build a diagram from independent components—not from boards or tasks."</p></div><div class="flow-head-actions"><span class="flow-document-stat"><strong>{move||nodes.get().len()}</strong>" nodes · "<strong>{move||edges.get().len()}</strong>" links"</span><button class="btn" type="button" on:click=move |_|persist_document(m.clone(),&title,&nodes,&edges,&groups,&saved)><Save size=15/>{move||if saved.get(){"Saved"}else{"Save"}}</button></div></header>
+        <header class="flow-editor-head view-header"><div class="flow-title-block"><span class="eyebrow">"VISUAL SYSTEM DESIGN"</span><h2>"Flow Chart"</h2><p>"Build a diagram from independent components—not from boards or tasks."</p></div></header>
+        <div class="flow-document-bar"><label class="flow-document-name"><span><FileText size=14/>"Diagram name"</span><input class="flow-document-input" aria-label="Diagram name" prop:value=move||title.get() on:input=move|e|{title.set(event_target_value(&e));saved.set(false)}/></label><div class="flow-head-actions"><span class="flow-document-stat"><strong>{move||nodes.get().len()}</strong>" nodes · "<strong>{move||edges.get().len()}</strong>" links"</span><button class="btn" type="button" on:click=move |_|persist_document(m.clone(),&title,&nodes,&edges,&groups,&saved)><Save size=15/>{move||if saved.get(){"Saved"}else{"Save"}}</button></div></div>
         <div class="flow-editor-shell">
           <aside class="flow-palette"><header><span class="eyebrow">"COMPONENTS"</span><h3>"Add to canvas"</h3></header><div class="flow-palette-grid">
             <button type="button" on:click=move |_|add_node("Service","◆","#8c78ff")><i class="purple">"◆"</i><span>"Service"</span></button><button type="button" on:click=move |_|add_node("Database","▱","#f4bc5b")><i class="amber">"▱"</i><span>"Database"</span></button><button type="button" on:click=move |_|add_node("Queue","⇢","#ff7f72")><i class="coral">"⇢"</i><span>"Queue"</span></button><button type="button" on:click=move |_|add_node("Worker","⚙","#43c998")><i class="green">"⚙"</i><span>"Worker"</span></button><button type="button" on:click=move |_|add_node("Interface","◫","#35c8dd")><i class="cyan">"◫"</i><span>"Interface"</span></button><button type="button" on:click=move |_|add_node("Cloud","☁","#6fa8ff")><i class="blue">"☁"</i><span>"Cloud"</span></button>

@@ -48,7 +48,7 @@
   display: none;
 }
 
-.view-header.view-header :is(h2, h3, .flow-title-block input) {
+.view-header.view-header :is(h2, h3) {
   @include title;
   font-family: "Quicksand", ui-sans-serif, system-ui, sans-serif;
 }
@@ -85,7 +85,7 @@
     padding: 12px 16px;
   }
 
-  .view-header.view-header :is(h2, h3, .flow-title-block input) {
+  .view-header.view-header :is(h2, h3) {
     font-size: 22px;
   }
 

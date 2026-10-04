@@ -517,10 +517,6 @@ select.sr-only {
 }
 
 @media (max-width: 1120px) {
-    .blog-view {
-        padding: 24px;
-    }
-
     .blog-workbench {
         grid-template-columns: minmax(0, 1fr);
     }

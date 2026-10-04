@@ -11,3 +11,7 @@ After changing a header, run `npm run css`, `npm run wasm`, and
 `node scripts/e2e-header-qa.js` from the repository root to compare all
 11 headers in desktop light/dark and narrow layouts and capture screenshots
 under `test-results/visual-qa/task222-header-contract/`.
+
+The Flow Chart header shows the fixed view title; its editable diagram name
+lives in a separate labeled bar below the header. Blog posts keeps the shared
+header flush with the view edges; only the workbench has inner content padding.
