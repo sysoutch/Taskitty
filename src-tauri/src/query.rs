@@ -43,6 +43,11 @@ pub fn load_flow_chart(conn: &Connection) -> Result<Option<FlowChart>, Error> {
     .optional()
 }
 
+/// Stored inside the SQLite workspace rather than the machine-local registry.
+pub fn workspace_version(conn: &Connection) -> Result<String, Error> {
+    conn.query_row("SELECT value FROM workspace_setting WHERE key = 'version'", [], |row| row.get(0))
+}
+
 pub(crate) fn str_(row: &Row, i: usize) -> Result<String, Error> {
     Ok(opt_str(row, i)?.unwrap_or_default())
 }

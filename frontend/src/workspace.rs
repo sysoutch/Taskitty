@@ -731,10 +731,14 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
     let batch_group_id: RwSignal<Option<i64>> = RwSignal::new(None);
     // Structured outcomes of the last batch create (None = nothing to show yet).
     let batch_results: RwSignal<Option<Vec<ipc::BatchOutcome>>> = RwSignal::new(None);
+    // Workspace-owned release metadata is separate from application settings.
+    let version_open = RwSignal::new(false);
+    let workspace_version = RwSignal::new(String::new());
 
     // Entering the manager refreshes both lists; the browser starts at cwd.
     leptos::task::spawn_local(async move {
         app::refresh_workspaces(m).await;
+        if let Ok(version) = ipc::workspace_version().await { workspace_version.set(version); }
         load_folder(m, browse_path, listing, picked).await;
     });
 
@@ -742,7 +746,42 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
         <div class="ws-view">
             <header class="ws-head view-header">
                 <div><span class="eyebrow">Data</span><h2>Workspaces</h2><p>A workspace is one Taskitty database file. Switching it changes every board, milestone and member you see.</p></div>
+                <button class="btn" type="button" title="Open settings for the active workspace" on:click=move |_| {
+                    let version = workspace_version;
+                    leptos::task::spawn_local(async move {
+                        match ipc::workspace_version().await {
+                            Ok(value) => { version.set(value); version_open.set(true); }
+                            Err(error) => app::set_status(m, format!("could not load workspace settings: {error}")),
+                        }
+                    });
+                }><Pencil size=15 />"Workspace settings"</button>
             </header>
+
+            {move || if version_open.get() {
+                view! {
+                    <div class="entity-overlay" on:click=move |_| version_open.set(false)>
+                        <section class="entity-overlay-content" role="dialog" aria-label="Workspace settings" on:click=move |ev| ev.stop_propagation()>
+                            <header><div><span class="eyebrow">"Workspace settings"</span><h3>{move || m.active_workspace_name.get()}</h3></div><button class="modal-close" title="Close" on:click=move |_| version_open.set(false)><X size=18 /></button></header>
+                            <p class="muted small">"Version is saved in this workspace database and travels with it."</p>
+                            <div class="settings-context-row"><span class="settings-context-icon"><Star size=20 /></span><div><strong>{move || workspace_version.get()}</strong><small>"Current release version"</small></div></div>
+                            <div class="row overlay-actions">
+                                {[("major", "Major"), ("feature", "Feature"), ("patch", "Patch")].into_iter().map(|(kind, label)| {
+                                    let kind = kind.to_string();
+                                    view! { <button class="btn" type="button" on:click=move |_| {
+                                        let kind = kind.clone();
+                                        leptos::task::spawn_local(async move {
+                                            match ipc::bump_workspace_version(kind).await {
+                                                Ok(value) => { workspace_version.set(value.clone()); app::set_status(m, format!("workspace version bumped to {value}")); }
+                                                Err(error) => app::set_status(m, format!("could not bump workspace version: {error}")),
+                                            }
+                                        });
+                                    }>{label}</button> }
+                                }).collect::<Vec<_>>()}
+                            </div>
+                        </section>
+                    </div>
+                }.into_any()
+            } else { view! {}.into_any()}}
 
             <section class="ws-overview">
                 <article><span>"REGISTERED"</span><strong>{move || m.workspaces.get().len()}</strong><small>"workspace databases"</small></article>

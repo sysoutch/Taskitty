@@ -31,6 +31,8 @@ impl AppDb {
         migrate_board_auto_assign_tags(&conn)?;
         migrate_board_color_cards_by_first_tag(&conn)?;
         migrate_mindmap_thought_layout(&conn)?;
+        // Existing workspaces keep their saved value; new ones start at 0.1.0.
+        conn.execute("INSERT OR IGNORE INTO workspace_setting (key, value) VALUES ('version', '0.1.0')", [])?;
         Ok(Self { path: path.to_path_buf(), conn: Mutex::new(conn) })
     }
 

@@ -123,6 +123,21 @@ pub fn save_flow_chart(conn: &Connection, title: &str, document: Option<&str>) -
     Ok(1)
 }
 
+/// Bumps the workspace's stable MAJOR.MINOR.PATCH release version.
+pub fn bump_workspace_version(conn: &Connection, kind: &str) -> Result<String, Error> {
+    let current: String = conn.query_row("SELECT value FROM workspace_setting WHERE key = 'version'", [], |row| row.get(0))?;
+    let parts: Vec<u64> = current.split('.').map(str::parse).collect::<Result<_, _>>().map_err(|_| Error::InvalidQuery)?;
+    if parts.len() != 3 { return Err(Error::InvalidQuery); }
+    let next = match kind {
+        "major" => format!("{}.0.0", parts[0].checked_add(1).ok_or(Error::InvalidQuery)?),
+        "feature" => format!("{}.{}.0", parts[0], parts[1].checked_add(1).ok_or(Error::InvalidQuery)?),
+        "patch" => format!("{}.{}.{}", parts[0], parts[1], parts[2].checked_add(1).ok_or(Error::InvalidQuery)?),
+        _ => return Err(Error::InvalidQuery),
+    };
+    conn.execute("UPDATE workspace_setting SET value = ? WHERE key = 'version'", params![next])?;
+    Ok(next)
+}
+
 // --- Lists ---------------------------------------------------------------------
 
 pub fn add_list(conn: &Connection, board_id: i64, name: &str) -> Result<i64, Error> {

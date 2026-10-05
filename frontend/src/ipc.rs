@@ -1541,6 +1541,16 @@ pub async fn save_flow_chart(title: String, document: Option<String>) -> Result<
     invoke("save_flow_chart", args).await
 }
 
+/// Version stored inside the currently open workspace database.
+pub async fn workspace_version() -> Result<String, String> {
+    invoke("workspace_version", Map::new()).await
+}
+
+/// Bump the current workspace version through one of the three release paths.
+pub async fn bump_workspace_version(kind: String) -> Result<String, String> {
+    invoke("bump_workspace_version", one("kind", Value::String(kind))).await
+}
+
 /// `toggle_released(taskId)` stamps `released_datetime` when turning on.
 pub async fn toggle_released(task_id: i64) -> Result<bool, String> {
     invoke("toggle_released", one("taskId", serde_json::json!(task_id))).await

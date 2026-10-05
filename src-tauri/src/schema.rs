@@ -39,5 +39,7 @@ CREATE TABLE IF NOT EXISTS note (id INTEGER PRIMARY KEY, title TEXT, content TEX
 CREATE TABLE IF NOT EXISTS note_attachment (id INTEGER PRIMARY KEY, note_id INTEGER, attachment_id INTEGER, FOREIGN KEY(note_id) REFERENCES note(id) ON DELETE CASCADE, FOREIGN KEY(attachment_id) REFERENCES attachment(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS mindmap_thought (id INTEGER PRIMARY KEY, title TEXT, body TEXT, parent_id INTEGER, x REAL NOT NULL DEFAULT 0, y REAL NOT NULL DEFAULT 0, FOREIGN KEY(parent_id) REFERENCES mindmap_thought(id) ON DELETE SET NULL);
 CREATE TABLE IF NOT EXISTS flow_chart (id INTEGER PRIMARY KEY, title TEXT, document TEXT);
+-- Workspace-owned metadata. Unlike the local registry, this travels with the database.
+CREATE TABLE IF NOT EXISTS workspace_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 "#;

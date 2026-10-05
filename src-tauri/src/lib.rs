@@ -329,6 +329,17 @@ fn save_flow_chart(title: String, document: Option<String>, state: State<'_, App
     with_db(&state, |conn| mutate::save_flow_chart(conn, &title, document.as_deref())).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn workspace_version(state: State<'_, AppState>) -> Result<String, String> {
+    with_db(&state, |conn| query::workspace_version(conn)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn bump_workspace_version(kind: String, state: State<'_, AppState>) -> Result<String, String> {
+    with_db(&state, |conn| mutate::bump_workspace_version(conn, &kind))
+        .map_err(|_| "Version bump must be major, feature, or patch.".to_string())
+}
+
 // --- Lists -------------------------------------------------------------------
 
 #[tauri::command]
@@ -2204,7 +2215,7 @@ pub fn run() {
             list_boards, workspace_activity_stamp, open_board, board_lists, list_page, task_detail, task_for_comment, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, save_board_auto_assign_tags, save_board_color_cards_by_first_tag, remove_board,
             list_notes, create_note, save_note, remove_note,
             list_mindmap_thoughts, create_mindmap_thought, save_mindmap_thought, remove_mindmap_thought,
-            load_flow_chart, save_flow_chart,
+            load_flow_chart, save_flow_chart, workspace_version, bump_workspace_version,
             transcribe_audio, scan_comfyui_instances,
             voice::native_voice_status, voice::install_native_voice_models,
             voice::native_transcription_status, voice::cancel_native_transcription,
