@@ -4,6 +4,7 @@
 use crate::app::{event_target_value, set_status, AppModel};
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 use leptos::prelude::*;
+use lucide_leptos::{Download, FileText};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use taskitty_model::ReportTask;
@@ -33,6 +34,19 @@ impl ReportKind {
             Self::Roadmap => "Roadmap",
         }
     }
+}
+
+fn export_stem(kind: ReportKind) -> &'static str {
+    match kind { ReportKind::Progress => "taskitty-progress-report", ReportKind::Changelog => "taskitty-changelog", ReportKind::Roadmap => "taskitty-roadmap" }
+}
+
+fn report_html(kind: ReportKind, source: &str) -> String {
+    format!("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{}</title><style>body{{max-width:860px;margin:48px auto;padding:0 24px;font:16px/1.55 system-ui,sans-serif;color:#1d2430}}h1,h2,h3{{line-height:1.2}}code{{padding:2px 4px;background:#f3f5f7;border-radius:4px}}a{{color:#0969da}}</style></head><body>{}</body></html>", kind.label(), crate::markdown::render_rich(source))
+}
+
+fn download_report(kind: ReportKind, extension: &str, source: &str) -> Result<(), String> {
+    let content = if extension == "html" { report_html(kind, source) } else { source.to_string() };
+    crate::board::download_text_file(&format!("{}.{}", export_stem(kind), extension), &content)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -893,7 +907,7 @@ pub fn ReportArea(m: AppModel) -> impl IntoView {
     let roadmap_order = RwSignal::new(RoadmapOrder::OldestFirst);
     leptos::task::spawn_local(async move { load(m, set_rows, set_loaded).await });
     view! { <main class=move || if kind.get() == ReportKind::Roadmap && !source.get() { "board rep rep-roadmap" } else { "board rep" }>
-        <header class="rep-head view-header"><div><span class="rep-kicker">"WORKSPACE NARRATIVE"</span><h2>{move || kind.get().label()}</h2><p>"Generate a shareable summary from the current workspace."</p></div><div class="rep-actions">{kind_button(kind, ReportKind::Progress)}{kind_button(kind, ReportKind::Changelog)}{kind_button(kind, ReportKind::Roadmap)}<button class="btn quiet" type="button" on:click=move |_| source.update(|v| *v = !*v)>{move || if source.get() { "Preview" } else { "Edit text" }}</button></div><button class="btn quiet" type="button" on:click=move |_| { let copy = m; leptos::task::spawn_local(async move { load(copy, set_rows, set_loaded).await }); }>"Refresh"</button></header>
+        <header class="rep-head view-header"><div><span class="rep-kicker">"WORKSPACE NARRATIVE"</span><h2>{move || kind.get().label()}</h2><p>"Generate a shareable summary from the current workspace."</p></div><div class="rep-actions">{kind_button(kind, ReportKind::Progress)}{kind_button(kind, ReportKind::Changelog)}{kind_button(kind, ReportKind::Roadmap)}<button class="btn quiet" type="button" on:click=move |_| source.update(|v| *v = !*v)>{move || if source.get() { "Preview" } else { "Edit text" }}</button></div><div class="rep-export-actions"><button class="btn quiet" type="button" title="Download plain text" on:click=move |_| { let value = draft.get(); match download_report(kind.get(), "txt", &value) { Ok(()) => set_status(m, "Text report download started"), Err(e) => set_status(m, format!("could not export report: {e}")) } }><Download size=15/>"TXT"</button><button class="btn quiet" type="button" title="Download Markdown" on:click=move |_| { let value = draft.get(); match download_report(kind.get(), "md", &value) { Ok(()) => set_status(m, "Markdown report download started"), Err(e) => set_status(m, format!("could not export report: {e}")) } }><FileText size=15/>"Markdown"</button><button class="btn quiet" type="button" title="Download standalone HTML" on:click=move |_| { let value = draft.get(); match download_report(kind.get(), "html", &value) { Ok(()) => set_status(m, "HTML report download started"), Err(e) => set_status(m, format!("could not export report: {e}")) } }><FileText size=15/>"HTML"</button><button class="btn quiet" type="button" title="Open print dialog to save as PDF" on:click=move |_| if let Some(window) = web_sys::window() { let _ = window.print(); }><FileText size=15/>"Print / PDF"</button><button class="btn quiet" type="button" on:click=move |_| { let copy = m; leptos::task::spawn_local(async move { load(copy, set_rows, set_loaded).await }); }>"Refresh"</button></div></header>
         {move || { let now = rows.get(); if !loaded.get() && now.is_empty() { return view! { <p class="muted">"Loading report..."</p> }.into_any(); } let shown = filter.get().visible(&now); let total = shown.len(); let done = shown.iter().filter(|t| t.done).count(); let released = shown.iter().filter(|t| t.released).count(); let pct = if total == 0 { 0. } else { (done as f64 / total as f64 * 100.).round() }; let report_kind = kind.get(); let generated = report_text(report_kind, &filter.get(), &now); if !source.get() { draft.set(generated.clone()); } let roadmap_controls = if report_kind == ReportKind::Roadmap && !source.get() { RoadmapControls(roadmap_date, roadmap_lane_period, roadmap_task_period, roadmap_order) } else { view! {}.into_any() }; if source.get() { view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone())}<section class="rep-document"><textarea class="rep-editor" prop:value=move || draft.get() on:input=move |ev| draft.set(event_target_value(&ev))></textarea></section></> }.into_any() } else { let preview = match report_kind { ReportKind::Roadmap => RoadmapView(&m, filter.get(), now.clone(), roadmap_date.get(), roadmap_lane_period.get(), roadmap_task_period.get(), roadmap_order.get()), ReportKind::Progress => ProgressDoc(&m, now.clone(), filter.get()), ReportKind::Changelog => MarkdownPreview(generated) }; view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone())}{roadmap_controls}<section class="rep-document roadmap-document">{preview}</section></> }.into_any() } }}
     </main> }
 }

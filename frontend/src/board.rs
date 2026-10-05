@@ -2607,7 +2607,7 @@ fn BulkOperations(m: AppModel, b: Board) -> impl IntoView {
 /// Downloads through a real, connected anchor. Chromium/WebView2 can discard a
 /// click on a detached element; it also needs the object URL alive through the
 /// click dispatch, rather than revoking it before the browser consumes it.
-fn download_text_file(filename: &str, content: &str) -> Result<(), String> {
+pub(crate) fn download_text_file(filename: &str, content: &str) -> Result<(), String> {
     let parts = js_sys::Array::new();
     parts.push(&JsValue::from_str(content));
     let blob =
