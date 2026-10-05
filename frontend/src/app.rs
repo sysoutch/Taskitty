@@ -3615,7 +3615,9 @@ pub fn App() -> impl IntoView {
                         observed.set(stamp);
                         let _ = refresh_boards(m).await;
                         refresh_board(m).await;
-                        set_status(m, "Board refreshed after an external Taskitty change");
+                        // The activity stamp identifies that SQLite changed, but not which
+                        // client wrote it. Refresh safely without mislabeling a local UI
+                        // save as an external MCP/API change.
                     }
                 });
             }) as Box<dyn FnMut()>);
