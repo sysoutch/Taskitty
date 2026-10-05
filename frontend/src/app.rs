@@ -2438,6 +2438,19 @@ fn digits_only(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Reads a browser deep link without treating arbitrary URL text as a command.
+/// Both `/task=262` and the conventional `?task=262` form are accepted.
+fn browser_deep_link_task_id() -> Option<i64> {
+    let location = web_sys::window()?.location();
+    let path = location.pathname().ok()?;
+    let raw = path
+        .strip_prefix("/task=")
+        .map(str::to_owned)
+        .or_else(|| location.search().ok()?.strip_prefix("?task=").map(str::to_owned))?;
+    if !digits_only(&raw) { return None; }
+    raw.parse::<i64>().ok().filter(|id| *id > 0)
+}
+
 /// Parses the raw text of a Go-to input into a target. Accepted forms (case-
 /// insensitive): `board 3`, `list 6` (`column 6`), `task 181` (`card 181`),
 /// `comment 42`; in-card reference syntax `#tk:board:3` / `#tk:list:6` /
@@ -3588,6 +3601,14 @@ pub fn App() -> impl IntoView {
                     select_board(m, board_id);
                 } else {
                     select_restored_or_first_board(m, &boards);
+                }
+                let deep_link = if crate::ipc::is_tauri() {
+                    crate::ipc::take_launch_task_id().await.ok().flatten()
+                } else {
+                    browser_deep_link_task_id()
+                };
+                if let Some(task_id) = deep_link {
+                    go_to_target(m, GoToTarget::Task(task_id)).await;
                 }
             }
             Err(e) => set_status(m, format!("failed to load boards: {e}")),

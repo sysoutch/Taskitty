@@ -29,6 +29,8 @@ use crate::db::AppDb;
 /// sits behind a mutex because `switch_workspace` replaces it at runtime.
 pub struct AppState {
     db: std::sync::Mutex<AppDb>,
+    /// A one-shot deep-link target supplied by Windows' `taskitty://` protocol.
+    launch_task_id: std::sync::Mutex<Option<i64>>,
 }
 #[derive(serde::Serialize)]
 struct AttachmentMigrationResult {
@@ -107,7 +109,10 @@ impl Default for AppState {
                 AppDb::open(&default_path).expect("failed to open taskitty database")
             }
         };
-        Self { db: std::sync::Mutex::new(db) }
+        Self {
+            db: std::sync::Mutex::new(db),
+            launch_task_id: std::sync::Mutex::new(launch_task_id()),
+        }
     }
 }
 
@@ -136,6 +141,12 @@ fn workspace_activity_stamp(state: State<'_, AppState>) -> Result<String, String
         )
     })
     .map_err(|e| e.to_string())
+}
+
+/// Consumes the task id passed at desktop launch through `taskitty://task/<id>`.
+#[tauri::command]
+fn take_launch_task_id(state: State<'_, AppState>) -> Option<i64> {
+    state.launch_task_id.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 #[tauri::command]
@@ -329,6 +340,21 @@ fn save_flow_chart(title: String, document: Option<String>, state: State<'_, App
     with_db(&state, |conn| mutate::save_flow_chart(conn, &title, document.as_deref())).map_err(|e| e.to_string())
 }
 
+/// Parses the only custom-protocol form Taskitty accepts. This deliberately
+/// never treats a URI as a workspace path or a general command line.
+fn launch_task_id() -> Option<i64> {
+    let raw = std::env::args().nth(1)?;
+    parse_taskitty_task_uri(&raw)
+}
+
+fn parse_taskitty_task_uri(raw: &str) -> Option<i64> {
+    let id = raw.strip_prefix("taskitty://task/")?;
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    id.parse::<i64>().ok().filter(|id| *id > 0)
+}
+
 #[tauri::command]
 fn workspace_version(state: State<'_, AppState>) -> Result<String, String> {
     with_db(&state, |conn| query::workspace_version(conn)).map_err(|e| e.to_string())
@@ -433,7 +459,7 @@ fn validate_external_url(url: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod external_url_tests {
-    use super::validate_external_url;
+    use super::{parse_taskitty_task_uri, validate_external_url};
 
     #[test]
     fn accepts_http_and_https() {
@@ -463,6 +489,14 @@ mod external_url_tests {
     #[test]
     fn rejects_control_characters() {
         assert!(validate_external_url("https://a.b/\u{1b}[31m").is_err());
+    }
+
+    #[test]
+    fn task_protocol_accepts_only_positive_decimal_ids() {
+        assert_eq!(parse_taskitty_task_uri("taskitty://task/262"), Some(262));
+        for invalid in ["taskitty://task/0", "taskitty://task/26x", "taskitty://task/262?workspace=x", "taskitty://workspace/C:/x"] {
+            assert_eq!(parse_taskitty_task_uri(invalid), None, "{invalid}");
+        }
     }
 }
 
@@ -2212,7 +2246,7 @@ pub fn run() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             dbg_log,
-            list_boards, workspace_activity_stamp, open_board, board_lists, list_page, task_detail, task_for_comment, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, save_board_auto_assign_tags, save_board_color_cards_by_first_tag, remove_board,
+            list_boards, workspace_activity_stamp, take_launch_task_id, open_board, board_lists, list_page, task_detail, task_for_comment, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, save_board_auto_assign_tags, save_board_color_cards_by_first_tag, remove_board,
             list_notes, create_note, save_note, remove_note,
             list_mindmap_thoughts, create_mindmap_thought, save_mindmap_thought, remove_mindmap_thought,
             load_flow_chart, save_flow_chart, workspace_version, bump_workspace_version,

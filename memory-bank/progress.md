@@ -3,6 +3,8 @@
 _Last updated: 2026-10-03_
 
 ## What works (verified by compiling + tests, not yet eyeballed live for the newest bits)
+**Local Task deep links (2026-10-06):** Browser SPA links now accept `/task=<positive-id>` and `?task=<positive-id>`, and the server returns the SPA entry point for unmatched local routes so it can navigate to the task after loading. The desktop accepts the opt-in `taskitty://task/<positive-id>` protocol argument one time at launch; the existing per-user context-menu installer now exposes install/uninstall protocol actions under `HKCU\Software\Classes\taskitty`. URLs cannot select a workspace or invoke arbitrary commands. Compile/runtime validation is pending.
+
 **Quick end-of-board list creation (2026-10-03):** Card id=238 adds an intrinsic-height, list-styled **New List** tile after the board columns. It creates the placeholder, reloads the board, opens the existing inline rename control, focuses it, and selects the placeholder text. The traditional header add-list control remains. Verified with the wasm32 frontend check and `git diff --check`; SCSS has not yet been compiled into generated CSS and desktop interaction remains pending.
 
 **Local workspace ownership controls (2026-10-03):** Card id=242 is complete. The Workspace settings hero and sync controls now explicitly establish a registered local SQLite workspace as the primary source; `online-workspaces` is named as legacy local storage, and shared-service operations are optional. The existing grouped Push / Check remote / Pull controls, non-destructive advanced remote deletion, and local cache promotion remain available. Verified with the wasm32 frontend check and `git diff --check`; desktop visual walkthrough remains pending.

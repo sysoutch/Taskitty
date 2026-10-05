@@ -15,7 +15,7 @@
 
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("install", "uninstall")]
+    [ValidateSet("install", "uninstall", "install-protocol", "uninstall-protocol")]
     [string]$Action = "install",
 
     [Parameter(Position = 1)]
@@ -27,6 +27,7 @@ $ErrorActionPreference = "Stop"
 $classesPath = "Software\Classes"
 $menuName = "Taskitty"
 $commandName = "OpenInTaskitty"
+$protocolName = "taskitty"
 
 # Standard Windows folder icon.
 $folderIcon = "$env:SystemRoot\System32\imageres.dll,-100"
@@ -168,6 +169,40 @@ $root = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
 )
 
 try {
+    # -----------------------------------------------------------------------
+    # `taskitty://task/<id>` URI protocol (per user, no default associations).
+    # -----------------------------------------------------------------------
+
+    if ($Action -eq "uninstall-protocol") {
+        Remove-Key $root "$classesPath\$protocolName"
+        Write-Output "Removed the Taskitty URL protocol handler."
+        exit 0
+    }
+
+    if ($Action -eq "install-protocol") {
+        $exe = Resolve-TaskittyExe $TaskittyExe
+        $protocol = $root.CreateSubKey("$classesPath\$protocolName")
+        try {
+            Set-StringValue $protocol "" "URL:Taskitty Protocol"
+            Set-StringValue $protocol "URL Protocol" ""
+            Set-StringValue $protocol "DefaultIcon" $exe
+            $command = $protocol.CreateSubKey("shell\open\command")
+            try {
+                # Windows supplies the complete URI as one argument. Taskitty
+                # accepts only taskitty://task/<positive decimal id>.
+                Set-StringValue $command "" ('"{0}" "%1"' -f $exe)
+            }
+            finally {
+                $command.Dispose()
+            }
+        }
+        finally {
+            $protocol.Dispose()
+        }
+        Write-Output "Installed the per-user taskitty:// URL protocol handler."
+        exit 0
+    }
+
     # -----------------------------------------------------------------------
     # Uninstall
     # -----------------------------------------------------------------------

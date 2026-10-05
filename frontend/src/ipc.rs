@@ -1541,6 +1541,14 @@ pub async fn save_flow_chart(title: String, document: Option<String>) -> Result<
     invoke("save_flow_chart", args).await
 }
 
+/// One-shot task target supplied by a `taskitty://task/<id>` desktop launch.
+pub async fn take_launch_task_id() -> Result<Option<i64>, String> {
+    if !is_tauri() {
+        return Ok(None);
+    }
+    invoke("take_launch_task_id", Map::new()).await
+}
+
 /// Version stored inside the currently open workspace database.
 pub async fn workspace_version() -> Result<String, String> {
     invoke("workspace_version", Map::new()).await

@@ -479,6 +479,26 @@ it to the registered workspaces and selecting it. Because Windows cannot know
 which `.sqlite` files belong to Taskitty, the entry is shown for all `.sqlite`
 files but safely rejects unrelated databases.
 
+### Local task links
+
+The browser client recognizes `http://localhost:3000/task=262` (and
+`http://localhost:3000/?task=262`) as a request to open task 262 after the
+local browser bundle loads. The development server uses port `3000`; a browser
+deployment mounted on port 80 may omit that port.
+
+For the desktop app, opt in to a per-user Windows URL handler. It registers
+only `taskitty://task/<positive-id>` and does not change any default browser or
+file association:
+
+```powershell
+npm run taskitty:install-url-protocol
+# Then open, for example: taskitty://task/262
+npm run taskitty:uninstall-url-protocol
+```
+
+The installer resolves the release executable in the same way as the Explorer
+command. Taskitty rejects every URI except a strict positive decimal task id.
+
 The npm build scripts normalise `NO_COLOR` for Trunk 0.21, so a Windows
 terminal value such as `NO_COLOR=1` cannot abort the build before it starts.
 Tailwind 3 is pinned as a local development dependency; the Trunk hook uses

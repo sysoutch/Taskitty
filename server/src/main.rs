@@ -12,7 +12,7 @@ use axum::{extract::{Path, Query, State}, http::{header::ORIGIN, HeaderMap, Stat
 use serde_json::{json, Value};
 use taskitty_lib::{db::AppDb, mutate, query, workspace};
 use taskitty_model::Note;
-use tower_http::services::ServeDir;
+use tower_http::services::{ServeDir, ServeFile};
 
 #[derive(Clone)]
 struct BrowserState { db: Arc<AppDb> }
@@ -479,7 +479,13 @@ async fn main() {
         .route("/browser-api/notes/{id}", put(browser_save_note))
         .route("/browser-api/notes/{id}", delete(browser_remove_note))
         .with_state(BrowserState { db })
-        .fallback_service(ServeDir::new(site_root));
+        // Browser deep links such as `/task=262` are client-side routes. Serve
+        // the SPA entry point when no static asset matched so Leptos can resolve
+        // the task after it loads; API routes above remain explicit.
+        .fallback_service(
+            ServeDir::new(&site_root)
+                .not_found_service(ServeFile::new(site_root.join("index.html"))),
+        );
 
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 3000));
     log::info!("Taskitty dev server: http://{addr}");

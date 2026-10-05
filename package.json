@@ -26,6 +26,8 @@
     "taskitty:configure-api": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs configure",
     "taskitty:install-context-menu": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/taskitty-context-menu.ps1 install",
     "taskitty:uninstall-context-menu": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/taskitty-context-menu.ps1 uninstall",
+    "taskitty:install-url-protocol": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/taskitty-context-menu.ps1 install-protocol",
+    "taskitty:uninstall-url-protocol": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/taskitty-context-menu.ps1 uninstall-protocol",
     "taskitty:add": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs add",
     "taskitty:done": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs done",
     "taskitty:boards": "node .agents/skills/taskitty/scripts/taskitty-launcher.cjs boards",
