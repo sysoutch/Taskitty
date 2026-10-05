@@ -21,7 +21,7 @@ use lucide_leptos::{CalendarDays, ChevronLeft, ChevronRight, X};
 use serde::{Deserialize, Serialize};
 use taskitty_model::{CalendarTask, Tag};
 use wasm_bindgen::closure::Closure;
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{JsCast, JsValue};
 
 use crate::app::{set_status, AppModel};
 
@@ -1044,6 +1044,92 @@ fn chips_for_day(tasks: &[CalendarTask], filter: &CalendarDateFilter, key: &str)
     chips
 }
 
+/// Height of an hour in the timed Day/Week schedule. A fixed, comfortably
+/// tappable row makes absolute event placement predictable while the schedule
+/// itself scrolls independently from the Calendar header.
+const TIMED_HOUR_HEIGHT: f64 = 64.0;
+
+/// Local clock placement for a stored ISO timestamp. Calendar day labels are
+/// local-calendar values, so this deliberately uses the browser's local clock
+/// rather than slicing the UTC representation.
+fn local_time_for_iso(iso: &str) -> Option<(String, u32)> {
+    let date = js_sys::Date::new(&JsValue::from_str(iso));
+    if !date.get_time().is_finite() { return None; }
+    let key = format!("{:04}-{:02}-{:02}", date.get_full_year(), date.get_month() + 1, date.get_date());
+    Some((key, (date.get_hours() * 60 + date.get_minutes()) as u32))
+}
+
+/// Date-only values are represented by midnight in the Unity-compatible schema.
+/// They belong in the all-day lane, not as a misleading 00:00 appointment.
+fn date_only_iso(iso: &str) -> bool {
+    iso.get(10..16).is_some_and(|time| time == "T00:00")
+}
+
+fn hour_label(hour: u32) -> String {
+    match hour {
+        0 => "12 AM".into(),
+        12 => "12 PM".into(),
+        1..=11 => format!("{hour} AM"),
+        _ => format!("{} PM", hour - 12),
+    }
+}
+
+/// Timed schedule shared by Day and Week. Month keeps the compact chip grid;
+/// all-day values remain visible above the hour slots, while only Start/Due
+/// timestamps with a real time-of-day get an absolute hour position.
+fn TimedScheduleView(
+    m: AppModel,
+    days: Vec<(String, String)>,
+    tasks: Vec<CalendarTask>,
+    filter: CalendarDateFilter,
+) -> AnyView {
+    let mut all_day: Vec<Vec<Chip>> = vec![Vec::new(); days.len()];
+    let mut timed: Vec<Vec<(Chip, u32)>> = vec![Vec::new(); days.len()];
+    for (index, (key, _)) in days.iter().enumerate() {
+        for chip in chips_for_day(&tasks, &filter, key) {
+            let clock = matches!(chip.kind, ChipKind::Start | ChipKind::Due)
+                .then(|| local_time_for_iso(&chip.date))
+                .flatten()
+                .filter(|(local_key, _)| local_key == key)
+                .filter(|_| !date_only_iso(&chip.date));
+            if let Some((_, minute)) = clock {
+                timed[index].push((chip, minute));
+            } else {
+                all_day[index].push(chip);
+            }
+        }
+        timed[index].sort_by_key(|(_, minute)| *minute);
+    }
+    let columns = days.len();
+    let hours = (0..24).map(|hour| view! { <div class="cal-time-label">{hour_label(hour)}</div> }).collect::<Vec<_>>();
+    let heads = days.iter().map(|(_, label)| view! { <span>{label.clone()}</span> }).collect::<Vec<_>>();
+    let all_day_columns = all_day.into_iter().map(|chips| {
+        view! { <div class="cal-all-day-column">{chips.into_iter().map(|chip| {
+            let id = chip.id;
+            let title = format!("{} — {}", chip.kind.label(), chip.loc);
+            let cls = format!("{}{}", chip.kind.classes(), if chip.done { " done" } else { "" });
+            let opens_card = !matches!(chip.kind, ChipKind::Milestone);
+            view! { <button class=cls type="button" title=title style=format!("--chip-color:{};", chip.kind.color()) on:click=move |_| if opens_card { let m = m.clone(); leptos::task::spawn_local(async move { crate::app::reopen_editor(m, id).await; }); }>{chip.name}</button> }
+        }).collect::<Vec<_>>()}</div> }
+    }).collect::<Vec<_>>();
+    let time_columns = timed.into_iter().map(|items| {
+        view! { <div class="cal-time-column">{items.into_iter().map(|(chip, minute)| {
+            let id = chip.id;
+            let top = minute as f64 / 60.0 * TIMED_HOUR_HEIGHT;
+            let title = format!("{} at {:02}:{:02} — {}", chip.kind.label(), minute / 60, minute % 60, chip.loc);
+            let cls = format!("cal-time-block{}{}", if chip.done { " done" } else { "" }, if chip.is_occurrence { " occurrence" } else { "" });
+            view! { <button class=cls type="button" title=title style=format!("--time-top:{top}px;--chip-color:{};", chip.kind.color()) on:click=move |_| { let m = m.clone(); leptos::task::spawn_local(async move { crate::app::reopen_editor(m, id).await; }); }><span>{format!("{:02}:{:02}", minute / 60, minute % 60)}</span>{chip.name}</button> }
+        }).collect::<Vec<_>>()}</div> }
+    }).collect::<Vec<_>>();
+    view! {
+        <section class="cal-timed-panel" style=format!("--timed-days:{columns}")>
+            <div class="cal-timed-head"><span>"Time"</span>{heads}</div>
+            <div class="cal-all-day"><span>"All day"</span>{all_day_columns}</div>
+            <div class="cal-time-scroll"><div class="cal-time-grid"><aside>{hours}</aside><div class="cal-time-columns">{time_columns}</div></div></div>
+        </section>
+    }.into_any()
+}
+
 /// Number of cards with at least one enabled date field inside one month — the
 /// year view's month cells show this per month (distinct cards, not chip count:
 /// a card with start and due in the same month counts once). Recurrence
@@ -1648,22 +1734,10 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
 
             <div class="cal-content">
                 {move || match view_mode.get() {
-                    CalView::Day => view! { <section class="cal-month-panel cal-day-panel">
-                        <div class="cal-weekdays">{move || day.get().weekday_name()}</div>
-
-                        <div class="cal-grid">{move || {
-                            let d = day.get();
-                            let ts = tasks.get();
-                            let df = dates.get();
-                            let key = d.key();
-
-                            // Re-measure chip capacity after this render's DOM patch lands.
-                            schedule_grid_remeasure(set_max_chips);
-                            let cell = DayCell { day: d.day, is_today: key == today_day_key(), chips: chips_for_day(&ts, &df, &key), key };
-                            vec![DayCellView(m.clone(), &cell, suppress_click, set_pending_drag, max_chips, more_tasks_day).into_any()]
-                        }}
-                        </div>
-                    </section> }.into_any(),
+                    CalView::Day => view! { <div>{move || {
+                        let d = day.get();
+                        TimedScheduleView(m.clone(), vec![(d.key(), format!("{} {}", d.weekday_name(), d.day))], tasks.get(), dates.get())
+                    }}</div> }.into_any(),
                     CalView::Month => view! { <section class="cal-month-panel">
                         <div class="cal-weekdays">{
                             ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -1702,26 +1776,12 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                         }}
                         </div>
                     </section> }.into_any(),
-                    CalView::Week => view! { <section class="cal-month-panel cal-week-panel">
-                        <div class="cal-weekdays">{
-                            ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-                                .iter()
-                                .map(|d| view! { <span>{(*d).to_string()}</span> })
-                                .collect::<Vec<_>>()
-                        }</div>
-
-                        <div class="cal-grid" on:click=move |ev| open_day_from_grid(&ev, suppress_click, m.clone(), view_mode, month, week, day, year, decade, scope_filter, set_day, set_tasks)>{move || {
-                            let wk = week.get();
-                            let ts = tasks.get();
-                            let d = dates.get();
-                            let today_key = today_day_key();
-                            wk.days().iter().enumerate().map(|(i, key)| {
-                                let cell = DayCell { day: wk.day_num(i), is_today: *key == today_key, chips: chips_for_day(&ts, &d, key), key: key.clone() };
-                                DayCellView(m.clone(), &cell, suppress_click, set_pending_drag, max_chips, more_tasks_day).into_any()
-                            }).collect::<Vec<_>>()
-                        }}
-                        </div>
-                    </section> }.into_any(),
+                    CalView::Week => view! { <div>{move || {
+                        let wk = week.get();
+                        let labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+                        let days = wk.days().iter().enumerate().map(|(i, key)| (key.clone(), format!("{} {}", labels[i], wk.day_num(i)))).collect();
+                        TimedScheduleView(m.clone(), days, tasks.get(), dates.get())
+                    }}</div> }.into_any(),
                     CalView::Year => view! { <section class="cal-month-panel cal-year-panel">
                         <div class="cal-grid">{move || {
                             let y = year.get();
@@ -1992,6 +2052,15 @@ mod tests {
         assert_eq!(ChipKind::Finished.color(), "#7ed957");
         assert_eq!(ChipKind::Released.color(), "#ff8fa3");
         assert_eq!(ChipKind::Milestone.color(), "#a78bfa");
+    }
+
+    #[test]
+    fn timed_grid_uses_readable_hour_labels_and_keeps_midnight_all_day() {
+        assert_eq!(hour_label(0), "12 AM");
+        assert_eq!(hour_label(12), "12 PM");
+        assert_eq!(hour_label(15), "3 PM");
+        assert!(date_only_iso("2026-10-06T00:00:00.000Z"));
+        assert!(!date_only_iso("2026-10-06T14:30:00.000Z"));
     }
 
     #[test]

@@ -209,6 +209,149 @@
   grid-template-rows: minmax(0, 1fr);
 }
 
+/* Day and Week use a real, scrollable hour schedule rather than stretched
+   month cells. The persistent left gutter keeps the clock visible while task
+   blocks are positioned at their local start/due time. */
+.cal-timed-panel {
+  --timed-days: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, .18);
+}
+
+.cal-timed-head,
+.cal-all-day {
+  display: grid;
+  grid-template-columns: 64px repeat(var(--timed-days), minmax(0, 1fr));
+  min-width: 620px;
+}
+
+.cal-timed-head {
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-raised) 92%, var(--accent));
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cal-timed-head > span {
+  min-height: 42px;
+  padding: 12px 8px;
+  text-align: center;
+  border-right: 1px solid var(--line);
+}
+
+.cal-all-day {
+  flex: 0 0 auto;
+  min-height: 30px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 96%, var(--accent));
+}
+
+.cal-all-day > span {
+  padding: 8px 6px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  text-align: right;
+  border-right: 1px solid var(--line);
+}
+
+.cal-all-day-column {
+  min-width: 0;
+  padding: 4px 5px;
+  border-right: 1px solid var(--line);
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+  align-content: flex-start;
+}
+
+.cal-all-day-column .cal-chip {
+  max-width: 100%;
+  border: 0;
+}
+
+.cal-time-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.cal-time-grid {
+  display: grid;
+  grid-template-columns: 64px minmax(556px, 1fr);
+  min-height: 1536px; /* 24 × 64px */
+}
+
+.cal-time-grid > aside {
+  background: color-mix(in srgb, var(--surface) 96%, var(--accent));
+  border-right: 1px solid var(--line);
+}
+
+.cal-time-label {
+  height: 64px;
+  padding: 4px 8px 0 2px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+  text-align: right;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
+}
+
+.cal-time-columns {
+  display: grid;
+  grid-template-columns: repeat(var(--timed-days), minmax(0, 1fr));
+}
+
+.cal-time-column {
+  position: relative;
+  min-width: 0;
+  border-right: 1px solid var(--line);
+  background-image: repeating-linear-gradient(to bottom, transparent 0 63px, color-mix(in srgb, var(--line) 72%, transparent) 63px 64px);
+}
+
+.cal-time-block {
+  position: absolute;
+  z-index: 1;
+  top: var(--time-top);
+  left: 5px;
+  right: 5px;
+  min-height: 27px;
+  border: 0;
+  border-left: 4px solid var(--chip-color);
+  border-radius: 5px;
+  padding: 4px 6px;
+  overflow: hidden;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  color: color-mix(in srgb, var(--chip-color) 58%, var(--text));
+  background: color-mix(in srgb, var(--chip-color) 24%, var(--surface-raised));
+  box-shadow: 0 2px 7px rgba(0, 0, 0, .12);
+}
+
+.cal-time-block:hover {
+  z-index: 2;
+  background: color-mix(in srgb, var(--chip-color) 38%, var(--surface-raised));
+}
+
+.cal-time-block > span {
+  margin-right: 5px;
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.cal-time-block.done { opacity: .58; text-decoration: line-through; }
+.cal-time-block.occurrence { cursor: default; }
+
 /* Day view: one full-height day cell under a single weekday header. */
 .cal-day-panel .cal-grid {
   grid-template-columns: minmax(0, 1fr);
