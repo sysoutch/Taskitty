@@ -994,7 +994,11 @@ fn chip_from(t: &CalendarTask, kind: ChipKind) -> Chip {
     let date = match kind {
         ChipKind::Start => t.start_datetime.clone().unwrap_or_default(),
         ChipKind::Due | ChipKind::Milestone => t.due_datetime.clone().unwrap_or_default(),
-        _ => String::new(), // historical fields are not drag-reschedulable
+        // Historical fields remain read-only, but Day/Week need their actual
+        // timestamp to place them at the correct hour.
+        ChipKind::Added => t.added_datetime.clone().unwrap_or_default(),
+        ChipKind::Finished => t.done_datetime.clone().unwrap_or_default(),
+        ChipKind::Released => t.released_datetime.clone().unwrap_or_default(),
     };
     Chip {
         id: t.id,
@@ -1075,8 +1079,8 @@ fn hour_label(hour: u32) -> String {
 }
 
 /// Timed schedule shared by Day and Week. Month keeps the compact chip grid;
-/// all-day values remain visible above the hour slots, while only Start/Due
-/// timestamps with a real time-of-day get an absolute hour position.
+/// all-day values remain visible above the hour slots, while every enabled
+/// non-milestone timestamp with a real time-of-day gets an absolute position.
 fn TimedScheduleView(
     m: AppModel,
     days: Vec<(String, String)>,
@@ -1087,7 +1091,7 @@ fn TimedScheduleView(
     let mut timed: Vec<Vec<(Chip, u32)>> = vec![Vec::new(); days.len()];
     for (index, (key, _)) in days.iter().enumerate() {
         for chip in chips_for_day(&tasks, &filter, key) {
-            let clock = matches!(chip.kind, ChipKind::Start | ChipKind::Due)
+            let clock = (!matches!(chip.kind, ChipKind::Milestone) && !chip.date.is_empty())
                 .then(|| local_time_for_iso(&chip.date))
                 .flatten()
                 .filter(|(local_key, _)| local_key == key)
@@ -2129,13 +2133,21 @@ mod tests {
         assert_eq!(chips.len(), 1);
         assert_eq!(chips[0].date, "2026-09-18T17:00:00.000Z"); // time-of-day survives a drag
 
-        // Historical fields have no stored value to preserve.
+        // Historical fields retain their timestamp for Day/Week hour placement,
+        // while remaining read-only for drag rescheduling.
         t.added_datetime = Some("2026-09-18T09:00:00.000Z".into());
+        t.done_datetime = Some("2026-09-18T11:00:00.000Z".into());
+        t.released_datetime = Some("2026-09-18T13:00:00.000Z".into());
         let mut hist_filter = CalendarDateFilter::default();
         hist_filter.due = false;
         hist_filter.added = true;
+        hist_filter.finished = true;
+        hist_filter.released = true;
         let added_chips = chips_for_day(std::slice::from_ref(&t), &hist_filter, "2026-09-18");
-        assert_eq!(added_chips[0].date, "");
+        assert_eq!(added_chips.len(), 3);
+        assert_eq!(added_chips[0].date, "2026-09-18T09:00:00.000Z");
+        assert_eq!(added_chips[1].date, "2026-09-18T11:00:00.000Z");
+        assert_eq!(added_chips[2].date, "2026-09-18T13:00:00.000Z");
     }
 
     #[test]
