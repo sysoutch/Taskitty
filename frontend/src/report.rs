@@ -367,36 +367,125 @@ fn cover_image(m: &AppModel, task_id: i64, has_cover: bool) -> impl IntoView {
     }
 }
 
-/// One Progress-report row: optional cover thumbnail plus the task label.
-fn ProgressRow(m: &AppModel, task_id: i64, has_cover: bool, label: String) -> AnyView {
-    view! { <li class="rep-row-line">{cover_image(m, task_id, has_cover)}<span class="rep-row-label">{label}</span></li> }.into_any()
+/// One mountable row of the structured Progress report. The report is flattened
+/// before rendering so a scrolling window can unload both text and image nodes
+/// outside the viewport without changing its version/tag grouping.
+enum ProgressDocRow {
+    Version(String),
+    Tag(String),
+    Task { id: i64, has_cover: bool, label: String },
 }
 
-/// Structured preview of the Progress report with card cover thumbnails beside each row.
-/// Mirrors [`report_text`] grouping (version → tag → task) via the shared helpers; the
-/// Changelog stays plain text by design.
+impl ProgressDocRow {
+    fn key(&self) -> String {
+        match self {
+            Self::Version(value) => format!("version:{value}"),
+            Self::Tag(value) => format!("tag:{value}"),
+            Self::Task { id, .. } => format!("task:{id}"),
+        }
+    }
+
+    fn height(&self) -> f32 {
+        match self {
+            Self::Version(_) => 43.0,
+            Self::Tag(_) => 31.0,
+            Self::Task { .. } => 48.0,
+        }
+    }
+}
+
+const PROGRESS_INITIAL_ROWS: usize = 36;
+
+fn progress_rows(visible: &[&ReportTask], filter: &ReportFilter) -> Vec<Arc<ProgressDocRow>> {
+    let mut rows = Vec::new();
+    for (version, tasks) in progress_version_groups(visible).into_iter().rev() {
+        rows.push(Arc::new(ProgressDocRow::Version(version)));
+        for (tag, items) in tag_groups(&tasks) {
+            rows.push(Arc::new(ProgressDocRow::Tag(tag)));
+            rows.extend(items.into_iter().map(|task| Arc::new(ProgressDocRow::Task {
+                id: task.id,
+                has_cover: task.cover_attachment_id.is_some(),
+                label: task_label(task, filter.prefer_done_message),
+            })));
+        }
+    }
+    let upcoming = upcoming_tasks(visible);
+    if filter.include_upcoming && !upcoming.is_empty() {
+        rows.push(Arc::new(ProgressDocRow::Version("Upcoming".into())));
+        for (tag, items) in tag_groups(&upcoming) {
+            rows.push(Arc::new(ProgressDocRow::Tag(tag)));
+            rows.extend(items.into_iter().map(|task| Arc::new(ProgressDocRow::Task {
+                id: task.id,
+                has_cover: task.cover_attachment_id.is_some(),
+                label: task_label(task, filter.prefer_done_message),
+            })));
+        }
+    }
+    rows
+}
+
+fn progress_window(rows: &[Arc<ProgressDocRow>], scroll_top: f32, viewport_height: f32) -> std::ops::Range<usize> {
+    let heights: Vec<f32> = rows.iter().map(|row| row.height()).collect();
+    crate::board::compute_card_window(&heights, scroll_top, viewport_height)
+}
+
+fn progress_window_items(rows: &[Arc<ProgressDocRow>], window: std::ops::Range<usize>) -> Vec<Arc<ProgressDocRow>> {
+    let start = window.start.min(rows.len());
+    let end = window.end.clamp(start, rows.len());
+    rows[start..end].to_vec()
+}
+
+fn progress_spacer(rows: &[Arc<ProgressDocRow>]) -> f32 {
+    rows.iter().map(|row| row.height()).sum()
+}
+
+fn progress_row_view(m: AppModel, row: Arc<ProgressDocRow>) -> AnyView {
+    match &*row {
+        ProgressDocRow::Version(value) => view! { <h3 class="progress-virtual-row progress-version-row" data-progress-row=row.key()>{value.clone()}</h3> }.into_any(),
+        ProgressDocRow::Tag(value) => view! { <strong class="progress-virtual-row progress-tag-row" data-progress-row=row.key()>{value.clone()}</strong> }.into_any(),
+        ProgressDocRow::Task { id, has_cover, label } => view! {
+            <div class="progress-virtual-row progress-task-row" data-progress-row=row.key() title=label.clone()>
+                {cover_image(&m, *id, *has_cover)}<span class="rep-row-label">{label.clone()}</span>
+            </div>
+        }.into_any(),
+    }
+}
+
+/// Structured Progress preview with a bounded DOM window. Covers are requested
+/// only while their row is mounted, and both cover `<img>` nodes and long task
+/// labels are removed again as the reader scrolls away.
 fn ProgressDoc(m: &AppModel, rows: Vec<ReportTask>, filter: ReportFilter) -> AnyView {
     let visible = filter.visible(&rows);
     if visible.is_empty() {
         return view! { <p class="muted">"No tasks match the current report filters."</p> }
             .into_any();
     }
-    let versions = progress_version_groups(&visible);
-    let completed: Vec<_> = versions.into_iter().rev().map(|(v, tasks)| {
-        view! { <section class="rep-version"><h3>{v}</h3>{tag_groups(&tasks).into_iter().map(|(tag, items)| view! { <div class="rep-tag-block"><strong>{tag}</strong><ul class="rep-cover-list">{items.into_iter().map(|t| ProgressRow(m, t.id, t.cover_attachment_id.is_some(), task_label(t, filter.prefer_done_message))).collect::<Vec<_>>()}</ul></div> }).collect::<Vec<_>>()}</section> }
-    }).collect();
-    let upcoming = upcoming_tasks(&visible);
-    let upcoming_section: AnyView = if filter.include_upcoming && !upcoming.is_empty() {
-        view! { <section class="rep-version"><h3>"Upcoming"</h3>{tag_groups(&upcoming).into_iter().map(|(tag, items)| view! { <div class="rep-tag-block"><strong>{tag}</strong><ul class="rep-cover-list">{items.into_iter().map(|t| ProgressRow(m, t.id, t.cover_attachment_id.is_some(), task_label(t, filter.prefer_done_message))).collect::<Vec<_>>()}</ul></div> }).collect::<Vec<_>>()}</section> }.into_any()
-    } else {
-        view! {}.into_any()
-    };
-    let completed_block: AnyView = if completed.is_empty() {
-        view! { <p class="muted">"No completed work matches these filters yet."</p> }.into_any()
-    } else {
-        view! { <>{completed}</> }.into_any()
-    };
-    view! { <article class="markdown-preview rep-doc"><h2>"Taskitty Progress report"</h2><p>"Here is what has moved forward, grouped by release and area."</p>{completed_block}{upcoming_section}</article> }.into_any()
+    let rows = Arc::new(progress_rows(&visible, &filter));
+    if rows.is_empty() {
+        return view! { <p class="muted">"No completed work matches these filters yet."</p> }.into_any();
+    }
+    let window = RwSignal::new(0..PROGRESS_INITIAL_ROWS.min(rows.len()));
+    let rows_for_scroll = rows.clone();
+    let m_for_rows = m.clone();
+    let rows_for_top = rows.clone();
+    let rows_for_window = rows.clone();
+    let rows_for_bottom = rows.clone();
+    // Keep closures outside `view!`: its HTML parser cannot reliably parse a
+    // typed closure in a component attribute.
+    let key_fn = |row: &Arc<ProgressDocRow>| row.key();
+    let children_fn = move |row: Arc<ProgressDocRow>| progress_row_view(m_for_rows, row);
+    view! {
+        <article class="markdown-preview rep-doc"><h2>"Taskitty Progress report"</h2><p>"Here is what has moved forward, grouped by release and area."</p>
+            <div class="progress-virtual-scroll" on:scroll=move |ev| {
+                let Some(scroller) = ev.current_target().and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok()) else { return };
+                window.set(progress_window(&rows_for_scroll, scroller.scroll_top() as f32, scroller.client_height().max(1) as f32));
+            }>
+                {move || { let range = window.get(); let top = progress_spacer(&rows_for_top[..range.start.min(rows_for_top.len())]); if top > 0.0 { view! { <div class="progress-virtual-spacer" aria-hidden="true" style=format!("height:{top:.1}px") /> }.into_any() } else { view! {}.into_any() } }}
+                <For each=move || progress_window_items(&rows_for_window, window.get()) key=key_fn children=children_fn />
+                {move || { let range = window.get(); let end = range.end.min(rows_for_bottom.len()); let bottom = progress_spacer(&rows_for_bottom[end..]); if bottom > 0.0 { view! { <div class="progress-virtual-spacer" aria-hidden="true" style=format!("height:{bottom:.1}px") /> }.into_any() } else { view! {}.into_any() } }}
+            </div>
+        </article>
+    }.into_any()
 }
 
 fn ReportSummary(total: usize, done: usize, released: usize, pct: f64) -> impl IntoView {
@@ -901,14 +990,19 @@ pub fn ReportArea(m: AppModel) -> impl IntoView {
     let kind = RwSignal::new(ReportKind::Progress);
     let source = RwSignal::new(false);
     let draft = RwSignal::new(String::new());
+    // Generating a large report is linear in its cards and must not run from a
+    // render-side signal write. A memo recomputes only when the source data,
+    // filters, or report kind changes; scrolling a virtual Progress window is
+    // therefore just DOM-window work.
+    let generated = Memo::new(move |_| report_text(kind.get(), &filter.get(), &rows.get()));
     let roadmap_date = RwSignal::new(RoadmapDate::Done);
     let roadmap_lane_period = RwSignal::new(RoadmapPeriod::Quarter);
     let roadmap_task_period = RwSignal::new(RoadmapPeriod::Week);
     let roadmap_order = RwSignal::new(RoadmapOrder::OldestFirst);
     leptos::task::spawn_local(async move { load(m, set_rows, set_loaded).await });
     view! { <main class=move || if kind.get() == ReportKind::Roadmap && !source.get() { "board rep rep-roadmap" } else { "board rep" }>
-        <header class="rep-head view-header"><div><span class="rep-kicker">"WORKSPACE NARRATIVE"</span><h2>{move || kind.get().label()}</h2><p>"Generate a shareable summary from the current workspace."</p></div><div class="rep-actions">{kind_button(kind, ReportKind::Progress)}{kind_button(kind, ReportKind::Changelog)}{kind_button(kind, ReportKind::Roadmap)}<button class="btn quiet" type="button" on:click=move |_| source.update(|v| *v = !*v)>{move || if source.get() { "Preview" } else { "Edit text" }}</button></div><div class="rep-export-actions"><button class="btn quiet" type="button" title="Download plain text" on:click=move |_| { let value = draft.get(); match download_report(kind.get(), "txt", &value) { Ok(()) => set_status(m, "Text report download started"), Err(e) => set_status(m, format!("could not export report: {e}")) } }><Download size=15/>"TXT"</button><button class="btn quiet" type="button" title="Download Markdown" on:click=move |_| { let value = draft.get(); match download_report(kind.get(), "md", &value) { Ok(()) => set_status(m, "Markdown report download started"), Err(e) => set_status(m, format!("could not export report: {e}")) } }><FileText size=15/>"Markdown"</button><button class="btn quiet" type="button" title="Download standalone HTML" on:click=move |_| { let value = draft.get(); match download_report(kind.get(), "html", &value) { Ok(()) => set_status(m, "HTML report download started"), Err(e) => set_status(m, format!("could not export report: {e}")) } }><FileText size=15/>"HTML"</button><button class="btn quiet" type="button" title="Open print dialog to save as PDF" on:click=move |_| if let Some(window) = web_sys::window() { let _ = window.print(); }><FileText size=15/>"Print / PDF"</button><button class="btn quiet" type="button" on:click=move |_| { let copy = m; leptos::task::spawn_local(async move { load(copy, set_rows, set_loaded).await }); }>"Refresh"</button></div></header>
-        {move || { let now = rows.get(); if !loaded.get() && now.is_empty() { return view! { <p class="muted">"Loading report..."</p> }.into_any(); } let shown = filter.get().visible(&now); let total = shown.len(); let done = shown.iter().filter(|t| t.done).count(); let released = shown.iter().filter(|t| t.released).count(); let pct = if total == 0 { 0. } else { (done as f64 / total as f64 * 100.).round() }; let report_kind = kind.get(); let generated = report_text(report_kind, &filter.get(), &now); if !source.get() { draft.set(generated.clone()); } let roadmap_controls = if report_kind == ReportKind::Roadmap && !source.get() { RoadmapControls(roadmap_date, roadmap_lane_period, roadmap_task_period, roadmap_order) } else { view! {}.into_any() }; if source.get() { view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone())}<section class="rep-document"><textarea class="rep-editor" prop:value=move || draft.get() on:input=move |ev| draft.set(event_target_value(&ev))></textarea></section></> }.into_any() } else { let preview = match report_kind { ReportKind::Roadmap => RoadmapView(&m, filter.get(), now.clone(), roadmap_date.get(), roadmap_lane_period.get(), roadmap_task_period.get(), roadmap_order.get()), ReportKind::Progress => ProgressDoc(&m, now.clone(), filter.get()), ReportKind::Changelog => MarkdownPreview(generated) }; view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone())}{roadmap_controls}<section class="rep-document roadmap-document">{preview}</section></> }.into_any() } }}
+        <header class="rep-head view-header"><div><span class="rep-kicker">"WORKSPACE NARRATIVE"</span><h2>{move || kind.get().label()}</h2><p>"Generate a shareable summary from the current workspace."</p></div><div class="rep-actions">{kind_button(kind, ReportKind::Progress)}{kind_button(kind, ReportKind::Changelog)}{kind_button(kind, ReportKind::Roadmap)}<button class="btn quiet" type="button" on:click=move |_| { source.update(|v| *v = !*v); if source.get_untracked() { draft.set(generated.get_untracked()); } }>{move || if source.get() { "Preview" } else { "Edit text" }}</button></div><div class="rep-export-actions"><button class="btn quiet" type="button" title="Download plain text" on:click=move |_| { let value = if source.get_untracked() { draft.get_untracked() } else { generated.get_untracked() }; match download_report(kind.get_untracked(), "txt", &value) { Ok(()) => set_status(m, "Text report download started"), Err(e) => set_status(m, format!("could not export report: {e}")) } }><Download size=15/>"TXT"</button><button class="btn quiet" type="button" title="Download Markdown" on:click=move |_| { let value = if source.get_untracked() { draft.get_untracked() } else { generated.get_untracked() }; match download_report(kind.get_untracked(), "md", &value) { Ok(()) => set_status(m, "Markdown report download started"), Err(e) => set_status(m, format!("could not export report: {e}")) } }><FileText size=15/>"Markdown"</button><button class="btn quiet" type="button" title="Download standalone HTML" on:click=move |_| { let value = if source.get_untracked() { draft.get_untracked() } else { generated.get_untracked() }; match download_report(kind.get_untracked(), "html", &value) { Ok(()) => set_status(m, "HTML report download started"), Err(e) => set_status(m, format!("could not export report: {e}")) } }><FileText size=15/>"HTML"</button><button class="btn quiet" type="button" title="Open print dialog to save as PDF" on:click=move |_| if let Some(window) = web_sys::window() { let _ = window.print(); }><FileText size=15/>"Print / PDF"</button><button class="btn quiet" type="button" on:click=move |_| { let copy = m; leptos::task::spawn_local(async move { load(copy, set_rows, set_loaded).await }); }>"Refresh"</button></div></header>
+        {move || { let now = rows.get(); if !loaded.get() && now.is_empty() { return view! { <p class="muted">"Loading report..."</p> }.into_any(); } let active_filter = filter.get(); let shown = active_filter.visible(&now); let total = shown.len(); let done = shown.iter().filter(|t| t.done).count(); let released = shown.iter().filter(|t| t.released).count(); let pct = if total == 0 { 0. } else { (done as f64 / total as f64 * 100.).round() }; let report_kind = kind.get(); let generated_text = generated.get(); let roadmap_controls = if report_kind == ReportKind::Roadmap && !source.get() { RoadmapControls(roadmap_date, roadmap_lane_period, roadmap_task_period, roadmap_order) } else { view! {}.into_any() }; if source.get() { view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone())}<section class="rep-document"><textarea class="rep-editor" prop:value=move || draft.get() on:input=move |ev| draft.set(event_target_value(&ev))></textarea></section></> }.into_any() } else { let preview = match report_kind { ReportKind::Roadmap => RoadmapView(&m, active_filter, now.clone(), roadmap_date.get(), roadmap_lane_period.get(), roadmap_task_period.get(), roadmap_order.get()), ReportKind::Progress => ProgressDoc(&m, now.clone(), active_filter), ReportKind::Changelog => MarkdownPreview(generated_text) }; view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone())}{roadmap_controls}<section class="rep-document roadmap-document">{preview}</section></> }.into_any() } }}
     </main> }
 }
 fn RoadmapControls(
@@ -1070,6 +1164,26 @@ mod tests {
         };
         assert!(report_text(ReportKind::Progress, &yes, &rows).contains("Upcoming"));
         assert!(!report_text(ReportKind::Progress, &no, &rows).contains("Upcoming"));
+    }
+
+    #[test]
+    fn progress_window_bounds_large_flattened_reports() {
+        let mut rows = Vec::new();
+        for id in 1..=120 {
+            let mut item = task(id);
+            item.done = true;
+            item.done_in_version = Some("v1".into());
+            rows.push(item);
+        }
+        let filter = ReportFilter { all_boards: true, ..Default::default() };
+        let visible = filter.visible(&rows);
+        let flat = progress_rows(&visible, &filter);
+        assert!(flat.len() > PROGRESS_INITIAL_ROWS);
+        let first = progress_window(&flat, 0.0, 240.0);
+        assert!(first.start == 0 && first.end < flat.len());
+        let deep = progress_window(&flat, 2_000.0, 240.0);
+        assert!(deep.start > 0 && deep.end <= flat.len());
+        assert!(progress_window_items(&flat, deep).len() < flat.len());
     }
 
     #[test]

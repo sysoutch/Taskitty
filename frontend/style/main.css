@@ -4205,6 +4205,55 @@ textarea {
   gap: 7px;
 }
 
+/* Progress reports can have thousands of task lines. report.rs mounts only a
+   scrolling window of these rows; fixed row geometry makes the spacer-backed
+   scroll range stable while offscreen labels and cover images are unloaded. */
+.progress-virtual-scroll {
+  max-height: min(64vh, 760px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 6px;
+}
+
+.progress-virtual-row,
+.progress-virtual-spacer {
+  box-sizing: border-box;
+}
+
+.progress-version-row {
+  height: 43px;
+  margin: 0;
+  padding: 14px 0 7px;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.progress-tag-row {
+  display: block;
+  height: 31px;
+  padding: 7px 0 5px;
+  color: var(--text-soft);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.progress-task-row {
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 3px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 62%, transparent);
+}
+
+.progress-task-row .rep-row-label {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.35;
+}
+
 .roadmap-task {
   display: flex;
   align-items: center;

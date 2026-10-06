@@ -1503,9 +1503,17 @@ pub fn get_report_tasks(conn: &Connection) -> Result<Vec<ReportTask>, Error> {
         let rows = tag_stmt.query_map([], |r| Ok((int_(r, 0)?, str_(r, 1)?)))?;
         rows.collect::<Result<Vec<_>, _>>()?
     };
+    // A report can contain thousands of cards. Looking up each tag/milestone
+    // with `iter_mut().find()` made report loading O(cards × links), which was
+    // noticeably slow before the frontend could start virtualizing its rows.
+    let task_index: std::collections::HashMap<i64, usize> = tasks
+        .iter()
+        .enumerate()
+        .map(|(index, task)| (task.id, index))
+        .collect();
     for (card_id, name) in tag_rows {
-        if let Some(task) = tasks.iter_mut().find(|t| t.id == card_id) {
-            task.tags.push(Tag { name, ..Default::default() });
+        if let Some(&index) = task_index.get(&card_id) {
+            tasks[index].tags.push(Tag { name, ..Default::default() });
         }
     }
 
@@ -1520,8 +1528,10 @@ pub fn get_report_tasks(conn: &Connection) -> Result<Vec<ReportTask>, Error> {
         rows.collect::<Result<Vec<_>, _>>()?
     };
     for (card_id, id, name) in ms_rows {
-        if let Some(task) = tasks.iter_mut().find(|t| t.id == card_id) {
-            task.milestones.push(Milestone { id, name, ..Default::default() });
+        if let Some(&index) = task_index.get(&card_id) {
+            tasks[index]
+                .milestones
+                .push(Milestone { id, name, ..Default::default() });
         }
     }
 
