@@ -2802,6 +2802,7 @@ fn ListView(m: AppModel, lid: i64) -> AnyView {
         <section
 class="list"
 data-list-id=lid.to_string()
+class:list-focused=move || focused_list_id(m) == Some(lid)
 class:list-parked=move || !column_render(&m, lid)
 // Four compact cards normally fit in the board viewport. Only a list that can
 // genuinely overflow needs the fixed-height virtual scroller; short lists
