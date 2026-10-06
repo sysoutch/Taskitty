@@ -140,6 +140,11 @@ const LAZY_PAGE_SIZE: i64 = 32;
 const FOCUSED_LAZY_PAGE_SIZE: i64 = 96;
 /// Hard cap on resident (cached) cards across all lists of the open board.
 const MAX_RESIDENT_TASKS: usize = 192;
+/// Resident budget for a single focused list. With only one list visible there
+/// are no other lists to evict, so the shared multi-list cap would otherwise stall
+/// sequential scroll-through at [`MAX_RESIDENT_TASKS`]; the larger (still bounded)
+/// budget lets a long focused list page in comfortably before a jump is needed.
+const MAX_RESIDENT_TASKS_FOCUSED: usize = 384;
 /// Cap for the card-cover cache (most-recent first).
 const COVER_CACHE_CAP: usize = 64;
 /// Seed only the likely initial desktop viewport. Real visibility is updated by
@@ -1490,6 +1495,20 @@ fn resident_count(m: AppModel) -> usize {
         .unwrap_or(0)
 }
 
+/// Resident-card budget for a list being loaded, accounting for focus mode. When
+/// `focused` is true only that one list is ever resident, so it may hold the larger
+/// [`MAX_RESIDENT_TASKS_FOCUSED`] batch instead of the shared [`MAX_RESIDENT_TASKS`]
+/// cap — there are no other lists to evict to make room, and capping a single focused
+/// list at 192 would stall sequential scroll-through of a long list. The budget is
+/// bounded either way; deep content still arrives via the jump path.
+fn resident_budget(focused: bool) -> usize {
+    if focused {
+        MAX_RESIDENT_TASKS_FOCUSED
+    } else {
+        MAX_RESIDENT_TASKS
+    }
+}
+
 /// Free up resident budget by clearing the coldest list's cards (other than
 /// `exclude`). Layout metadata and authoritative totals are kept, so columns
 /// stay laid out and their prefixes refetch on demand. Returns whether anything
@@ -1637,12 +1656,19 @@ pub async fn load_more(m: AppModel, list_id: i64) {
     } else {
         LAZY_PAGE_SIZE
     };
+    let focused = m.focused_list.get_untracked() == Some(list_id);
+    // In focus mode only this one list is resident, so it gets the larger budget
+    // ([`resident_budget`]) rather than the shared multi-list cap — there are no
+    // other lists to evict to make room.
+    let budget = resident_budget(focused);
     let mut limit = page_size.min(st.total - expected_offset as i64);
-    if resident_count(m) + limit as usize > MAX_RESIDENT_TASKS {
+    if resident_count(m) + limit as usize > budget {
         evict_oldest_list_tasks(m, Some(list_id));
-        let room = (MAX_RESIDENT_TASKS as i64).saturating_sub(resident_count(m) as i64);
+        let room = (budget as i64).saturating_sub(resident_count(m) as i64);
         if room <= 0 {
-            set_status(m, "memory cap reached — load other lists' cards first");
+            if !focused {
+                set_status(m, "memory cap reached — load other lists' cards first");
+            }
             return;
         }
         limit = limit.min(room);
@@ -5615,6 +5641,17 @@ mod tests {
         // even for initial restores (a second load or mutation filling the column in flight).
         assert!(!page_apply_allowed(false, true, true, true));
         assert!(!page_apply_allowed(true, false, true, false));
+    }
+
+    #[test]
+    fn resident_budget_gives_focused_list_a_larger_bounded_batch() {
+        // Ordinary multi-list views share the tight cap so cards spread across
+        // columns instead of piling into one.
+        assert_eq!(resident_budget(false), MAX_RESIDENT_TASKS);
+        // A focused list is the only resident list, so it may hold a larger batch
+        // to scroll through comfortably — but still bounded (never unbounded).
+        assert_eq!(resident_budget(true), MAX_RESIDENT_TASKS_FOCUSED);
+        assert!(MAX_RESIDENT_TASKS_FOCUSED > MAX_RESIDENT_TASKS);
     }
 
     fn ws_entry(name: &str, group_id: Option<i64>, active: bool) -> crate::ipc::WorkspaceEntry {
