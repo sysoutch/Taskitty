@@ -3837,6 +3837,10 @@ fn card_window_items(m: AppModel, lid: i64) -> Vec<(i64, i64, u32, Arc<Task>)> {
         return Vec::new();
     } // parked column — the note below its scroller explains why it's empty.
     let n = rows.len();
+    // While a task from this column is being dragged, mount the whole set so layout
+    // stays stable (the drag source's DOM must not shrink mid-gesture). Otherwise use
+    // the computed viewport window — even in focus mode only one list is visible, but
+    // that single list still benefits from mounting only what intersects the scroller.
     let window: std::ops::Range<usize> = if dragging_from(&m, &rows) {
         0..n
     } else {
