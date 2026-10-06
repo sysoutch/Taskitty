@@ -1536,9 +1536,11 @@ pub(crate) fn compute_card_window(
     heights: &[f32],
     scroll_top: f32,
     view_h: f32,
+    overscan_px: Option<f32>, // if None, use CARD_WINDOW_OVERSCAN (360px); for focused mode pass `Some(view_h * 0.5)` to fill the viewport more
 ) -> std::ops::Range<usize> {
-    let top = (scroll_top - CARD_WINDOW_OVERSCAN).max(0.0);
-    let bottom = scroll_top + view_h + CARD_WINDOW_OVERSCAN;
+    let overscan = overscan_px.unwrap_or(CARD_WINDOW_OVERSCAN);
+    let top = (scroll_top - overscan).max(0.0);
+    let bottom = scroll_top + view_h + overscan;
     let mut offset = 0.0f32;
     let mut start: Option<usize> = None;
     let mut end = 0usize;
@@ -2111,9 +2113,16 @@ fn recompute_card_windows(m: AppModel) {
             let resident_start = st.start as f32 * CARD_EST_HEIGHT;
             let resident_end = resident_start + content_h;
             let local_scroll_top = (scroll_top - resident_start).max(0.0);
+            // Focused lists get a larger overscan proportional to viewport height so the single visible
+            // column fills more of the screen; multi-column mode keeps the conservative 360px default.
+            let focused_overscan = if m.focused_list.get_untracked() == Some(list_id) {
+                Some((view_h * 0.5).max(CARD_WINDOW_OVERSCAN))
+            } else {
+                None
+            };
             next.insert(
                 list_id,
-                compute_card_window(&heights, local_scroll_top, view_h),
+                compute_card_window(&heights, local_scroll_top, view_h, focused_overscan),
             );
 
             // The scrollbar includes estimated space for unloaded rows. If its viewport has
@@ -2142,7 +2151,13 @@ fn recompute_card_windows(m: AppModel) {
                 schedule_list_load_after_scroll(m, list_id, DeferredListLoad::More);
             }
         } else {
-            next.insert(list_id, compute_card_window(&heights, scroll_top, view_h));
+            // No list state yet (first arrival): use viewport-proportional sizing for focused lists.
+            let focused_overscan = if m.focused_list.get_untracked() == Some(list_id) {
+                Some((view_h * 0.5).max(CARD_WINDOW_OVERSCAN))
+            } else {
+                None
+            };
+            next.insert(list_id, compute_card_window(&heights, scroll_top, view_h, focused_overscan));
         }
     }
     if m.card_windows.get_untracked() != next {
@@ -3844,12 +3859,20 @@ fn card_window_items(m: AppModel, lid: i64) -> Vec<(i64, i64, u32, Arc<Task>)> {
     let window: std::ops::Range<usize> = if dragging_from(&m, &rows) {
         0..n
     } else {
-        // Until the first rAF pass has measured live geometry (e.g. right after a fresh shell), mount ~one screenful from the top.
+        // Until the first rAF pass has measured live geometry (e.g. right after a fresh shell),
+        // mount ~1.5 screenfuls for focused mode or ~1 screenful otherwise; [`recompute_card_windows`]
+        // takes over from there with exact viewport-proportional sizing.
+        let view_h = current_cards_scroller(lid).map(|s| s.client_height() as f32).unwrap_or(700.0);
+        let initial_rows = if m.focused_list.get_untracked() == Some(lid) {
+            ((view_h / CARD_EST_HEIGHT * 1.5).ceil().max(CARD_WINDOW_INITIAL_ROWS as f32)) as usize
+        } else {
+            CARD_WINDOW_INITIAL_ROWS
+        };
         m.card_windows
             .get()
             .get(&lid)
             .cloned()
-            .unwrap_or(0..CARD_WINDOW_INITIAL_ROWS.min(n))
+            .unwrap_or(0..initial_rows.min(n))
     };
     let start = window.start.min(n);
     let end = window.end.clamp(start, n);
@@ -3952,7 +3975,15 @@ fn card_window_bottom(m: AppModel, lid: i64) -> Vec<AnyView> {
             .get(&lid)
             .cloned()
             .map(|w| w.end.clamp(0, n))
-            .unwrap_or(CARD_WINDOW_INITIAL_ROWS.min(n))
+            .unwrap_or_else(|| {
+                // Fallback: same dynamic initial count as card_window_items.
+                let view_h = current_cards_scroller(lid).map(|s| s.client_height() as f32).unwrap_or(700.0);
+                if m.focused_list.get_untracked() == Some(lid) {
+                    ((view_h / CARD_EST_HEIGHT * 1.5).ceil().max(CARD_WINDOW_INITIAL_ROWS as f32)) as usize
+                } else {
+                    CARD_WINDOW_INITIAL_ROWS
+                }.min(n)
+            })
     };
 
     let below_h: f32 = (end..n)
@@ -5014,7 +5045,7 @@ mod tests {
     fn window_covers_viewport_with_overscan() {
         let heights = vec![64.0f32; 100]; // visible resident row heights (filtered rows are excluded upstream).
                                           // Viewport rows ~10..15 (top 640, height 320); with the 360px overscan the band is 280..=1320.
-        let r = compute_card_window(&heights, 640.0, 320.0);
+        let r = compute_card_window(&heights, 640.0, 320.0, None);
         assert_eq!(r.start, 4); // first row ending after offset 280 (row 4 ends at 320).
         assert_eq!(r.end, 21); // last row starting before offset 1320 is row 20 (at 1280).
     }
@@ -5023,7 +5054,7 @@ mod tests {
     fn window_is_empty_when_no_visible_rows() {
         // Every resident row filtered out → no visible rows at all → nothing to mount or spacer.
         assert_eq!(
-            compute_card_window(&[], 0.0, 400.0),
+            compute_card_window(&[], 0.0, 400.0, None),
             std::ops::Range { start: 0, end: 0 }
         );
     }
@@ -5034,7 +5065,7 @@ mod tests {
         let heights = vec![64.0f32; 7]; // eight resident rows with #1 hidden upstream → seven visible.
                                         // Band 0..=488 covers all seven visible rows (the last starts at offset 384).
         assert_eq!(
-            compute_card_window(&heights, 0.0, 128.0),
+            compute_card_window(&heights, 0.0, 128.0, None),
             std::ops::Range { start: 0, end: 7 }
         );
     }
@@ -5044,7 +5075,7 @@ mod tests {
         let heights = vec![64.0f32; 5]; // content ends at offset 320.
                                         // Scrolled to the very bottom (viewport top past most of the content): never runs past the end.
         assert_eq!(
-            compute_card_window(&heights, 120.0, 200.0).end,
+            compute_card_window(&heights, 120.0, 200.0, None).end,
             heights.len()
         );
     }

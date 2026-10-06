@@ -426,7 +426,7 @@ fn progress_rows(visible: &[&ReportTask], filter: &ReportFilter) -> Vec<Arc<Prog
 
 fn progress_window(rows: &[Arc<ProgressDocRow>], scroll_top: f32, viewport_height: f32) -> std::ops::Range<usize> {
     let heights: Vec<f32> = rows.iter().map(|row| row.height()).collect();
-    crate::board::compute_card_window(&heights, scroll_top, viewport_height)
+    crate::board::compute_card_window(&heights, scroll_top, viewport_height, None)
 }
 
 fn progress_window_items(rows: &[Arc<ProgressDocRow>], window: std::ops::Range<usize>) -> Vec<Arc<ProgressDocRow>> {
@@ -640,7 +640,7 @@ fn roadmap_lane_window(
     scroll_top: f32,
     view_h: f32,
 ) -> std::ops::Range<usize> {
-    crate::board::compute_card_window(&roadmap_row_outers(rows, heights), scroll_top, view_h)
+    crate::board::compute_card_window(&roadmap_row_outers(rows, heights), scroll_top, view_h, None)
 }
 
 /// The live `.roadmap-lane` scroller of `lane_key`, if one is rendered right now (re-resolved against the document — a report rebuild can replace it between scheduling and run).
