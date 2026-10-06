@@ -230,6 +230,9 @@ pub struct AppModel {
     /// Per-list search queries (`list_id` → query); preserved when switching
     /// between lists so each list keeps its own term.
     pub list_search_query: RwSignal<HashMap<i64, String>>,
+    /// Transient single-column board mode. The selected list fills the board
+    /// while the remaining visible lists are offered as footer tabs.
+    pub focused_list: RwSignal<Option<i64>>,
     /// Open board graph, or None while loading / nothing open. Layout metadata is
     /// always complete; card rows are a bounded resident prefix per list (see
     /// [`open_board_lazy`]) — never the full board once it grows past the cap.
@@ -1371,6 +1374,7 @@ pub fn select_board(m: AppModel, id: i64) {
     m.card_filter.set(crate::board::load_saved_filter(id));
     m.filter_panel_open.set(false);
     m.list_search_target.set(None);
+    m.focused_list.set(None);
     // Leave the existing board rendered during loading. Apart from avoiding a
     // distracting blank state, this prevents a transient failed/stale refresh
     // from stranding the UI on "No board selected"; its in-flight lazy pages are
@@ -3282,6 +3286,7 @@ pub fn App() -> impl IntoView {
         board_search: RwSignal::new(String::new()),
         list_search_target: RwSignal::new(None),
         list_search_query: RwSignal::new(HashMap::new()),
+        focused_list: RwSignal::new(None),
         settings_open: RwSignal::new(false),
         go_to_open: RwSignal::new(false),
         go_to_query: RwSignal::new(String::new()),

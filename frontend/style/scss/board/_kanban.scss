@@ -152,6 +152,78 @@
     overscroll-behavior-x: contain;
 }
 
+/* Task 269: a focused list keeps the normal column/card implementation, but
+   presents the other board lists as a compact footer tab strip instead of
+   leaving a wide empty canvas. */
+.focused-list-footer {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 54px;
+    padding: 8px 30px;
+    color: var(--text-soft);
+    background: color-mix(in srgb, var(--surface) 88%, var(--accent) 12%);
+    border-top: 1px solid var(--line-strong);
+}
+
+.focused-list-summary {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--accent-ink);
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.focused-list-tabs {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+
+.focused-list-tabs button {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 31px;
+    padding: 5px 10px;
+    color: var(--text-soft);
+    background: var(--surface-raised);
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    cursor: pointer;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.focused-list-tabs button:hover,
+.focused-list-tabs button:focus-visible,
+.focused-list-tabs button.active {
+    color: var(--accent-ink);
+    background: color-mix(in srgb, var(--accent) 26%, var(--surface-raised));
+    border-color: color-mix(in srgb, var(--accent) 66%, var(--line-strong));
+}
+
+.focused-list-tabs button.active { cursor: default; }
+.focused-list-tabs .list-title-dot { width: 6px; height: 6px; }
+.focused-list-exit { flex: none; white-space: nowrap; }
+
+@media (max-width: 760px) {
+    .focused-list-footer { gap: 7px; padding: 7px 12px; }
+    .focused-list-summary span { display: none; }
+    .focused-list-exit { padding-inline: 8px; font-size: 0; }
+    .focused-list-exit svg { margin: 0; }
+}
+
 .empty-board-preset {
     width: min(420px, calc(100vw - 140px));
     margin: auto;

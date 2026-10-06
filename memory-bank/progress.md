@@ -3,6 +3,8 @@
 _Last updated: 2026-10-03_
 
 ## What works (verified by compiling + tests, not yet eyeballed live for the newest bits)
+**Focused board list mode (2026-10-06):** A list's options menu now offers **Focus this list**. It renders just that list in the board area and provides the remaining visible lists as a footer tab strip, with **Show all lists** to exit. The selection is transient and clears on board switch; choosing a footer tab updates the lazy-residency window, while hidden-list filtering and deletion safely fall back to the normal multi-list view. Verified with the wasm32 frontend check, CSS regeneration, and `git diff --check`; live desktop interaction remains pending.
+
 **Timed Day/Week calendar (2026-10-06):** Day and Week now use a scrollable 24-hour schedule with a fixed left time gutter. Start/Due values with an actual time render at the browser-local hour in their day column; midnight/date-only values remain in an all-day lane, and Month remains the compact chip grid. Verified with the wasm32 frontend check, 24 focused calendar tests, CSS regeneration, and `git diff --check`; live desktop layout and local-time behavior remain pending.
 
 **Local Task deep links (2026-10-06):** Browser SPA links now accept `/task=<positive-id>` and `?task=<positive-id>`, and the server returns the SPA entry point for unmatched local routes so it can navigate to the task after loading. The desktop accepts the opt-in `taskitty://task/<positive-id>` protocol argument one time at launch; the existing per-user context-menu installer now exposes install/uninstall protocol actions under `HKCU\Software\Classes\taskitty`. URLs cannot select a workspace or invoke arbitrary commands. Compile/runtime validation is pending.

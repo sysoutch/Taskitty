@@ -15,7 +15,7 @@ use js_sys::{Array, Float32Array, Function, Object, Promise, Reflect};
 use leptos::prelude::*;
 use lucide_leptos::{
     Check, Copy, Download, EllipsisVertical, Eye, FileText, GitMerge, ListX, MessageSquare, Mic,
-    Pause, Play, Plus, Search, Send, SquareCheckBig, Star, Tags, Trash2, X,
+    Maximize, Minimize, Pause, Play, Plus, Search, Send, SquareCheckBig, Star, Tags, Trash2, X,
 };
 use std::sync::Arc;
 use taskitty_model::{Board, Tag, Task};
@@ -2364,7 +2364,7 @@ pub fn BoardArea(m: AppModel) -> impl IntoView {
                         // mounted windows against the live scrollers and measure freshly mounted rows.
                         {move || { let _f = m.card_filter.get(); let _v = m.visible_lists.get(); let _s = m.column_space.get(); schedule_card_window_update(m); view! {} }}
                         <For each=move || column_list_keys(m.clone()) key=|id: &i64| *id children=move |lid: i64| ListView(m.clone(), lid) />
-                        <div class="list quick-new-list" aria-label="Add a new list">
+                        {move || if focused_list_id(m).is_none() { view! { <div class="list quick-new-list" aria-label="Add a new list">
                             {move || if m.quick_new_list_open.get() {
                                 view! {
                                     <input class="text quick-new-list-input" aria-label="New list name" prop:value=move || m.new_list_text.get() on:input=move |ev| m.new_list_text.set(event_target_value(&ev)) on:keydown=move |ev| {
@@ -2378,12 +2378,13 @@ pub fn BoardArea(m: AppModel) -> impl IntoView {
                                     </button></div>
                                 }.into_any()
                             } else { view! { <button class="quick-new-list-button" type="button" on:click=move |_| { m.new_list_text.set("New List".into()); m.quick_new_list_open.set(true); if let Some(window) = web_sys::window() { let focus_window = window.clone(); let callback = Closure::once_into_js(move || { if let Some(document) = focus_window.document() { if let Ok(Some(input)) = document.query_selector(".quick-new-list-input") { if let Some(element) = input.dyn_ref::<web_sys::HtmlInputElement>() { let _ = element.focus(); let _ = element.select(); } } } }); let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0); } }><Plus size=18 />"New List"</button><p>"Create a list without leaving the board."</p> }.into_any() }}
-                        </div>
+                        </div> }.into_any() } else { view! {}.into_any() }}
                     </div>
                 }.into_any()
             } else {
                 view! {}.into_any()
             }}
+            {FocusedListFooter(m)}
             // Card multi-select action bar (card 123): floats above the lists while
             // select mode is active with at least one card selected.
             {move || if m.select_mode.get() && !m.selected_task_ids.get().is_empty() {
@@ -3692,12 +3693,63 @@ async fn import_default_tags(m: AppModel, board_id: i64) {
 /// shell; existing ids keep their DOM across data changes. Hidden lists drop out only while "show hidden" is on.
 fn column_list_keys(m: AppModel) -> Vec<i64> {
     let f = m.card_filter.get();
-    m.column_space
+    let ids: Vec<i64> = m.column_space
         .get()
         .into_iter()
         .filter(|(_, cs)| !(f.hide_hidden && cs.hidden))
         .map(|(id, _)| id)
-        .collect()
+        .collect();
+    match m.focused_list.get() {
+        Some(focused) if ids.contains(&focused) => vec![focused],
+        _ => ids,
+    }
+}
+
+/// The active focused list only remains valid while it still belongs to the
+/// currently visible board columns. A deletion or a "hide hidden" filter
+/// change automatically returns the board to its normal multi-column view.
+fn focused_list_id(m: AppModel) -> Option<i64> {
+    let f = m.card_filter.get();
+    let focused = m.focused_list.get()?;
+    m.column_space
+        .get()
+        .iter()
+        .any(|(id, cs)| *id == focused && !(f.hide_hidden && cs.hidden))
+        .then_some(focused)
+}
+
+/// Footer navigation for focused-list mode. Unlike a browser tab strip it
+/// represents lists in the live board order, so choosing a tab can also bring
+/// an evicted lazy column back into memory.
+fn FocusedListFooter(m: AppModel) -> AnyView {
+    view! { {move || {
+        let Some(focused) = focused_list_id(m) else {
+            return view! {}.into_any();
+        };
+        let f = m.card_filter.get();
+        let lists: Vec<(i64, String)> = m.column_space.get().into_iter()
+            .filter(|(_, cs)| !(f.hide_hidden && cs.hidden))
+            .map(|(id, cs)| (id, cs.name))
+            .collect();
+        view! {
+            <footer class="focused-list-footer" aria-label="Board lists">
+                <div class="focused-list-summary"><Maximize size=15 /><span>{format!("Focused: {}", lists.iter().find(|(id, _)| *id == focused).map(|(_, name)| name.as_str()).unwrap_or("list"))}</span></div>
+                <div class="focused-list-tabs" role="tablist" aria-label="Switch focused list">
+                    {lists.into_iter().map(|(list_id, name)| {
+                        let active = list_id == focused;
+                        view! { <button class:active=active type="button" role="tab" aria-selected=active on:click=move |_| {
+                            if Some(list_id) != m.focused_list.get_untracked() {
+                                m.focused_list.set(Some(list_id));
+                                crate::app::set_visible_lists(m, vec![list_id]);
+                                schedule_board_viewport_recompute(m);
+                            }
+                        }><span class="list-title-dot"></span>{name}</button> }
+                    }).collect::<Vec<_>>()}
+                </div>
+                <button class="btn quiet focused-list-exit" type="button" on:click=move |_| { m.focused_list.set(None); schedule_board_viewport_recompute(m); }><Minimize size=15 />"Show all lists"</button>
+            </footer>
+        }.into_any()
+    }} }.into_any()
 }
 
 /// The column header's name from the live row space (the shell outlives data changes like renames).
@@ -4257,6 +4309,7 @@ pub fn SurfaceContextOverlay(m: AppModel) -> impl IntoView {
                         <details class="context-menu dismiss-on-outside surface-context surface-context-overlay" open style=format!("--context-x:{x:.1}px;--context-y:{y:.1}px") on:click=move |ev| stop_propagation(&ev)>
                             <div class="context-popover">
                                 <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { add_task_flow(m, list_id, "New Task".to_string(), Vec::new()).await; }); }><Play size=14 />{"New task"}</button>
+                                <button type="button" on:click=move |_| { crate::app::close_surface_context(m); m.focused_list.set(Some(list_id)); crate::app::set_visible_lists(m, vec![list_id]); schedule_board_viewport_recompute(m); set_status(m, "List focused; use the footer tabs to switch lists"); }><Maximize size=14 />{"Focus this list"}</button>
                                 <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { if let Some(board_id) = m.board.get_untracked().map(|b| b.id) { match crate::ipc::export_markdown(board_id, "list", "single", Some(list_id), None, &m.card_filter.get_untracked()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&format!("taskitty-list-{list_id}.md"), &f.markdown).is_ok()) { set_status(m, "List markdown export started"); } else { set_status(m, "could not start list export download"); } }, Err(e) => set_status(m, format!("could not export list: {e}")) } } }); }><FileText size=14 />{"Export as markdown"}</button>
                                 <div class="context-section">"Color"</div>
                                 <div class="color-row">{list_swatches.iter().map(|(swatch_class, style, title, hex)| { let hex2 = hex.to_string(); view! { <button type="button" class=swatch_class.clone() style=style.clone() title=title.clone() on:click=move |_| { crate::app::close_surface_context(m); let value = hex2.clone(); leptos::task::spawn_local(async move { apply_list_color(m, list_id, true, value).await; }); }/> }}).collect::<Vec<_>>()}</div>
