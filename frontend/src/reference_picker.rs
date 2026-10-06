@@ -18,9 +18,96 @@ struct Match {
     start: usize,
     end: usize,
     choices: Vec<Choice>,
+    /// True when the popup offers emoji shortcodes (typed `:`) rather than
+    /// Taskitty references (`@`/`#tk:`). Drives the picker's rendering.
+    emoji: bool,
 }
 
+/// Curated emoji shortcodes (GitHub-style names) offered by the `:` chooser.
+const EMOJI_CHOICES: [(&str, &str); 30] = [
+    ("grinning", "😀"),
+    ("smile", "😄"),
+    ("smiley", "😃"),
+    ("joy", "😂"),
+    ("wink", "😉"),
+    ("blush", "😊"),
+    ("thinking", "🤔"),
+    ("wave", "👋"),
+    ("thumbsup", "👍"),
+    ("thumbsdown", "👎"),
+    ("clap", "👏"),
+    ("fire", "🔥"),
+    ("sparkles", "✨"),
+    ("star", "⭐"),
+    ("heart", "❤️"),
+    ("rocket", "🚀"),
+    ("tada", "🎉"),
+    ("bulb", "💡"),
+    ("bell", "🔔"),
+    ("coffee", "☕"),
+    ("pizza", "🍕"),
+    ("cat", "🐱"),
+    ("dog", "🐶"),
+    ("check", "✅"),
+    ("cross", "❌"),
+    ("warning", "⚠️"),
+    ("eyes", "👀"),
+    ("bug", "🐛"),
+    ("target", "🎯"),
+    ("hourglass", "⌛"),
+];
+
+/// Emoji chooser trigger: a bare `:` (not the colon of a `#tk:` token) followed
+/// by an optional lowercase shortcode. The replaced span runs from the colon
+/// through any shortcode characters typed around the caret.
+fn emoji_match(text: &str, cursor: usize) -> Option<Match> {
+    let before = text.get(..cursor)?;
+    let line = before.rsplit('\n').next().unwrap_or(before);
+    let offset = before.len() - line.len();
+    let colon = line.rfind(':').filter(|&i| {
+        // Skip the colon that belongs to a `#tk:` reference token.
+        line.get(i.saturating_sub(3)..i + 1) != Some("#tk:")
+    })?;
+    let query = &line[colon + 1..];
+    let shortcode = |ch: char| ch.is_ascii_lowercase() || matches!(ch, '_' | '-');
+    if !query.chars().all(|ch| shortcode(ch)) {
+        return None;
+    }
+    let suffix_bytes: usize = text[cursor..]
+        .chars()
+        .take_while(|ch| shortcode(*ch))
+        .map(char::len_utf8)
+        .sum();
+    let choices = EMOJI_CHOICES
+        .iter()
+        .filter(|(name, _)| name.starts_with(query))
+        .map(|(name, glyph)| Choice {
+            label: name.to_string(),
+            detail: "".to_string(),
+            insert: glyph.to_string(),
+        })
+        .collect::<Vec<Choice>>();
+    if choices.is_empty() {
+        return None;
+    }
+    Some(Match {
+        start: offset + colon,
+        end: cursor + suffix_bytes,
+        choices,
+        emoji: true,
+    })
+}
+
+/// Inline picker trigger: prefers a Taskitty reference (`@`/`#tk:`) match and
+/// falls back to an emoji (`:`) chooser when no reference is being typed.
 fn choices_for(text: &str, cursor: usize, names: &TkNames) -> Option<Match> {
+    if let Some(reference) = reference_match(text, cursor, names) {
+        return Some(reference);
+    }
+    emoji_match(text, cursor)
+}
+
+fn reference_match(text: &str, cursor: usize, names: &TkNames) -> Option<Match> {
     let before = text.get(..cursor)?;
     let line = before.rsplit('\n').next().unwrap_or(before);
     let offset = before.len() - line.len();
@@ -179,6 +266,7 @@ fn choices_for(text: &str, cursor: usize, names: &TkNames) -> Option<Match> {
         start,
         end: cursor + suffix_bytes,
         choices,
+        emoji: false,
     })
 }
 
@@ -218,7 +306,8 @@ fn insert_choice(value: RwSignal<String>, field_id: &'static str, matched: Match
 }
 
 /// Textarea with an inline keyboard/mouse picker. `@` selects members; `#tk:`
-/// first selects a reference kind and then a loaded target of that kind.
+/// first selects a reference kind and then a loaded target of that kind; a bare
+/// `:` opens an emoji chooser (task 273).
 pub fn reference_textarea(
     m: AppModel,
     value: RwSignal<String>,
@@ -276,20 +365,31 @@ pub fn reference_textarea(
                 }
                 on:blur=move |_| matched.set(None)
             ></textarea>
-            {move || matched.get().map(|current| view! {
-                <div class="tk-picker" role="listbox" aria-label="Taskitty references">
-                    <div class="tk-picker-head"><Search size=14 />{"Select a reference"}<span>{"↑↓ navigate · Enter select"}</span></div>
-                    {current.choices.clone().into_iter().enumerate().map(|(index, choice)| {
-                        let picked = choice.clone();
-                        let span = current.clone();
-                        view! { <button type="button" role="option" aria-selected=move || selected.get() == index class:active=move || selected.get() == index
-                            on:mousedown=move |ev| ev.prevent_default()
-                            on:click=move |_| { let next_cursor = span.start + picked.insert.len(); let next_kind = picked.insert.ends_with(':'); insert_choice(value, field_id, span.clone(), picked.clone()); matched.set(if next_kind { choices_for(&value.get_untracked(), next_cursor, &crate::app::tk_names(&m)) } else { None }); }>
-                            {if choice.insert.starts_with('@') { view! { <AtSign size=15 /> }.into_any() } else { view! { <Hash size=15 /> }.into_any() }}
-                            <span class="tk-picker-copy"><strong>{choice.label}</strong><small>{choice.detail}</small></span><code>{choice.insert}</code>
-                        </button> }
-                    }).collect::<Vec<_>>()}
-                </div>
+            {move || matched.get().map(|current| {
+                let is_emoji = current.emoji;
+                let aria_label = if is_emoji { "Emoji" } else { "Taskitty references" };
+                let head_text = if is_emoji { "Select an emoji" } else { "Select a reference" };
+                view! {
+                    <div class="tk-picker" role="listbox" aria-label=aria_label>
+                        <div class="tk-picker-head">
+                            {if is_emoji { view! { <span class="tk-picker-glyph">{"😀"}</span> }.into_any() } else { view! { <Search size=14 /> }.into_any() }}
+                            {head_text}
+                            <span>{"↑↓ navigate · Enter select"}</span>
+                        </div>
+                        {current.choices.clone().into_iter().enumerate().map(|(index, choice)| {
+                            let picked = choice.clone();
+                            let span = current.clone();
+                            let item_emoji = span.emoji;
+                            let code_text = if item_emoji { format!(":{}:", choice.label) } else { choice.insert.clone() };
+                            view! { <button type="button" role="option" aria-selected=move || selected.get() == index class:active=move || selected.get() == index
+                                on:mousedown=move |ev| ev.prevent_default()
+                                on:click=move |_| { let next_cursor = span.start + picked.insert.len(); let next_kind = picked.insert.ends_with(':'); insert_choice(value, field_id, span.clone(), picked.clone()); matched.set(if next_kind { choices_for(&value.get_untracked(), next_cursor, &crate::app::tk_names(&m)) } else { None }); }>
+                                {if item_emoji { view! { <span class="tk-picker-glyph">{choice.insert.clone()}</span> }.into_any() } else if choice.insert.starts_with('@') { view! { <AtSign size=15 /> }.into_any() } else { view! { <Hash size=15 /> }.into_any() }}
+                                <span class="tk-picker-copy"><strong>{choice.label.clone()}</strong><small>{choice.detail.clone()}</small></span><code>{code_text}</code>
+                            </button> }
+                        }).collect::<Vec<_>>()}
+                    </div>
+                }
             })}
         </div>
     }
@@ -338,5 +438,25 @@ mod tests {
             &"#tk:board:genX"[moved_caret.start..moved_caret.end],
             "#tk:board:genX"
         );
+    }
+
+    #[test]
+    fn emoji_chooser_on_bare_colon() {
+        let names = TkNames::empty();
+        // A bare colon opens the emoji chooser; the first curated emoji wins.
+        let bare = choices_for("hi :", 4, &names).unwrap();
+        assert!(bare.emoji);
+        assert_eq!(&"hi :"[bare.start..bare.end], ":");
+        assert_eq!(bare.choices[0].insert, "😀");
+        // A shortcode query narrows the choices and keeps the `:` in the span.
+        let query = choices_for("hi :sm", 6, &names).unwrap();
+        assert!(query.emoji);
+        assert_eq!(&"hi :sm"[query.start..query.end], ":sm");
+        assert_eq!(query.choices[0].insert, "😄");
+        // Times and URLs never trigger the chooser.
+        assert!(choices_for("12:30", 5, &names).is_none());
+        assert!(choices_for("http://x", 8, &names).is_none());
+        // A `#tk:` reference still wins over the emoji chooser.
+        assert!(!choices_for("#tk:", 4, &names).unwrap().emoji);
     }
 }

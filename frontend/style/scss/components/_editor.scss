@@ -1156,6 +1156,9 @@ select.sr-only {
 .tk-picker button .tk-picker-copy strong { font-size: 12px; font-weight: 700; }
 .tk-picker button .tk-picker-copy small { color: var(--muted); font-size: 10px; }
 .tk-picker button code { flex: none; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); font-size: 10px; }
+/* Task 273: emoji chooser renders the glyph itself in place of the @/# icon. */
+.tk-picker button .tk-picker-glyph { flex: none; font-size: 20px; line-height: 1; }
+.tk-picker-head .tk-picker-glyph { font-size: 16px; }
 
 .ed-title {
     flex: 1;
