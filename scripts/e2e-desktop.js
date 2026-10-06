@@ -292,6 +292,33 @@ async function main() {
 
     // Read-only responsive/performance probe for UI work. Unlike the CRUD pass
     // below, this never changes the user's Taskitty database.
+    if (pass.startsWith("focus-grid")) {
+        const opened = await cdp.eval(`(() => {
+            const list = Array.from(document.querySelectorAll('.list')).find((node) => node.querySelector('.row-name')?.textContent.trim() === 'Done');
+            if (!list) return false;
+            list.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 320, clientY: 180 }));
+            return true;
+        })()`);
+        if (!opened) throw new Error('missing Done list');
+        await waitFor(cdp, "Array.from(document.querySelectorAll('.context-popover button')).some((node) => node.textContent.includes('Focus this list'))", "list focus action");
+        await cdp.eval("Array.from(document.querySelectorAll('.context-popover button')).find((node) => node.textContent.includes('Focus this list'))?.click()");
+        await waitFor(cdp, "document.querySelector('.list.list-focused')?.querySelectorAll('.card').length > 5", "focused list cards");
+        const state = await cdp.eval(`(() => {
+            const list = document.querySelector('.list.list-focused');
+            const cards = Array.from(list?.querySelectorAll('.card') || []);
+            const rows = new Set(cards.map((card) => Math.round(card.getBoundingClientRect().top)));
+            return { focused: !!list, mountedCards: cards.length, renderedRows: rows.size };
+        })()`);
+        if (state.renderedRows < 2) throw new Error(`focused list rendered only ${state.renderedRows} grid row(s)`);
+        evidence.push(await shot(cdp, 2, "focused-grid"));
+        const report = { pass, state, evidence, browserEvents: cdp.events };
+        fs.writeFileSync(path.join(evidenceDir, "report.json"), JSON.stringify(report, null, 2));
+        fs.writeFileSync(path.join(evidenceDir, "browser-events.json"), JSON.stringify(cdp.events, null, 2));
+        cdp.close();
+        process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+        return;
+    }
+
     if (pass.startsWith("layout")) {
         await cdp.call("Emulation.setDeviceMetricsOverride", {
             width: 1920,

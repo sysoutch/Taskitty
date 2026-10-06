@@ -1557,6 +1557,52 @@ pub(crate) fn compute_card_window(
     start.unwrap_or(0)..end
 }
 
+/// Number of grid tracks in a computed `grid-template-columns` value. Non-grid containers report
+/// `"none"` (or an empty string) — both fall back to one column.
+fn grid_column_count(template: &str) -> usize {
+    template
+        .split_whitespace()
+        .filter(|token| !token.is_empty() && *token != "none")
+        .count()
+        .max(1)
+}
+
+/// This web-sys version does not bind `CSSStyleMap`/`Element::computed_style_map()`, so reach the
+/// browser global directly to read computed styles. (On non-wasm targets wasm-bindgen generates a
+/// stub; host unit tests never call this.)
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_name = getComputedStyle)]
+    fn get_computed_style(el: web_sys::Element) -> wasm_bindgen::JsValue;
+}
+
+/// How many columns the `.cards` scroller of list `list_id` renders right now. Focused lists lay
+/// tasks out as a responsive grid (main.css: `repeat(auto-fit, minmax(min(280px, 100%), 1fr))`,
+/// collapsing to one column at ≤720px), so each task only advances the scroll by its card height
+/// divided by the column count; multi-column mode keeps one task per row. Reading the computed
+/// style keeps this exact for every breakpoint without duplicating CSS constants.
+fn focused_grid_columns(m: &AppModel, list_id: i64) -> usize {
+    if m.focused_list.get_untracked() != Some(list_id) {
+        return 1;
+    }
+    let Some(scroller) = current_cards_scroller(list_id).filter(|s| s.is_connected()) else {
+        return 1;
+    };
+    // Safe: `getComputedStyle` is a standard browser global called with a live element.
+    let style = unsafe { get_computed_style(scroller.clone().into()) };
+    let Ok(value) = js_sys::Reflect::get(&style, &"gridTemplateColumns".into()) else {
+        return 1;
+    };
+    grid_column_count(&value.as_string().unwrap_or_default())
+}
+
+/// Per-task vertical space (px) for list `list_id` in the current layout: the estimate divided by
+/// the focused grid's column count. This is what one task actually consumes of scroll height, and
+/// it drives windowing/spacer math so virtualization stays aligned with the rendered grid.
+fn card_est_height(m: &AppModel, list_id: i64) -> f32 {
+    CARD_EST_HEIGHT / focused_grid_columns(m, list_id) as f32
+}
+
 /// The live `.cards` scroller of list `list_id`, if one is rendered right now (re-resolved
 /// against the document — a lazy-load rebuild can replace it between scheduling and run).
 fn current_cards_scroller(list_id: i64) -> Option<web_sys::HtmlElement> {
@@ -1580,32 +1626,33 @@ fn should_prefetch_next_page(scroll_top: f32, view_h: f32, resident_end: f32) ->
 /// Bounded card-preview window inside an unloaded tail. The returned values
 /// are `(leading spacer, preview row count, trailing spacer)` and always sum
 /// to `tail_height`, preserving the scroll geometry while making the currently
-/// visible unknown rows look like cards instead of blank space.
+/// visible unknown rows look like cards instead of blank space. `slot_h` is the
+/// actual px one task reserves in the current layout (grid-aware: focused lists
+/// divide by their column count).
 fn tail_preview_window(
     tail_start: f32,
     tail_height: f32,
     scroll_top: f32,
     view_h: f32,
+    slot_h: f32,
 ) -> (f32, usize, f32) {
-    if tail_height <= 1.5 {
+    if tail_height <= 1.5 || slot_h <= 0.5 {
         return (0.0, 0, 0.0);
     }
     let tail_end = tail_start + tail_height;
     let preview_start = (scroll_top - CARD_WINDOW_OVERSCAN).clamp(tail_start, tail_end);
-    let first_slot = ((preview_start - tail_start) / CARD_EST_HEIGHT)
-        .floor()
-        .max(0.0) as usize;
-    let available = (tail_height / CARD_EST_HEIGHT).ceil().max(0.0) as usize;
+    let first_slot = ((preview_start - tail_start) / slot_h).floor().max(0.0) as usize;
+    let available = (tail_height / slot_h).ceil().max(0.0) as usize;
     let remaining_slots = available.saturating_sub(first_slot);
-    let coverage = (scroll_top + view_h + CARD_WINDOW_OVERSCAN
-        - (tail_start + first_slot as f32 * CARD_EST_HEIGHT))
-        .max(CARD_EST_HEIGHT);
-    let preview_rows = (coverage / CARD_EST_HEIGHT).ceil() as usize;
+    let coverage =
+        (scroll_top + view_h + CARD_WINDOW_OVERSCAN - (tail_start + first_slot as f32 * slot_h))
+            .max(slot_h);
+    let preview_rows = (coverage / slot_h).ceil() as usize;
     let preview_rows = preview_rows
         .clamp(1, CARD_TAIL_PREVIEW_MAX_ROWS)
         .min(remaining_slots);
-    let leading = first_slot as f32 * CARD_EST_HEIGHT;
-    let consumed = leading + preview_rows as f32 * CARD_EST_HEIGHT;
+    let leading = first_slot as f32 * slot_h;
+    let consumed = leading + preview_rows as f32 * slot_h;
     (leading, preview_rows, (tail_height - consumed).max(0.0))
 }
 
@@ -1697,6 +1744,8 @@ fn actual_to_logical_scroll(actual_y: f32, page_start: usize, heights: &[f32]) -
 }
 
 fn resident_page_heights(m: AppModel, list_id: i64) -> Vec<f32> {
+    // Focused lists render a K-column grid: each task only advances the scroll by its card height / K.
+    let cols = focused_grid_columns(&m, list_id) as f32;
     m.board.with_untracked(|board| {
         m.card_heights.with_untracked(|heights_map| {
             board
@@ -1705,7 +1754,7 @@ fn resident_page_heights(m: AppModel, list_id: i64) -> Vec<f32> {
                 .map(|list| {
                     list.tasks
                         .iter()
-                        .map(|task| *heights_map.get(&task.id).unwrap_or(&CARD_EST_HEIGHT))
+                        .map(|task| *heights_map.get(&task.id).unwrap_or(&CARD_EST_HEIGHT) / cols)
                         .collect()
                 })
                 .unwrap_or_default()
@@ -2084,8 +2133,9 @@ fn recompute_card_windows(m: AppModel) {
         if list.tasks.is_empty() {
             if let Some(state) = list_states.get(&list_id) {
                 if !state.loading && state.total > 0 && filter.active_count() == 0 {
+                    // The unloaded tail reserves `est` px per task in the current layout (grid-aware).
                     let target = (actual_to_logical_scroll(scroll_top, state.start, &[])
-                        / CARD_EST_HEIGHT)
+                        / card_est_height(&m, list_id))
                         .floor()
                         .max(0.0) as usize;
                     schedule_list_load_after_scroll(
@@ -2097,12 +2147,16 @@ fn recompute_card_windows(m: AppModel) {
             }
             continue;
         }
+        // Per-task scroll space in the current layout: focused lists render a K-column grid, so each task
+        // only advances the scroller by its card height / K; multi-column mode keeps one task per row.
+        let cols = focused_grid_columns(&m, list_id) as f32;
+        let est_h = CARD_EST_HEIGHT / cols;
         // Heights of the *visible* resident rows only, in dense order — exactly the row space the keyed card
         // window and spacers index into (filtered-out rows occupy no space at all).
         let mut heights: Vec<f32> = Vec::with_capacity(list.tasks.len());
         for t in &list.tasks {
             if filter.matches(t, &now_iso) {
-                heights.push(*heights_map.get(&t.id).unwrap_or(&CARD_EST_HEIGHT));
+                heights.push(*heights_map.get(&t.id).unwrap_or(&CARD_EST_HEIGHT) / cols);
             }
         }
         let content_h: f32 = heights.iter().sum();
@@ -2110,7 +2164,7 @@ fn recompute_card_windows(m: AppModel) {
             // Global unloaded slots use a stable height. Recalculating them from
             // whichever real page just arrived changes thousands of spacer
             // pixels at once and makes the scrollbar visibly jump.
-            let resident_start = st.start as f32 * CARD_EST_HEIGHT;
+            let resident_start = st.start as f32 * est_h;
             let resident_end = resident_start + content_h;
             let local_scroll_top = (scroll_top - resident_start).max(0.0);
             // Focused lists get a larger overscan proportional to viewport height so the single visible
@@ -3860,14 +3914,12 @@ fn card_window_items(m: AppModel, lid: i64) -> Vec<(i64, i64, u32, Arc<Task>)> {
         0..n
     } else {
         // Until the first rAF pass has measured live geometry (e.g. right after a fresh shell),
-        // mount ~1.5 screenfuls for focused mode or ~1 screenful otherwise; [`recompute_card_windows`]
-        // takes over from there with exact viewport-proportional sizing.
+        // mount ~1.5 screenfuls; [`recompute_card_windows`] takes over from there with exact
+        // viewport-proportional sizing. Focused lists render a K-column grid, so one task only
+        // advances the scroll by CARD_EST_HEIGHT/K and the initial mount scales accordingly.
         let view_h = current_cards_scroller(lid).map(|s| s.client_height() as f32).unwrap_or(700.0);
-        let initial_rows = if m.focused_list.get_untracked() == Some(lid) {
-            ((view_h / CARD_EST_HEIGHT * 1.5).ceil().max(CARD_WINDOW_INITIAL_ROWS as f32)) as usize
-        } else {
-            CARD_WINDOW_INITIAL_ROWS
-        };
+        let est_h = card_est_height(&m, lid);
+        let initial_rows = ((view_h / est_h * 1.5).ceil().max(CARD_WINDOW_INITIAL_ROWS as f32)) as usize;
         m.card_windows
             .get()
             .get(&lid)
@@ -3908,9 +3960,12 @@ fn card_window_top_spacer(m: AppModel, lid: i64) -> AnyView {
             .cloned()
             .map(|w| w.start.min(n))
             .unwrap_or(0);
-        let top_h: f32 = page_start as f32 * CARD_EST_HEIGHT
+        // Focused lists render a K-column grid, so each unmounted task only reserves CARD_EST_HEIGHT/K.
+        let cols = focused_grid_columns(&m, lid) as f32;
+        let est_h = CARD_EST_HEIGHT / cols;
+        let top_h: f32 = page_start as f32 * est_h
             + (0..start)
-                .map(|i| *heights_map.get(&rows[i].0).unwrap_or(&CARD_EST_HEIGHT))
+                .map(|i| *heights_map.get(&rows[i].0).unwrap_or(&CARD_EST_HEIGHT) / cols)
                 .sum::<f32>();
         if top_h > 1.5 {
             return view! { <div class="card-spacer" style=format!("height:{top_h:.2}px;") /> }
@@ -3948,16 +4003,27 @@ fn card_window_bottom(m: AppModel, lid: i64) -> Vec<AnyView> {
     // Fill the target viewport with card-shaped placeholders instead of a blank
     // estimated spacer, while keeping the full-list scroll geometry intact.
     if rows.is_empty() && loading {
+        // Focused lists render a K-column grid: each skeleton card is one cell and every unmounted task
+        // reserves CARD_EST_HEIGHT/K of scroll space.
+        let cols = focused_grid_columns(&m, lid);
+        let est_h = CARD_EST_HEIGHT / cols as f32;
         if start > 0 {
-            out.push(view! { <div class="card-spacer" style=format!("height:{:.2}px;", start as f32 * CARD_EST_HEIGHT) /> }.into_any());
+            out.push(view! { <div class="card-spacer" style=format!("height:{:.2}px;", start as f32 * est_h) /> }.into_any());
         }
-        let placeholder_count = (list_total - start).clamp(0, 12) as usize;
+        // Fill the viewport with placeholder cells in grid mode (K cells per visual row); keep up to 12 cards otherwise.
+        let remaining_total = list_total.saturating_sub(start);
+        let placeholder_count = if cols > 1 {
+            ((current_cards_scroller(lid).map(|s| s.client_height() as f32).unwrap_or(700.0) / CARD_EST_HEIGHT).ceil() * cols as f32) as usize
+        } else {
+            remaining_total.clamp(0, 12) as usize
+        };
+        let placeholder_count = placeholder_count.min(remaining_total as usize);
         for _ in 0..placeholder_count {
             out.push(view! { <div class="card card-skeleton" aria-hidden="true"><div class="sk-line" /><div class="sk-line" /><div class="sk-line sk-short" /></div> }.into_any());
         }
-        let remaining = list_total.saturating_sub(start + placeholder_count as i64);
+        let remaining = remaining_total - placeholder_count as i64;
         if remaining > 0 {
-            out.push(view! { <div class="card-spacer" style=format!("height:{:.2}px;", remaining as f32 * CARD_EST_HEIGHT) /> }.into_any());
+            out.push(view! { <div class="card-spacer" style=format!("height:{:.2}px;", remaining as f32 * est_h) /> }.into_any());
         }
         return out;
     }
@@ -3976,18 +4042,17 @@ fn card_window_bottom(m: AppModel, lid: i64) -> Vec<AnyView> {
             .cloned()
             .map(|w| w.end.clamp(0, n))
             .unwrap_or_else(|| {
-                // Fallback: same dynamic initial count as card_window_items.
+                // Fallback: same dynamic initial count as card_window_items (grid-aware).
                 let view_h = current_cards_scroller(lid).map(|s| s.client_height() as f32).unwrap_or(700.0);
-                if m.focused_list.get_untracked() == Some(lid) {
-                    ((view_h / CARD_EST_HEIGHT * 1.5).ceil().max(CARD_WINDOW_INITIAL_ROWS as f32)) as usize
-                } else {
-                    CARD_WINDOW_INITIAL_ROWS
-                }.min(n)
+                (((view_h / card_est_height(&m, lid) * 1.5).ceil().max(CARD_WINDOW_INITIAL_ROWS as f32)) as usize).min(n)
             })
     };
 
+    // Focused lists render a K-column grid, so each unmounted task only reserves CARD_EST_HEIGHT/K.
+    let cols = focused_grid_columns(&m, lid) as f32;
+    let est_h = CARD_EST_HEIGHT / cols;
     let below_h: f32 = (end..n)
-        .map(|i| *heights_map.get(&rows[i].0).unwrap_or(&CARD_EST_HEIGHT))
+        .map(|i| *heights_map.get(&rows[i].0).unwrap_or(&CARD_EST_HEIGHT) / cols)
         .sum();
     if below_h > 1.5 {
         out.push(
@@ -3998,7 +4063,7 @@ fn card_window_bottom(m: AppModel, lid: i64) -> Vec<AnyView> {
 
     let remaining = list_total.saturating_sub(start + loaded);
     let tail_est = if m.card_filter.get().active_count() == 0 {
-        remaining as f32 * CARD_EST_HEIGHT
+        remaining as f32 * est_h
     } else {
         0.0
     };
@@ -4016,13 +4081,13 @@ fn card_window_bottom(m: AppModel, lid: i64) -> Vec<AnyView> {
         let view_h = current_cards_scroller(lid)
             .map(|scroller| scroller.client_height().max(1) as f32)
             .unwrap_or(CARD_EST_HEIGHT * 4.0);
-        let tail_start = start as f32 * CARD_EST_HEIGHT
+        let tail_start = start as f32 * est_h
             + rows
                 .iter()
-                .map(|row| *heights_map.get(&row.0).unwrap_or(&CARD_EST_HEIGHT))
+                .map(|row| *heights_map.get(&row.0).unwrap_or(&CARD_EST_HEIGHT) / cols)
                 .sum::<f32>();
         let (leading, preview_rows, trailing) =
-            tail_preview_window(tail_start, tail_est, scroll_top, view_h);
+            tail_preview_window(tail_start, tail_est, scroll_top, view_h, est_h);
         if leading > 1.5 {
             out.push(
                 view! { <div class="card-spacer" style=format!("height:{leading:.2}px;") /> }
@@ -4964,6 +5029,7 @@ mod tests {
             tail_height,
             tail_start + 500.0 * CARD_EST_HEIGHT,
             500.0,
+            CARD_EST_HEIGHT, // single-column slot height
         );
         // The preview begins one overscan band above the viewport, not exactly
         // at its top, so fast continued scrolling remains covered too.
@@ -4971,6 +5037,25 @@ mod tests {
         assert!((1..=CARD_TAIL_PREVIEW_MAX_ROWS).contains(&previews));
         assert!(trailing > 0.0);
         assert!((leading + previews as f32 * CARD_EST_HEIGHT + trailing - tail_height).abs() < 0.1);
+    }
+
+    #[test]
+    fn unloaded_tail_preview_uses_grid_slot_height_in_focused_mode() {
+        // Focused lists reserve CARD_EST_HEIGHT/K of scroll space per task; the preview window
+        // must keep its sum-to-tail invariant with that smaller slot height.
+        let cols = 3.0;
+        let slot_h = CARD_EST_HEIGHT / cols;
+        let tail_start = 100.0 * slot_h;
+        let tail_height = 2_000.0 * slot_h;
+        let (leading, previews, trailing) = tail_preview_window(
+            tail_start,
+            tail_height,
+            tail_start + 400.0 * slot_h,
+            500.0,
+            slot_h,
+        );
+        assert!((1..=CARD_TAIL_PREVIEW_MAX_ROWS).contains(&previews));
+        assert!((leading + previews as f32 * slot_h + trailing - tail_height).abs() < 0.1);
     }
 
     #[test]
@@ -5078,6 +5163,21 @@ mod tests {
             compute_card_window(&heights, 120.0, 200.0, None).end,
             heights.len()
         );
+    }
+
+    #[test]
+    fn grid_column_count_counts_rendered_tracks() {
+        // Computed `grid-template-columns` lists one entry per rendered track.
+        assert_eq!(grid_column_count("320px 320px 320px"), 3);
+        assert_eq!(grid_column_count("1fr 1fr"), 2);
+    }
+
+    #[test]
+    fn grid_column_count_falls_back_to_single_column() {
+        // Non-grid containers report "none" (or an empty string) → one column.
+        assert_eq!(grid_column_count("none"), 1);
+        assert_eq!(grid_column_count(""), 1);
+        assert_eq!(grid_column_count("   "), 1);
     }
 
     #[test]
