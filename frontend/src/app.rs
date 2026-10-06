@@ -134,6 +134,10 @@ impl Default for MainView {
 
 /// Page size for lazy board loads: initial fill per list and scroll-driven pages.
 const LAZY_PAGE_SIZE: i64 = 32;
+/// Focus mode trades the normal multi-list memory distribution for a denser
+/// single-list workspace. Fetch a larger follow-up batch so its card grid can
+/// fill the now-wide visible area without changing ordinary board paging.
+const FOCUSED_LAZY_PAGE_SIZE: i64 = 96;
 /// Hard cap on resident (cached) cards across all lists of the open board.
 const MAX_RESIDENT_TASKS: usize = 192;
 /// Cap for the card-cover cache (most-recent first).
@@ -1578,6 +1582,15 @@ pub fn set_visible_lists(m: AppModel, mut ids: Vec<i64>) {
     }
 }
 
+/// Enters the single-list workspace and immediately tops up that list with a
+/// focused-size page. `set_visible_lists` may also schedule a restore when the
+/// list was parked; [`load_more`] deduplicates the two requests via `loading`.
+pub fn focus_list(m: AppModel, list_id: i64) {
+    m.focused_list.set(Some(list_id));
+    set_visible_lists(m, vec![list_id]);
+    leptos::task::spawn_local(async move { load_more(m, list_id).await });
+}
+
 /// Decides whether an in-flight lazy page may still be applied when it returns.
 /// Every guard must hold; scroll invalidation is the only one relaxed for
 /// initial-restore pages (a column with no resident cards): their fetch target
@@ -1619,7 +1632,12 @@ pub async fn load_more(m: AppModel, list_id: i64) {
     let expected_loaded = st.loaded;
 
     let expected_offset = st.start + st.loaded;
-    let mut limit = LAZY_PAGE_SIZE.min(st.total - expected_offset as i64);
+    let page_size = if m.focused_list.get_untracked() == Some(list_id) {
+        FOCUSED_LAZY_PAGE_SIZE
+    } else {
+        LAZY_PAGE_SIZE
+    };
+    let mut limit = page_size.min(st.total - expected_offset as i64);
     if resident_count(m) + limit as usize > MAX_RESIDENT_TASKS {
         evict_oldest_list_tasks(m, Some(list_id));
         let room = (MAX_RESIDENT_TASKS as i64).saturating_sub(resident_count(m) as i64);

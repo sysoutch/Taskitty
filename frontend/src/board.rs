@@ -22,9 +22,9 @@ use taskitty_model::{Board, Tag, Task};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 
 use crate::app::{
-    confirm, confirm_task_deletion, event_target_value, now_ms, refresh_board, refresh_boards,
-    set_busy_status, set_error_status, set_status, stop_propagation, AppModel, PointerDrag,
-    RenameTarget,
+    confirm, confirm_task_deletion, event_target_value, focus_list, now_ms, refresh_board,
+    refresh_boards, set_busy_status, set_error_status, set_status, stop_propagation, AppModel,
+    PointerDrag, RenameTarget,
 };
 
 /// Opens the stable app-root surface context menu for a board or list column (task 6), anchored at the cursor. Board and list options used to be inline `<details>` in the header/column; they now render outside every keyed subtree, driven by [`AppModel::surface_context_menu`]. Exactly one context surface is visible: peers are swept before this opens, and a previously open surface overlay of its own is deliberately NOT swept so a Some→Some state change patches it in place instead of desyncing model/DOM.
@@ -3740,8 +3740,7 @@ fn FocusedListFooter(m: AppModel) -> AnyView {
                         let active = list_id == focused;
                         view! { <button class:active=active type="button" role="tab" aria-selected=active on:click=move |_| {
                             if Some(list_id) != m.focused_list.get_untracked() {
-                                m.focused_list.set(Some(list_id));
-                                crate::app::set_visible_lists(m, vec![list_id]);
+                                focus_list(m, list_id);
                                 schedule_board_viewport_recompute(m);
                             }
                         }><span class="list-title-dot"></span>{name}</button> }
@@ -4310,7 +4309,7 @@ pub fn SurfaceContextOverlay(m: AppModel) -> impl IntoView {
                         <details class="context-menu dismiss-on-outside surface-context surface-context-overlay" open style=format!("--context-x:{x:.1}px;--context-y:{y:.1}px") on:click=move |ev| stop_propagation(&ev)>
                             <div class="context-popover">
                                 <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { add_task_flow(m, list_id, "New Task".to_string(), Vec::new()).await; }); }><Play size=14 />{"New task"}</button>
-                                <button type="button" on:click=move |_| { crate::app::close_surface_context(m); m.focused_list.set(Some(list_id)); crate::app::set_visible_lists(m, vec![list_id]); schedule_board_viewport_recompute(m); set_status(m, "List focused; use the footer tabs to switch lists"); }><Maximize size=14 />{"Focus this list"}</button>
+                                <button type="button" on:click=move |_| { crate::app::close_surface_context(m); focus_list(m, list_id); schedule_board_viewport_recompute(m); set_status(m, "List focused; use the footer tabs to switch lists"); }><Maximize size=14 />{"Focus this list"}</button>
                                 <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { if let Some(board_id) = m.board.get_untracked().map(|b| b.id) { match crate::ipc::export_markdown(board_id, "list", "single", Some(list_id), None, &m.card_filter.get_untracked()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&format!("taskitty-list-{list_id}.md"), &f.markdown).is_ok()) { set_status(m, "List markdown export started"); } else { set_status(m, "could not start list export download"); } }, Err(e) => set_status(m, format!("could not export list: {e}")) } } }); }><FileText size=14 />{"Export as markdown"}</button>
                                 <div class="context-section">"Color"</div>
                                 <div class="color-row">{list_swatches.iter().map(|(swatch_class, style, title, hex)| { let hex2 = hex.to_string(); view! { <button type="button" class=swatch_class.clone() style=style.clone() title=title.clone() on:click=move |_| { crate::app::close_surface_context(m); let value = hex2.clone(); leptos::task::spawn_local(async move { apply_list_color(m, list_id, true, value).await; }); }/> }}).collect::<Vec<_>>()}</div>
