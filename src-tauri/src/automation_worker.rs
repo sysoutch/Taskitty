@@ -18,7 +18,7 @@ pub struct WorkerConfig {
     pub last_scheduled_at: u64,
 }
 impl Default for WorkerConfig {
-    fn default() -> Self { Self { project_dir: String::new(), workspace: String::new(), provider: "lmstudio".into(), model: "unsloth/qwen3.8-27b".into(), schedule_enabled: false, interval_minutes: 60, auto_approve: false, last_scheduled_at: 0 } }
+    fn default() -> Self { Self { project_dir: String::new(), workspace: String::new(), provider: "openai-compatible".into(), model: "qwen3.8-flash-next-coder-iq1_m".into(), schedule_enabled: false, interval_minutes: 60, auto_approve: false, last_scheduled_at: 0 } }
 }
 
 #[derive(Clone, Default, Serialize)]

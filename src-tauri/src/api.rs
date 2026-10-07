@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use taskitty_model::{Board, CardFilter, ExportFormat, ExportScope, List, MediaItem, Member, Milestone, MilestoneCategory, ReportKind, ReportFilter, Tag, Task};
 
-use crate::{automation_worker, db::AppDb, mutate, query, workspace, xworkspace};
+use crate::{automation_worker, blog_credentials, db::AppDb, mutate, query, workspace, xworkspace};
 
 const DEFAULT_PORT: u16 = 38_473;
 
@@ -1978,6 +1978,169 @@ pub fn pairing_qr_svg(base_url: &str, code: &str) -> Result<String, String> {
     Ok(qr.render::<qrcode::render::svg::Color>().build())
 }
 
+// --- Blog publishing: the saved Taskitty vault record is the only credential source ---
+
+/// A blog post request never carries credentials: the record the Blog Posts
+/// studio saved in the OS vault is the only source, so an agent can publish
+/// without handling (or leaking) an application password. `dry_run` validates
+/// the endpoint, the vault record and the payload without contacting the server.
+#[derive(Deserialize)]
+struct BlogPostRequest {
+    title: String,
+    content: String,
+    image: Option<String>,
+    date: Option<String>,
+    status: Option<String>,
+    dry_run: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct BlogEndpointRequest { endpoint: String }
+
+/// The endpoint the Blog Posts studio last connected to; empty when never saved.
+/// Every blog handler resolves the vault record by this key, exactly like the
+/// WebView does, so "saved in Taskitty" is also what the CLI and MCP see.
+fn saved_blog_endpoint() -> String { blog_credentials::load_saved_endpoint() }
+
+/// Explain a rejected remote call the way the Blog Posts studio does: the
+/// server's `error`/`message`, plus Sequelize's `details` when it provides them.
+fn blog_failure_detail(body: Value) -> String {
+    let summary = body.get("error").or_else(|| body.get("message")).and_then(|value| value.as_str()).unwrap_or("The server did not provide an error message");
+    let details = body.get("details").and_then(|value| value.as_array()).map(|items| {
+        items.iter().filter_map(|item| {
+            let path = item.get("path").and_then(|value| value.as_str())?;
+            let message = item.get("message").and_then(|value| value.as_str()).unwrap_or("is invalid");
+            Some(format!("{path}: {message}"))
+        }).collect::<Vec<_>>().join("; ")
+    });
+    match details {
+        Some(detail) if !detail.is_empty() => format!("{summary} ({detail})"),
+        _ => summary.to_string(),
+    }
+}
+
+/// Parse a post listing defensively: a bare array or an object wrapping it
+/// under `posts`/`data`, mirroring what the Blog Posts studio accepts.
+fn normalize_blog_posts(body: Value) -> Vec<Value> {
+    let items: Vec<Value> = match body {
+        Value::Array(items) => items,
+        Value::Object(_) => body.get("posts").or_else(|| body.get("data")).and_then(|value| value.as_array().map(|items| items.to_vec())).unwrap_or(Vec::new()),
+        _ => Vec::new()
+    };
+    items.iter().map(|item| json!({
+        "title": item.get("title").and_then(|value| value.as_str()).unwrap_or_default(),
+        "slug": item.get("slug").and_then(|value| value.as_str()).unwrap_or_default(),
+        "status": item.get("status").and_then(|value| value.as_str()).unwrap_or_default(),
+        "date": item.get("date").and_then(|value| value.as_str()).unwrap_or_default(),
+    })).collect()
+}
+
+/// Where the Blog Posts studio points and whether the vault already holds a
+/// record for it. The application password is never part of this payload.
+async fn blog_status(headers: HeaderMap, State(state): State<ApiState>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    let endpoint = saved_blog_endpoint();
+    if endpoint.is_empty() {
+        return Ok(Json(json!({"endpoint": "", "hasSavedEndpoint": false, "message": "no blog endpoint has been saved yet"})));
+    }
+    match blog_credentials::credential_status(&endpoint) {
+        Ok(status) => Ok(Json(json!({"endpoint": endpoint, "hasSavedEndpoint": true, "username": status.username.unwrap_or_default(), "hasApplicationPassword": status.has_application_password, "rememberMode": status.remember_mode}))),
+        Err(error) => Err(ApiError::bad(error))
+    }
+}
+
+/// The vault record for the saved endpoint. This is the only route that hands
+/// out the application password, and it stays on the loopback listener.
+async fn blog_credentials_load(headers: HeaderMap, State(state): State<ApiState>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    let endpoint = saved_blog_endpoint();
+    if endpoint.is_empty() { return Err(ApiError::bad("no blog endpoint has been saved; save the connection in the Blog Posts studio first")); }
+    match blog_credentials::saved_credentials(&endpoint) {
+        Ok(Some(record)) => Ok(Json(json!({"endpoint": endpoint, "username": record.username, "applicationPassword": record.application_password.unwrap_or_default()}))),
+        Ok(None) => Err(ApiError::not_found("no saved blog credentials for the saved endpoint")),
+        Err(error) => Err(ApiError::bad(error))
+    }
+}
+
+/// Point the studio at a different endpoint. The vault keeps one record per
+/// endpoint, so switching never loses credentials saved for another one.
+async fn blog_save_endpoint(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<BlogEndpointRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    Ok(Json(json!({"endpoint": blog_credentials::save_saved_endpoint(req.endpoint).map_err(ApiError::bad)?})))
+}
+
+/// Publish using the credentials Taskitty already saved. `dry_run` reports what
+/// would be sent without contacting the server, so an agent can verify its
+/// setup before uploading anything.
+async fn blog_publish_post(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<BlogPostRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    let endpoint = saved_blog_endpoint();
+    if endpoint.is_empty() { return Err(ApiError::bad("no blog endpoint has been saved; save the connection in the Blog Posts studio first")); }
+    if req.title.trim().is_empty() { return Err(ApiError::bad("title is required")); }
+    if req.content.trim().is_empty() { return Err(ApiError::bad("content is required")); }
+    let status_defaulted = req.status.unwrap_or_else(|| "public".into());
+    let status = status_defaulted.trim();
+    if !matches!(status, "public" | "draft" | "private") { return Err(ApiError::bad("status must be public, draft or private")); }
+    let record = match blog_credentials::saved_credentials(&endpoint) {
+        Ok(Some(record)) => record,
+        Ok(None) => return Err(ApiError::not_found("no saved blog credentials for the saved endpoint; save them in the Blog Posts studio first")),
+        Err(error) => return Err(ApiError::bad(error))
+    };
+    let date = match req.date {
+        Some(value) if !value.trim().is_empty() => value.trim().to_string(),
+        _ => crate::db::now_utc()
+    };
+    if req.dry_run.unwrap_or(false) {
+        return Ok(Json(json!({"dryRun": true, "endpoint": endpoint, "username": record.username, "hasApplicationPassword": record.application_password.is_some(), "title": req.title.trim(), "status": status, "date": date})));
+    }
+    let payload = json!({"title": req.title.trim(), "content": req.content, "image": req.image.unwrap_or_default().trim(), "date": date, "status": status});
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_millis(30_000)).build().map_err(|error| ApiError::bad(format!("could not prepare the blog request: {error}")))?;
+    let response = client.post(&endpoint).basic_auth(record.username, Some(record.application_password.unwrap_or_default())).json(&payload).send().await.map_err(|error| ApiError::bad(format!("blog request failed: {error}")))?;
+    let http_status = response.status().as_u16();
+    let ok = response.status().is_success();
+    let text = response.text().await.unwrap_or_default();
+    let body: Value = serde_json::from_str(&text).ok().unwrap_or(Value::Null);
+    if !ok { let detail = blog_failure_detail(body); return Err(ApiError::bad(format!("Publishing failed ({http_status}): {detail}"))); }
+    // A server that stores a different status than requested did not honour the
+    // post contract; report that rather than claiming publication succeeded.
+    let stored_status = body.get("status").and_then(|value| value.as_str()).unwrap_or(status);
+    if stored_status != status { return Err(ApiError::bad(format!("The server saved this as {stored_status}, not the requested {status}. Check the deployed URageNet post route."))); }
+    Ok(Json(json!({"slug": body.get("slug").and_then(|value| value.as_str()).unwrap_or_default(), "status": stored_status, "endpoint": endpoint})))
+}
+
+/// The posts already on the saved endpoint, parsed the same defensive way the
+/// Blog Posts studio uses. Credentials come from the vault, never the caller.
+async fn blog_list_posts(headers: HeaderMap, State(state): State<ApiState>) -> Result<Json<Vec<Value>>, ApiError> {
+    authorize(&headers, &state)?;
+    let endpoint = saved_blog_endpoint();
+    if endpoint.is_empty() { return Err(ApiError::bad("no blog endpoint has been saved; save the connection in the Blog Posts studio first")); }
+    let record = match blog_credentials::saved_credentials(&endpoint) {
+        Ok(Some(record)) => record,
+        Ok(None) => return Err(ApiError::not_found("no saved blog credentials for the saved endpoint")),
+        Err(error) => return Err(ApiError::bad(error))
+    };
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_millis(30_000)).build().map_err(|error| ApiError::bad(format!("could not prepare the blog request: {error}")))?;
+    let response = client.get(&endpoint).basic_auth(record.username, Some(record.application_password.unwrap_or_default())).send().await.map_err(|error| ApiError::bad(format!("blog request failed: {error}")))?;
+    let http_status = response.status().as_u16();
+    let ok = response.status().is_success();
+    let text = response.text().await.unwrap_or_default();
+    let body: Value = serde_json::from_str(&text).ok().unwrap_or(Value::Null);
+    if !ok { let detail = blog_failure_detail(body); return Err(ApiError::bad(format!("Fetching posts failed ({http_status}): {detail}"))); }
+    Ok(Json(normalize_blog_posts(body)))
+}
+
+/// Blog publishing stays on the loopback listener only: these routes read the
+/// OS-vault record, so a LAN companion token must never load or use a blog
+/// application password.
+fn blog_router() -> Router<ApiState> {
+    Router::new()
+        .route("/v1/blog/status", get(blog_status))
+        .route("/v1/blog/credentials", get(blog_credentials_load))
+        .route("/v1/blog/endpoint", post(blog_save_endpoint))
+        .route("/v1/blog/posts", post(blog_publish_post))
+        .route("/v1/blog/posts/list", get(blog_list_posts))
+}
+
 /// The shared task endpoints used by both listeners (loopback and companion).
 fn task_router() -> Router<ApiState> {
     Router::new()
@@ -2043,6 +2206,7 @@ fn task_router() -> Router<ApiState> {
 /// master token and paired-device tokens alike — it never leaves this machine.
 fn build_loopback_router(state: ApiState) -> Router {
     task_router()
+        .merge(blog_router())
         .layer(axum::middleware::from_fn_with_state(state.clone(), offline_sync_middleware))
         .with_state(state)
 }

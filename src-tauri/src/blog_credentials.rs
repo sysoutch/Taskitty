@@ -158,9 +158,25 @@ fn status(record: Option<SavedBlogCredentials>) -> BlogCredentialStatus {
     }
 }
 
+/// Vault lookup shared by the WebView command and the local API: reports only
+/// whether a record exists, never the application password.
+pub fn credential_status(endpoint: &str) -> Result<BlogCredentialStatus, String> {
+    load(endpoint).map(status)
+}
+
+/// Vault lookup shared by the WebView command and the local API for an
+/// explicit "load the saved record" action. The application password is
+/// returned in memory only; nothing that calls this may log or persist it.
+pub fn saved_credentials(endpoint: &str) -> Result<Option<LoadedBlogCredentials>, String> {
+    Ok(load(endpoint)?.and_then(|record| (record.version == RECORD_VERSION).then(|| LoadedBlogCredentials {
+        username: record.username,
+        application_password: record.application_password,
+    })))
+}
+
 #[tauri::command]
 pub fn blog_credential_status(endpoint: String) -> Result<BlogCredentialStatus, String> {
-    load(&endpoint).map(status)
+    credential_status(&endpoint)
 }
 
 /// The endpoint the user connected to last time. The blog studio restores it on
@@ -183,12 +199,7 @@ pub fn blog_save_endpoint(endpoint: String) -> Result<String, String> {
 /// cannot reveal the application password.
 #[tauri::command]
 pub fn load_blog_credentials(endpoint: String) -> Result<Option<LoadedBlogCredentials>, String> {
-    Ok(load(&endpoint)?.and_then(|record| {
-        (record.version == RECORD_VERSION).then(|| LoadedBlogCredentials {
-            username: record.username,
-            application_password: record.application_password,
-        })
-    }))
+    saved_credentials(&endpoint)
 }
 
 #[tauri::command]
