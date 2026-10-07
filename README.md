@@ -539,7 +539,7 @@ only deletes the uniquely named data it creates.
 
 ## Roadmap / feature parity vs. Unity
 
-The Rust port tracks the original Unity app (`C:\Files\git\Taskitty\Assets\URage\Taskitty\Scripts`). Status as of 2026-08:
+The Rust port tracks the original Unity app (`C:\Files\git\Taskitty\Assets\URage\Taskitty\Scripts`). Status as of 2026-10:
 
 ### Done (model + IPC + UI)
 - [x] Extract Unity DDL into Rust (`schema.rs`)
@@ -567,7 +567,8 @@ The Rust port tracks the original Unity app (`C:\Files\git\Taskitty\Assets\URage
 - [x] Type-safe reactive board rendering prevents stale loading/empty DOM after board refreshes
 - [x] Board data is stored before keyed generations advance, preventing stale graph rebuilds
 - [x] Desktop create/move/delete/restart regression harness with screenshots and browser/native logs
-- [x] Local authenticated automation API â€” standalone `taskitty-api` service for board/list/task CRUD; it uses the active registered workspace when the desktop app is closed and rejects unregistered explicit workspace paths
+- [x] Local authenticated automation API — standalone `taskitty-api` service for board/list/task CRUD; it uses the active registered workspace when the desktop app is closed and rejects unregistered explicit workspace paths
+- [x] List date grouping — the Filter panel's "Group by date" section buckets every list's cards by a card date and prints a bucket-head label above the first card of each bucket. Presets (Added by month / week / year, Done by month / week / year, Released by year, Last activity by week) fix field, period and direction in one click; field chips (off, Added, Edited, Last activity, Done, Released, Due, Start), period chips (Day / Week / Month / Quarter / Year) and the "Newest first" toggle customise the same selection. Grouping is ordering-only — `matches()` and the visible-card count stay untouched, so nothing is hidden, and `off` restores the manual list order — while cards inside one bucket keep their hand-placed order. Labels are locale-free ISO buckets (`2026-09`, `2026-W39`, `2026-Q3`) and cards without the selected date share one "No date" bucket; the shared derivation records bucket heads once per list and each card reads its label reactively, so re-grouping an already-mounted column re-labels the cards already on screen (pure helpers unit-tested natively and in the wasm crate)
 
 _The newest parity work (DnD rewrite + calendar/milestones/reporter tabs + card filters + attachments + workflow flags) compiles clean and passes backend + filter unit tests; the live visual pass in the webview is still pending._
 
@@ -592,7 +593,7 @@ _The newest parity work (DnD rewrite + calendar/milestones/reporter tabs + card 
 - **Default board tags**: a tag-free board offers **Import default tags**, matching Unity’s duration bands from Ultra short through Ultra long plus Feature, Improvement, Bug, visual/audio, technical, and documentation labels. Duration tags retain Unity’s hour estimates for Outlook.
 - **Stable lazy columns**: moving horizontally releases off-screen task rows and cover data, but every list keeps the same full-height shell, custom scrollbar geometry, and a bounded card-shaped preview for unloaded cards. This avoids blank columns and disappearing scrollbars without retaining entire long lists in memory.
 - **Settings tabs**: the rail Settings overlay now has Automation API and General tabs. Existing API controls remain under Automation; General is a deliberately ready extension point for future application preferences instead of expanding one long modal.
-- **Filters**: v1 panel done (tag / member / milestone / version any-of chips, due-date quick filter, hidden toggle) with explicit per-board browser-local Save/Forget state. Saved filters do not travel with the SQLite database by design.
+- **Filters**: v1 panel done (tag / member / milestone / version any-of chips, due-date quick filter, hidden toggle) with explicit per-board browser-local Save/Forget state. Saved filters do not travel with the SQLite database by design. The date-grouping section of the same panel is complete (see the Done entry): it shares the saved-filter payload through the existing serde fields and is ordering-only, so it never changes which cards are visible.
 - **List colors**: a list's context menu offers preset swatches, a custom color picker and No color; the chosen hex renders as the column's top border (`list.hasColor`/`color`). Hidden cards/lists have show/hide controls and filter support.
 
 ### Not started (Unity features without a Rust implementation yet), in rough priority order

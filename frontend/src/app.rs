@@ -3375,7 +3375,7 @@ pub fn App() -> impl IntoView {
                                 search_query: query,
                                 ..Default::default()
                             });
-                        let rows = l
+                        let mut rows: Vec<(i64, i64, u32, std::sync::Arc<taskitty_model::Task>)> = l
                             .tasks
                             .iter()
                             .filter(|t| f.matches(t, &now_iso))
@@ -3392,6 +3392,13 @@ pub fn App() -> impl IntoView {
                                 )
                             })
                             .collect();
+                        // Grouping (task 276) reorders the filtered rows into date
+                        // buckets without hiding anything; manual order stays when the
+                        // filter's group field is `off`.
+                        if f.group_active() {
+                            rows.sort_by(|a, b| f.group_cmp(a.3.as_ref(), b.3.as_ref(), &now_iso));
+                        }
+                        let group_heads = crate::board::group_head_labels(f.clone(), &rows, &now_iso);
                         let top_color = if l.has_color {
                             format!("border-top-color:{};", l.color.clone().unwrap_or_default())
                         } else {
@@ -3405,6 +3412,7 @@ pub fn App() -> impl IntoView {
                                 task_total: l.task_total,
                                 top_color,
                                 rows,
+                                group_heads,
                             },
                         )
                     })
@@ -4416,8 +4424,8 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
     });
     let companion_busy = RwSignal::new(false);
     let worker_config = RwSignal::new(crate::ipc::WorkerConfig {
-        project_dir: String::new(), workspace: String::new(), provider: "lmstudio".into(),
-        model: "unsloth/qwen3.8-27b".into(), schedule_enabled: false,
+        project_dir: String::new(), workspace: String::new(), provider: "openai-compatible".into(),
+        model: "qwen3.8-flash-next-coder-iq1_m".into(), schedule_enabled: false,
         interval_minutes: 60, auto_approve: false, last_scheduled_at: 0,
     });
     let worker_status = RwSignal::new(crate::ipc::WorkerStatus::default());

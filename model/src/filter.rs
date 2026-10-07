@@ -130,6 +130,168 @@ pub struct CardFilter {
     /// means all state changes are included.
     #[serde(default)]
     pub state_filter: Vec<String>,
+    /// Grouping: which card date orders a list into buckets (see
+    /// [`GroupField`]). `Off` keeps the manual list position, which is what
+    /// every board view and export does by default.
+    #[serde(default)]
+    pub group_field: GroupField,
+    /// How wide a group is — see [`GroupPeriod`]. Only consulted while
+    /// [`CardFilter::group_active`] holds.
+    #[serde(default)]
+    pub group_period: GroupPeriod,
+    /// `true` puts the newest bucket first (changelog style), `false` the
+    /// oldest (roadmap style). Only consulted while grouping is active.
+    #[serde(default)]
+    pub group_descending: bool,
+}
+
+/// Which card date a list is grouped by. `Off` keeps the manual list order;
+/// every other field buckets cards by when that date happened. Grouping never
+/// reads a disabled date field, so a card whose "Done" date is switched off
+/// stays ungrouped even when grouping by done date.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GroupField {
+    /// Keep the manual list position (default: no grouping).
+    #[default]
+    Off,
+    /// The creation date of the card.
+    Added,
+    /// The last time the card itself was edited.
+    Edited,
+    /// The last time anything happened to the card (state change, move or
+    /// edit) — see [`Task::last_activity_key`].
+    LastActivity,
+    /// When the card was completed.
+    Done,
+    /// When the card was released.
+    Released,
+    /// The due date of the card.
+    Due,
+    /// The start date of the card.
+    Start,
+}
+
+/// How wide a group is. Truncating the group date to this period decides which
+/// cards share a group; week uses ISO-8601 weeks (Monday start) and quarter
+/// the calendar quarter, so both stay locale-free and timezone-free.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GroupPeriod {
+    /// One card per calendar day.
+    Day,
+    /// One card per ISO-8601 week (Monday start).
+    Week,
+    /// One card per calendar month (default).
+    #[default]
+    Month,
+    /// One card per calendar quarter.
+    Quarter,
+    /// One card per calendar year.
+    Year,
+}
+
+/// Shipped grouping shortcuts: each one fixes field, period and direction in
+/// a single click. Any of them can then be fine-tuned with the individual
+/// field/period/direction controls, so presets are a starting point rather
+/// than a locked mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GroupPreset {
+    /// Newest month of "added" first — the usual changelog shape.
+    AddedMonth,
+    /// Newest ISO week of "added" first.
+    AddedWeek,
+    /// Newest year of "added" first.
+    AddedYear,
+    /// Newest month of "done" first — the usual progress-report shape.
+    DoneMonth,
+    /// Newest ISO week of "done" first.
+    DoneWeek,
+    /// Newest year of "done" first.
+    DoneYear,
+    /// Newest year of "released" first — matches the Roadmap release shape.
+    ReleasedYear,
+    /// Newest ISO week of last activity first — "what happened lately".
+    LastActivityWeek,
+}
+
+impl GroupField {
+    /// Every groupable date, in the order the filter panel shows them.
+    pub const ALL: [GroupField; 8] = [
+        GroupField::Off,
+        GroupField::Added,
+        GroupField::Edited,
+        GroupField::LastActivity,
+        GroupField::Done,
+        GroupField::Released,
+        GroupField::Due,
+        GroupField::Start,
+    ];
+
+    /// Short label shown on the filter-panel selector.
+    pub fn label(self) -> &'static str {
+        match self {
+            GroupField::Off => "off",
+            GroupField::Added => "Added",
+            GroupField::Edited => "Edited",
+            GroupField::LastActivity => "Last activity",
+            GroupField::Done => "Done",
+            GroupField::Released => "Released",
+            GroupField::Due => "Due",
+            GroupField::Start => "Start",
+        }
+    }
+}
+
+impl GroupPeriod {
+    /// Every group width, oldest-granularity first.
+    pub const ALL: [GroupPeriod; 5] = [
+        GroupPeriod::Day,
+        GroupPeriod::Week,
+        GroupPeriod::Month,
+        GroupPeriod::Quarter,
+        GroupPeriod::Year,
+    ];
+
+    /// Short label shown on the filter-panel selector.
+    pub fn label(self) -> &'static str {
+        match self {
+            GroupPeriod::Day => "Day",
+            GroupPeriod::Week => "Week",
+            GroupPeriod::Month => "Month",
+            GroupPeriod::Quarter => "Quarter",
+            GroupPeriod::Year => "Year",
+        }
+    }
+}
+
+impl GroupPreset {
+    /// Every shipped preset (drives the filter-panel preset chips).
+    pub const ALL: [GroupPreset; 8] = [
+        GroupPreset::AddedMonth,
+        GroupPreset::AddedWeek,
+        GroupPreset::AddedYear,
+        GroupPreset::DoneMonth,
+        GroupPreset::DoneWeek,
+        GroupPreset::DoneYear,
+        GroupPreset::ReleasedYear,
+        GroupPreset::LastActivityWeek,
+    ];
+
+    /// Short label shown on the preset chip.
+    pub fn label(self) -> &'static str {
+        match self {
+            GroupPreset::AddedMonth => "Added by month",
+            GroupPreset::AddedWeek => "Added by week",
+            GroupPreset::AddedYear => "Added by year",
+            GroupPreset::DoneMonth => "Done by month",
+            GroupPreset::DoneWeek => "Done by week",
+            GroupPreset::DoneYear => "Done by year",
+            GroupPreset::ReleasedYear => "Released by year",
+            GroupPreset::LastActivityWeek => "Last activity by week",
+        }
+    }
 }
 
 impl CardFilter {
@@ -208,6 +370,152 @@ impl CardFilter {
             self.search_fields.push(field);
         }
     }
+
+    // ------------------------------------------------------------- grouping --
+    //
+    // Grouping is not a filter: it never hides a card, it only decides the
+    // order a list renders in. That is why none of these setters touch
+    // `active_count()` and why `matches()` stays untouched.
+
+    /// Whether a grouping is active at all.
+    pub fn group_active(&self) -> bool {
+        self.group_field != GroupField::Off
+    }
+
+    /// The raw timestamp behind the active grouping field for `t` ("" when the
+    /// card has none). A card whose date was cleared while its switch is still
+    /// on falls back to the current time — the same fail-open rule the due-date
+    /// section of [`CardFilter::matches`] applies — so a group never silently
+    /// swallows a card that the date filters already matched.
+    pub fn group_date(&self, t: &Task, now_iso: &str) -> String {
+        match self.group_field {
+            GroupField::Off => String::new(),
+            GroupField::Added => t.added_datetime.clone(),
+            GroupField::Edited => t.edited_datetime.clone(),
+            GroupField::LastActivity => t.last_activity_key().to_string(),
+            GroupField::Done => enabled_date(&t.done_datetime, t.done, now_iso),
+            GroupField::Released => enabled_date(&t.released_datetime, t.released, now_iso),
+            GroupField::Due => enabled_date(&t.due_datetime, t.has_due_date, now_iso),
+            GroupField::Start => enabled_date(&t.start_datetime, t.has_start_date, now_iso),
+        }
+    }
+
+    /// Truncate an ISO-8601 timestamp to the active [`GroupPeriod`]. Week uses
+    /// ISO-8601 weeks (Monday start, see [`iso_week`]) and quarter the
+    /// calendar quarter, so both stay locale-free and timezone-free. Returns
+    /// "" for anything without a parseable date, which puts the card in the
+    /// single "no date" bucket.
+    pub fn period_key(&self, raw: &str) -> String {
+        if !has_date_prefix(raw) {
+            return String::new();
+        }
+        match self.group_period {
+            GroupPeriod::Day => raw[..10].to_string(),
+            GroupPeriod::Week => iso_week(raw),
+            GroupPeriod::Month => raw[..7].to_string(),
+            GroupPeriod::Quarter => {
+                let (_, month, _) = civil_from_parts(raw).unwrap_or((0, 0, 0));
+                if month == 0 || month > 12 {
+                    return String::new();
+                }
+                format!("{}-Q{}", &raw[..4], (month - 1) / 3 + 1)
+            }
+            GroupPeriod::Year => raw[..4].to_string(),
+        }
+    }
+
+    /// The bucket `t` falls into: its group date truncated to the active
+    /// [`GroupPeriod`], or "" when the card has no date for the field.
+    pub fn group_bucket(&self, t: &Task, now_iso: &str) -> String {
+        self.period_key(&self.group_date(t, now_iso))
+    }
+
+
+    /// Order two cards under the active grouping: bucket first (newest or
+    /// oldest depending on [`CardFilter::group_descending`]), then the card's
+    /// manual list position so cards inside one bucket keep their hand-placed
+    /// order, then the id as a total tie-breaker.
+    pub fn group_cmp(&self, a: &Task, b: &Task, now_iso: &str) -> std::cmp::Ordering {
+        let ka = self.group_bucket(a, now_iso);
+        let kb = self.group_bucket(b, now_iso);
+        let by_bucket = if self.group_descending { kb.cmp(&ka) } else { ka.cmp(&kb) };
+        if by_bucket != std::cmp::Ordering::Equal {
+            return by_bucket;
+        }
+        let by_position = a.position.cmp(&b.position);
+        if by_position != std::cmp::Ordering::Equal {
+            return by_position;
+        }
+        a.id.cmp(&b.id)
+    }
+
+    /// Human-readable summary of the active grouping ("off" when there is
+    /// none) for the filter panel heading.
+    pub fn group_label(&self) -> String {
+        if !self.group_active() {
+            return "off".into();
+        }
+        format!(
+            "{} by {} {}",
+            self.group_field.label(),
+            self.group_period.label(),
+            if self.group_descending { "desc" } else { "asc" },
+        )
+    }
+
+    /// Turn grouping on/off; turning it off also resets the direction so the
+    /// next grouping starts oldest-first unless a preset says otherwise.
+    pub fn set_group_field(&mut self, field: GroupField) {
+        self.group_field = field;
+        if field == GroupField::Off {
+            self.group_descending = false;
+        }
+    }
+
+    pub fn set_group_period(&mut self, period: GroupPeriod) {
+        self.group_period = period;
+    }
+
+    /// Flip between oldest-first and newest-first buckets.
+    pub fn toggle_group_direction(&mut self) {
+        self.group_descending = !self.group_descending;
+    }
+
+    /// Apply one shipped preset: field, period and direction in one click.
+    pub fn set_group_preset(&mut self, preset: GroupPreset) {
+        match preset {
+            GroupPreset::AddedMonth => self.set_group(GroupField::Added, GroupPeriod::Month, true),
+            GroupPreset::AddedWeek => self.set_group(GroupField::Added, GroupPeriod::Week, true),
+            GroupPreset::AddedYear => self.set_group(GroupField::Added, GroupPeriod::Year, true),
+            GroupPreset::DoneMonth => self.set_group(GroupField::Done, GroupPeriod::Month, true),
+            GroupPreset::DoneWeek => self.set_group(GroupField::Done, GroupPeriod::Week, true),
+            GroupPreset::DoneYear => self.set_group(GroupField::Done, GroupPeriod::Year, true),
+            GroupPreset::ReleasedYear => self.set_group(GroupField::Released, GroupPeriod::Year, true),
+            GroupPreset::LastActivityWeek => self.set_group(GroupField::LastActivity, GroupPeriod::Week, true),
+        }
+    }
+
+    pub fn set_group(&mut self, field: GroupField, period: GroupPeriod, descending: bool) {
+        self.group_field = field;
+        self.group_period = period;
+        self.group_descending = descending;
+    }
+
+    /// Whether the current state matches `preset` exactly — drives the
+    /// "already selected" styling on the preset chips.
+    pub fn group_preset(&self, preset: GroupPreset) -> bool {
+        match preset {
+            GroupPreset::AddedMonth => self.group_field == GroupField::Added && self.group_period == GroupPeriod::Month && self.group_descending,
+            GroupPreset::AddedWeek => self.group_field == GroupField::Added && self.group_period == GroupPeriod::Week && self.group_descending,
+            GroupPreset::AddedYear => self.group_field == GroupField::Added && self.group_period == GroupPeriod::Year && self.group_descending,
+            GroupPreset::DoneMonth => self.group_field == GroupField::Done && self.group_period == GroupPeriod::Month && self.group_descending,
+            GroupPreset::DoneWeek => self.group_field == GroupField::Done && self.group_period == GroupPeriod::Week && self.group_descending,
+            GroupPreset::DoneYear => self.group_field == GroupField::Done && self.group_period == GroupPeriod::Year && self.group_descending,
+            GroupPreset::ReleasedYear => self.group_field == GroupField::Released && self.group_period == GroupPeriod::Year && self.group_descending,
+            GroupPreset::LastActivityWeek => self.group_field == GroupField::LastActivity && self.group_period == GroupPeriod::Week && self.group_descending,
+        }
+    }
+
 
 
     /// Whether `t` is visible under this filter.
@@ -443,6 +751,9 @@ impl CardFilter {
         if !self.state_filter.is_empty() {
             parts.push(format!("state=[{}]", self.state_filter.join(",")));
         }
+        if self.group_active() {
+            parts.push(format!("group={}", self.group_label()));
+        }
         (!parts.is_empty()).then(|| parts.join(", "))
     }
 }
@@ -500,6 +811,57 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
+/// The enabled value of an optional card date: the stored timestamp when one is
+/// set, `fallback` when the card's switch is on but the date was cleared, and
+/// "" when the card has no such date at all. Keeping the rule in one place is
+/// what makes grouping and the date filters agree about which cards have a date.
+fn enabled_date(raw: &Option<String>, enabled: bool, fallback: &str) -> String {
+    match raw.as_deref().filter(|value| !value.is_empty()) {
+        Some(value) => value.to_string(),
+        None => if enabled { fallback.to_string() } else { String::new() },
+    }
+}
+
+/// True when the value starts with a `YYYY-MM-DD` date, which is all the
+/// grouping periods need; malformed values such as `not-a-date` never get
+/// sliced into a fake bucket.
+fn has_date_prefix(raw: &str) -> bool {
+    let b = raw.as_bytes();
+    if b.len() < 10 {
+        return false;
+    }
+    let digit_at = |i: usize| -> bool { b[i] >= b'0' && b[i] <= b'9' };
+    digit_at(0) && digit_at(1) && digit_at(2) && digit_at(3)
+        && b[4] == b'-' && digit_at(5) && digit_at(6)
+        && b[7] == b'-' && digit_at(8) && digit_at(9)
+}
+
+
+/// ISO-8601 week bucket for a `YYYY-MM-DD` prefix, as `YYYY-Www` (zero padded,
+/// so plain string comparison orders weeks chronologically). A date belongs to
+/// the year that owns the Thursday of its week, and week 1 is the week holding
+/// the year's first Thursday — both reduce to pure arithmetic here because
+/// `days_from_civil` counts from 1970-01-01 (a Thursday), which makes
+/// `(days + 3) % 7` the Monday-based weekday index. Returns "" for malformed
+/// input, so cards without a date land in one shared bucket.
+pub fn iso_week(date: &str) -> String {
+    let (y, m, d) = civil_from_parts(date).unwrap_or((0, 0, 0));
+    if y == 0 {
+        return String::new();
+    }
+    let days = days_from_civil(y, m, d);
+    // `(days + 3) % 7` is the Monday-based weekday index (1970-01-01 is a
+    // Thursday), so stepping back by it lands on the week's Monday and +3 on
+    // its Thursday — the day that decides which year owns the week.
+    let thursday = days - (days + 3).rem_euclid(7) + 3;
+    let (iso_year, _, _) = civil_from_days(thursday);
+    let jan1 = days_from_civil(iso_year, 1, 1);
+    let first_thursday = jan1 + (3 - (jan1 + 3).rem_euclid(7)).rem_euclid(7);
+    let week = (thursday - first_thursday) / 7 + 1;
+    format!("{iso_year:04}-W{week:02}")
+}
+
+
 
 /// Case-insensitive substring search over the enabled [`SearchFields`] (card
 /// 124). A card matches when the query appears in *any* enabled field. An empty
@@ -841,6 +1203,154 @@ mod tests {
         assert_eq!(partial.max_age_days, 7);
         assert_eq!(partial.limit, 3);
     }
+    // ---------------------------------------------------------------- grouping
+
+    #[test]
+    fn grouping_defaults_to_manual_order() {
+        let f = CardFilter::default();
+        assert_eq!(f.group_field, GroupField::Off);
+        assert_eq!(f.group_period, GroupPeriod::Month);
+        assert!(!f.group_descending);
+        assert!(!f.group_active());
+        assert_eq!(f.group_label(), "off");
+        // Grouping is not a filter section, so it never moves the badge count.
+        assert_eq!(f.active_count(), 0);
+    }
+
+    #[test]
+    fn group_period_keys_truncate_without_a_calendar_library() {
+        // 2026-01-01 is a Thursday, so it opens ISO week 1 of 2026.
+        let day = CardFilter { group_period: GroupPeriod::Day, ..Default::default() };
+        let week = CardFilter { group_period: GroupPeriod::Week, ..Default::default() };
+        let month = CardFilter { group_period: GroupPeriod::Month, ..Default::default() };
+        let quarter = CardFilter { group_period: GroupPeriod::Quarter, ..Default::default() };
+        let year = CardFilter { group_period: GroupPeriod::Year, ..Default::default() };
+        assert_eq!(day.period_key("2026-01-01T09:00:00.000Z"), "2026-01-01");
+        assert_eq!(week.period_key("2026-01-01T09:00:00.000Z"), "2026-W01");
+        assert_eq!(month.period_key("2026-01-01T09:00:00.000Z"), "2026-01");
+        assert_eq!(quarter.period_key("2026-01-01T09:00:00.000Z"), "2026-Q1");
+        assert_eq!(year.period_key("2026-01-01T09:00:00.000Z"), "2026");
+        // 2023-12-25 is the Monday and 2023-12-31 the Sunday of the same week,
+        // whose Thursday (2023-12-28) still sits in 2023 -> week 52.
+        assert_eq!(week.period_key("2023-12-25T09:00:00.000Z"), "2023-W52");
+        assert_eq!(week.period_key("2023-12-31T09:00:00.000Z"), "2023-W52");
+        // 2027-01-01 is a Friday, so it belongs to the last ISO week of 2026.
+        assert_eq!(week.period_key("2027-01-01T09:00:00.000Z"), "2026-W53");
+        // Zero padding keeps string comparison chronological across years.
+        assert!("2023-W52" < "2024-W01");
+        // Malformed or missing dates land in the single empty bucket.
+        assert_eq!(month.period_key(""), "");
+        assert_eq!(month.period_key("not-a-date"), "");
+    }
+
+    #[test]
+    fn group_date_reads_only_enabled_fields_and_falls_back_like_date_for() {
+        let mut t = base_task();
+        t.done = true;
+        t.has_due_date = true;
+        assert_eq!(
+            CardFilter { group_field: GroupField::Done, ..Default::default() }.group_date(&t, NOW),
+            NOW,
+        );
+        assert_eq!(
+            CardFilter { group_field: GroupField::Due, ..Default::default() }.group_date(&t, NOW),
+            NOW,
+        );
+        // A disabled date field is never read, even when the card is done.
+        let bare = base_task();
+        assert_eq!(
+            CardFilter { group_field: GroupField::Done, ..Default::default() }.group_date(&bare, NOW),
+            "",
+        );
+        assert_eq!(CardFilter::default().group_date(&t, NOW), "");
+    }
+
+    #[test]
+    fn group_cmp_buckets_then_keeps_manual_order_inside_a_bucket() {
+        let mut older = base_task();
+        older.position = 3;
+        older.added_datetime = "2026-07-01T09:00:00.000Z".into();
+        let mut newer = base_task();
+        newer.id = 2;
+        newer.position = 1;
+        newer.added_datetime = "2026-09-01T09:00:00.000Z".into();
+        let mut undated = base_task();
+        undated.id = 3;
+        undated.position = 0;
+
+        let asc = CardFilter { group_field: GroupField::Added, ..Default::default() };
+        assert_eq!(asc.group_cmp(&older, &newer, NOW), std::cmp::Ordering::Less);
+        // Cards without a date sort first when ascending.
+        assert_eq!(asc.group_cmp(&undated, &older, NOW), std::cmp::Ordering::Less);
+        let desc = CardFilter {
+            group_field: GroupField::Added,
+            group_descending: true,
+            ..Default::default()
+        };
+        assert_eq!(desc.group_cmp(&older, &newer, NOW), std::cmp::Ordering::Greater);
+
+        // Same bucket: the manual position decides, so groups stay hand-placed.
+        let mut same_bucket_a = base_task();
+        same_bucket_a.added_datetime = "2026-09-02T09:00:00.000Z".into();
+        let mut same_bucket_b = base_task();
+        same_bucket_b.id = 4;
+        same_bucket_b.added_datetime = "2026-09-20T09:00:00.000Z".into();
+        assert_eq!(asc.group_cmp(&same_bucket_a, &same_bucket_b, NOW), std::cmp::Ordering::Less);
+    }
+
+    #[test]
+    fn group_presets_fix_field_period_and_direction() {
+        let mut f = CardFilter::default();
+        f.set_group_preset(GroupPreset::DoneMonth);
+        assert_eq!(f.group_field, GroupField::Done);
+        assert_eq!(f.group_period, GroupPeriod::Month);
+        assert!(f.group_descending);
+        assert!(f.group_preset(GroupPreset::DoneMonth));
+        assert!(!f.group_preset(GroupPreset::AddedMonth));
+        // Presets are a starting point: fine-tuning keeps grouping alive.
+        f.set_group_period(GroupPeriod::Quarter);
+        assert!(!f.group_preset(GroupPreset::DoneMonth));
+        assert!(f.group_active());
+        f.toggle_group_direction();
+        assert!(!f.group_descending);
+        f.set_group_field(GroupField::Off);
+        assert!(!f.group_active());
+        assert!(!f.group_descending);
+    }
+
+    #[test]
+    fn grouping_describes_itself_without_counting_as_a_filter_section() {
+        let f = CardFilter {
+            group_field: GroupField::Added,
+            group_period: GroupPeriod::Week,
+            group_descending: true,
+            ..Default::default()
+        };
+        assert_eq!(f.active_count(), 0);
+        assert_eq!(f.describe().as_deref(), Some("group=Added by Week desc"));
+        // Combined with a real section the group part sorts last.
+        let both = CardFilter { group_field: GroupField::Done, hide_hidden: true, ..Default::default() };
+        assert_eq!(both.active_count(), 1);
+        assert_eq!(both.describe().as_deref(), Some("hide-hidden, group=Done by Month asc"));
+    }
+
+    #[test]
+    fn grouping_serde_round_trips_and_defaults_when_absent() {
+        let f: CardFilter = serde_json::from_str(
+            r#"{"group_field":"last-activity","group_period":"quarter","group_descending":true}"#
+        ).unwrap();
+        assert_eq!(f.group_field, GroupField::LastActivity);
+        assert_eq!(f.group_period, GroupPeriod::Quarter);
+        assert!(f.group_descending);
+        // Older saved filters load unchanged with grouping off.
+        let legacy: CardFilter = serde_json::from_str(r#"{"hide_hidden":true}"#).unwrap();
+        assert_eq!(legacy.group_field, GroupField::Off);
+        assert_eq!(legacy.group_period, GroupPeriod::Month);
+        assert!(!legacy.group_descending);
+    }
+
+
+
 }
 
 

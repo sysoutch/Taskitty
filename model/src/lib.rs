@@ -41,7 +41,7 @@ pub use board::Board;
 pub use calendar::CalendarTask;
 pub use checklist::{Checklist, Todo};
 pub use comment::Comment;
-pub use filter::{day_prefix, CardFilter, DueMode, FilterSection, SearchFields};
+pub use filter::{day_prefix, CardFilter, DueMode, FilterSection, GroupField, GroupPeriod, GroupPreset, SearchFields};
 pub use flowchart::FlowChart;
 pub use list::List;
 pub use markdown::{render_board, render_board_lists, render_changelog, render_list, render_scope, render_task, ExportFormat, ExportScope};

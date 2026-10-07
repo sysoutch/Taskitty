@@ -17,6 +17,7 @@ use lucide_leptos::{
     Check, Copy, Download, EllipsisVertical, Eye, FileText, GitMerge, ListX, MessageSquare, Mic,
     Maximize, Minimize, Pause, Play, Plus, Search, Send, SquareCheckBig, Star, Tags, Trash2, X,
 };
+use std::collections::HashMap;
 use std::sync::Arc;
 use taskitty_model::{Board, Tag, Task};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
@@ -2290,7 +2291,7 @@ fn measure_card_heights(m: AppModel) -> bool {
 // identical semantics. Re-exported here for existing call sites.
 // ---------------------------------------------------------------------------
 
-pub use taskitty_model::{CardFilter, DueMode, FilterSection, SearchFields};
+pub use taskitty_model::{CardFilter, DueMode, FilterSection, GroupField, GroupPeriod, GroupPreset, SearchFields};
 
 fn filter_storage_key(board_id: i64) -> String {
     format!("taskitty.board-filter.{board_id}")
@@ -3628,6 +3629,34 @@ pub struct ColumnRows {
     /// Precomputed `border-top-color` style for the column (empty when the list has no color).
     pub top_color: String,
     pub rows: Vec<(i64, i64, u32, Arc<Task>)>,
+    /// Bucket labels for the active grouping (task 276): task id → label, but
+    /// only for the card that *starts* a bucket (see [`group_head_labels`]).
+    /// Empty while grouping is off, so ungrouped columns pay no cost.
+    pub group_heads: HashMap<i64, String>,
+}
+
+/// Bucket labels for one list's already-grouped rows: the first row of every
+/// date bucket maps to the label it should print, so [`TaskCard`] can show a
+/// group heading without re-deriving buckets per card. Cards without the group
+/// date share one "No date" bucket. Empty when grouping is off.
+pub fn group_head_labels(f: CardFilter, rows: &[(i64, i64, u32, Arc<Task>)], now_iso: &str) -> HashMap<i64, String> {
+    let mut heads = HashMap::new();
+    if !f.group_active() {
+        return heads;
+    }
+    let mut previous_bucket: String = "".into();
+    let mut first_bucket = true;
+    for (task_id, _, _, task) in rows {
+        let bucket = f.group_bucket(task.as_ref(), now_iso);
+        if !first_bucket && previous_bucket == bucket {
+            continue;
+        }
+        first_bucket = false;
+        previous_bucket = bucket.clone();
+        let label = if bucket.is_empty() { "No date".into() } else { bucket };
+        heads.insert(*task_id, label);
+    }
+    heads
 }
 
 /// Cheap fingerprint over everything [`TaskCard`] renders (title, state flags, due badge, checklist progress, first three tags, cover)
@@ -3838,6 +3867,19 @@ fn column_top_color_now(m: &AppModel, lid: i64) -> String {
         .iter()
         .find(|(id, _)| *id == lid)
         .map(|(_, cs)| cs.top_color.clone())
+        .unwrap_or_default()
+}
+
+/// `task_id`'s grouping band from the live row space of `lid` (empty when the
+/// card does not start a date bucket or while grouping is off). [`TaskCard`]
+/// reads this reactively so re-bucketing an already-mounted column updates the
+/// labels on the cards that are already on screen (task 276).
+fn group_head_now(m: &AppModel, lid: i64, task_id: i64) -> String {
+    m.column_space
+        .get()
+        .iter()
+        .find(|(id, _)| *id == lid)
+        .and_then(|(_, cs)| cs.group_heads.get(&task_id).map(|label| label.clone()))
         .unwrap_or_default()
 }
 
@@ -4494,6 +4536,11 @@ fn TaskCard(m: AppModel, t: &taskitty_model::Task, list_id: i64, position: i64) 
     // Owned seeds for the stable app-root context menu (task 148): right-click and the ⋮ trigger each need their own copy.
     let context_menu_seed = snapshot.clone();
     let context_btn_seed = snapshot.clone();
+    // Grouping header (task 276): the shared derivation records which card starts
+    // each date bucket; the label itself is looked up live below, so a filter
+    // change that re-buckets an already-mounted column also updates the mounted
+    // cards instead of keeping the labels baked into them.
+    let group_task_id = t.id;
     let due_class: String = if has_due_date && due_iso < overdue_now {
         "badge due overdue".to_string()
     } else {
@@ -4557,6 +4604,10 @@ leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some
             }
         >
             {move || crate::app::cover_cached(m.clone(), snapshot.id).filter(|src| !src.is_empty()).map(|src| view! { <img class="card-cover" src=src alt="" /> }.into_any()).unwrap_or_else(|| view! {}.into_any())}
+            {move || {
+                let label = group_head_now(&m, list_id, group_task_id);
+                if label.is_empty() { view! {}.into_any() } else { view! { <div class="card-group-head">{label.clone()}</div> }.into_any() }
+            }}
             <div class="card-top"><div class="card-title" on:click=move |ev| { if !crate::app::handle_mention_click(&ev, m.clone()) && !crate::app::handle_tk_ref_click(&ev, m.clone()) { let _ = crate::app::handle_rich_link_click(&ev); } } inner_html=title_html></div><span class="drag-grip">{ "⠿" }</span>
                 <button class="context-menu task-context" title="Task options" on:click=move |ev| { stop_propagation(&ev); if m.task_context_menu.get_untracked().is_some_and(|ctx| ctx.task.id == snapshot.id) { crate::app::close_task_context(m); } else { open_task_context_menu(m, context_btn_seed.clone(), list_id, &ev); } }><EllipsisVertical size=17 /></button>
             </div>
@@ -4826,6 +4877,24 @@ fn FilterPanel(m: AppModel, b: Board) -> AnyView {
                 <h4>{"Versions".to_string()}</h4>
                 {version_chips(m, version_opts)}
             </section>
+            <section class="filter-section filter-grouping">
+                <h4>{"Group by date".to_string()}</h4>
+                <div class="chips group-preset-chips">
+                    {GroupPreset::ALL.iter().copied().map(|preset| group_preset_chip(m, preset)).collect::<Vec<_>>()}
+                </div>
+                <div class="chips group-field-chips">
+                    {GroupField::ALL.iter().copied().map(|field| group_field_chip(m, field)).collect::<Vec<_>>()}
+                </div>
+                <div class="chips group-period-chips">
+                    {GroupPeriod::ALL.iter().copied().map(|period| group_period_chip(m, period)).collect::<Vec<_>>()}
+                </div>
+                <button
+                    class="chip group-direction"
+                    class:active=move || m.card_filter.get().group_descending
+                    type="button"
+                    on:click=move |_| m.card_filter.update(|f| f.toggle_group_direction())
+                >{"Newest first".to_string()}</button>
+            </section>
             {move || {
                 // TODO change to "show_hidden" and invert the logic in the filter, so the checkbox label matches the actual state.
                 let hide_hidden = m.card_filter.get().hide_hidden;
@@ -4904,6 +4973,48 @@ fn id_chips(
         })
         .collect::<Vec<_>>();
     view! { <div class="chips">{chips}</div> }.into_any()
+}
+
+/// A grouping preset chip: one click fixes field, period and direction at once.
+fn group_preset_chip(m: AppModel, preset: GroupPreset) -> AnyView {
+    let label = preset.label().to_string();
+    view! {
+        <button
+            class="chip"
+            class:active=move || m.card_filter.get().group_preset(preset)
+            type="button"
+            on:click=move |_| m.card_filter.update(|f| f.set_group_preset(preset))
+        >{label.clone()}</button>
+    }
+    .into_any()
+}
+
+/// A chip for one grouping date; "off" keeps the manual list order.
+fn group_field_chip(m: AppModel, field: GroupField) -> AnyView {
+    let label = field.label().to_string();
+    view! {
+        <button
+            class="chip"
+            class:active=move || m.card_filter.get().group_field == field
+            type="button"
+            on:click=move |_| m.card_filter.update(|f| f.set_group_field(field))
+        >{label.clone()}</button>
+    }
+    .into_any()
+}
+
+/// A chip for one group width (day → year).
+fn group_period_chip(m: AppModel, period: GroupPeriod) -> AnyView {
+    let label = period.label().to_string();
+    view! {
+        <button
+            class="chip"
+            class:active=move || m.card_filter.get().group_period == period
+            type="button"
+            on:click=move |_| m.card_filter.update(|f| f.set_group_period(period))
+        >{label.clone()}</button>
+    }
+    .into_any()
 }
 
 /// A due-date quick-filter chip.
@@ -5218,5 +5329,47 @@ mod tests {
     fn preset_workflow_targets_is_none_when_a_state_lane_is_missing() {
         let created = vec![("Done".to_string(), 1), ("Under Review".to_string(), 2)];
         assert_eq!(preset_workflow_targets(&created), None);
+    }
+
+    #[test]
+    fn group_head_labels_marks_only_the_first_card_of_each_bucket() {
+        let mut older = Task::default();
+        older.id = 1;
+        older.added_datetime = "2026-09-28T10:00:00Z".into();
+        let mut same_month = Task::default();
+        same_month.id = 2;
+        same_month.added_datetime = "2026-09-30T23:00:00Z".into();
+        let mut next_month = Task::default();
+        next_month.id = 3;
+        next_month.added_datetime = "2026-10-02T08:00:00Z".into();
+        let mut undated = Task::default();
+        undated.id = 4;
+
+        let grouped = CardFilter {
+            group_field: GroupField::Added,
+            group_period: GroupPeriod::Month,
+            group_descending: true,
+            ..CardFilter::default()
+        };
+        let rows: Vec<(i64, i64, u32, std::sync::Arc<Task>)> = vec![
+            (older.id, 0, 0, std::sync::Arc::new(older.clone())),
+            (same_month.id, 1, 0, std::sync::Arc::new(same_month.clone())),
+            (next_month.id, 2, 0, std::sync::Arc::new(next_month.clone())),
+            (undated.id, 3, 0, std::sync::Arc::new(undated.clone())),
+        ];
+        let heads = group_head_labels(grouped, &rows, "2026-10-07T00:00:00Z");
+        assert_eq!(heads.get(&older.id).map(|label| label.clone()).unwrap_or_default(), "2026-09");
+        assert!(!heads.contains_key(&same_month.id));
+        assert_eq!(heads.get(&next_month.id).map(|label| label.clone()).unwrap_or_default(), "2026-10");
+        assert_eq!(heads.get(&undated.id).map(|label| label.clone()).unwrap_or_default(), "No date");
+    }
+
+    #[test]
+    fn group_head_labels_stays_empty_while_grouping_is_off() {
+        let rows: Vec<(i64, i64, u32, std::sync::Arc<Task>)> = vec![(7, 0, 0, std::sync::Arc::new(Task::default()))];
+        assert!(
+            group_head_labels(CardFilter::default(), &rows, "2026-10-07T00:00:00Z").is_empty(),
+            "manual order prints no bucket headers"
+        );
     }
 }

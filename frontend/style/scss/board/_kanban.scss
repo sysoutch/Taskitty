@@ -601,6 +601,22 @@
     opacity: .66;
 }
 
+/* Grouping header (task 276): the first card of a date bucket prints its bucket
+ * label as a band above the title, so a grouped column reads as labelled blocks
+ * rather than one undifferentiated run of cards. */
+.card .card-group-head {
+   display: flex;
+   align-items: center;
+   margin: 0 0 8px;
+   padding-bottom: 4px;
+   border-bottom: 1px solid color-mix(in srgb, var(--line-strong) 55%, transparent);
+   color: var(--muted);
+   font-size: 11px;
+   font-weight: 600;
+   letter-spacing: .03em;
+   pointer-events: none;
+}
+
 .card.done .card-title {
     text-decoration: line-through;
 }

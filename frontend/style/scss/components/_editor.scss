@@ -61,6 +61,17 @@
    border-color: var(--accent);
 }
 
+/* Grouping controls (task 276): preset chips, date field, period and direction
+ * share the chip look; the selected option gets the same tint the search-field
+ * chips use so the active grouping reads at a glance. */
+.group-preset-chips .chip.active,
+.group-field-chips .chip.active,
+.group-period-chips .chip.active,
+.group-direction.chip.active {
+   background: color-mix(in srgb, var(--text) 14%, transparent);
+   color: var(--text);
+}
+
 .search-field-chips .chip.active {
    background: color-mix(in srgb, var(--text) 14%, transparent);
    color: var(--text);
