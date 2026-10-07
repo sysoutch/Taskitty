@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::filter::{day_prefix, CardFilter};
-use crate::{Board, List, Task};
+use crate::{Board, List, Note, Task};
 
 /// Renders a compact board index. Full task details live in the dedicated task
 /// exports, so this file intentionally lists only the board's lists.
@@ -184,6 +184,25 @@ fn push_card_bullet(out: &mut String, t: &Task) {
 fn inline(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
+
+/// Renders one workspace note as a standalone Markdown document (the Notes
+/// view's "Export Markdown" button). The heading follows the other export
+/// renderers — `# Note: <title> (id=<id>)` — so a reader can identify the note
+/// and the Notes view's import parser can recover the plain title when
+/// the file is imported again. The body is the note's own Markdown source,
+/// trimmed, so the file round-trips through the Notes editor unchanged.
+pub fn render_note(note: &Note) -> String {
+    let mut out = format!("# Note: {} (id={})\n\n", inline(&note.title), note.id);
+    match &note.content {
+        Some(content) if !content.trim().is_empty() => {
+            out.push_str(content.trim());
+            out.push('\n');
+        }
+        _ => out.push_str("_This note has no content yet._\n"),
+    }
+    out
+}
+
 /// Renders one task in full detail: state, dates, tags, members, milestones,
 /// description, checklists and every comment (with author + timestamp). Used
 /// by the per-card "Export task as markdown" action; filters do not apply to
@@ -859,6 +878,25 @@ mod tests {
         let md = render_list(&board, &board.lists[0], &filter, NOW);
         assert!(md.contains("- **Fresh card** (id=1)"));
         assert!(!md.contains("Stale card"));
+    }
+
+    #[test]
+    fn note_export_keeps_the_title_on_one_heading_line() {
+        let note = Note {
+            id: 7,
+            title: "Release   plan\nfor Q4".into(),
+            content: Some("  Ship it.\n\n- [x] tests\n  ".into()),
+        };
+        let md = render_note(&note);
+        assert!(md.starts_with("# Note: Release plan for Q4 (id=7)\n\n"));
+        assert!(md.contains("Ship it.\n\n- [x] tests\n"));
+        assert!(md.ends_with('\n'));
+    }
+
+    #[test]
+    fn note_export_marks_an_empty_note() {
+        let note = Note { id: 9, title: "Scratch".into(), content: Some("   ".into()) };
+        assert_eq!(render_note(&note), "# Note: Scratch (id=9)\n\n_This note has no content yet._\n");
     }
 }
 

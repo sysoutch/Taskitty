@@ -523,6 +523,39 @@ pub async fn read_file_as_data_url(file: &web_sys::File) -> Result<String, Strin
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
+/// Reads a text file (Markdown note import) into a string. The size guard runs
+/// before the read so an oversized file is rejected instead of being copied
+/// whole into the WebView heap; a UTF-8 BOM is dropped and undecodable bytes
+/// fall back to lossy decoding so pasted/Windows-1252 notes still import.
+pub async fn read_file_as_text(file: &web_sys::File, max_bytes: u64) -> Result<String, String> {
+    if file.size() as u64 > max_bytes {
+        return Err(
+            format!(
+                "file is too large ({} bytes; up to {} allowed)",
+                file.size() as u64,
+                max_bytes,
+            ),
+        );
+    }
+    let value = wasm_bindgen_futures::JsFuture::from(file.array_buffer())
+        .await
+        .map_err(|_| "could not read file".to_string())?;
+    let buf: js_sys::ArrayBuffer = value.unchecked_into();
+    let bytes: Vec<u8> = js_sys::Uint8Array::new(&buf).to_vec();
+    const BOM: [u8; 3] = [0xef, 0xbb, 0xbf];
+    let body: Vec<u8> = if bytes.starts_with(&BOM) {
+        bytes.iter().skip(BOM.len()).copied().collect()
+    } else {
+        bytes
+    };
+    Ok(
+        match String::from_utf8(body) {
+            Ok(text) => text,
+            Err(failed) => String::from_utf8_lossy(failed.as_bytes()).to_string(),
+        },
+    )
+}
+
 /// Splits a `data:` URL into (mime type, base64 payload); None for anything that
 /// is not a base64 data URL.
 pub fn split_data_url(url: &str) -> Option<(String, String)> {

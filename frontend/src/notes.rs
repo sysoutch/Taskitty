@@ -13,6 +13,7 @@
 use std::sync::{Arc, Mutex};
 
 use leptos::prelude::*;
+use lucide_leptos::{Download, Import};
 use wasm_bindgen::{closure::Closure, JsCast};
 
 use crate::app::{confirm, event_target_value, set_error_status, set_status, AppModel};
@@ -357,6 +358,206 @@ async fn finish_save(
     }
 }
 
+/// Largest Markdown file the import will read — file size is untrusted input,
+/// and the whole file is copied into the WebView heap before it is parsed.
+const MAX_IMPORT_BYTES: u64 = 2_000_000;
+
+/// File name for an exported note. Titles are untrusted, so every run of
+/// non-alphanumeric characters collapses to a single `-`: path separators,
+/// quotes and control characters can never reach the download name, and the
+/// name stays short enough to read in a file list.
+pub(crate) fn note_export_filename(title: &str, note_id: i64) -> String {
+    const MAX_SLUG: usize = 60;
+    let mut slug = String::new();
+    for symbol in title.to_lowercase().chars() {
+        if symbol.is_alphanumeric() {
+            slug.push(symbol);
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    if slug.chars().count() > MAX_SLUG {
+        slug = slug.chars().take(MAX_SLUG).collect::<String>();
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    if slug.is_empty() {
+        return format!("note-{}.md", note_id);
+    }
+    format!("{slug}.md")
+}
+
+/// Drops a trailing `(id=<digits>)` marker from a heading — the export id
+/// annotation the model renderers append. Anything that is not exactly that
+/// shape is returned untouched, so a title that merely looks similar survives.
+pub(crate) fn strip_trailing_export_id(value: &str) -> &str {
+    if !value.ends_with(')') {
+        return value;
+    }
+    let head = &value[..value.len() - 1];
+    match head.rfind("(id=") {
+        Some(open) => {
+            let digits = &head[open + "(id=".len()..];
+            if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+                head[..open].trim_end()
+            } else {
+                value
+            }
+        }
+        None => value,
+    }
+}
+
+/// Extensions an imported file name may carry; only these are dropped from the
+/// title, so a name such as `Plan v2.1` keeps its digits.
+pub(crate) fn is_text_extension(extension: &str) -> bool {
+    const TEXT_EXTENSIONS: [&str; 4] = ["md", "markdown", "txt", "text"];
+    TEXT_EXTENSIONS.iter().any(|candidate| candidate.eq_ignore_ascii_case(extension))
+}
+
+/// Title for an imported file that has no leading heading: its base name without
+/// a Markdown/text extension. File names are untrusted, so path separators
+/// (including the Windows `C:\` form) never survive into the note title.
+pub(crate) fn imported_file_title(file_name: &str) -> String {
+    let base = file_name
+        .split(|c| c == '/' || c == '\\' || c == ':')
+        .filter(|part| !part.trim().is_empty())
+        .last()
+        .unwrap_or("");
+    let without_extension = match base.rfind('.') {
+        Some(at) if is_text_extension(&base[at + 1..]) => &base[..at],
+        _ => base
+    };
+    let title = without_extension.trim();
+    if title.is_empty() {
+        "Imported note".into()
+    } else {
+        title.to_string()
+    }
+}
+
+/// Recovers the plain note title from an export heading: strips the `Note: `
+/// prefix (case-insensitive) and the trailing `(id=<id>)` marker so an exported
+/// file re-imports as the note it came from.
+pub(crate) fn note_heading_title(heading: &str) -> String {
+    const PREFIX: &str = "Note: ";
+    let without_marker = strip_trailing_export_id(heading.trim());
+    let title = if without_marker.to_ascii_lowercase().starts_with("note: ") {
+        &without_marker[PREFIX.len()..]
+    } else {
+        without_marker
+    };
+    title.trim().to_string()
+}
+
+/// Splits an imported Markdown document into (note title, note content): a
+/// leading `# ` heading becomes the title and the rest of the file is the body,
+/// mirroring the blog studio's heading convention. Without such a heading the
+/// file name becomes the title and the whole file stays the body.
+pub(crate) fn parse_markdown_note(markdown: &str, file_name: &str) -> (String, String) {
+    let lines = markdown.lines().collect::<Vec<_>>();
+    let first = lines.iter().position(|line| !line.trim().is_empty()).unwrap_or(lines.len());
+    if first < lines.len() {
+        if let Some(heading) = lines[first].trim_start().strip_prefix("# ") {
+            let body = lines[first + 1..].join("\n").trim().to_string();
+            return (note_heading_title(heading.trim()), body);
+        }
+    }
+    (imported_file_title(file_name), markdown.trim().to_string())
+}
+
+/// "Export Markdown" button for the open note: serialises the current editor
+/// state (so unsaved edits export exactly as shown) and hands it to the shared
+/// client-side download helper the board/report exports already use — no native
+/// file path is ever involved, and the note stays on the client.
+fn export_button(
+    m: AppModel,
+    selected: RwSignal<Option<i64>>,
+    title: RwSignal<String>,
+    content: RwSignal<String>,
+) -> AnyView {
+    let Some(id) = selected.get() else {
+        return view! {}.into_any();
+    };
+    let note_title = title.get();
+    let filename = note_export_filename(&note_title, id);
+    let note = taskitty_model::Note {
+        id,
+        title: note_title,
+        content: Some(content.get()),
+    };
+    let markdown = taskitty_model::markdown::render_note(&note);
+    view! {
+        <button
+            class="btn quiet"
+            type="button"
+            title="Export this note as a Markdown file"
+            on:click=move |_| {
+                match crate::board::download_text_file(&filename, &markdown) {
+                    Ok(()) => set_status(m, format!("exported {filename}")),
+                    Err(e) => set_status(m, format!("could not export note: {e}")),
+                }
+            }
+        ><Download size=14 />"Export Markdown"</button>
+    }.into_any()
+}
+
+/// "Import Markdown" affordance: a label styled as a button and wired to a
+/// hidden `<input type=file>` — the same picker the blog media library uses, so
+/// the browser/WebView file chooser opens on click and no native file access is
+/// added. The chosen file is read, split into title + body and created as a new
+/// note; the editor then adopts it through the selection effect, which first
+/// flushes any unsaved edits of the note that was open before.
+fn import_button(
+    m: AppModel,
+    selected: RwSignal<Option<i64>>,
+    importing: RwSignal<bool>,
+) -> AnyView {
+    view! {
+        <label class="btn quiet note-import-pick" for="note-import-file"><Import size=14 />{move || if importing.get() { "Reading…" } else { "Import Markdown" }}</label>
+        <input
+            id="note-import-file"
+            type="file"
+            accept=".md,.markdown,.txt,text/markdown,text/plain"
+            class="sr-only"
+            on:change=move |ev| {
+                let input = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok());
+                let file = input.as_ref().and_then(|i| i.files()).and_then(|files| files.get(0)).and_then(|v| v.dyn_into::<web_sys::File>().ok());
+                if let Some(ref input) = input {
+                    input.set_value("");
+                }
+                let Some(file) = file else {
+                    return; // chooser was cancelled
+                };
+                let m2 = m;
+                leptos::task::spawn_local(async move {
+                    importing.set(true);
+                    let outcome: Result<i64, String> = async {
+                        let text = crate::app::read_file_as_text(&file, MAX_IMPORT_BYTES).await?;
+                        let file_name = file.name();
+                        let (note_title, note_body) = parse_markdown_note(&text, file_name.as_str());
+                        if note_title.trim().is_empty() {
+                            return Err("the imported file has no usable title".into());
+                        }
+                        let body = note_body.trim().to_string();
+                        crate::ipc::create_note(note_title, body.is_empty().then_some(body)).await
+                    }.await;
+                    match outcome {
+                        Ok(note_id) => {
+                            selected.set(Some(note_id));
+                            refresh(m2).await;
+                            set_status(m2, "Markdown file imported as a new note");
+                        }
+                        Err(e) => set_status(m2, format!("could not import Markdown: {e}")),
+                    }
+                    importing.set(false);
+                });
+            }
+        />
+    }.into_any()
+}
+
 pub fn NotesArea(m: AppModel) -> impl IntoView {
     let selected = m.selected_note;
     let title = RwSignal::new(String::new());
@@ -367,6 +568,9 @@ pub fn NotesArea(m: AppModel) -> impl IntoView {
     let saved_title = RwSignal::new(String::new());
     let saved_content = RwSignal::new(String::new());
     let saving = RwSignal::new(false);
+    // True while an imported file is being read, so the import button can show
+    // that a chooser is pending without adding another status message.
+    let importing = RwSignal::new(false);
     // Plain (non-reactive) state for flushes that may outlive the component.
     // Leptos disposes this component's signals when its owner is cleaned up, so
     // anything a later callback might touch — the pending edit and the debounce
@@ -499,6 +703,8 @@ pub fn NotesArea(m: AppModel) -> impl IntoView {
                     <footer class="row">
                         <button class="btn primary" type="button" on:click=move |_| { cancel_autosave(&timer_save); perform_save(m, selected, selected.get(), title, content, saved_title, saved_content, saving, true); }>"Save"</button>
                         {move || delete_button(m, selected, title, content)}
+                        {move || export_button(m, selected, title, content)}
+                        {move || import_button(m, selected, importing)}
                     </footer>
                 </section>
                 <aside class="note-inspector" aria-label="Note details">
@@ -523,3 +729,56 @@ fn delete_button(
     };
     view! { <button class="btn danger" type="button" on:click=move |_| if confirm("Delete this note?") { leptos::task::spawn_local(async move { match crate::ipc::remove_note(id).await { Ok(()) => { selected.set(None); if !title.is_disposed() { title.set(String::new()); content.set(String::new()); } refresh(m).await; }, Err(e) => set_status(m, format!("could not delete note: {e}")) } }); }>"Delete"</button> }.into_any()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_filename_sanitizes_an_untrusted_title() {
+        assert_eq!(note_export_filename("Release / plan: Q4!!", 7), "release-plan-q4.md");
+        // A title that is only punctuation still yields a usable, id-tagged name.
+        assert_eq!(note_export_filename("///", 7), "note-7.md");
+        // Long titles are clipped so the download name stays readable.
+        let long = "a".repeat(100);
+        assert_eq!(note_export_filename(&long, 1).chars().count(), "a".repeat(60).chars().count() + 3);
+    }
+
+    #[test]
+    fn only_an_exact_id_marker_is_dropped() {
+        assert_eq!(strip_trailing_export_id("Release plan (id=12)"), "Release plan");
+        assert_eq!(strip_trailing_export_id("Plan (id=abc)"), "Plan (id=abc)");
+        assert_eq!(strip_trailing_export_id("Plan (id=)"), "Plan (id=)");
+        assert_eq!(strip_trailing_export_id("Plain title"), "Plain title");
+    }
+
+    #[test]
+    fn import_title_never_keeps_path_separators() {
+        assert_eq!(imported_file_title("C:\\Users\\me\\notes\\Weekly Update.md"), "Weekly Update");
+        assert_eq!(imported_file_title("notes/2026-10.markdown"), "2026-10");
+        assert_eq!(imported_file_title("Weekly Update.MD"), "Weekly Update");
+        assert_eq!(imported_file_title(".md"), "Imported note");
+    }
+
+    #[test]
+    fn an_exported_note_reimports_under_its_plain_title() {
+        let exported = "# Note: Release plan (id=7)\n\nShip it.\n\n- [x] tests\n";
+        let (title, body) = parse_markdown_note(exported, "release-plan.md");
+        assert_eq!(title, "Release plan");
+        assert_eq!(body, "Ship it.\n\n- [x] tests");
+        // The heading is consumed by the title, so it must not repeat in the body.
+        assert!(!body.contains("# Note:"));
+    }
+
+    #[test]
+    fn a_headingless_file_is_titled_from_its_name() {
+        let (title, body) = parse_markdown_note("Just a body.", "C:\\notes\\Weekly Update.md");
+        assert_eq!(title, "Weekly Update");
+        assert_eq!(body, "Just a body.");
+        // An empty file still gets a title, so the import cannot be rejected by accident.
+        let (fallback, empty_body) = parse_markdown_note("  \n", "scratch.txt");
+        assert_eq!(fallback, "scratch");
+        assert!(empty_body.is_empty());
+    }
+}
+

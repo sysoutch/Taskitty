@@ -803,6 +803,46 @@
     padding-top: 2px;
 }
 
+/* Markdown export/import sit in the note footer beside Save/Delete (the footer
+   carries `.row`, so the four controls already wrap with an 8px gap). */
+.note-editor footer .btn {
+    min-height: 32px;
+    padding: 6px 11px;
+}
+
+/* The import affordance is a <label> wired to a hidden file input: it has to
+   look like the neighbouring buttons while staying a click target for the
+   browser/WebView file chooser (see the blog media picker for the same trick). */
+.note-import-pick {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 6px 11px;
+    min-height: 32px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    color: var(--text-soft);
+    background: transparent;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.note-import-pick:hover {
+    color: var(--text);
+    background: var(--surface-hover);
+}
+
+/* Hidden file pickers must stay a 1px box: view-scoped control rules such as
+   `.notes-view input.text { flex: 1 }` outrank the plain `.sr-only` clip, and a
+   full-width absolutely-positioned input extends the document past the app
+   shell, forcing horizontal scroll on narrow viewports. */
+.notes-view input.sr-only {
+    width: 1px;
+    height: 1px;
+}
+
+
 .note-inspector {
     overflow-y: auto;
     padding: 18px 15px;
