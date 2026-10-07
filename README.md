@@ -305,6 +305,14 @@ members are listed with `POST /v1/members` (avatar BLOBs stripped), created with
 `POST`/`DELETE /v1/boards/{id}/members[/{member_id}]`; the single-task read includes
 the card's tags and members. `POST /v1/tasks` and `POST /v1/tasks/{id}/comments` accept an optional
 `author_id` (a member of that workspace; unknown ids are rejected) so scripts can attribute work to a profiled member.
+Task creation answers with the new `id` plus the server-stamped `added_datetime` (and the matching
+`edited_datetime`/`last_activity_datetime`); no request field supplies those dates, so callers read the
+creation time off the create response instead of re-reading the task.
+`PATCH /v1/tasks/{id}` answers with the same stamped dates: `done_datetime` is present once the card is
+done (and `null` when done is turned off), because marking done is stamped server-side too — a request
+only asks for `done`/`doing`/`on_hold`. `POST /v1/tasks/<task_id>/move` echoes `done_datetime` and
+`last_activity_datetime` as well, since board routing can mark the card done while moving it into the
+Done target list.
 
 ```powershell
 # Read the existing token while the API is running. Alternatively run the

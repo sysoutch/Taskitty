@@ -384,6 +384,30 @@ fn loaded_task(conn: &rusqlite::Connection, task_id: i64) -> Result<Task, ApiErr
         .find(|task| task.id == task_id).ok_or_else(|| ApiError::not_found("task not found"))
 }
 
+/// The server-stamped workflow dates of a card. No request payload supplies any of
+/// them (`added_datetime` on creation, `done_datetime` when a flag or board routing
+/// marks the card done), so mutation handlers read the row back after the write and
+/// echo these values: callers and LLMs get the timestamp the server chose without a
+/// follow-up detail read.
+struct TaskStamps {
+    added: Option<String>,
+    edited: Option<String>,
+    last_activity: Option<String>,
+    done: Option<String>,
+}
+
+fn task_stamps(conn: &rusqlite::Connection, task_id: i64) -> Result<TaskStamps, ApiError> {
+    let (added, edited, last_activity, done) = conn.query_row(
+        "SELECT added_datetime, edited_datetime, last_activity_datetime, done_datetime FROM card WHERE id = ? AND deleted = 0",
+        [task_id],
+        |r| Ok((
+            r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?,
+            r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?,
+        )),
+    ).map_err(ApiError::from)?;
+    Ok(TaskStamps { added, edited, last_activity, done })
+}
+
 async fn health(headers: HeaderMap, State(state): State<ApiState>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?;
     Ok(Json(json!({ "ok": true, "service": "taskitty-api" })))
@@ -700,15 +724,24 @@ async fn report_text(headers: HeaderMap, State(state): State<ApiState>, Json(req
     Ok(Json(json!({ "kind": req.kind, "text": text })))
 }
 
+/// Creates a task. `added_datetime` is stamped server-side (the request has no field
+/// for it), so the fresh timestamps are echoed back and clients never have to supply
+/// or re-read them.
 async fn create_task(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<CreateTask>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?; if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
-    let db = db_for(req.workspace.as_deref())?; let id = db.with_conn(|conn| mutate::add_task_with_author(conn, req.list_id, &req.name, req.author_id))?;
-    Ok(Json(json!({ "id": id })))
+    let db = db_for(req.workspace.as_deref())?;
+    let (id, added_datetime) = db.with_conn(|conn| mutate::add_task_stamped(conn, req.list_id, &req.name, req.author_id))?;
+    Ok(Json(json!({
+        "id": id,
+        // A brand-new card has one server-side stamp for all three workflow dates.
+        "added_datetime": added_datetime, "edited_datetime": added_datetime,
+        "last_activity_datetime": added_datetime,
+    })))
 }
 
 async fn edit_task(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<EditTask>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
-    db.with_conn(|conn| {
+    let stamps = db.with_conn(|conn| {
         // Read current values from DB so we can decide whether to toggle or just set.
         let (cur_done, cur_doing, cur_on_hold): (i64, i64, i64) = conn.query_row(
             "SELECT done, doing, onhold FROM card WHERE id = ? AND deleted = 0", [id], |r| {
@@ -747,9 +780,20 @@ async fn edit_task(headers: HeaderMap, State(state): State<ApiState>, Path(id): 
         if let Some(hidden) = req.hidden { task.hidden = hidden; }
         if let Some(due) = req.due_datetime { task.has_due_date = !due.is_empty(); task.due_datetime = (!due.is_empty()).then_some(due); }
         if let Some(start) = req.start_datetime { task.has_start_date = !start.is_empty(); task.start_datetime = (!start.is_empty()).then_some(start); }
-        mutate::save_task(conn, &task).map_err(ApiError::from)
+        mutate::save_task(conn, &task).map_err(ApiError::from)?;
+        // Read the authoritative row back: the flag handling above may have stamped
+        // `done_datetime`, and the save just refreshed `edited_datetime`/`last_activity_datetime`.
+        task_stamps(conn, id)
     })?;
-    Ok(Json(json!({ "id": id })))
+    Ok(Json(json!({
+        "id": id,
+        "added_datetime": stamps.added,
+        "edited_datetime": stamps.edited,
+        "last_activity_datetime": stamps.last_activity,
+        // Present once this request marked the card done (cleared when done is turned off),
+        // so callers can report the completion time the server chose without re-reading.
+        "done_datetime": stamps.done,
+    })))
 }
 
 async fn delete_task(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
@@ -795,14 +839,20 @@ async fn move_task_api(headers: HeaderMap, State(state): State<ApiState>, Path(i
         return Ok(Json(json!({ "id": new_id, "listId": req.list_id, "workspace": dst_path })));
     }
     let db = db_for(req.workspace.as_deref())?;
-    db.with_conn(|conn| {
+    let stamps = db.with_conn(|conn| {
         conn.query_row("SELECT id FROM card WHERE id = ? AND deleted = 0", [id], |r| r.get::<_, i64>(0))
             .map_err(|_| ApiError::not_found("task not found"))?;
         conn.query_row("SELECT id FROM list WHERE id = ?", [req.list_id], |r| r.get::<_, i64>(0))
             .map_err(|_| ApiError::not_found(format!("list {} not found", req.list_id)))?;
-        mutate::move_task(conn, id, req.list_id, req.position).map_err(ApiError::from)
+        mutate::move_task(conn, id, req.list_id, req.position).map_err(ApiError::from)?;
+        task_stamps(conn, id)
     })?;
-    Ok(Json(json!({ "id": id, "listId": req.list_id })))
+    Ok(Json(json!({
+        "id": id, "listId": req.list_id,
+        // Board routing can mark the card done on this move (stamping `done_datetime`
+        // server-side), so the move reports the dates it owns.
+        "done_datetime": stamps.done, "last_activity_datetime": stamps.last_activity,
+    })))
 }
 
 /// Moves a list to another board. Without `target_workspace` the move stays inside the
@@ -2829,6 +2879,12 @@ mod tests {
         let list_id = l["id"].as_i64().unwrap();
         let (_, t) = call(&client, &token, &base, reqwest::Method::POST, "/v1/tasks", json!({ "list_id": list_id, "name": "Card" })).await;
         let task_id = t["id"].as_i64().unwrap();
+        // The create response reports the server-stamped `added_datetime` (the request has
+        // no field for it), so callers/LLMs see the creation time without a follow-up read.
+        let added = t["added_datetime"].as_str().unwrap();
+        assert!(added.len() == "2026-01-02T03:04:05.678Z".len() && added.ends_with("Z"));
+        assert_eq!(t["edited_datetime"], t["added_datetime"]);
+        assert_eq!(t["last_activity_datetime"], t["added_datetime"]);
 
         // --- Tags: create → edit (rename + recolor) → link to card → delete.
         let (_, tag) = call(&client, &token, &base, reqwest::Method::POST, "/v1/tags", json!({ "board_id": board_id, "name": "alpha", "color": "#ff0000" })).await;
@@ -2891,6 +2947,26 @@ mod tests {
         assert_eq!(s, 200);
         let (_, task) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/tasks/{task_id}"), json!({})).await;
         assert!(task["task"]["checklists"].as_array().unwrap().is_empty());
+
+        // --- Workflow flags: marking done stamps `done_datetime` server-side (the request
+        // has no field for it) and the PATCH response echoes it, so callers/LLMs see the
+        // completion time without a follow-up detail read.
+        let (s, body) = call(&client, &token, &base, reqwest::Method::PATCH, &format!("/v1/tasks/{task_id}"), json!({ "done": true })).await;
+        assert_eq!(s, 200);
+        assert_eq!(body["id"].as_i64().unwrap(), task_id);
+        let done = body["done_datetime"].as_str().unwrap();
+        assert!(done.len() == "2026-01-02T03:04:05.678Z".len() && done.ends_with("Z"));
+        assert!(done >= added); // stamped now, i.e. at or after the creation stamp
+        let (_, task) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/tasks/{task_id}"), json!({})).await;
+        assert_eq!(task["task"]["done_datetime"], body["done_datetime"]); // the stored row agrees
+        assert_eq!(task["task"]["done"], true);
+
+        // Turning done off clears the stamp both in the row and in the response.
+        let (s, body) = call(&client, &token, &base, reqwest::Method::PATCH, &format!("/v1/tasks/{task_id}"), json!({ "done": false })).await;
+        assert_eq!(s, 200);
+        assert!(body["done_datetime"].is_null());
+        let (_, task) = call(&client, &token, &base, reqwest::Method::POST, &format!("/v1/tasks/{task_id}"), json!({})).await;
+        assert!(task["task"].as_object().unwrap().get("done_datetime").is_none()); // omitted when cleared
 
         // Unknown ids and blank names are rejected.
         let (s, _) = call(&client, &token, &base, reqwest::Method::POST, "/v1/tasks/999999/checklists", json!({ "name": "x" })).await;

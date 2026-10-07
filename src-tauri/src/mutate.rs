@@ -329,6 +329,20 @@ pub fn add_task(conn: &Connection, list_id: i64, name: &str) -> Result<i64, Erro
 
 /// Creates a task with an explicit author (`card.author_id`); `None` leaves it unset.
 pub fn add_task_with_author(conn: &Connection, list_id: i64, name: &str, author: Option<i64>) -> Result<i64, Error> {
+    add_task_stamped(conn, list_id, name, author).map(|(id, _)| id)
+}
+
+/// Same insert as [`add_task_with_author`], additionally returning the `added_datetime`
+/// that was written. `added_datetime` (with the matching `edited_datetime` and
+/// `last_activity_datetime`) is always generated here from [`now_utc`]: no caller,
+/// desktop editor or API payload supplies it, so handlers that report the stamp to
+/// their clients use this variant instead of re-reading the row they just created.
+pub fn add_task_stamped(
+    conn: &Connection,
+    list_id: i64,
+    name: &str,
+    author: Option<i64>,
+) -> Result<(i64, String), Error> {
     let now = now_utc();
     let pos = next_position(conn, "SELECT COALESCE(MAX(position), -1) FROM card WHERE list_id = ?", list_id)?;
     conn.execute(
@@ -336,7 +350,7 @@ pub fn add_task_with_author(conn: &Connection, list_id: i64, name: &str, author:
          VALUES (?, ?, ?, ?, ?, ?, ?)",
         params![list_id, pos, name, author, now, now, now],
     )?;
-    Ok(conn.last_insert_rowid())
+    Ok((conn.last_insert_rowid(), now))
 }
 
 /// Deletes the task and (via FK cascade) its checklists/comments/links.
@@ -629,6 +643,26 @@ mod stale_save_tests {
         assert!(!save_task_if_current(&conn, &stale, Some(&stale.edited_datetime)).unwrap());
         let name: String = conn.query_row("SELECT name FROM card WHERE id = 1", [], |row| row.get(0)).unwrap();
         assert_eq!(name, "MCP update");
+    }
+}
+
+#[cfg(test)]
+mod added_datetime_tests {
+    use super::*;
+
+    #[test]
+    fn task_creation_stamps_added_datetime_without_caller_input() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(crate::schema::SCHEMA).unwrap();
+        conn.execute("INSERT INTO board (name) VALUES ('board')", []).unwrap();
+        conn.execute("INSERT INTO list (board_id, name) VALUES (1, 'list')", []).unwrap();
+
+        // Nothing in the request supplies a date: the create path is the only place
+        // `added_datetime` comes from, and it must match what the row actually holds.
+        let (id, returned) = add_task_stamped(&conn, 1, "created through the api", None).unwrap();
+        assert!(returned.ends_with("Z"));
+        let stored: String = conn.query_row("SELECT added_datetime FROM card WHERE id = ?", params![id], |r| r.get(0)).unwrap();
+        assert_eq!(stored, returned);
     }
 }
 
