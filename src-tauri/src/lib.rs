@@ -2257,7 +2257,7 @@ pub fn run() {
             llm::voice_llm_settings, llm::save_voice_llm_settings,
             llm::clear_voice_llm_api_key, llm::list_voice_llm_models,
             llm::test_voice_llm_provider, llm::interpret_voice_command,
-            blog_credentials::blog_credential_status, blog_credentials::load_blog_credentials, blog_credentials::save_blog_credentials,
+            blog_credentials::blog_credential_status, blog_credentials::blog_saved_endpoint, blog_credentials::blog_save_endpoint, blog_credentials::load_blog_credentials, blog_credentials::save_blog_credentials,
             add_list, rename_list, remove_list, set_list_hidden, set_list_color, move_all_tasks, minimize_window, start_window_drag, toggle_window_maximized, window_is_maximized, close_window, open_external_url,
             add_task, save_task, set_card_date, delete_task, copy_task, remove_all_checklists, remove_all_tags_from_card, set_task_hidden, toggle_done, toggle_doing, toggle_on_hold, toggle_released, move_task,
             card_attachments, card_cover, add_attachment, remove_attachment, migrate_attachments_to_filesystem, save_attachment_metadata, set_card_cover, task_comment_attachments, add_comment_attachment,

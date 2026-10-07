@@ -7,9 +7,17 @@
 use keyring::Entry;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 const KEYRING_SERVICE: &str = "Taskitty blog posts";
 const RECORD_VERSION: u8 = 1;
+/// The posts endpoint is not a secret, but the credential vault keys every
+/// record by it, so the endpoint itself has to survive restarts: without it a
+/// fresh app can only look up the placeholder URL and reports "no saved
+/// credentials" for records really in the vault. It lives beside the workspace
+/// registry like the other connection settings (`voice-llm.json`,
+/// `online-service.json`), never in the browser or the vault.
+const CONNECTION_FILE: &str = "blog-connection.json";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +41,13 @@ struct SavedBlogCredentials {
     application_password: Option<String>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedBlogConnection {
+    version: u8,
+    endpoint: String,
+}
+
 fn endpoint_key(endpoint: &str) -> Result<String, String> {
     let mut url = Url::parse(endpoint.trim())
         .map_err(|_| "blog posts endpoint is not a valid URL".to_string())?;
@@ -49,6 +64,64 @@ fn endpoint_key(endpoint: &str) -> Result<String, String> {
     // second credential-vault slot for the same endpoint.
     url.set_fragment(None);
     Ok(url.into())
+}
+
+fn settings_path() -> PathBuf {
+    crate::workspace::data_dir().join(CONNECTION_FILE)
+}
+
+/// Encode the remembered endpoint. Kept separate from the file write so the
+/// schema version and shape can be tested without touching the app data dir.
+fn encode_connection(endpoint: String) -> Result<String, String> {
+    serde_json::to_string_pretty(&SavedBlogConnection {
+        version: RECORD_VERSION,
+        endpoint: endpoint.trim().to_string(),
+    })
+        .map_err(|error| format!("could not encode blog connection settings: {error}"))
+}
+
+/// Decode remembered connection settings, ignoring records from other schema
+/// versions and any malformed file so an old install simply starts unconfigured.
+fn decode_connection(text: String) -> Option<String> {
+    serde_json::from_str::<SavedBlogConnection>(&text)
+        .ok()
+        .filter(|saved| saved.version == RECORD_VERSION)
+        .map(|saved| saved.endpoint.trim().to_string())
+        .filter(|endpoint| !endpoint.is_empty())
+}
+
+/// Read the remembered endpoint from `path`. A missing, unreadable, or
+/// malformed file simply means this app has never saved a connection.
+fn load_settings(path: PathBuf) -> String {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(decode_connection)
+        .unwrap_or_default()
+}
+
+/// Write the normalized endpoint to `path`, creating the data folder when a
+/// first install has not made one yet. Returns exactly the normalization that
+/// was stored, which is also the key the credential vault uses.
+fn save_settings(path: PathBuf, endpoint: String) -> Result<String, String> {
+    let endpoint = endpoint_key(&endpoint)?;
+    let folder = path.parent().ok_or("invalid blog settings path".to_string())?;
+    std::fs::create_dir_all(folder)
+        .map_err(|error| format!("could not create the Taskitty data folder: {error}"))?;
+    let encoded = encode_connection(endpoint.clone())?;
+    std::fs::write(&path, encoded.as_bytes())
+        .map_err(|error| format!("could not save blog connection settings: {error}"))?;
+    Ok(endpoint)
+}
+
+pub fn load_saved_endpoint() -> String {
+    load_settings(settings_path())
+}
+
+/// Remember which endpoint the user is connecting to. The vault keys records by
+/// the normalized URL, so saving the same normalization here is what lets the
+/// next app start find the credentials that are already in the vault.
+pub fn save_saved_endpoint(endpoint: String) -> Result<String, String> {
+    save_settings(settings_path(), endpoint)
 }
 
 fn entry(endpoint: &str) -> Result<Entry, String> {
@@ -90,6 +163,21 @@ pub fn blog_credential_status(endpoint: String) -> Result<BlogCredentialStatus, 
     load(&endpoint).map(status)
 }
 
+/// The endpoint the user connected to last time. The blog studio restores it on
+/// open so the vault lookup after a restart uses the same key the credentials
+/// were saved under; empty when the connection has never been saved.
+#[tauri::command]
+pub fn blog_saved_endpoint() -> String {
+    load_saved_endpoint()
+}
+
+/// Remember the endpoint the user just typed, normalized exactly like the vault
+/// key so the next app start looks the same record up.
+#[tauri::command]
+pub fn blog_save_endpoint(endpoint: String) -> Result<String, String> {
+    save_saved_endpoint(endpoint)
+}
+
 /// Loads the chosen endpoint's saved record only for an explicit UI action.
 /// This is deliberately separate from `blog_credential_status`, whose payload
 /// cannot reveal the application password.
@@ -111,6 +199,10 @@ pub fn save_blog_credentials(
     remember_mode: String,
 ) -> Result<BlogCredentialStatus, String> {
     let entry = entry(&endpoint)?;
+    // Pin the endpoint alongside the record: the vault key is the endpoint, so
+    // without remembering it a restarted app looks the record up by the
+    // placeholder URL and reports "no saved credentials" for nothing saved.
+    save_saved_endpoint(endpoint)?;
     match remember_mode.as_str() {
         "none" => match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(status(None)),
@@ -170,5 +262,49 @@ mod tests {
         let json = serde_json::to_string(&result).unwrap();
         assert!(result.has_application_password);
         assert!(!json.contains("secret"));
+    }
+
+    #[test]
+    fn remembered_endpoint_survives_a_restart_and_corrupt_files_are_ignored() {
+        let endpoint = "https://demo.example.com/api/posts";
+        let encoded = encode_connection(endpoint.into());
+        assert_eq!(endpoint, decode_connection(encoded.unwrap()).unwrap());
+        assert_eq!(String::new(), decode_connection("{ bad json".into()).unwrap_or_default());
+        assert_eq!(
+            String::new(),
+            decode_connection(r#"{"version":2,"endpoint":"https://demo.example.com"}"#.into())
+                .unwrap_or_default(),
+        );
+    }
+
+    #[test]
+    fn remembered_endpoint_is_stored_with_the_vault_key_normalization() {
+        let typed = "https://demo.example.com/api/posts#draft";
+        let key = endpoint_key(typed).unwrap();
+        assert_eq!(key, decode_connection(encode_connection(key.clone()).unwrap()).unwrap());
+    }
+
+    #[test]
+    fn connection_file_round_trips_under_a_data_dir() {
+        // A private stand-in for the app data dir so the test never touches
+        // whatever install happens to be active.
+        let stamp = std::process::id();
+        let dir = std::env::temp_dir().join(format!("taskitty-blog-connection-test-{stamp}"));
+        std::fs::create_dir_all(dir.clone()).unwrap();
+        let path = dir.clone().join(CONNECTION_FILE);
+
+        // Saving normalizes exactly like the vault key and reads back the same.
+        let typed = "https://demo.example.com/api/posts#draft";
+        let saved = save_settings(path.clone(), typed.into()).unwrap();
+        assert_eq!(endpoint_key(typed).unwrap(), saved);
+        assert_eq!(saved, load_settings(path.clone()));
+
+        // A first start that never saved a connection reads as empty, not an error.
+        let missing = dir.join("never-written.json");
+        assert_eq!(String::new(), load_settings(missing));
+
+        // An interrupted write leaves a file that must not break the next start.
+        std::fs::write(&path, "{ bad json".as_bytes()).unwrap();
+        assert_eq!(String::new(), load_settings(path.clone()));
     }
 }

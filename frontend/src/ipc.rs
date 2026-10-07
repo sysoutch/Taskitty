@@ -1718,6 +1718,18 @@ pub async fn blog_credential_status(endpoint: String) -> Result<BlogCredentialSt
     invoke("blog_credential_status", one("endpoint", Value::String(endpoint))).await
 }
 
+/// The posts endpoint remembered from previous runs ("" when never saved).
+/// Desktop-only: the browser build has no app data dir to read it from.
+pub async fn blog_saved_endpoint() -> Result<String, String> {
+    invoke("blog_saved_endpoint", Map::new()).await
+}
+
+/// Normalize and remember the posts endpoint so the next app start can look the
+/// vault record up by the same key.
+pub async fn blog_save_endpoint(endpoint: String) -> Result<String, String> {
+    invoke("blog_save_endpoint", one("endpoint", Value::String(endpoint))).await
+}
+
 pub async fn load_blog_credentials(endpoint: String) -> Result<Option<LoadedBlogCredentials>, String> {
     invoke("load_blog_credentials", one("endpoint", Value::String(endpoint))).await
 }
