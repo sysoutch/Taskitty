@@ -316,6 +316,10 @@ pub struct AppModel {
     pub edit_doing: RwSignal<bool>,
     pub edit_onhold: RwSignal<bool>,
     pub edit_released: RwSignal<bool>,
+    /// Tags the user removed from the card being edited during this editor
+    /// session (card 282): the save-time auto-assign (card 121) must not put
+    /// them back when "Save changes" runs.
+    pub edit_dismissed_tag_ids: RwSignal<Vec<i64>>,
     pub new_checklist_text: RwSignal<String>,
     /// Draft text for the "add item" input inside each checklist.
     pub new_todo_text: RwSignal<String>,
@@ -2070,6 +2074,13 @@ pub async fn commit_rename_board(m: AppModel, id: i64) {
 
 /// Opens the editor modal for `task`, initialising the field signals.
 pub fn open_editor(m: AppModel, t: Task) {
+    // Card 282: tag removals belong to the open editing session of one card.
+    // Re-opening the same card (a nested mutation refreshed the modal) keeps
+    // them so the following "Save changes" cannot re-add a tag the user just
+    // removed; a session for another card starts clean.
+    if m.editing.get_untracked().map(|prev| prev.id) != Some(t.id) {
+        m.edit_dismissed_tag_ids.set(Vec::new());
+    }
     let names = tk_names(&m);
     m.edit_title.set(crate::markdown::display_mentions(&t.name, &names));
     m.edit_desc.set(crate::markdown::display_mentions(&t.description.clone().unwrap_or_default(), &names));
@@ -3378,6 +3389,7 @@ pub fn App() -> impl IntoView {
         auto_assign_tags_ws: RwSignal::new(saved_auto_assign),
         accent_overrides: RwSignal::new(accent_overrides),
         header_text_overrides: RwSignal::new(load_header_text_overrides()),
+        edit_dismissed_tag_ids: RwSignal::new(Vec::new()),
         column_space: RwSignal::new(Vec::new()),
     };
 

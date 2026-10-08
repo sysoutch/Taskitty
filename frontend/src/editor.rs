@@ -648,6 +648,23 @@ pub fn suggested_tags(
         .collect()
 }
 
+/// Tags the save-time auto-assignment (card 121) will actually apply: text-suggested
+/// tags minus anything the user removed from the card during this editing session
+/// (card 282), so a manual removal survives the following "Save changes".
+pub fn auto_assign_candidates(
+    board_tags: &[Tag],
+    assigned_ids: &[i64],
+    dismissed_ids: &[i64],
+    name: &str,
+    description: Option<&str>,
+) -> Vec<Tag> {
+    suggested_tags(board_tags, assigned_ids, name, description)
+        .iter()
+        .filter(|tag| !dismissed_ids.contains(&tag.id))
+        .cloned()
+        .collect()
+}
+
 /// Card 135 redesign helpers for the task editor modal.
 
 /// One-line summary of a card's recurrence settings (or "None").
@@ -910,13 +927,30 @@ fn tag_row(m: AppModel, card_id: i64, tag: Tag) -> AnyView {
 
 async fn assign_tag_flow(m: AppModel, card_id: i64, tag_id: i64) {
     match crate::ipc::add_tag_to_card(card_id, tag_id).await {
-        Ok(()) => refresh_editor_after_tag_change(m, card_id).await,
+        Ok(()) => {
+            refresh_editor_after_tag_change(m, card_id).await;
+            // Re-assigning clears any earlier dismissal, so a later save may
+            // auto-assign the tag again if the user removes it once more.
+            m.edit_dismissed_tag_ids.update(|ids| ids.retain(|id| *id != tag_id));
+        }
         Err(error) => set_status(m, format!("could not add tag: {error}")),
     }
 }
 async fn remove_tag_flow(m: AppModel, card_id: i64, tag_id: i64) {
     match crate::ipc::remove_tag_from_card(card_id, tag_id).await {
-        Ok(()) => refresh_editor_after_tag_change(m, card_id).await,
+        Ok(()) => {
+            refresh_editor_after_tag_change(m, card_id).await;
+            // Card 282: remember that the user removed this tag from the card
+            // being edited, so the save-time auto-assign (card 121) cannot pull
+            // it back in from a text match when "Save changes" runs. The refresh
+            // below re-opens the editor for the same card, which keeps this
+            // session's dismissals.
+            m.edit_dismissed_tag_ids.update(|ids| {
+                if !ids.contains(&tag_id) {
+                    ids.push(tag_id);
+                }
+            });
+        }
         Err(error) => set_status(m, format!("could not remove tag: {error}")),
     }
 }
@@ -1332,7 +1366,9 @@ async fn save_task_flow(
     }
     // Auto-assign text-suggested tags (card 121): only when both the workspace
     // preference and this board's option are enabled. Already-assigned tags are
-    // excluded by `suggested_tags`, so repeated saves never duplicate them.
+    // excluded by `suggested_tags`, so repeated saves never duplicate them, and
+    // tags the user removed in this editing session stay off the card (card 282)
+    // instead of being pulled back in by the text match.
     let mut auto_assigned = 0usize;
     if m.auto_assign_tags_ws.get() {
         if let Some(board) = m
@@ -1341,9 +1377,11 @@ async fn save_task_flow(
             .filter(|board| board.auto_assign_suggested_tags)
         {
             let assigned_ids: Vec<i64> = t.tags.iter().map(|tag| tag.id).collect();
-            for tag in suggested_tags(
+            let dismissed_ids: Vec<i64> = m.edit_dismissed_tag_ids.get();
+            for tag in auto_assign_candidates(
                 &board.tags,
                 &assigned_ids,
+                &dismissed_ids,
                 &t.name,
                 t.description.as_deref(),
             ) {
@@ -1908,5 +1946,28 @@ mod tests {
     fn no_match_returns_empty() {
         let tags = vec![tag(6, "Bug")];
         assert!(suggested_tags(&tags, &[], "refactor the parser", None).is_empty());
+    }
+
+    #[test]
+    fn auto_assign_candidates_keeps_text_suggestions() {
+        // The save-time filter only narrows the suggestions, it never invents any.
+        let tags = vec![tag(7, "Bug"), tag(8, "Docs")];
+        let found = auto_assign_candidates(&tags, &[], &[], "fix the parser", None);
+        assert_eq!(found.iter().map(|t| t.id).collect::<Vec<_>>(), vec![7]);
+    }
+
+    #[test]
+    fn tags_removed_by_the_user_are_not_auto_assigned_again() {
+        // Card 282: the auto-added "Bug" tag was removed inside "edit task";
+        // saving the card must not pull it back in from the text match.
+        let tags = vec![tag(9, "Bug"), tag(10, "Docs")];
+        let found = auto_assign_candidates(&tags, &[], &[9], "fix the parser docs", None);
+        assert_eq!(found.iter().map(|t| t.id).collect::<Vec<_>>(), vec![10]);
+    }
+
+    #[test]
+    fn dismissal_never_adds_a_tag_that_is_not_suggested() {
+        let tags = vec![tag(11, "Bug")];
+        assert!(auto_assign_candidates(&tags, &[], &[11], "refactor the parser", None).is_empty());
     }
 }
