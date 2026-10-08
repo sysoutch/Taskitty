@@ -854,6 +854,13 @@
   color: var(--muted);
 }
 
+/* Task 283: workspace description textarea in the workspaces settings overlay. */
+.ws-settings-description {
+  min-height: 74px;
+  resize: vertical;
+  white-space: pre-wrap;
+}
+
 .settings-safe {
   margin-left: auto;
   color: var(--success);

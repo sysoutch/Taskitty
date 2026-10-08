@@ -1554,6 +1554,16 @@ pub async fn workspace_version() -> Result<String, String> {
     invoke("workspace_version", Map::new()).await
 }
 
+/// Description saved inside the currently open workspace database.
+pub async fn workspace_description() -> Result<String, String> {
+    invoke("workspace_description", Map::new()).await
+}
+
+/// Save the workspace description; empty text clears it.
+pub async fn save_workspace_description(description: String) -> Result<(), String> {
+    invoke::<()>("save_workspace_description", one("description", Value::String(description))).await
+}
+
 /// Bump the current workspace version through one of the three release paths.
 pub async fn bump_workspace_version(kind: String) -> Result<String, String> {
     invoke("bump_workspace_version", one("kind", Value::String(kind))).await

@@ -33,6 +33,9 @@ impl AppDb {
         migrate_mindmap_thought_layout(&conn)?;
         // Existing workspaces keep their saved value; new ones start at 0.1.0.
         conn.execute("INSERT OR IGNORE INTO workspace_setting (key, value) VALUES ('version', '0.1.0')", [])?;
+        // The workspace description (task 283) lives in the same workspace-owned
+        // table, so it travels with the database file. Empty means "not written yet".
+        conn.execute("INSERT OR IGNORE INTO workspace_setting (key, value) VALUES ('description', '')", [])?;
         Ok(Self { path: path.to_path_buf(), conn: Mutex::new(conn) })
     }
 

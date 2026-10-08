@@ -734,11 +734,15 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
     // Workspace-owned release metadata is separate from application settings.
     let version_open = RwSignal::new(false);
     let workspace_version = RwSignal::new(String::new());
+    // Free-form description of the active workspace (task 283), saved in the
+    // database file itself rather than the machine-local registry.
+    let workspace_description = RwSignal::new(String::new());
 
     // Entering the manager refreshes both lists; the browser starts at cwd.
     leptos::task::spawn_local(async move {
         app::refresh_workspaces(m).await;
         if let Ok(version) = ipc::workspace_version().await { workspace_version.set(version); }
+        if let Ok(description) = ipc::workspace_description().await { workspace_description.set(description); }
         load_folder(m, browse_path, listing, picked).await;
     });
 
@@ -762,8 +766,9 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
                     <div class="entity-overlay" on:click=move |_| version_open.set(false)>
                         <section class="entity-overlay-content" role="dialog" aria-label="Workspace settings" on:click=move |ev| ev.stop_propagation()>
                             <header><div><span class="eyebrow">"Workspace settings"</span><h3>{move || m.active_workspace_name.get()}</h3></div><button class="modal-close" title="Close" on:click=move |_| version_open.set(false)><X size=18 /></button></header>
-                            <p class="muted small">"Version is saved in this workspace database and travels with it."</p>
+                            <p class="muted small">"Version and description are saved in this workspace database and travel with it."</p>
                             <div class="settings-context-row"><span class="settings-context-icon"><Star size=20 /></span><div><strong>{move || workspace_version.get()}</strong><small>"Current release version"</small></div></div>
+                            <label class="field"><span>{"Description"}</span><textarea class="ws-settings-description" rows=4 placeholder="What is this workspace for?" prop:value=move || workspace_description.get() on:input=move |ev| workspace_description.set(crate::app::event_target_value(&ev))></textarea></label>
                             <div class="row overlay-actions">
                                 {[("major", "Major"), ("feature", "Feature"), ("patch", "Patch")].into_iter().map(|(kind, label)| {
                                     let kind = kind.to_string();
@@ -777,6 +782,15 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
                                         });
                                     }>{label}</button> }
                                 }).collect::<Vec<_>>()}
+                                <button class="btn" type="button" title="Save the description in this workspace database" on:click=move |_| {
+                                    let text = workspace_description.get().trim().to_string();
+                                    leptos::task::spawn_local(async move {
+                                        match ipc::save_workspace_description(text.clone()).await {
+                                            Ok(()) => { workspace_description.set(text); app::set_status(m, "workspace description saved"); },
+                                            Err(error) => app::set_status(m, format!("could not save workspace description: {error}")),
+                                        }
+                                    });
+                                }>{"Save description"}</button>
                             </div>
                         </section>
                     </div>

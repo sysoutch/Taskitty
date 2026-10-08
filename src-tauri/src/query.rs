@@ -100,6 +100,17 @@ fn map_board_row(row: &Row) -> Result<Board, Error> {
     })
 }
 
+/// Free-form description of the workspace, kept in the same workspace-owned
+/// table as the release version so it travels with the database file (task 283).
+/// A workspace that never got the key reads as empty instead of failing the
+/// settings overlay.
+pub fn workspace_description(conn: &Connection) -> Result<String, Error> {
+    let value: Option<String> = conn
+        .query_row("SELECT value FROM workspace_setting WHERE key = 'description'", [], |row| row.get(0))
+        .ok();
+    Ok(value.unwrap_or_default())
+}
+
 /// All non-deleted boards (header only, no lists/tags) for the sidebar.
 pub fn list_boards(conn: &Connection) -> Result<Vec<Board>, Error> {
     let mut stmt = conn.prepare(&format!(

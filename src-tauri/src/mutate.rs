@@ -138,6 +138,16 @@ pub fn bump_workspace_version(conn: &Connection, kind: &str) -> Result<String, E
     Ok(next)
 }
 
+/// Stores the workspace description in the workspace-owned key/value table
+/// (task 283). `value` is NOT NULL, so clearing writes an empty string; the
+/// insert arm covers workspaces that never got the key.
+pub fn set_workspace_description(conn: &Connection, description: &str) -> Result<(), Error> {
+    conn.execute(
+        "INSERT OR REPLACE INTO workspace_setting (key, value) VALUES ('description', ?1)",
+        params![description],
+    ).map(|_| ())
+}
+
 // --- Lists ---------------------------------------------------------------------
 
 pub fn add_list(conn: &Connection, board_id: i64, name: &str) -> Result<i64, Error> {
