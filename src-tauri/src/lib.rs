@@ -1577,12 +1577,11 @@ async fn open_online_workspace(
 /// Pushes the active online cache against the revision at which that cache was
 /// downloaded. A concurrent remote edit yields the service's 409 conflict
 /// error rather than overwriting data silently.
-#[tauri::command]
-async fn push_online_workspace(
-    workspace_id: String,
-    state: State<'_, AppState>,
+async fn publish_active_online_workspace(
+    workspace_id: &str,
+    state: &State<'_, AppState>,
 ) -> Result<online_workspace::OnlineWorkspace, String> {
-    let cache = online_workspace::cache_path(&workspace_id)?;
+    let cache = online_workspace::cache_path(workspace_id)?;
     {
         let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
         if !workspace::same_path_str(&db.path.to_string_lossy(), &cache.to_string_lossy()) {
@@ -1594,15 +1593,23 @@ async fn push_online_workspace(
         db.with_conn(|connection| crate::attachment_store::managed_objects(connection))
             .map_err(|error| format!("could not read managed attachments before push: {error}"))?
     };
-    let snapshot = active_workspace_snapshot(&state)?;
-    let expected_revision = online_workspace::cached_revision(&workspace_id)?;
-    // Objects are uploaded first. They are harmless if the revision-fenced
-    // snapshot push later conflicts; the service only permits a snapshot once
-    // every managed key has a manifest entry.
-    online_workspace::upload_missing_assets(&workspace_id, managed_objects).await?;
-    let remote = online_workspace::push_workspace(&workspace_id, expected_revision, snapshot.clone()).await?;
-    online_workspace::save_cached_revision(&workspace_id, remote.revision, &snapshot)?;
+    let snapshot = active_workspace_snapshot(state)?;
+    let expected_revision = online_workspace::cached_revision(workspace_id)?;
+    // Publish attachment objects before the snapshot. A snapshot that names an
+    // absent object is rejected by the service, and the objects remain harmless
+    // if the revision-fenced snapshot publish later conflicts.
+    online_workspace::upload_missing_assets(workspace_id, managed_objects).await?;
+    let remote = online_workspace::push_workspace(workspace_id, expected_revision, snapshot.clone()).await?;
+    online_workspace::save_cached_revision(workspace_id, remote.revision, &snapshot)?;
     Ok(remote)
+}
+
+#[tauri::command]
+async fn push_online_workspace(
+    workspace_id: String,
+    state: State<'_, AppState>,
+) -> Result<online_workspace::OnlineWorkspace, String> {
+    publish_active_online_workspace(&workspace_id, &state).await
 }
 
 /// Fetches the remote revision only. It never downloads or writes a snapshot,
@@ -1687,11 +1694,7 @@ async fn sync_active_online_workspace(
     if !workspace::same_path_str(&active_path.to_string_lossy(), &cache.to_string_lossy()) {
         return Ok(None);
     }
-    let snapshot = active_workspace_snapshot(&state)?;
-    let expected_revision = online_workspace::cached_revision(&id)?;
-    let remote = online_workspace::push_workspace(&id, expected_revision, snapshot.clone()).await?;
-    online_workspace::save_cached_revision(&id, remote.revision, &snapshot)?;
-    Ok(Some(remote))
+    Ok(Some(publish_active_online_workspace(&id, &state).await?))
 }
 
 /// Removes a workspace from the list (the file itself is never deleted). The
