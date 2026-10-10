@@ -40,6 +40,13 @@ pub struct LoadedBlogCredentials {
     pub application_password: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlogPublishResult {
+    pub slug: Option<String>,
+    pub status: String,
+}
+
 /// Converts a `serde_json` value into the matching JS value. Tauri's invoke
 /// expects its arguments as a plain JSON object in the payload.
 fn to_js(v: &Value) -> JsValue {
@@ -1756,6 +1763,45 @@ pub async fn save_blog_credentials(
     args.insert("applicationPassword".into(), Value::String(application_password));
     args.insert("rememberMode".into(), Value::String(remember_mode));
     invoke("save_blog_credentials", args).await
+}
+
+/// Publishes through the native sidecar. The remote blog host therefore sees a
+/// normal desktop HTTP request instead of a Tauri-WebView request that may be
+/// rejected by its browser CORS policy.
+pub async fn publish_blog_post(
+    endpoint: String,
+    username: String,
+    application_password: String,
+    title: String,
+    content: String,
+    status: String,
+    image: String,
+    date: String,
+) -> Result<BlogPublishResult, String> {
+    let mut args = Map::new();
+    args.insert("endpoint".into(), Value::String(endpoint));
+    args.insert("username".into(), Value::String(username));
+    args.insert("applicationPassword".into(), Value::String(application_password));
+    args.insert("title".into(), Value::String(title));
+    args.insert("content".into(), Value::String(content));
+    args.insert("status".into(), Value::String(status));
+    args.insert("image".into(), Value::String(image));
+    args.insert("date".into(), Value::String(date));
+    invoke("publish_blog_post", args).await
+}
+
+/// Lists posts through the native sidecar; the caller parses the response with
+/// the same defensive display parser used by the browser preview.
+pub async fn list_blog_posts(
+    endpoint: String,
+    username: String,
+    application_password: String,
+) -> Result<String, String> {
+    let mut args = Map::new();
+    args.insert("endpoint".into(), Value::String(endpoint));
+    args.insert("username".into(), Value::String(username));
+    args.insert("applicationPassword".into(), Value::String(application_password));
+    invoke("list_blog_posts", args).await
 }
 
 pub async fn save_online_service_settings(

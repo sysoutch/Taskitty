@@ -5,9 +5,11 @@
 //! Taskitty workspace, settings JSON, or returned by the status command.
 
 use keyring::Entry;
-use reqwest::Url;
+use reqwest::{redirect::Policy, Client, Url};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::time::Duration;
 
 const KEYRING_SERVICE: &str = "Taskitty blog posts";
 const RECORD_VERSION: u8 = 1;
@@ -32,6 +34,16 @@ pub struct BlogCredentialStatus {
 pub struct LoadedBlogCredentials {
     pub username: String,
     pub application_password: Option<String>,
+}
+
+/// The non-secret result returned to the Blog Posts studio after a successful
+/// publish. Keeping this narrow prevents a remote service response from being
+/// rendered or logged wholesale in the desktop UI.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlogPublishResult {
+    pub slug: Option<String>,
+    pub status: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -64,6 +76,117 @@ fn endpoint_key(endpoint: &str) -> Result<String, String> {
     // second credential-vault slot for the same endpoint.
     url.set_fragment(None);
     Ok(url.into())
+}
+
+fn client() -> Result<Client, String> {
+    Client::builder()
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(30))
+        // Credentials must never follow a redirect to a different endpoint.
+        .redirect(Policy::none())
+        .build()
+        .map_err(|error| format!("could not prepare the blog request: {error}"))
+}
+
+fn failure_detail(body: &str) -> String {
+    let Some(value) = serde_json::from_str::<Value>(body).ok() else {
+        return body.trim().chars().take(500).collect::<String>();
+    };
+    let summary = value
+        .get("error")
+        .or_else(|| value.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or("The server did not provide an error message");
+    let details = value.get("details").and_then(Value::as_array).map(|items| {
+        items.iter().filter_map(|item| {
+            let path = item.get("path").and_then(Value::as_str)?;
+            let message = item.get("message").and_then(Value::as_str).unwrap_or("is invalid");
+            Some(format!("{path}: {message}"))
+        }).collect::<Vec<_>>().join("; ")
+    });
+    match details {
+        Some(details) if !details.is_empty() => format!("{summary} ({details})"),
+        _ => summary.to_string(),
+    }
+}
+
+/// Sends the documented post contract from the desktop sidecar. This avoids
+/// WebView CORS policy while retaining the same HTTPS and Basic-auth rules as
+/// the existing browser implementation.
+pub async fn publish_with_credentials(
+    endpoint: String,
+    username: String,
+    application_password: String,
+    title: String,
+    content: String,
+    status: String,
+    image: String,
+    date: String,
+) -> Result<BlogPublishResult, String> {
+    let endpoint = endpoint_key(&endpoint)?;
+    if title.trim().is_empty() || content.trim().is_empty() {
+        return Err("title and content are required".into());
+    }
+    if username.trim().is_empty() || application_password.is_empty() {
+        return Err("username and application password are required".into());
+    }
+    if !matches!(status.as_str(), "public" | "draft" | "private") {
+        return Err("status must be public, draft or private".into());
+    }
+    let payload = json!({
+        "title": title.trim(),
+        "content": content,
+        "image": image.trim(),
+        "date": date.trim(),
+        "status": status,
+    });
+    let response = client()?
+        .post(&endpoint)
+        .basic_auth(username.trim(), Some(application_password))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|error| format!("blog request failed: {error}"))?;
+    let http_status = response.status();
+    let body = response.text().await.map_err(|error| format!("could not read blog response: {error}"))?;
+    if !http_status.is_success() {
+        return Err(format!("Publishing failed ({}): {}", http_status.as_u16(), failure_detail(&body)));
+    }
+    let response: Value = serde_json::from_str(&body)
+        .map_err(|_| "The post endpoint returned invalid JSON".to_string())?;
+    let stored_status = response.get("status").and_then(Value::as_str).unwrap_or(&status);
+    if stored_status != status {
+        return Err(format!("The server saved this as {stored_status}, not the requested {status}. Check the deployed URageNet post route."));
+    }
+    Ok(BlogPublishResult {
+        slug: response.get("slug").and_then(Value::as_str).filter(|slug| !slug.is_empty()).map(str::to_owned),
+        status: stored_status.to_string(),
+    })
+}
+
+/// Fetches the posts response from the desktop sidecar. Parsing remains in the
+/// frontend so the browser preview and desktop retain one display parser.
+pub async fn list_with_credentials(
+    endpoint: String,
+    username: String,
+    application_password: String,
+) -> Result<String, String> {
+    let endpoint = endpoint_key(&endpoint)?;
+    if username.trim().is_empty() || application_password.is_empty() {
+        return Err("username and application password are required".into());
+    }
+    let response = client()?
+        .get(&endpoint)
+        .basic_auth(username.trim(), Some(application_password))
+        .send()
+        .await
+        .map_err(|error| format!("blog request failed: {error}"))?;
+    let http_status = response.status();
+    let body = response.text().await.map_err(|error| format!("could not read blog response: {error}"))?;
+    if !http_status.is_success() {
+        return Err(format!("Fetching posts failed ({}): {}", http_status.as_u16(), failure_detail(&body)));
+    }
+    Ok(body)
 }
 
 fn settings_path() -> PathBuf {
@@ -241,6 +364,33 @@ pub fn save_blog_credentials(
         }
         _ => Err("choose a valid blog credential remember option".into()),
     }
+}
+
+/// Desktop-only publishing route. The WebView passes the window-scoped
+/// credential values through Tauri IPC, while the sidecar performs the HTTPS
+/// request so a remote blog host's browser CORS policy cannot block it.
+#[tauri::command]
+pub async fn publish_blog_post(
+    endpoint: String,
+    username: String,
+    application_password: String,
+    title: String,
+    content: String,
+    status: String,
+    image: String,
+    date: String,
+) -> Result<BlogPublishResult, String> {
+    publish_with_credentials(endpoint, username, application_password, title, content, status, image, date).await
+}
+
+/// Desktop-only post listing companion to [`publish_blog_post`].
+#[tauri::command]
+pub async fn list_blog_posts(
+    endpoint: String,
+    username: String,
+    application_password: String,
+) -> Result<String, String> {
+    list_with_credentials(endpoint, username, application_password).await
 }
 
 fn save_record(entry: Entry, record: SavedBlogCredentials) -> Result<BlogCredentialStatus, String> {
