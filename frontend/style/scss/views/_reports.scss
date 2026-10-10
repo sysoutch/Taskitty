@@ -121,20 +121,34 @@
 /* Persistent scope filters (board/tag/member chips) under the calendar header. */
 .cal-scope-filters {
   position: relative;
-  padding: 0 30px 6px;
+  padding: 8px 30px;
 }
 
 .cal-scope-filters summary { cursor: pointer; list-style: none; width: fit-content; }
 .cal-scope-filters summary::-webkit-details-marker { display: none; }
-.cal-filter-trigger { display: inline-flex; align-items: center; min-height: 28px; }
-.cal-scope-filter-window { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-top: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: 0 14px 28px rgba(0,0,0,.16); }
+.cal-filter-trigger { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 6px 12px; border-radius: 9px; font-weight: 700; }
+.cal-scope-filters[open] > summary { position: fixed; inset: 0; z-index: 80; width: auto; background: rgba(17, 23, 32, .52); backdrop-filter: blur(3px); font-size: 0; }
+.cal-scope-filters[open] > summary .cal-filter-trigger { display: none; }
+.cal-scope-filter-window { position: fixed; top: 50%; left: 50%; z-index: 81; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 12px; width: min(740px, calc(100vw - 28px)); max-height: min(760px, calc(100vh - 28px)); overflow-y: auto; padding: 20px 24px 24px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); box-shadow: 0 26px 70px rgba(0,0,0,.35); transform: translate(-50%, -50%); }
+.cal-filter-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; grid-column: 1 / -1; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.cal-filter-head h3 { margin: 4px 0; color: var(--text); font-size: 20px; }
+.cal-filter-head p { margin: 0; color: var(--muted); font-size: 12px; }
 
 .cal-scope-group {
   display: flex;
-  align-items: center;
-  gap: 7px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 11px;
   min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
 }
+.cal-date-group { grid-column: 1 / -1; }
+.cal-date-group .cal-date-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.cal-date-group .cal-date-toggle { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-raised); }
+.cal-date-group .cal-date-toggle:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, var(--surface-raised)); color: var(--text); }
 
 .cal-scope-group > span {
   font-size: 10.5px;
@@ -146,15 +160,17 @@
 }
 
 .cal-scope-group .chips {
-  max-width: 340px;
-  overflow-x: auto;
-  flex-wrap: nowrap;
-  padding-bottom: 2px;
+  max-height: 160px;
+  overflow-y: auto;
+  gap: 7px;
 }
+.cal-scope-group .chip { min-height: 31px; padding: 5px 11px; border-radius: 8px; }
 
 .cal-scope-clear {
-  margin-left: auto;
+  grid-column: 1 / -1;
+  justify-self: end;
 }
+@media (max-width: 600px) { .cal-scope-filter-window { grid-template-columns: 1fr; padding: 14px; } .cal-scope-filters { padding-right: 16px; padding-left: 16px; } }
 
 /* Calendar */
 .cal {
@@ -849,59 +865,74 @@
   color: var(--text-soft);
 }
 
-.rep-filters {
-  margin: 14px 30px 0;
-  padding: 10px 12px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 9px;
-}
-
-.rep-filters summary {
-  cursor: pointer;
-  color: var(--text-soft);
-  font-size: 12px;
-  font-weight: 650;
-}
-
-.rep-filters summary::before { content: "⚙"; margin-right: 7px; color: var(--accent); }
-.rep-filters[open] { position: fixed; z-index: 120; inset: 8vh max(18px, calc((100vw - 880px) / 2)) auto; max-height: 78vh; overflow: auto; box-shadow: 0 24px 60px rgba(0,0,0,.3); }
-.rep-filters[open] summary { position: sticky; top: -10px; z-index: 1; padding: 10px 0; background: var(--panel); border-bottom: 1px solid var(--line); }
-.rep-date-range .row { display: grid; grid-template-columns: 100px minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }
+.rep-filter-trigger { display: inline-flex; align-items: center; gap: 8px; width: fit-content; margin: 14px 30px 0; }
+.rep-filter-overlay { display: none; position: fixed; inset: 0; z-index: 120; align-items: center; justify-content: center; padding: 14px; }
+.rep-filter-overlay.open { display: flex; }
+.rep-filter-backdrop { position: absolute; inset: 0; border: 0; background: rgba(17, 23, 32, .52); backdrop-filter: blur(3px); cursor: default; }
+.rep-filters { position: relative; display: flex; flex-direction: column; width: min(820px, 100%); max-height: min(780px, calc(100vh - 28px)); overflow: hidden; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); box-shadow: 0 26px 70px rgba(0,0,0,.35); }
+.rep-filter-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 21px 24px 17px; border-bottom: 1px solid var(--line); }
+.rep-filter-head h3 { margin: 4px 0; color: var(--text); font-size: 20px; }
+.rep-filter-head p { margin: 0; color: var(--muted); font-size: 12px; }
+.rep-filter-footer { display: flex; justify-content: space-between; gap: 10px; padding: 14px 24px; border-top: 1px solid var(--line); }
 
 .rep-filter-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
-  gap: 13px;
-  padding-top: 13px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 12px;
+  overflow-y: auto;
+  min-height: 0;
+  padding: 18px 24px 24px;
 }
 
 .rep-filter-grid section {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 11px;
+  min-width: 0;
+  min-height: 90px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
 }
 
 .rep-filter-grid h4 {
   margin: 0;
   color: var(--muted);
   font-size: 11px;
+  font-weight: 750;
   text-transform: uppercase;
   letter-spacing: .07em;
 }
 
-.rep-filter-grid input[type="date"] {
-  width: 100%;
-}
+.rep-filter-grid .chips { gap: 7px; }
+.rep-filter-grid .chip { min-height: 30px; padding: 5px 10px; border-radius: 8px; }
+.rep-filter-grid .filter-empty { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.rep-date-range { grid-column: 1 / -1; }
+.rep-date-fields { display: grid; grid-template-columns: 120px repeat(2, minmax(0, 1fr)); gap: 10px; }
+.rep-date-fields label { display: grid; gap: 5px; min-width: 0; color: var(--muted); font-size: 11px; font-weight: 700; }
+.rep-date-fields .text { width: 100%; min-width: 0; min-height: 38px; }
+.rep-toggles { grid-column: 1 / -1; display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); min-height: 0 !important; }
+.rep-toggles h4 { grid-column: 1 / -1; }
 
 .rep-toggles label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
   font-size: 12px;
   color: var(--text-soft);
+  cursor: pointer;
 }
 
 .rep-toggles input {
   accent-color: var(--accent);
 }
+@media (max-width: 600px) { .rep-filter-grid { grid-template-columns: 1fr; padding: 14px; } .rep-date-fields { grid-template-columns: 1fr; } .rep-toggles { grid-template-columns: 1fr; } .rep-filter-head, .rep-filter-footer { padding-right: 14px; padding-left: 14px; } }
 
 .rep-document {
   margin: 14px 30px 30px;

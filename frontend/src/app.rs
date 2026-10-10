@@ -427,6 +427,8 @@ pub struct AppModel {
     pub card_filter: RwSignal<crate::board::CardFilter>,
     /// Whether the Filter panel is expanded below the board header.
     pub filter_panel_open: RwSignal<bool>,
+    /// Category shown inside the board filter window; survives card-filter refreshes.
+    pub filter_section: RwSignal<&'static str>,
     /// Whether the settings overlay (rail-footer gear button) is open.
     pub settings_open: RwSignal<bool>,
     /// Whether the Ctrl+G "Go to" dialog (jump by board/list/task/comment id) is open.
@@ -1419,6 +1421,7 @@ pub fn select_board(m: AppModel, id: i64) {
     // different board and do not mutate the Unity-compatible SQLite schema.
     m.card_filter.set(crate::board::load_saved_filter(id));
     m.filter_panel_open.set(false);
+    m.filter_section.set("search");
     m.list_search_target.set(None);
     m.focused_list.set(None);
     // Leave the existing board rendered during loading. Apart from avoiding a
@@ -3371,6 +3374,7 @@ pub fn App() -> impl IntoView {
         members: RwSignal::new(Vec::new()),
         card_filter: RwSignal::new(crate::board::CardFilter::default()),
         filter_panel_open: RwSignal::new(false),
+        filter_section: RwSignal::new("search"),
         board_search: RwSignal::new(String::new()),
         list_search_target: RwSignal::new(None),
         list_search_query: RwSignal::new(HashMap::new()),

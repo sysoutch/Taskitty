@@ -15,7 +15,8 @@ use js_sys::{Array, Float32Array, Function, Object, Promise, Reflect};
 use leptos::prelude::*;
 use lucide_leptos::{
     Check, Copy, Download, EllipsisVertical, Eye, FileText, GitMerge, ListX, MessageSquare, Mic,
-    Maximize, Minimize, Pause, Play, Plus, Search, Send, SquareCheckBig, Star, Tags, Trash2, X,
+    CalendarDays, Maximize, Minimize, Pause, Play, Plus, Search, Send, SlidersHorizontal,
+    SquareCheckBig, Star, Tags, Trash2, Users, X,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -2510,7 +2511,7 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
                         title="Card filters"
                         type="button"
                         on:click=move |_| m.filter_panel_open.update(|open| *open = !*open)
-                    >{ "Filter".to_string() }{move || {
+                    ><SlidersHorizontal size=15 />{ "Filter".to_string() }{move || {
                         let n = m.card_filter.get().active_count();
                         if n == 0 { String::new() } else { format!("\u{B7} {n}") }
                     }}</button>
@@ -4785,7 +4786,7 @@ async fn move_list_flow(m: AppModel, list_id: i64, before_list_id: Option<i64>) 
 /// `b` is an owned snapshot of the open board.
 fn FilterPanel(m: AppModel, b: Board) -> AnyView {
     let board_id = b.id;
-    let active_section = RwSignal::new("search");
+    let active_section = m.filter_section;
     // Options come from this board: tags are defined on it; members/milestones
     // are whatever actually appears on its cards (deduped, first-seen order).
     let tag_opts: Vec<(i64, String, Option<String>)> = b
@@ -4840,8 +4841,10 @@ fn FilterPanel(m: AppModel, b: Board) -> AnyView {
     version_opts.dedup();
 
     view! {
-        <div class="filter-panel" data-filter-section=move || active_section.get()>
-            <nav class="filter-section-tabs" aria-label="Card filter categories"><button class:active=move || active_section.get() == "search" type="button" on:click=move |_| active_section.set("search")>"Search"</button><button class:active=move || active_section.get() == "dates" type="button" on:click=move |_| active_section.set("dates")>"Dates"</button><button class:active=move || active_section.get() == "people" type="button" on:click=move |_| active_section.set("people")>"People"</button><button class:active=move || active_section.get() == "organize" type="button" on:click=move |_| active_section.set("organize")>"Organize"</button></nav>
+        <div class="filter-panel" data-filter-section=move || active_section.get() role="dialog" aria-label="Board filters">
+            <header class="filter-panel-head"><div><span class="eyebrow">"BOARD FILTERS"</span><h3>"Find the right cards"</h3><p>"Narrow this board without changing its cards."</p></div><button class="icon-btn" type="button" aria-label="Close board filters" on:click=move |_| m.filter_panel_open.set(false)><X size=17 /></button></header>
+            <nav class="filter-section-tabs" aria-label="Card filter categories"><button class:active=move || active_section.get() == "search" type="button" on:click=move |_| active_section.set("search")><Search size=15 />"Search"</button><button class:active=move || active_section.get() == "dates" type="button" on:click=move |_| active_section.set("dates")><CalendarDays size=15 />"Dates"</button><button class:active=move || active_section.get() == "people" type="button" on:click=move |_| active_section.set("people")><Users size=15 />"People"</button><button class:active=move || active_section.get() == "organize" type="button" on:click=move |_| active_section.set("organize")><Tags size=15 />"Organize"</button></nav>
+            <div class="filter-panel-body">
             <section class="filter-section filter-search filter-group-search">
                 <h4>{"Text search".to_string()}</h4>
                 <input
@@ -4922,6 +4925,7 @@ fn FilterPanel(m: AppModel, b: Board) -> AnyView {
             <div class="row filter-save-actions">
                 <button class="btn quiet" type="button" on:click=move |_| { save_filter(board_id, &m.card_filter.get()); set_status(m, "Filter saved for this board"); }>{"Save filter".to_string()}</button>
                 <button class="btn quiet" type="button" on:click=move |_| { clear_saved_filter(board_id); set_status(m, "Saved board filter removed"); }>{"Forget saved".to_string()}</button>
+            </div>
             </div>
         </div>
     }
