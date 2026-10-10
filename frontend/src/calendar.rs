@@ -1707,7 +1707,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                 </div>
             </header>
 
-            <div class="cal-scope-filters" aria-label="Scope filters">
+            <details class="cal-scope-filters" aria-label="Scope filters"><summary><span class="chip cal-filter-trigger">"Filters"</span>{move || { let f = scope_filter.get(); let count = f.boards.len() + f.tags.len() + f.members.len(); (count > 0).then(|| format!(" · {count}")) }}</summary><div class="cal-scope-filter-window">
                 <div class="cal-scope-group"><span>"Boards"</span><div class="chips">{move || {
                     m.boards.get().iter().map(|b| {
                         let id = b.id;
@@ -1734,7 +1734,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                 } else {
                     Some(view! { <button class="chip cal-scope-clear" type="button" on:click=move |_| clear_scope(m, scope_filter, view_mode, month, week, day, year, decade, set_tasks)>Clear filters</button> }.into_any())
                 }}
-            </div>
+            </div></details>
 
             <div class="cal-content">
                 {move || match view_mode.get() {

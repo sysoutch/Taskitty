@@ -120,12 +120,14 @@
 
 /* Persistent scope filters (board/tag/member chips) under the calendar header. */
 .cal-scope-filters {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  flex-wrap: wrap;
+  position: relative;
   padding: 0 30px 6px;
 }
+
+.cal-scope-filters summary { cursor: pointer; list-style: none; width: fit-content; }
+.cal-scope-filters summary::-webkit-details-marker { display: none; }
+.cal-filter-trigger { display: inline-flex; align-items: center; min-height: 28px; }
+.cal-scope-filter-window { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-top: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: 0 14px 28px rgba(0,0,0,.16); }
 
 .cal-scope-group {
   display: flex;
@@ -861,6 +863,11 @@
   font-size: 12px;
   font-weight: 650;
 }
+
+.rep-filters summary::before { content: "⚙"; margin-right: 7px; color: var(--accent); }
+.rep-filters[open] { position: fixed; z-index: 120; inset: 8vh max(18px, calc((100vw - 880px) / 2)) auto; max-height: 78vh; overflow: auto; box-shadow: 0 24px 60px rgba(0,0,0,.3); }
+.rep-filters[open] summary { position: sticky; top: -10px; z-index: 1; padding: 10px 0; background: var(--panel); border-bottom: 1px solid var(--line); }
+.rep-date-range .row { display: grid; grid-template-columns: 100px minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }
 
 .rep-filter-grid {
   display: grid;
