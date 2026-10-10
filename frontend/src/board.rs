@@ -4785,6 +4785,7 @@ async fn move_list_flow(m: AppModel, list_id: i64, before_list_id: Option<i64>) 
 /// `b` is an owned snapshot of the open board.
 fn FilterPanel(m: AppModel, b: Board) -> AnyView {
     let board_id = b.id;
+    let active_section = RwSignal::new("search");
     // Options come from this board: tags are defined on it; members/milestones
     // are whatever actually appears on its cards (deduped, first-seen order).
     let tag_opts: Vec<(i64, String, Option<String>)> = b
@@ -4839,8 +4840,9 @@ fn FilterPanel(m: AppModel, b: Board) -> AnyView {
     version_opts.dedup();
 
     view! {
-        <div class="filter-panel">
-            <section class="filter-section filter-search">
+        <div class="filter-panel" data-filter-section=move || active_section.get()>
+            <nav class="filter-section-tabs" aria-label="Card filter categories"><button class:active=move || active_section.get() == "search" type="button" on:click=move |_| active_section.set("search")>"Search"</button><button class:active=move || active_section.get() == "dates" type="button" on:click=move |_| active_section.set("dates")>"Dates"</button><button class:active=move || active_section.get() == "people" type="button" on:click=move |_| active_section.set("people")>"People"</button><button class:active=move || active_section.get() == "organize" type="button" on:click=move |_| active_section.set("organize")>"Organize"</button></nav>
+            <section class="filter-section filter-search filter-group-search">
                 <h4>{"Text search".to_string()}</h4>
                 <input
                     class="search-input"
@@ -4853,7 +4855,7 @@ fn FilterPanel(m: AppModel, b: Board) -> AnyView {
                     {SearchFields::ALL.iter().copied().map(|field| search_field_chip(m, field)).collect::<Vec<_>>()}
                 </div>
             </section>
-            <section class="filter-section">
+            <section class="filter-section filter-group-dates">
                 <h4>{"Due date".to_string()}</h4>
                 <div class="chips">
                     {due_chip(m, DueMode::Any, "All")}
@@ -4861,23 +4863,23 @@ fn FilterPanel(m: AppModel, b: Board) -> AnyView {
                     {due_chip(m, DueMode::Today, "Due today")}
                 </div>
             </section>
-            <section class="filter-section">
+            <section class="filter-section filter-group-organize">
                 <h4>{"Tags".to_string()}</h4>
                 {id_chips(m, FilterSection::Tag, tag_opts)}
             </section>
-            <section class="filter-section">
+            <section class="filter-section filter-group-people">
                 <h4>{"Members".to_string()}</h4>
                 {id_chips(m, FilterSection::Member, member_opts)}
             </section>
-            <section class="filter-section">
+            <section class="filter-section filter-group-organize">
                 <h4>{"Milestones".to_string()}</h4>
                 {id_chips(m, FilterSection::Milestone, milestone_opts)}
             </section>
-            <section class="filter-section">
+            <section class="filter-section filter-group-organize">
                 <h4>{"Versions".to_string()}</h4>
                 {version_chips(m, version_opts)}
             </section>
-            <section class="filter-section filter-grouping">
+            <section class="filter-section filter-grouping filter-group-dates">
                 <h4>{"Group by date".to_string()}</h4>
                 <div class="chips group-preset-chips">
                     {GroupPreset::ALL.iter().copied().map(|preset| group_preset_chip(m, preset)).collect::<Vec<_>>()}

@@ -5314,6 +5314,46 @@ textarea {
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
 }
 
+.filter-section-tabs {
+  display: flex;
+  gap: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.filter-section-tabs button {
+  flex: 1;
+  min-height: 29px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.filter-section-tabs button:hover, .filter-section-tabs button.active {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.filter-panel[data-filter-section=search] .filter-group-dates,
+.filter-panel[data-filter-section=search] .filter-group-people,
+.filter-panel[data-filter-section=search] .filter-group-organize,
+.filter-panel[data-filter-section=dates] .filter-group-search,
+.filter-panel[data-filter-section=dates] .filter-group-people,
+.filter-panel[data-filter-section=dates] .filter-group-organize,
+.filter-panel[data-filter-section=people] .filter-group-search,
+.filter-panel[data-filter-section=people] .filter-group-dates,
+.filter-panel[data-filter-section=people] .filter-group-organize,
+.filter-panel[data-filter-section=organize] .filter-group-search,
+.filter-panel[data-filter-section=organize] .filter-group-dates,
+.filter-panel[data-filter-section=organize] .filter-group-people {
+  display: none;
+}
+
 .filter-section {
   display: flex;
   flex-direction: column;
