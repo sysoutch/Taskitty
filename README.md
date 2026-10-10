@@ -387,6 +387,19 @@ and a `wasm-bindgen` CLI whose version matches the one in `Cargo.lock`
 (`cargo install wasm-bindgen-cli --version <that>`). The desktop shell also needs
 the [Tauri 2 prerequisites](https://tauri.app/start/prerequisites/) (WebView2 on Windows).
 
+On Windows, the native voice-transcription dependency (`whisper-rs`) generates C
+bindings during the build and requires LLVM's `libclang.dll`. Install the 64-bit
+[LLVM Windows package](https://releases.llvm.org/) and set `LIBCLANG_PATH` to the
+directory containing the DLL (normally `C:\Program Files\LLVM\bin`):
+
+```powershell
+[Environment]::SetEnvironmentVariable('LIBCLANG_PATH', 'C:\Program Files\LLVM\bin', 'User')
+```
+
+Restart VS Code or its integrated terminal after setting the variable. Verify it
+with `Test-Path "$env:LIBCLANG_PATH\libclang.dll"`; it must return `True` before
+running `npm run build`.
+
 ```sh
 # type-check everything (native crates + wasm frontend)
 cargo check --workspace
