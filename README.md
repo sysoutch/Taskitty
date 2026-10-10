@@ -31,6 +31,11 @@ grouped controls. The [settings concept](docs/integrations-settings-concept.png)
 shows the visual direction; the implemented controls retain Taskitty's actual
 voice, workspace sync, local API, and Android pairing behavior.
 
+Each Settings area also has a secondary, icon-labelled tab strip. It narrows
+the visible controls into related groups (for example, Speech, Commands, and
+ComfyUI under Voice & AI) while keeping the existing controls mounted, so
+switching categories never discards a value currently being edited.
+
 Online workspace sync is presented as a per-workspace control center. **Check
 remote**, **Pull remote changes**, and **Push local changes** stay together,
 while remote deletion is deliberately isolated behind an advanced danger zone.
