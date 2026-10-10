@@ -150,7 +150,10 @@ struct ReportFilter {
     tags: Vec<String>,
     milestones: Vec<i64>,
     versions: Vec<String>,
-    date: String,
+    date_start: String,
+    date_end: String,
+    /// 10 = day (YYYY-MM-DD), 7 = month (YYYY-MM), 4 = year (YYYY).
+    date_precision: usize,
     include_upcoming: bool,
     include_hidden_cards: bool,
     include_hidden_lists: bool,
@@ -176,18 +179,16 @@ impl ReportFilter {
                             .is_some_and(|v| self.versions.contains(v)))
                     && (self.include_hidden_cards || !t.hidden)
                     && (self.include_hidden_lists || !t.list_hidden)
-                    && (self.date.is_empty()
-                        || t.done_datetime
-                            .as_ref()
-                            .is_some_and(|d| d.starts_with(&self.date))
-                        || t.added_datetime
-                            .as_ref()
-                            .is_some_and(|d| d.starts_with(&self.date))
-                        || t.released_datetime
-                            .as_ref()
-                            .is_some_and(|d| d.starts_with(&self.date)))
+                    && self.date_matches(t)
             })
             .collect()
+    }
+    fn date_matches(&self, t: &ReportTask) -> bool {
+        if self.date_start.is_empty() && self.date_end.is_empty() { return true; }
+        let precision = match self.date_precision { 4 | 7 | 10 => self.date_precision, _ => 10 };
+        [t.done_datetime.as_deref(), t.added_datetime.as_deref(), t.released_datetime.as_deref()]
+            .into_iter().flatten().map(|value| value.get(..precision).unwrap_or(value))
+            .any(|value| (self.date_start.is_empty() || value >= self.date_start.as_str()) && (self.date_end.is_empty() || value <= self.date_end.as_str()))
     }
     fn toggle(values: &mut Vec<String>, value: String) {
         if let Some(i) = values.iter().position(|v| v == &value) {
@@ -1050,7 +1051,7 @@ fn ReportFilters(filter: RwSignal<ReportFilter>, rows: Vec<ReportTask>) -> AnyVi
         <section><h4>"Tags"</h4><div class="chips">{tags.into_iter().map(|name| { let value = name.clone(); let active_value = value.clone(); view! { <button class="chip" class:active=move || filter.get().tags.contains(&active_value) type="button" on:click=move |_| filter.update(|f| ReportFilter::toggle(&mut f.tags, value.clone()))>{name}</button> }}).collect::<Vec<_>>()}</div></section>
         <section><h4>"Milestones"</h4><div class="chips">{milestones.into_iter().map(|(id, name)| { let active_id = id; view! { <button class="chip" class:active=move || filter.get().milestones.contains(&active_id) type="button" on:click=move |_| filter.update(|f| { if let Some(i) = f.milestones.iter().position(|x| *x == id) { f.milestones.remove(i); } else { f.milestones.push(id); } })>{name}</button> }}).collect::<Vec<_>>()}</div></section>
         <section><h4>"Versions"</h4><div class="chips">{versions.into_iter().map(|name| { let value = name.clone(); let active_value = value.clone(); view! { <button class="chip" class:active=move || filter.get().versions.contains(&active_value) type="button" on:click=move |_| filter.update(|f| ReportFilter::toggle(&mut f.versions, value.clone()))>{name}</button> }}).collect::<Vec<_>>()}</div></section>
-        <section><h4>"Date"</h4><input type="date" prop:value=move || filter.get().date on:input=move |ev| filter.update(|f| f.date = event_target_value(&ev)) /></section><section class="rep-toggles"><label><input type="checkbox" prop:checked=move || filter.get().prefer_done_message on:click=move |_| filter.update(|f| f.prefer_done_message = !f.prefer_done_message) />" Prefer completion note over task name"</label><label><input type="checkbox" prop:checked=move || filter.get().include_upcoming on:click=move |_| filter.update(|f| f.include_upcoming = !f.include_upcoming) />" Include upcoming"</label><label><input type="checkbox" prop:checked=move || filter.get().include_hidden_cards on:click=move |_| filter.update(|f| f.include_hidden_cards = !f.include_hidden_cards) />" Include hidden cards"</label><label><input type="checkbox" prop:checked=move || filter.get().include_hidden_lists on:click=move |_| filter.update(|f| f.include_hidden_lists = !f.include_hidden_lists) />" Include hidden lists"</label></section>
+        <section class="rep-date-range"><h4>"Date range"</h4><div class="row"><select class="text" aria-label="Date precision" on:change=move |ev| filter.update(|f| f.date_precision = event_target_value(&ev).parse().unwrap_or(10))><option value="10">"Days"</option><option value="7">"Months"</option><option value="4">"Years"</option></select><input class="text" placeholder="Start (YYYY-MM-DD)" prop:value=move || filter.get().date_start on:input=move |ev| filter.update(|f| f.date_start = event_target_value(&ev)) /><input class="text" placeholder="End (YYYY-MM-DD)" prop:value=move || filter.get().date_end on:input=move |ev| filter.update(|f| f.date_end = event_target_value(&ev)) /></div><small class="muted">"Use YYYY-MM-DD, YYYY-MM, or YYYY to match the selected precision."</small></section><section class="rep-toggles"><label><input type="checkbox" prop:checked=move || filter.get().prefer_done_message on:click=move |_| filter.update(|f| f.prefer_done_message = !f.prefer_done_message) />" Prefer completion note over task name"</label><label><input type="checkbox" prop:checked=move || filter.get().include_upcoming on:click=move |_| filter.update(|f| f.include_upcoming = !f.include_upcoming) />" Include upcoming"</label><label><input type="checkbox" prop:checked=move || filter.get().include_hidden_cards on:click=move |_| filter.update(|f| f.include_hidden_cards = !f.include_hidden_cards) />" Include hidden cards"</label><label><input type="checkbox" prop:checked=move || filter.get().include_hidden_lists on:click=move |_| filter.update(|f| f.include_hidden_lists = !f.include_hidden_lists) />" Include hidden lists"</label></section>
     </div></details> }.into_any()
 }
 
