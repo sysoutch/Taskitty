@@ -152,6 +152,28 @@ async fn publish_post(
     } else {
         date.trim().to_string()
     };
+    if crate::ipc::is_tauri() {
+        let published = crate::ipc::publish_blog_post(
+            endpoint,
+            username,
+            application_password,
+            title,
+            content,
+            status.clone(),
+            image,
+            date,
+        )
+        .await?;
+        let label = match published.status.as_str() {
+            "draft" => "Draft uploaded",
+            "private" => "Private post published",
+            _ => "Post published",
+        };
+        return Ok(published
+            .slug
+            .map(|slug| format!("{label} as {slug}"))
+            .unwrap_or_else(|| label.to_string()));
+    }
     let payload = serde_json::json!({
         "title": title,
         "content": content,
@@ -324,6 +346,11 @@ async fn list_posts(
         || endpoint.starts_with("http://127.0.0.1"))
     {
         return Err("Use an HTTPS post endpoint (or localhost while developing)".into());
+    }
+    if crate::ipc::is_tauri() {
+        return crate::ipc::list_blog_posts(endpoint, username, application_password)
+            .await
+            .and_then(|body| parse_post_list(&body));
     }
     let headers = web_sys::Headers::new().map_err(js_error)?;
     headers

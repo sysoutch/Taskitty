@@ -103,6 +103,7 @@ struct CacheMetadata {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OnlineWorkspaceFetch {
     pub workspace: OnlineWorkspace,
     pub local_revision: i64,
@@ -417,4 +418,24 @@ pub fn replace_cache(id: &str, revision: i64, bytes: &[u8]) -> Result<PathBuf, S
     std::fs::rename(&temp, &cache).map_err(|error| format!("could not activate downloaded workspace: {error}"))?;
     save_cached_revision(id, revision, bytes)?;
     Ok(cache)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fetch_reply_uses_the_frontend_ipc_field_names() {
+        let reply = OnlineWorkspaceFetch {
+            workspace: OnlineWorkspace { id: "workspace-id".into(), name: "Shared".into(), revision: 4, role: "owner".into() },
+            local_revision: 3,
+            remote_changed: true,
+        };
+
+        let json = serde_json::to_value(reply).expect("fetch reply should serialize");
+        assert_eq!(json["localRevision"], 3);
+        assert_eq!(json["remoteChanged"], true);
+        assert!(json.get("local_revision").is_none());
+        assert!(json.get("remote_changed").is_none());
+    }
 }

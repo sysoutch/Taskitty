@@ -11,7 +11,7 @@ use leptos::prelude::*;
 use lucide_leptos::{
     CalendarDays, ChartColumn, Check, ChevronDown, ChevronRight, CircleAlert, CircleQuestionMark,
     ClipboardCheck, Copy, Ellipsis, FileText, Flag, Folder, FolderKanban, GitBranch, House,
-    Lightbulb, ListTodo, Maximize, Mic, Minus, Moon, Network, Pin, PinOff, Plus, Save, Search, Settings, StickyNote,
+    Lightbulb, ListTodo, Maximize, Mic, Minus, Moon, Network, Palette, Pin, PinOff, Plus, Save, Search, Settings, StickyNote,
     Sun, Tag, TrendingUp, X,
 };
 use taskitty_model::{Board, Member, MilestoneCategory, Note, Task};
@@ -427,6 +427,8 @@ pub struct AppModel {
     pub card_filter: RwSignal<crate::board::CardFilter>,
     /// Whether the Filter panel is expanded below the board header.
     pub filter_panel_open: RwSignal<bool>,
+    /// Category shown inside the board filter window; survives card-filter refreshes.
+    pub filter_section: RwSignal<&'static str>,
     /// Whether the settings overlay (rail-footer gear button) is open.
     pub settings_open: RwSignal<bool>,
     /// Whether the Ctrl+G "Go to" dialog (jump by board/list/task/comment id) is open.
@@ -1419,6 +1421,7 @@ pub fn select_board(m: AppModel, id: i64) {
     // different board and do not mutate the Unity-compatible SQLite schema.
     m.card_filter.set(crate::board::load_saved_filter(id));
     m.filter_panel_open.set(false);
+    m.filter_section.set("search");
     m.list_search_target.set(None);
     m.focused_list.set(None);
     // Leave the existing board rendered during loading. Apart from avoiding a
@@ -3371,6 +3374,7 @@ pub fn App() -> impl IntoView {
         members: RwSignal::new(Vec::new()),
         card_filter: RwSignal::new(crate::board::CardFilter::default()),
         filter_panel_open: RwSignal::new(false),
+        filter_section: RwSignal::new("search"),
         board_search: RwSignal::new(String::new()),
         list_search_target: RwSignal::new(None),
         list_search_query: RwSignal::new(HashMap::new()),
@@ -4423,6 +4427,9 @@ fn detached_comments_context() -> Option<(i64, i64)> {
 /// on every open.
 fn SettingsOverlay(m: AppModel) -> impl IntoView {
     let active_tab = RwSignal::new("general");
+    // The outer navigation selects a broad area. The secondary tabs keep each
+    // area scannable without splitting any saved preference into a new screen.
+    let active_subtab = RwSignal::new("theme");
     let voice_backend = RwSignal::new(load_voice_backend());
     let spoken_confirmations = RwSignal::new(load_spoken_voice_confirmations());
     let native_voice = RwSignal::new(crate::ipc::NativeVoiceStatus::default());
@@ -4649,12 +4656,12 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                     <div class="settings-brand"><span class="settings-brand-mark"><img src={cat_logo_src()} alt="" /></span><div><strong>"Taskitty Settings"</strong><small>{move || m.active_workspace_name.get()}</small></div></div>
                     <div class="settings-tabs" role="tablist" aria-label="Settings sections">
                         <span>"APPLICATION"</span>
-                        <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "general") class:active=move || active_tab.get() == "general" on:click=move |_| active_tab.set("general")><span class="settings-tab-icon">"Aa"</span>"Appearance"</button>
-                        <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "tasks") class:active=move || active_tab.get() == "tasks" on:click=move |_| active_tab.set("tasks")><span class="settings-tab-icon">"#"</span>"Tasks"</button>
+                        <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "general") class:active=move || active_tab.get() == "general" on:click=move |_| { active_tab.set("general"); active_subtab.set("theme"); }><span class="settings-tab-icon">"Aa"</span>"Appearance"</button>
+                        <button type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "tasks") class:active=move || active_tab.get() == "tasks" on:click=move |_| { active_tab.set("tasks"); active_subtab.set("defaults"); }><span class="settings-tab-icon">"#"</span>"Tasks"</button>
                         <span>"INTEGRATIONS"</span>
-                        <button class="settings-integration-tab" type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "voice") class:active=move || active_tab.get() == "voice" on:click=move |_| active_tab.set("voice")><span class="settings-tab-icon"><Mic size=16 /></span>"Voice & AI"</button>
-                        <button class="settings-integration-tab" type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "online") class:active=move || active_tab.get() == "online" on:click=move |_| active_tab.set("online")><span class="settings-tab-icon"><FolderKanban size=16 /></span>"Online workspaces"</button>
-                        <button class="settings-integration-tab" type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "automation") class:active=move || active_tab.get() == "automation" on:click=move |_| active_tab.set("automation")><span class="settings-tab-icon"><Network size=16 /></span>"Automation"</button>
+                        <button class="settings-integration-tab" type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "voice") class:active=move || active_tab.get() == "voice" on:click=move |_| { active_tab.set("voice"); active_subtab.set("speech"); }><span class="settings-tab-icon"><Mic size=16 /></span>"Voice & AI"</button>
+                        <button class="settings-integration-tab" type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "online") class:active=move || active_tab.get() == "online" on:click=move |_| { active_tab.set("online"); active_subtab.set("account"); }><span class="settings-tab-icon"><FolderKanban size=16 /></span>"Online workspaces"</button>
+                        <button class="settings-integration-tab" type="button" role="tab" aria-selected=move || aria_state(active_tab.get() == "automation") class:active=move || active_tab.get() == "automation" on:click=move |_| { active_tab.set("automation"); active_subtab.set("worker"); }><span class="settings-tab-icon"><Network size=16 /></span>"Automation"</button>
                     </div>
                     <p class="settings-nav-note">"Preferences apply immediately and stay on this device."</p>
                 </aside>
@@ -4665,7 +4672,36 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                         <button class="icon-btn settings-close" type="button" title="Close settings" aria-label="Close settings" on:click=close><X size=19 /></button>
                     </header>
 
-                    <div class="settings-content">
+                    <nav class="settings-subtabs" role="tablist" aria-label="Settings categories">
+                        {move || match active_tab.get() {
+                            "general" => view! {
+                                <button type="button" role="tab" class:active=move || active_subtab.get() == "theme" aria-selected=move || aria_state(active_subtab.get() == "theme") on:click=move |_| active_subtab.set("theme")><Palette size=15 />"Theme"</button>
+                                <button type="button" role="tab" class:active=move || active_subtab.get() == "branding" aria-selected=move || aria_state(active_subtab.get() == "branding") on:click=move |_| active_subtab.set("branding")><Save size=15 />"Branding"</button>
+                                <button type="button" role="tab" class:active=move || active_subtab.get() == "colors" aria-selected=move || aria_state(active_subtab.get() == "colors") on:click=move |_| active_subtab.set("colors")><Lightbulb size=15 />"Colors"</button>
+                                <button type="button" role="tab" class:active=move || active_subtab.get() == "feedback" aria-selected=move || aria_state(active_subtab.get() == "feedback") on:click=move |_| active_subtab.set("feedback")><Settings size=15 />"Feedback"</button>
+                            }.into_any(),
+                            "tasks" => view! {
+                                <button type="button" role="tab" class="active" aria-selected="true"><Tag size=15 />"Task defaults"</button>
+                            }.into_any(),
+                            "voice" => view! {
+                                <button type="button" role="tab" class:active=move || active_subtab.get() == "speech" aria-selected=move || aria_state(active_subtab.get() == "speech") on:click=move |_| active_subtab.set("speech")><Mic size=15 />"Speech"</button>
+                                <button type="button" role="tab" class:active=move || active_subtab.get() == "commands" aria-selected=move || aria_state(active_subtab.get() == "commands") on:click=move |_| active_subtab.set("commands")><Lightbulb size=15 />"Commands"</button>
+                                <button type="button" role="tab" class:active=move || active_subtab.get() == "comfyui" aria-selected=move || aria_state(active_subtab.get() == "comfyui") on:click=move |_| active_subtab.set("comfyui")><Network size=15 />"ComfyUI"</button>
+                            }.into_any(),
+                            "online" => view! {
+                                <button type="button" role="tab" class:active=move || active_subtab.get() == "account" aria-selected=move || aria_state(active_subtab.get() == "account") on:click=move |_| active_subtab.set("account")><FolderKanban size=15 />"Account"</button>
+                                <button type="button" role="tab" class:active=move || active_subtab.get() == "workspaces" aria-selected=move || aria_state(active_subtab.get() == "workspaces") on:click=move |_| active_subtab.set("workspaces")><Folder size=15 />"Workspaces"</button>
+                                <button type="button" role="tab" class:active=move || active_subtab.get() == "storage" aria-selected=move || aria_state(active_subtab.get() == "storage") on:click=move |_| active_subtab.set("storage")><FileText size=15 />"Storage"</button>
+                            }.into_any(),
+                            _ => view! {
+                                <button type="button" role="tab" class:active=move || active_subtab.get() == "worker" aria-selected=move || aria_state(active_subtab.get() == "worker") on:click=move |_| active_subtab.set("worker")><GitBranch size=15 />"Worker"</button>
+                                <button type="button" role="tab" class:active=move || active_subtab.get() == "server" aria-selected=move || aria_state(active_subtab.get() == "server") on:click=move |_| active_subtab.set("server")><Network size=15 />"Local API"</button>
+                                <button type="button" role="tab" class:active=move || active_subtab.get() == "companion" aria-selected=move || aria_state(active_subtab.get() == "companion") on:click=move |_| active_subtab.set("companion")><GitBranch size=15 />"Companion"</button>
+                            }.into_any(),
+                        }}
+                    </nav>
+
+                    <div class="settings-content" data-settings-tab=move || active_tab.get() data-settings-subtab=move || active_subtab.get()>
                         <div class:hidden=move || active_tab.get() != "general">
                             <section class="settings-section settings-appearance">
                                 <header><div><h3>"Theme"</h3><p class="muted">"Choose the palette used across every Taskitty workspace."</p></div><span class="settings-live-badge">"Live preview"</span></header>
@@ -4788,7 +4824,7 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                     <span class="dark-switch" aria-hidden="true"></span>
                                 </button>
                             </section>
-                            <section class="settings-section settings-server-card">
+                            <section class="settings-section settings-server-card settings-speech-models">
                                 <header><div class="settings-card-heading"><span class="settings-card-icon"><Settings size=18 /></span><div><h3>"Local models"</h3><p class="muted">"Stored outside your Taskitty databases and loaded only for voice actions."</p></div></div><div class=move || if native_voice.get().ready { "api-status on" } else { "api-status off" }><span class=move || if native_voice.get().ready { "api-dot on" } else { "api-dot off" }></span><strong>{move || if native_voice.get().ready { "Installed" } else { "Not installed" }}</strong></div></header>
                                 <div class="settings-server-detail"><div><span>"WHISPER"</span><strong>{move || if native_voice.get().whisper_ready { "large-v3-turbo ready" } else { "large-v3-turbo missing" }}</strong></div><div><span>"KOKORO"</span><strong>{move || if native_voice.get().kokoro_ready { "int8 + af_heart ready" } else { "int8 + voice missing" }}</strong></div></div>
                                 <p class="muted">{move || if native_voice.get().models_dir.is_empty() { "Checking the local model folder…".to_string() } else { format!("Model folder: {}", native_voice.get().models_dir) }}</p>
@@ -4891,12 +4927,12 @@ fn SettingsOverlay(m: AppModel) -> impl IntoView {
                                     })}
                                 </div>
                             </section>
-                            <section class="settings-section settings-server-card">
+                            <section class="settings-section settings-server-card settings-comfyui-config">
                                 <header><div class="settings-card-heading"><span class="settings-card-icon"><Mic size=18 /></span><div><h3>"ComfyUI transcription"</h3><p class="muted">"Optional fallback. Recorded task audio is sent only when ComfyUI is selected and you choose Transcribe."</p></div></div></header>
                                 <label class="field"><span>"ComfyUI URL"</span><input class="text" type="url" prop:value=move || comfyui_url.get() on:input=move |ev| { let url = event_target_value(&ev); comfyui_url.set(url.clone()); save_comfyui_url(&url); } /></label>
                                 <p class="muted">"Default: http://127.0.0.1:8188. This setting stays on this device."</p>
                             </section>
-                            <section class="settings-section settings-server-card">
+                            <section class="settings-section settings-server-card settings-comfyui-discovery">
                                 <header><div class="settings-card-heading"><span class="settings-card-icon"><Network size=18 /></span><div><h3>"Find ComfyUI on your network"</h3><p class="muted">"Explicitly probes port 8188 in one /24 network; it never runs automatically."</p></div></div></header>
                                 <div class="row"><input class="text" aria-label="Network prefix" placeholder="192.168.1" prop:value=move || scan_prefix.get() on:input=move |ev| scan_prefix.set(event_target_value(&ev)) /><button class="btn" type="button" disabled=move || scan_busy.get() on:click=move |_| { let prefix = scan_prefix.get_untracked(); scan_busy.set(true); leptos::task::spawn_local(async move { match crate::ipc::scan_comfyui_instances(prefix).await { Ok(found) => scan_results.set(found), Err(error) => set_status(m, format!("ComfyUI scan failed: {error}")), } scan_busy.set(false); }); }>{move || if scan_busy.get() { "Scanning…" } else { "Scan network" }}</button></div>
                                 {move || scan_results.get().into_iter().map(|endpoint| { let value = endpoint.clone(); view! { <button class="settings-context-row" type="button" on:click=move |_| { comfyui_url.set(value.clone()); save_comfyui_url(&value); }><span class="settings-context-icon">"<>"</span><div><strong>{endpoint}</strong><small>"Use this ComfyUI instance"</small></div></button> } }).collect::<Vec<_>>()}

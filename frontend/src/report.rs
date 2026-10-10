@@ -4,7 +4,7 @@
 use crate::app::{event_target_value, set_status, AppModel};
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 use leptos::prelude::*;
-use lucide_leptos::{Download, FileText};
+use lucide_leptos::{Download, FileText, X};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use taskitty_model::ReportTask;
@@ -150,7 +150,10 @@ struct ReportFilter {
     tags: Vec<String>,
     milestones: Vec<i64>,
     versions: Vec<String>,
-    date: String,
+    date_start: String,
+    date_end: String,
+    /// 10 = day (YYYY-MM-DD), 7 = month (YYYY-MM), 4 = year (YYYY).
+    date_precision: usize,
     include_upcoming: bool,
     include_hidden_cards: bool,
     include_hidden_lists: bool,
@@ -176,18 +179,16 @@ impl ReportFilter {
                             .is_some_and(|v| self.versions.contains(v)))
                     && (self.include_hidden_cards || !t.hidden)
                     && (self.include_hidden_lists || !t.list_hidden)
-                    && (self.date.is_empty()
-                        || t.done_datetime
-                            .as_ref()
-                            .is_some_and(|d| d.starts_with(&self.date))
-                        || t.added_datetime
-                            .as_ref()
-                            .is_some_and(|d| d.starts_with(&self.date))
-                        || t.released_datetime
-                            .as_ref()
-                            .is_some_and(|d| d.starts_with(&self.date)))
+                    && self.date_matches(t)
             })
             .collect()
+    }
+    fn date_matches(&self, t: &ReportTask) -> bool {
+        if self.date_start.is_empty() && self.date_end.is_empty() { return true; }
+        let precision = match self.date_precision { 4 | 7 | 10 => self.date_precision, _ => 10 };
+        [t.done_datetime.as_deref(), t.added_datetime.as_deref(), t.released_datetime.as_deref()]
+            .into_iter().flatten().map(|value| value.get(..precision).unwrap_or(value))
+            .any(|value| (self.date_start.is_empty() || value >= self.date_start.as_str()) && (self.date_end.is_empty() || value <= self.date_end.as_str()))
     }
     fn toggle(values: &mut Vec<String>, value: String) {
         if let Some(i) = values.iter().position(|v| v == &value) {
@@ -987,6 +988,7 @@ pub fn ReportArea(m: AppModel) -> impl IntoView {
         include_hidden_lists: true,
         ..Default::default()
     });
+    let filters_open = RwSignal::new(false);
     let kind = RwSignal::new(ReportKind::Progress);
     let source = RwSignal::new(false);
     let draft = RwSignal::new(String::new());
@@ -1002,7 +1004,7 @@ pub fn ReportArea(m: AppModel) -> impl IntoView {
     leptos::task::spawn_local(async move { load(m, set_rows, set_loaded).await });
     view! { <main class=move || if kind.get() == ReportKind::Roadmap && !source.get() { "board rep rep-roadmap" } else { "board rep" }>
         <header class="rep-head view-header"><div><span class="rep-kicker">"WORKSPACE NARRATIVE"</span><h2>{move || kind.get().label()}</h2><p>"Generate a shareable summary from the current workspace."</p></div><div class="rep-actions">{kind_button(kind, ReportKind::Progress)}{kind_button(kind, ReportKind::Changelog)}{kind_button(kind, ReportKind::Roadmap)}<button class="btn quiet" type="button" on:click=move |_| { source.update(|v| *v = !*v); if source.get_untracked() { draft.set(generated.get_untracked()); } }>{move || if source.get() { "Preview" } else { "Edit text" }}</button></div><div class="rep-export-actions"><button class="btn quiet" type="button" title="Download plain text" on:click=move |_| { let value = if source.get_untracked() { draft.get_untracked() } else { generated.get_untracked() }; match download_report(kind.get_untracked(), "txt", &value) { Ok(()) => set_status(m, "Text report download started"), Err(e) => set_status(m, format!("could not export report: {e}")) } }><Download size=15/>"TXT"</button><button class="btn quiet" type="button" title="Download Markdown" on:click=move |_| { let value = if source.get_untracked() { draft.get_untracked() } else { generated.get_untracked() }; match download_report(kind.get_untracked(), "md", &value) { Ok(()) => set_status(m, "Markdown report download started"), Err(e) => set_status(m, format!("could not export report: {e}")) } }><FileText size=15/>"Markdown"</button><button class="btn quiet" type="button" title="Download standalone HTML" on:click=move |_| { let value = if source.get_untracked() { draft.get_untracked() } else { generated.get_untracked() }; match download_report(kind.get_untracked(), "html", &value) { Ok(()) => set_status(m, "HTML report download started"), Err(e) => set_status(m, format!("could not export report: {e}")) } }><FileText size=15/>"HTML"</button><button class="btn quiet" type="button" title="Open print dialog to save as PDF" on:click=move |_| if let Some(window) = web_sys::window() { let _ = window.print(); }><FileText size=15/>"Print / PDF"</button><button class="btn quiet" type="button" on:click=move |_| { let copy = m; leptos::task::spawn_local(async move { load(copy, set_rows, set_loaded).await }); }>"Refresh"</button></div></header>
-        {move || { let now = rows.get(); if !loaded.get() && now.is_empty() { return view! { <p class="muted">"Loading report..."</p> }.into_any(); } let active_filter = filter.get(); let shown = active_filter.visible(&now); let total = shown.len(); let done = shown.iter().filter(|t| t.done).count(); let released = shown.iter().filter(|t| t.released).count(); let pct = if total == 0 { 0. } else { (done as f64 / total as f64 * 100.).round() }; let report_kind = kind.get(); let generated_text = generated.get(); let roadmap_controls = if report_kind == ReportKind::Roadmap && !source.get() { RoadmapControls(roadmap_date, roadmap_lane_period, roadmap_task_period, roadmap_order) } else { view! {}.into_any() }; if source.get() { view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone())}<section class="rep-document"><textarea class="rep-editor" prop:value=move || draft.get() on:input=move |ev| draft.set(event_target_value(&ev))></textarea></section></> }.into_any() } else { let preview = match report_kind { ReportKind::Roadmap => RoadmapView(&m, active_filter, now.clone(), roadmap_date.get(), roadmap_lane_period.get(), roadmap_task_period.get(), roadmap_order.get()), ReportKind::Progress => ProgressDoc(&m, now.clone(), active_filter), ReportKind::Changelog => MarkdownPreview(generated_text) }; view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone())}{roadmap_controls}<section class="rep-document roadmap-document">{preview}</section></> }.into_any() } }}
+        {move || { let now = rows.get(); if !loaded.get() && now.is_empty() { return view! { <p class="muted">"Loading report..."</p> }.into_any(); } let active_filter = filter.get(); let shown = active_filter.visible(&now); let total = shown.len(); let done = shown.iter().filter(|t| t.done).count(); let released = shown.iter().filter(|t| t.released).count(); let pct = if total == 0 { 0. } else { (done as f64 / total as f64 * 100.).round() }; let report_kind = kind.get(); let generated_text = generated.get(); let roadmap_controls = if report_kind == ReportKind::Roadmap && !source.get() { RoadmapControls(roadmap_date, roadmap_lane_period, roadmap_task_period, roadmap_order) } else { view! {}.into_any() }; if source.get() { view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone(), filters_open)}<section class="rep-document"><textarea class="rep-editor" prop:value=move || draft.get() on:input=move |ev| draft.set(event_target_value(&ev))></textarea></section></> }.into_any() } else { let preview = match report_kind { ReportKind::Roadmap => RoadmapView(&m, active_filter, now.clone(), roadmap_date.get(), roadmap_lane_period.get(), roadmap_task_period.get(), roadmap_order.get()), ReportKind::Progress => ProgressDoc(&m, now.clone(), active_filter), ReportKind::Changelog => MarkdownPreview(generated_text) }; view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone(), filters_open)}{roadmap_controls}<section class="rep-document roadmap-document">{preview}</section></> }.into_any() } }}
     </main> }
 }
 fn RoadmapControls(
@@ -1016,7 +1018,7 @@ fn RoadmapControls(
 fn kind_button(kind: RwSignal<ReportKind>, value: ReportKind) -> impl IntoView {
     view! { <button class=move || if kind.get() == value { "btn rep-tab active" } else { "btn quiet rep-tab" } type="button" on:click=move |_| kind.set(value)>{value.label()}</button> }
 }
-fn ReportFilters(filter: RwSignal<ReportFilter>, rows: Vec<ReportTask>) -> AnyView {
+fn ReportFilters(filter: RwSignal<ReportFilter>, rows: Vec<ReportTask>, filters_open: RwSignal<bool>) -> AnyView {
     let mut boards: Vec<_> = rows
         .iter()
         .map(|t| (t.board_id, t.board_name.clone()))
@@ -1045,13 +1047,18 @@ fn ReportFilters(filter: RwSignal<ReportFilter>, rows: Vec<ReportTask>) -> AnyVi
         .collect();
     versions.sort();
     versions.dedup();
-    view! { <details class="rep-filters"><summary>"Report filters"</summary><div class="rep-filter-grid">
+    view! { <><button class="btn quiet rep-filter-trigger" type="button" aria-label="Open report filters" on:click=move |_| filters_open.set(true)><FileText size=16 />"Filters"{move || { let f = filter.get(); let count = f.tags.len() + f.milestones.len() + f.versions.len() + (!f.all_boards) as usize + (!f.date_start.is_empty() || !f.date_end.is_empty()) as usize; if count > 0 { format!(" · {count}") } else { String::new() } }}</button>
+        <div class="rep-filter-overlay" class:open=move || filters_open.get() aria-hidden=move || (!filters_open.get()).to_string()>
+        <button class="rep-filter-backdrop" type="button" aria-label="Close report filters" on:click=move |_| filters_open.set(false)></button>
+        <section class="rep-filters" role="dialog" aria-modal="true" aria-label="Report filters">
+        <header class="rep-filter-head"><div><span class="eyebrow">"REFINE REPORT"</span><h3>"Filters"</h3><p>"Choose what belongs in the report. Changes appear immediately."</p></div><button class="icon-btn" type="button" aria-label="Close report filters" on:click=move |_| filters_open.set(false)><X size=18 /></button></header>
+        <div class="rep-filter-grid">
         <section><h4>"Boards"</h4><div class="chips"><button class="chip" class:active=move || filter.get().all_boards type="button" on:click=move |_| filter.update(|f| { f.all_boards = true; f.boards.clear(); })>"All"</button>{boards.into_iter().map(|(id, name)| { let all = ids.clone(); view! { <button class="chip" class:active=move || !filter.get().all_boards && filter.get().boards.contains(&id) type="button" on:click=move |_| filter.update(|f| { if f.all_boards { f.all_boards = false; f.boards = all.iter().copied().filter(|x| *x != id).collect(); } else if let Some(i) = f.boards.iter().position(|x| *x == id) { f.boards.remove(i); } else { f.boards.push(id); } })>{name}</button> }}).collect::<Vec<_>>()}</div></section>
         <section><h4>"Tags"</h4><div class="chips">{tags.into_iter().map(|name| { let value = name.clone(); let active_value = value.clone(); view! { <button class="chip" class:active=move || filter.get().tags.contains(&active_value) type="button" on:click=move |_| filter.update(|f| ReportFilter::toggle(&mut f.tags, value.clone()))>{name}</button> }}).collect::<Vec<_>>()}</div></section>
-        <section><h4>"Milestones"</h4><div class="chips">{milestones.into_iter().map(|(id, name)| { let active_id = id; view! { <button class="chip" class:active=move || filter.get().milestones.contains(&active_id) type="button" on:click=move |_| filter.update(|f| { if let Some(i) = f.milestones.iter().position(|x| *x == id) { f.milestones.remove(i); } else { f.milestones.push(id); } })>{name}</button> }}).collect::<Vec<_>>()}</div></section>
-        <section><h4>"Versions"</h4><div class="chips">{versions.into_iter().map(|name| { let value = name.clone(); let active_value = value.clone(); view! { <button class="chip" class:active=move || filter.get().versions.contains(&active_value) type="button" on:click=move |_| filter.update(|f| ReportFilter::toggle(&mut f.versions, value.clone()))>{name}</button> }}).collect::<Vec<_>>()}</div></section>
-        <section><h4>"Date"</h4><input type="date" prop:value=move || filter.get().date on:input=move |ev| filter.update(|f| f.date = event_target_value(&ev)) /></section><section class="rep-toggles"><label><input type="checkbox" prop:checked=move || filter.get().prefer_done_message on:click=move |_| filter.update(|f| f.prefer_done_message = !f.prefer_done_message) />" Prefer completion note over task name"</label><label><input type="checkbox" prop:checked=move || filter.get().include_upcoming on:click=move |_| filter.update(|f| f.include_upcoming = !f.include_upcoming) />" Include upcoming"</label><label><input type="checkbox" prop:checked=move || filter.get().include_hidden_cards on:click=move |_| filter.update(|f| f.include_hidden_cards = !f.include_hidden_cards) />" Include hidden cards"</label><label><input type="checkbox" prop:checked=move || filter.get().include_hidden_lists on:click=move |_| filter.update(|f| f.include_hidden_lists = !f.include_hidden_lists) />" Include hidden lists"</label></section>
-    </div></details> }.into_any()
+        <section><h4>"Milestones"</h4>{if milestones.is_empty() { view! { <p class="filter-empty">"No milestones in this report yet."</p> }.into_any() } else { view! { <div class="chips">{milestones.into_iter().map(|(id, name)| { let active_id = id; view! { <button class="chip" class:active=move || filter.get().milestones.contains(&active_id) type="button" on:click=move |_| filter.update(|f| { if let Some(i) = f.milestones.iter().position(|x| *x == id) { f.milestones.remove(i); } else { f.milestones.push(id); } })>{name}</button> }}).collect::<Vec<_>>()}</div> }.into_any() }}</section>
+        <section><h4>"Versions"</h4>{if versions.is_empty() { view! { <p class="filter-empty">"No versions in this report yet."</p> }.into_any() } else { view! { <div class="chips">{versions.into_iter().map(|name| { let value = name.clone(); let active_value = value.clone(); view! { <button class="chip" class:active=move || filter.get().versions.contains(&active_value) type="button" on:click=move |_| filter.update(|f| ReportFilter::toggle(&mut f.versions, value.clone()))>{name}</button> }}).collect::<Vec<_>>()}</div> }.into_any() }}</section>
+        <section class="rep-date-range"><h4>"Date range"</h4><p class="muted">"Match cards by their added, completed, or released date."</p><div class="rep-date-fields"><label><span>"Group by"</span><select class="text" aria-label="Date precision" prop:value=move || if filter.get().date_precision == 7 { "7" } else if filter.get().date_precision == 4 { "4" } else { "10" } on:change=move |ev| filter.update(|f| { f.date_precision = event_target_value(&ev).parse().unwrap_or(10); f.date_start.clear(); f.date_end.clear(); })><option value="10">"Day"</option><option value="7">"Month"</option><option value="4">"Year"</option></select></label><label><span>"From"</span><input class="text" type=move || if filter.get().date_precision == 7 { "month" } else if filter.get().date_precision == 4 { "number" } else { "date" } placeholder=move || if filter.get().date_precision == 4 { "YYYY" } else { "" } min=move || if filter.get().date_precision == 4 { "1000" } else { "" } max=move || if filter.get().date_precision == 4 { "9999" } else { "" } prop:value=move || filter.get().date_start on:input=move |ev| filter.update(|f| f.date_start = event_target_value(&ev)) /></label><label><span>"Through"</span><input class="text" type=move || if filter.get().date_precision == 7 { "month" } else if filter.get().date_precision == 4 { "number" } else { "date" } placeholder=move || if filter.get().date_precision == 4 { "YYYY" } else { "" } min=move || if filter.get().date_precision == 4 { "1000" } else { "" } max=move || if filter.get().date_precision == 4 { "9999" } else { "" } prop:value=move || filter.get().date_end on:input=move |ev| filter.update(|f| f.date_end = event_target_value(&ev)) /></label></div></section><section class="rep-toggles"><h4>"Display options"</h4><label><input type="checkbox" prop:checked=move || filter.get().prefer_done_message on:click=move |_| filter.update(|f| f.prefer_done_message = !f.prefer_done_message) />" Prefer completion note over task name"</label><label><input type="checkbox" prop:checked=move || filter.get().include_upcoming on:click=move |_| filter.update(|f| f.include_upcoming = !f.include_upcoming) />" Include upcoming"</label><label><input type="checkbox" prop:checked=move || filter.get().include_hidden_cards on:click=move |_| filter.update(|f| f.include_hidden_cards = !f.include_hidden_cards) />" Include hidden cards"</label><label><input type="checkbox" prop:checked=move || filter.get().include_hidden_lists on:click=move |_| filter.update(|f| f.include_hidden_lists = !f.include_hidden_lists) />" Include hidden lists"</label></section>
+    </div><footer class="rep-filter-footer"><button class="btn quiet" type="button" on:click=move |_| filter.set(ReportFilter { all_boards: true, include_upcoming: true, include_hidden_cards: true, include_hidden_lists: true, ..Default::default() })>"Reset filters"</button><button class="btn primary" type="button" on:click=move |_| filters_open.set(false)>"Done"</button></footer></section></div></> }.into_any()
 }
 
 #[cfg(test)]

@@ -17,7 +17,7 @@
 use std::collections::HashSet;
 
 use leptos::prelude::*;
-use lucide_leptos::{CalendarDays, ChevronLeft, ChevronRight, X};
+use lucide_leptos::{CalendarDays, ChevronLeft, ChevronRight, SlidersHorizontal, X};
 use serde::{Deserialize, Serialize};
 use taskitty_model::{CalendarTask, Tag};
 use wasm_bindgen::closure::Closure;
@@ -1667,6 +1667,17 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                         <button class="chip" class:active=move || view_mode.get() == CalView::Year type="button" on:click=move |_| switch_view(m, CalView::Year, view_mode, month, week, day, year, decade, scope_filter, set_tasks)>Year</button>
                         <button class="chip" class:active=move || view_mode.get() == CalView::Decade type="button" on:click=move |_| switch_view(m, CalView::Decade, view_mode, month, week, day, year, decade, scope_filter, set_tasks)>Decade</button>
                     </div>
+                    <div class="cal-nav">
+                        <button class="icon-btn" title="Previous period" aria-label="Previous period" on:click=move |_| navigate(m, -1, view_mode, month, week, day, year, decade, scope_filter, set_month, set_week, set_day, set_year, set_decade, set_tasks)><ChevronLeft size=18 /></button>
+                        <button class="btn quiet" type="button" on:click=move |_| navigate(m, 0, view_mode, month, week, day, year, decade, scope_filter, set_month, set_week, set_day, set_year, set_decade, set_tasks)>Today</button>
+                        <button class="icon-btn" title="Next period" aria-label="Next period" on:click=move |_| navigate(m, 1, view_mode, month, week, day, year, decade, scope_filter, set_month, set_week, set_day, set_year, set_decade, set_tasks)><ChevronRight size=18 /></button>
+                    </div>
+                </div>
+            </header>
+
+            <details class="cal-scope-filters" aria-label="Calendar filters"><summary><span class="chip cal-filter-trigger"><SlidersHorizontal size=15 />"Filters"{move || { let f = scope_filter.get(); let count = f.boards.len() + f.tags.len() + f.members.len(); if count > 0 { format!(" · {count}") } else { String::new() } }}</span></summary><div class="cal-scope-filter-window" role="dialog" aria-label="Calendar filters">
+                <div class="cal-filter-head"><div><span class="eyebrow">"CALENDAR FILTERS"</span><h3>"Choose what appears"</h3><p>"Select date markers and narrow the boards, tags, or people shown."</p></div><button class="icon-btn" type="button" aria-label="Close calendar filters" on:click=move |_| { if let Some(element) = web_sys::window().and_then(|window| window.document()).and_then(|document| document.query_selector(".cal-scope-filters").ok().flatten()) { let _ = element.remove_attribute("open"); } }><X size=18 /></button></div>
+                <div class="cal-scope-group cal-date-group"><span>"Date markers"</span>
                     <div class="cal-date-filters" aria-label="Date field filters">
                         <label class="cal-date-toggle">
                             <input type="checkbox"
@@ -1699,34 +1710,26 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                             "Released"
                         </label>
                     </div>
-                    <div class="cal-nav">
-                        <button class="icon-btn" title="Previous period" aria-label="Previous period" on:click=move |_| navigate(m, -1, view_mode, month, week, day, year, decade, scope_filter, set_month, set_week, set_day, set_year, set_decade, set_tasks)><ChevronLeft size=18 /></button>
-                        <button class="btn quiet" type="button" on:click=move |_| navigate(m, 0, view_mode, month, week, day, year, decade, scope_filter, set_month, set_week, set_day, set_year, set_decade, set_tasks)>Today</button>
-                        <button class="icon-btn" title="Next period" aria-label="Next period" on:click=move |_| navigate(m, 1, view_mode, month, week, day, year, decade, scope_filter, set_month, set_week, set_day, set_year, set_decade, set_tasks)><ChevronRight size=18 /></button>
-                    </div>
                 </div>
-            </header>
-
-            <div class="cal-scope-filters" aria-label="Scope filters">
                 <div class="cal-scope-group"><span>"Boards"</span><div class="chips">{move || {
                     m.boards.get().iter().map(|b| {
                         let id = b.id;
                         let name = b.name.clone();
-                        view! { <button class="chip" class:active=move || scope_filter.get().boards.contains(&id) type="button" on:click=move |_| toggle_scope_id(m, ScopeDim::Board, id, scope_filter, view_mode, month, week, day, year, decade, set_tasks)>...{name}</button> }
+                        view! { <button class="chip" class:active=move || scope_filter.get().boards.contains(&id) type="button" on:click=move |_| toggle_scope_id(m, ScopeDim::Board, id, scope_filter, view_mode, month, week, day, year, decade, set_tasks)>{name}</button> }
                     }).collect::<Vec<_>>()
                 }}</div></div>
                 <div class="cal-scope-group"><span>"Tags"</span><div class="chips">{move || {
                     all_tags.get().iter().map(|t| {
                         let id = t.id;
                         let name = t.name.clone();
-                        view! { <button class="chip" class:active=move || scope_filter.get().tags.contains(&id) type="button" on:click=move |_| toggle_scope_id(m, ScopeDim::Tag, id, scope_filter, view_mode, month, week, day, year, decade, set_tasks)>...{name}</button> }
+                        view! { <button class="chip" class:active=move || scope_filter.get().tags.contains(&id) type="button" on:click=move |_| toggle_scope_id(m, ScopeDim::Tag, id, scope_filter, view_mode, month, week, day, year, decade, set_tasks)>{name}</button> }
                     }).collect::<Vec<_>>()
                 }}</div></div>
                 <div class="cal-scope-group"><span>"Members"</span><div class="chips">{move || {
                     m.members.get().iter().map(|mem| {
                         let id = mem.id;
                         let name = mem.name.clone();
-                        view! { <button class="chip" class:active=move || scope_filter.get().members.contains(&id) type="button" on:click=move |_| toggle_scope_id(m, ScopeDim::Member, id, scope_filter, view_mode, month, week, day, year, decade, set_tasks)>...{name}</button> }
+                        view! { <button class="chip" class:active=move || scope_filter.get().members.contains(&id) type="button" on:click=move |_| toggle_scope_id(m, ScopeDim::Member, id, scope_filter, view_mode, month, week, day, year, decade, set_tasks)>{name}</button> }
                     }).collect::<Vec<_>>()
                 }}</div></div>
                 {move || if scope_filter.get().boards.is_empty() && scope_filter.get().tags.is_empty() && scope_filter.get().members.is_empty() {
@@ -1734,7 +1737,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                 } else {
                     Some(view! { <button class="chip cal-scope-clear" type="button" on:click=move |_| clear_scope(m, scope_filter, view_mode, month, week, day, year, decade, set_tasks)>Clear filters</button> }.into_any())
                 }}
-            </div>
+            </div></details>
 
             <div class="cal-content">
                 {move || match view_mode.get() {
