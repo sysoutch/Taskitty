@@ -12014,9 +12014,10 @@ select.sr-only {
   pointer-events: none;
 }
 
+/* No transition on `d`: nodes move instantly via left/top, so an eased path
+   would trail behind a dragged idea. */
 .mind-links path {
   opacity: 0.85;
-  transition: d 0.18s ease;
 }
 
 /* Nodes: x/y is the centre point. */
@@ -12349,8 +12350,7 @@ select.sr-only {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mind-node,
-  .mind-links path {
+  .mind-node {
     transition: none;
   }
 }
