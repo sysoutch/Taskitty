@@ -9,10 +9,10 @@ use std::collections::{HashMap, HashSet};
 
 use leptos::prelude::*;
 use lucide_leptos::{
-    CalendarDays, ChartColumn, Check, ChevronDown, ChevronRight, CircleAlert, CircleQuestionMark,
+    AtSign, CalendarDays, ChartColumn, Check, ChevronDown, ChevronRight, CircleAlert, CircleQuestionMark,
     ClipboardCheck, Copy, Ellipsis, FileText, Flag, Folder, FolderKanban, GitBranch, House,
     Lightbulb, ListTodo, Maximize, Mic, Minus, Moon, Network, Palette, Pin, PinOff, Plus, Save, Search, Settings, StickyNote,
-    Sun, Tag, TrendingUp, X,
+    Sun, Tag, TrendingUp, UserRound, X,
 };
 use taskitty_model::{Board, Member, MilestoneCategory, Note, Task};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue}; // for timers and `.dyn_ref()` downcasts
@@ -3158,6 +3158,9 @@ fn apply_accent_override(_theme: &str, color: Option<&str>) {
     match color {
         Some(c) => {
             let _ = style.set_property("--accent", c);
+            // Text on a solid accent fill (checked toggles, card 284) must stay
+            // readable for any picked color, e.g. a bright yellow.
+            let _ = style.set_property("--on-accent", on_accent_color(c));
             let _ = style.set_property(
                 "--accent-hover",
                 &format!("color-mix(in srgb, {c} 82%, white)"),
@@ -3177,10 +3180,25 @@ fn apply_accent_override(_theme: &str, color: Option<&str>) {
                 "--accent-hover",
                 "--accent-gradient-start",
                 "--accent-gradient-end",
+                "--on-accent",
             ] {
                 let _ = style.remove_property(prop);
             }
         }
+    }
+}
+
+/// Dark or white text for a `#rrggbb` accent fill, by relative luminance;
+/// any other color syntax keeps white text.
+fn on_accent_color(color: &str) -> &'static str {
+    let hex = color.trim().trim_start_matches('#');
+    let channel = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok().map(|v| {
+        let c = f64::from(v) / 255.0;
+        if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    });
+    match (hex.len(), channel(0), channel(2), channel(4)) {
+        (6, Some(r), Some(g), Some(b)) if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 => "#1d1a0a",
+        _ => "#fff",
     }
 }
 
@@ -4311,9 +4329,9 @@ fn ProfileOverlay(m: AppModel) -> AnyView {
                 // Tabs (only while a member is active — the viewed one or your own).
                 { move || if m.profile_member_id.get().is_some() || current_id.get().is_some() {
                     view! {
-                        <div class="tabs">
-                            <button type="button" class:active=move || active_tab.get() == "profile" on:click=move |_| active_tab.set(String::from("profile"))>{"Profile"}</button>
-                            <button type="button" class:active=move || active_tab.get() == "mentions" on:click=move |_| active_tab.set(String::from("mentions"))>{"Mentions"}</button>
+                        <div class="tabs" role="tablist">
+                            <button type="button" class:active=move || active_tab.get() == "profile" on:click=move |_| active_tab.set(String::from("profile"))><UserRound size=14 />{"Profile"}</button>
+                            <button type="button" class:active=move || active_tab.get() == "mentions" on:click=move |_| active_tab.set(String::from("mentions"))><AtSign size=14 />{"Mentions"}</button>
                         </div>
                     }.into_any()
                 } else { view! {}.into_any() }}

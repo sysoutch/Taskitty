@@ -1184,6 +1184,12 @@ select.sr-only {
 
 .tk-picker-wrap { position: relative; flex: 1; min-width: 0; }
 .tk-picker-wrap > textarea { width: 100%; }
+.tk-picker-wrap > input { width: 100%; box-sizing: border-box; }
+/* Single-line picker fields on the board (cards 296, 297). The add-card field sits at
+   the bottom of a list column, so its popup opens upward to stay inside the list. */
+.add-task .tk-picker { top: auto; bottom: calc(100% + 5px); }
+.list-head .list-rename { flex: 1; min-width: 0; display: flex; }
+.quick-new-list .tk-picker-wrap { flex: 0 0 auto; width: 100%; }
 .tk-picker {
     position: absolute; z-index: 120; top: calc(100% + 5px); left: 0;
     width: min(390px, 100%); max-height: 320px; overflow-y: auto;

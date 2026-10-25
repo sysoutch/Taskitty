@@ -1,0 +1,82 @@
+/* Card 284 — checked toggle buttons share one look everywhere: a solid accent
+ * fill with --on-accent text. runtime-overrides.css styles every theme's
+ * `:root[data-theme=…] .chip` (and `:root[data-dark] .chip`) at specificity
+ * 0,3,0, so the doubled `:root:root` (0,4,0) keeps checked chips on accent. */
+:root:root .chip.active {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+}
+:root:root .chip.active:hover {
+    border-color: var(--accent-hover);
+    background: var(--accent-hover);
+    color: var(--on-accent);
+}
+
+.entity-overlay-content .tabs,
+.filter-section-tabs,
+.settings-subtabs {
+    gap: 4px;
+    border-bottom: 1px solid var(--line);
+}
+.entity-overlay-content .tabs {
+    margin-bottom: 16px;
+}
+.filter-section-tabs,
+.settings-subtabs {
+    padding-bottom: 0;
+}
+.entity-overlay-content .tabs button,
+.filter-section-tabs button,
+.settings-subtabs button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 8px 8px 0 0;
+    color: var(--muted);
+    background: transparent;
+    box-shadow: none;
+    font-weight: 600;
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+.entity-overlay-content .tabs button::after,
+.filter-section-tabs button::after,
+.settings-subtabs button::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: -1px;
+    height: 3px;
+    border-radius: 3px 3px 0 0;
+    background: var(--accent);
+    transform: scaleX(0);
+    transition: transform 0.18s ease;
+}
+.entity-overlay-content .tabs button:hover,
+.filter-section-tabs button:hover,
+.settings-subtabs button:hover,
+.settings-subtabs button:focus-visible {
+    color: var(--text);
+    border-color: transparent;
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    box-shadow: none;
+}
+.entity-overlay-content .tabs button.active,
+.filter-section-tabs button.active,
+.settings-subtabs button.active {
+    color: var(--text);
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    font-weight: 700;
+}
+.entity-overlay-content .tabs button.active::after,
+.filter-section-tabs button.active::after,
+.settings-subtabs button.active::after {
+    transform: scaleX(1);
+}

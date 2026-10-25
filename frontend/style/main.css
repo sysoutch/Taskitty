@@ -48,6 +48,7 @@
   --text-soft: #c2c7d0;
   --muted: #858d99;
   --accent: #8470ff;
+  --on-accent: #fff; /* text on a solid accent fill (card 284) */
   --accent-hover: #9584ff;
   --accent-gradient-start: #aa8dff;
   --accent-gradient-end: #6256de;
@@ -222,6 +223,7 @@
   --text-soft: #5d5426;
   --muted: #8f8145;
   --accent: #ffe600;
+  --on-accent: #2d2609;
   --accent-hover: #ecc904;
   --accent-gradient-start: #faf605;
   --accent-gradient-end: #e9bf04;
@@ -2041,17 +2043,26 @@ input.rename {
 /* Grouping header (task 276): the first card of a date bucket prints its bucket
  * label as a band above the title, so a grouped column reads as labelled blocks
  * rather than one undifferentiated run of cards. */
-.card .card-group-head {
+/* Date-group header (card 285): its own row above the bucket's first card. Spacing
+   uses padding, never margin — card heights are measured with offsetHeight. */
+.cards > .card-group-head {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
-  margin: 0 0 8px;
-  padding-bottom: 4px;
+  gap: 6px;
+  padding: 6px 4px 4px;
   border-bottom: 1px solid color-mix(in srgb, var(--line-strong) 55%, transparent);
   color: var(--muted);
   font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   pointer-events: none;
+}
+
+.cards > .card-group-head svg {
+  flex: 0 0 auto;
+  color: var(--accent);
 }
 
 .card.done .card-title {
@@ -2926,6 +2937,11 @@ input.rename {
   border: 1px solid var(--line-strong);
   border-radius: 12px;
   box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+}
+
+/* The editor root takes focus on open so Ctrl+V reaches its paste handler (card 286). */
+.editor:focus {
+  outline: none;
 }
 
 .editor-head {
@@ -5490,7 +5506,7 @@ textarea {
   background: #0e1318;
 }
 
-/* Board card filters — compact overlay popover anchored below the Filter button */
+/* Board card filters — focused window above the board canvas. */
 .filter-anchor {
   position: relative;
 }
@@ -6806,6 +6822,29 @@ select.sr-only {
 }
 
 .tk-picker-wrap > textarea {
+  width: 100%;
+}
+
+.tk-picker-wrap > input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* Single-line picker fields on the board (cards 296, 297). The add-card field sits at
+   the bottom of a list column, so its popup opens upward to stay inside the list. */
+.add-task .tk-picker {
+  top: auto;
+  bottom: calc(100% + 5px);
+}
+
+.list-head .list-rename {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.quick-new-list .tk-picker-wrap {
+  flex: 0 0 auto;
   width: 100%;
 }
 
@@ -14130,10 +14169,10 @@ select.sr-only {
   border-color: var(--line-strong);
 }
 :root[data-theme=paper] {
-  /* Selected filter chips keep dark text on the pale accent tint. */
+  /* Selected chips are solid accent fills (card 284); keep their text readable. */
 }
 :root[data-theme=paper] .chip.active {
-  color: var(--text);
+  color: var(--on-accent);
 }
 :root[data-theme=paper] {
   /* Selection/active states (.board-row hover/selected, .rail-btn hover/active),
@@ -14290,10 +14329,10 @@ select.sr-only {
   border-color: var(--line-strong);
 }
 :root[data-theme=taskitty] {
-  /* Selected filter chips keep dark text on the pale accent tint. */
+  /* Selected chips are solid accent fills (card 284); keep their text readable. */
 }
 :root[data-theme=taskitty] .chip.active {
-  color: var(--text);
+  color: var(--on-accent);
 }
 :root[data-theme=taskitty] {
   /* Selection/active backgrounds (.board-row hover/selected, .rail-btn
@@ -14463,10 +14502,10 @@ select.sr-only {
   border-color: var(--line-strong);
 }
 :root[data-theme=taskitty2] {
-  /* Selected filter chips keep dark text on the pale accent tint. */
+  /* Selected chips are solid accent fills (card 284); keep their text readable. */
 }
 :root[data-theme=taskitty2] .chip.active {
-  color: var(--text);
+  color: var(--on-accent);
 }
 :root[data-theme=taskitty2] {
   /* Selection/active backgrounds (.board-row hover/selected, .rail-btn
@@ -14636,10 +14675,10 @@ select.sr-only {
   border-color: var(--line-strong);
 }
 :root[data-theme=taskitty-orange] {
-  /* Selected filter chips keep dark text on the pale accent tint. */
+  /* Selected chips are solid accent fills (card 284); keep their text readable. */
 }
 :root[data-theme=taskitty-orange] .chip.active {
-  color: var(--text);
+  color: var(--on-accent);
 }
 :root[data-theme=taskitty-orange] {
   /* Selection/active backgrounds (.board-row hover/selected, .rail-btn
@@ -14809,10 +14848,10 @@ select.sr-only {
   border-color: var(--line-strong);
 }
 :root[data-theme=taskitty-purple] {
-  /* Selected filter chips keep dark text on the pale accent tint. */
+  /* Selected chips are solid accent fills (card 284); keep their text readable. */
 }
 :root[data-theme=taskitty-purple] .chip.active {
-  color: var(--text);
+  color: var(--on-accent);
 }
 :root[data-theme=taskitty-purple] {
   /* Selection/active backgrounds (.board-row hover/selected, .rail-btn
@@ -14982,10 +15021,10 @@ select.sr-only {
   border-color: var(--line-strong);
 }
 :root[data-theme=taskitty-green] {
-  /* Selected filter chips keep dark text on the pale accent tint. */
+  /* Selected chips are solid accent fills (card 284); keep their text readable. */
 }
 :root[data-theme=taskitty-green] .chip.active {
-  color: var(--text);
+  color: var(--on-accent);
 }
 :root[data-theme=taskitty-green] {
   /* Selection/active backgrounds (.board-row hover/selected, .rail-btn
@@ -15172,10 +15211,10 @@ select.sr-only {
   border-color: var(--line-strong);
 }
 :root[data-dark] {
-  /* Selected filter chips keep light text on the accent tint. */
+  /* Selected chips are solid accent fills (card 284); keep their text readable. */
 }
 :root[data-dark] .chip.active {
-  color: var(--text);
+  color: var(--on-accent);
 }
 :root[data-dark] .board-row {
   color: var(--text-soft);
@@ -15493,6 +15532,97 @@ body::after {
     line-height: 1.35;
   }
 }
+/* Card 284 — checked toggle buttons share one look everywhere: a solid accent
+ * fill with --on-accent text. runtime-overrides.css styles every theme's
+ * `:root[data-theme=…] .chip` (and `:root[data-dark] .chip`) at specificity
+ * 0,3,0, so the doubled `:root:root` (0,4,0) keeps checked chips on accent. */
+:root:root .chip.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+:root:root .chip.active:hover {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+  color: var(--on-accent);
+}
+
+.entity-overlay-content .tabs,
+.filter-section-tabs,
+.settings-subtabs {
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.entity-overlay-content .tabs {
+  margin-bottom: 16px;
+}
+
+.filter-section-tabs,
+.settings-subtabs {
+  padding-bottom: 0;
+}
+
+.entity-overlay-content .tabs button,
+.filter-section-tabs button,
+.settings-subtabs button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px 8px 0 0;
+  color: var(--muted);
+  background: transparent;
+  box-shadow: none;
+  font-weight: 600;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.entity-overlay-content .tabs button::after,
+.filter-section-tabs button::after,
+.settings-subtabs button::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--accent);
+  transform: scaleX(0);
+  transition: transform 0.18s ease;
+}
+
+.entity-overlay-content .tabs button:hover,
+.filter-section-tabs button:hover,
+.settings-subtabs button:hover,
+.settings-subtabs button:focus-visible {
+  color: var(--text);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  box-shadow: none;
+}
+
+.entity-overlay-content .tabs button.active,
+.filter-section-tabs button.active,
+.settings-subtabs button.active {
+  color: var(--text);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  font-weight: 700;
+}
+
+.entity-overlay-content .tabs button.active::after,
+.filter-section-tabs button.active::after,
+.settings-subtabs button.active::after {
+  transform: scaleX(1);
+}
+
 * {
   user-select: none;
   -webkit-user-select: none;

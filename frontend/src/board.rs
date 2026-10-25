@@ -2258,7 +2258,13 @@ fn measure_card_heights(m: AppModel) -> bool {
             else {
                 continue;
             };
-            let outer = el.offset_height() as f32 + CARD_GAP_PX;
+            // A date-group header row directly above the card belongs to its footprint (card 285).
+            let head = el
+                .previous_element_sibling()
+                .filter(|prev| prev.class_list().contains("card-group-head"))
+                .and_then(|prev| prev.dyn_into::<web_sys::HtmlElement>().ok())
+                .map_or(0.0, |prev| prev.offset_height() as f32 + CARD_GAP_PX);
+            let outer = el.offset_height() as f32 + CARD_GAP_PX + head;
             if m.card_heights
                 .get_untracked()
                 .get(&task_id)
@@ -2438,10 +2444,19 @@ pub fn BoardArea(m: AppModel) -> impl IntoView {
                         {move || if focused_list_id(m).is_none() { view! { <div class="list quick-new-list" aria-label="Add a new list">
                             {move || if m.quick_new_list_open.get() {
                                 view! {
-                                    <input class="text quick-new-list-input" aria-label="New list name" prop:value=move || m.new_list_text.get() on:input=move |ev| m.new_list_text.set(event_target_value(&ev)) on:keydown=move |ev| {
+                                    {crate::reference_picker::reference_input(
+                                        m,
+                                        m.new_list_text.into(),
+                                        Callback::new(move |v: String| m.new_list_text.set(v)),
+                                        "quick-new-list-name".to_string(),
+                                        "text quick-new-list-input",
+                                        "New list name".to_string(),
+                                        crate::reference_picker::PickerMode::EmojiOnly,
+                                        crate::reference_picker::PickerHooks { on_keydown: Some(Callback::new(move |ev: web_sys::KeyboardEvent| {
                                         if ev.key() == "Escape" { m.quick_new_list_open.set(false); m.new_list_text.set(String::new()); }
                                         if ev.key() == "Enter" { let name = m.new_list_text.get_untracked().trim().to_string(); if !name.is_empty() { ev.prevent_default(); let m2 = m.clone(); m.quick_new_list_open.set(false); m.new_list_text.set(String::new()); let board_id = m.selected.get_untracked(); leptos::task::spawn_local(async move { add_list_flow(m2, board_id, name).await; }); } }
-                                    } />
+                                    })), ..Default::default() },
+                                    )}
                                     <div class="quick-new-list-actions"><button class="btn primary" type="button" on:click=move |_| { let name = m.new_list_text.get_untracked().trim().to_string(); if name.is_empty() { return; } let m2 = m.clone(); m.quick_new_list_open.set(false); m.new_list_text.set(String::new()); let board_id = m.selected.get_untracked(); leptos::task::spawn_local(async move { add_list_flow(m2, board_id, name).await; }); }>
                                         "Create list"
                                     </button><button class="btn quiet" type="button" on:click=move |_| { m.quick_new_list_open.set(false); m.new_list_text.set(String::new()); }>
@@ -2544,12 +2559,16 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
                     }}
                 </div>
                 <div class="new-list">
-                    <input
-                        class="text"
-                        placeholder="List name…"
-                        prop:value=move || m.new_list_text.get()
-                        on:input=move |ev| m.new_list_text.set(event_target_value(&ev))
-                    />
+                    {crate::reference_picker::reference_input(
+                        m,
+                        m.new_list_text.into(),
+                        Callback::new(move |v: String| m.new_list_text.set(v)),
+                        "board-new-list-name".to_string(),
+                        "text",
+                        "List name…".to_string(),
+                        crate::reference_picker::PickerMode::EmojiOnly,
+                        crate::reference_picker::PickerHooks::default(),
+                    )}
                     <button class="btn primary" type="button" on:click=move |_| {
                         let m2 = m.clone();
                         let name = m.new_list_text.get().trim().to_string();
@@ -2911,13 +2930,21 @@ leptos::task::spawn_local(async move { move_task_flow(m2, tid, lid, None).await 
                 { move || if m.rename_target.get() == Some(RenameTarget::List(lid)) {
                     let m2 = m.clone();
                     view! {
-                        <input
-                            class="rename"
-                            prop:value=move || m2.rename_text.get()
-                            on:input=move |ev| m2.rename_text.set(event_target_value(&ev))
-                            on:click=move |ev| stop_propagation(&ev)
-                            on:blur={move |_| leptos::task::spawn_local(async move { commit_rename_list(m2, lid).await })}
-                        />
+                        <div class="list-rename" on:click=move |ev| stop_propagation(&ev)>
+                            {crate::reference_picker::reference_input(
+                                m2,
+                                m2.rename_text.into(),
+                                Callback::new(move |v: String| m2.rename_text.set(v)),
+                                format!("rename-list-{lid}"),
+                                "rename",
+                                String::new(),
+                                crate::reference_picker::PickerMode::EmojiOnly,
+                                crate::reference_picker::PickerHooks {
+                                    on_blur: Some(Callback::new(move |_| leptos::task::spawn_local(async move { commit_rename_list(m2, lid).await }))),
+                                    ..Default::default()
+                                },
+                            )}
+                        </div>
                     }.into_any()
                 } else if m.list_search_target.get() == Some(lid) {
                     // Per-list search mode: this list's header shows only the dedicated field;
@@ -3212,49 +3239,51 @@ on:dragend=move |_| m.dragging_list.set(None)
                         }>"Stop"</button>
                     </div>
                 })}
-                <input
-                    class="text"
-                    placeholder="+ Add a card…"
-                    prop:value=move || m.drafts.get().get(&lid).cloned().unwrap_or_default()
-                    on:input=move |ev| {
-                        let v = event_target_value(&ev);
-                        m.drafts.update(|d| {
-                            let _ = d.insert(lid, v);
-                        });
-                    }
-                    on:paste=move |ev| {
+                {crate::reference_picker::reference_input(
+                    m,
+                    Signal::derive(move || m.drafts.get().get(&lid).cloned().unwrap_or_default()),
+                    Callback::new(move |v: String| m.drafts.update(|d| { let _ = d.insert(lid, v); })),
+                    format!("add-card-{lid}"),
+                    "text",
+                    "+ Add a card…".to_string(),
+                    crate::reference_picker::PickerMode::References,
+                    crate::reference_picker::PickerHooks {
                         // Pasting images stages them for the card about to be created (card 89);
                         // multiple pastes accumulate instead of replacing each other (card 122).
-                        let files = pasted_image_files(&ev);
-                        if files.is_empty() { return }
-                        ev.prevent_default();
-                        let m2 = m.clone();
-                        leptos::task::spawn_local(async move {
-                            for file in files {
-                                match crate::app::read_file_as_data_url(&file).await {
-                                    Ok(data_url) => m2.draft_images.update(|d| { d.entry(lid).or_default().push(data_url); }),
-                                    Err(e) => set_status(m2, format!("could not read pasted image: {e}")),
-                                }
-                            }
-                        });
-                    }
-                    on:keydown=move |ev| {
-                        if ev.key() == "Enter" {
+                        on_paste: Some(Callback::new(move |ev: web_sys::ClipboardEvent| {
+                            let files = pasted_image_files(&ev);
+                            if files.is_empty() { return }
+                            ev.prevent_default();
                             let m2 = m.clone();
-                            let name = m.drafts.get().get(&lid).cloned().unwrap_or_default();
-                            let images = m.draft_images.get().get(&lid).cloned().unwrap_or_default();
-                            if !name.trim().is_empty() {
-                                m.drafts.update(|d| {
-                                    let _ = d.remove(&lid);
-                                });
-                                if !images.is_empty() {
-                                    m.draft_images.update(|d| { d.remove(&lid); });
+                            leptos::task::spawn_local(async move {
+                                for file in files {
+                                    match crate::app::read_file_as_data_url(&file).await {
+                                        Ok(data_url) => m2.draft_images.update(|d| { d.entry(lid).or_default().push(data_url); }),
+                                        Err(e) => set_status(m2, format!("could not read pasted image: {e}")),
+                                    }
                                 }
-                                leptos::task::spawn_local(async move { add_task_flow(m2, lid, name, images).await });
+                            });
+                        })),
+                        // Enter only reaches here when the picker is closed (card 297).
+                        on_keydown: Some(Callback::new(move |ev: web_sys::KeyboardEvent| {
+                            if ev.key() == "Enter" {
+                                let m2 = m.clone();
+                                let name = m.drafts.get().get(&lid).cloned().unwrap_or_default();
+                                let images = m.draft_images.get().get(&lid).cloned().unwrap_or_default();
+                                if !name.trim().is_empty() {
+                                    m.drafts.update(|d| {
+                                        let _ = d.remove(&lid);
+                                    });
+                                    if !images.is_empty() {
+                                        m.draft_images.update(|d| { d.remove(&lid); });
+                                    }
+                                    leptos::task::spawn_local(async move { add_task_flow(m2, lid, name, images).await });
+                                }
                             }
-                        }
-                    }
-                />
+                        })),
+                        on_blur: None,
+                    },
+                )}
                 <button class="btn add-card-btn" type="button" title=move || if m.drafts.get().get(&lid).is_some_and(|text| !text.trim().is_empty()) { "Add task" } else { "Dictate a task" } on:click=move |_| {
                     let name = m.drafts.get().get(&lid).cloned().unwrap_or_default();
                     let images = m.draft_images.get().get(&lid).cloned().unwrap_or_default();
@@ -4551,6 +4580,13 @@ fn TaskCard(m: AppModel, t: &taskitty_model::Task, list_id: i64, position: i64) 
     // links inside are intercepted by the click handler below.
     let title_html = crate::markdown::render_rich_inline_named(&t.name, &crate::app::tk_names(&m));
     view! {
+        // Card 285: the date bucket's header is its own row above the first card of the
+        // bucket (not part of the card). measure_card_heights folds its height into this
+        // card's footprint so the windowed spacers stay exact.
+        {move || {
+            let label = group_head_now(&m, list_id, group_task_id);
+            if label.is_empty() { view! {}.into_any() } else { view! { <div class="card-group-head"><CalendarDays size=13 /><span>{label.clone()}</span></div> }.into_any() }
+        }}
         <div
 class=card_class
 class:colored=move || has_custom_color || (has_tag_strip && m.board.get().is_some_and(|board| board.color_cards_by_first_tag))
@@ -4605,10 +4641,6 @@ leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some
             }
         >
             {move || crate::app::cover_cached(m.clone(), snapshot.id).filter(|src| !src.is_empty()).map(|src| view! { <img class="card-cover" src=src alt="" /> }.into_any()).unwrap_or_else(|| view! {}.into_any())}
-            {move || {
-                let label = group_head_now(&m, list_id, group_task_id);
-                if label.is_empty() { view! {}.into_any() } else { view! { <div class="card-group-head">{label.clone()}</div> }.into_any() }
-            }}
             <div class="card-top"><div class="card-title" on:click=move |ev| { if !crate::app::handle_mention_click(&ev, m.clone()) && !crate::app::handle_tk_ref_click(&ev, m.clone()) { let _ = crate::app::handle_rich_link_click(&ev); } } inner_html=title_html></div><span class="drag-grip">{ "⠿" }</span>
                 <button class="context-menu task-context" title="Task options" on:click=move |ev| { stop_propagation(&ev); if m.task_context_menu.get_untracked().is_some_and(|ctx| ctx.task.id == snapshot.id) { crate::app::close_task_context(m); } else { open_task_context_menu(m, context_btn_seed.clone(), list_id, &ev); } }><EllipsisVertical size=17 /></button>
             </div>

@@ -121,9 +121,9 @@
         border-color: var(--line-strong);
     }
 
-    /* Selected filter chips keep dark text on the pale accent tint. */
+    /* Selected chips are solid accent fills (card 284); keep their text readable. */
     .chip.active {
-        color: var(--text);
+        color: var(--on-accent);
     }
 
     /* Selection/active backgrounds (.board-row hover/selected, .rail-btn

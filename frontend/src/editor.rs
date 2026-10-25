@@ -171,9 +171,10 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
     let t_members = t.clone();
     let t_tags = t.clone();
     let est_tags = t.tags.clone();
+    focus_editor_for_paste();
     view! {
         <div class="overlay" on:click=move |_| m.editing.set(None)>
-            <div class="editor" on:click=move |ev| ev.stop_propagation() on:paste=move |ev| {
+            <div class="editor" tabindex="-1" on:click=move |ev| ev.stop_propagation() on:paste=move |ev| {
                 // Pasting images anywhere in the editor attaches them to the card (card 89); a
                 // multi-image paste attaches every file and keeps existing attachments (card 122).
                 let files = crate::board::pasted_image_files(&ev);
@@ -1266,6 +1267,28 @@ fn todo_view(m: AppModel, td: &taskitty_model::Todo) -> AnyView {
         </label>
     }
     .into_any()
+}
+
+/// Focuses the freshly mounted editor root (next macrotask) unless focus is
+/// already inside it. Paste events go to the focused element, so without this
+/// Ctrl+V right after opening the editor reached `<body>` and skipped the
+/// editor's image-paste handler (card 286).
+fn focus_editor_for_paste() {
+    if let Some(window) = web_sys::window() {
+        let focus_window = window.clone();
+        let callback = Closure::once_into_js(move || {
+            let Some(doc) = focus_window.document() else { return };
+            let Ok(Some(editor)) = doc.query_selector(".overlay > .editor") else { return };
+            if doc.active_element().is_some_and(|active| editor.contains(Some(&active))) {
+                return;
+            }
+            if let Some(el) = editor.dyn_ref::<web_sys::HtmlElement>() {
+                let _ = el.focus();
+            }
+        });
+        let _ = window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0);
+    }
 }
 
 /// Auto-focuses a freshly mounted inline rename input (next macrotask). A

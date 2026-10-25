@@ -604,17 +604,25 @@
 /* Grouping header (task 276): the first card of a date bucket prints its bucket
  * label as a band above the title, so a grouped column reads as labelled blocks
  * rather than one undifferentiated run of cards. */
-.card .card-group-head {
-   display: flex;
-   align-items: center;
-   margin: 0 0 8px;
-   padding-bottom: 4px;
-   border-bottom: 1px solid color-mix(in srgb, var(--line-strong) 55%, transparent);
-   color: var(--muted);
-   font-size: 11px;
-   font-weight: 600;
-   letter-spacing: .03em;
-   pointer-events: none;
+/* Date-group header (card 285): its own row above the bucket's first card. Spacing
+   uses padding, never margin — card heights are measured with offsetHeight. */
+.cards > .card-group-head {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 4px 4px;
+    border-bottom: 1px solid color-mix(in srgb, var(--line-strong) 55%, transparent);
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    pointer-events: none;
+}
+.cards > .card-group-head svg {
+    flex: 0 0 auto;
+    color: var(--accent);
 }
 
 .card.done .card-title {
@@ -1437,6 +1445,11 @@
     border: 1px solid var(--line-strong);
     border-radius: 12px;
     box-shadow: 0 28px 80px rgba(0, 0, 0, .55);
+}
+
+/* The editor root takes focus on open so Ctrl+V reaches its paste handler (card 286). */
+.editor:focus {
+    outline: none;
 }
 
 .editor-head {

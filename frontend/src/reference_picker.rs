@@ -281,28 +281,59 @@ fn utf16_to_byte(text: &str, position: u32) -> usize {
     text.len()
 }
 
-fn insert_choice(value: RwSignal<String>, field_id: &'static str, matched: Match, choice: Choice) {
-    let current = value.get_untracked();
-    let Some(before) = current.get(..matched.start) else {
-        return;
+/// Which completions a picker field offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickerMode {
+    /// `@` members, `#tk:` references, and the `:` emoji chooser.
+    References,
+    /// Only the `:` emoji chooser — for plain names such as list titles (card 296).
+    EmojiOnly,
+}
+
+/// Optional handlers a caller attaches to the underlying field. `on_keydown`
+/// only sees keys the open picker did not consume (so Enter can still submit).
+#[derive(Clone, Copy, Default)]
+pub struct PickerHooks {
+    pub on_keydown: Option<Callback<web_sys::KeyboardEvent>>,
+    pub on_paste: Option<Callback<web_sys::ClipboardEvent>>,
+    pub on_blur: Option<Callback<()>>,
+}
+
+/// Current text and caret (as a byte offset) of a picker `<input>`/`<textarea>`.
+fn field_state(target: Option<web_sys::EventTarget>) -> Option<(String, usize)> {
+    let target = target?;
+    let (text, caret) = if let Some(field) = target.dyn_ref::<web_sys::HtmlTextAreaElement>() {
+        (field.value(), field.selection_start().ok().flatten())
+    } else {
+        let field = target.dyn_ref::<web_sys::HtmlInputElement>()?;
+        (field.value(), field.selection_start().ok().flatten())
     };
-    let Some(after) = current.get(matched.end..) else {
-        return;
+    let cursor = utf16_to_byte(&text, caret.unwrap_or_default());
+    Some((text, cursor))
+}
+
+fn insert_choice(current: String, set_value: Callback<String>, field_id: &str, matched: Match, choice: Choice) -> String {
+    let (Some(before), Some(after)) = (current.get(..matched.start), current.get(matched.end..)) else {
+        return current;
     };
     let next = format!("{before}{}{after}", choice.insert);
     let cursor = next[..before.len() + choice.insert.len()]
         .encode_utf16()
         .count() as u32;
-    value.set(next.clone());
-    if let Some(field) = web_sys::window()
+    set_value.run(next.clone());
+    let field = web_sys::window()
         .and_then(|w| w.document())
-        .and_then(|d| d.get_element_by_id(field_id))
-        .and_then(|e| e.dyn_into::<web_sys::HtmlTextAreaElement>().ok())
-    {
+        .and_then(|d| d.get_element_by_id(field_id));
+    if let Some(field) = field.as_ref().and_then(|e| e.dyn_ref::<web_sys::HtmlTextAreaElement>()) {
+        field.set_value(&next);
+        let _ = field.focus();
+        let _ = field.set_selection_range(cursor, cursor);
+    } else if let Some(field) = field.as_ref().and_then(|e| e.dyn_ref::<web_sys::HtmlInputElement>()) {
         field.set_value(&next);
         let _ = field.focus();
         let _ = field.set_selection_range(cursor, cursor);
     }
+    next
 }
 
 /// Textarea with an inline keyboard/mouse picker. `@` selects members; `#tk:`
@@ -317,54 +348,130 @@ pub fn reference_textarea(
     rows: u32,
     max_len: Option<u32>,
 ) -> impl IntoView {
+    picker_field(
+        m,
+        value.into(),
+        Callback::new(move |text| value.set(text)),
+        Some((rows, max_len)),
+        field_id.to_string(),
+        class,
+        placeholder.to_string(),
+        PickerMode::References,
+        PickerHooks::default(),
+    )
+}
+
+/// Single-line `<input>` with the same inline picker (cards 296, 297). The
+/// value is read from `value` and written through `set_value`, so callers can
+/// back it with keyed state such as per-list drafts.
+#[allow(clippy::too_many_arguments)]
+pub fn reference_input(
+    m: AppModel,
+    value: Signal<String>,
+    set_value: Callback<String>,
+    field_id: String,
+    class: &'static str,
+    placeholder: String,
+    mode: PickerMode,
+    hooks: PickerHooks,
+) -> impl IntoView {
+    picker_field(m, value, set_value, None, field_id, class, placeholder, mode, hooks)
+}
+
+/// Shared picker body: `multiline` holds `(rows, max_len)` for a textarea;
+/// `None` renders a single-line input.
+#[allow(clippy::too_many_arguments)]
+fn picker_field(
+    m: AppModel,
+    value: Signal<String>,
+    set_value: Callback<String>,
+    multiline: Option<(u32, Option<u32>)>,
+    field_id: String,
+    class: &'static str,
+    placeholder: String,
+    mode: PickerMode,
+    hooks: PickerHooks,
+) -> AnyView {
     let matched = RwSignal::new(None::<Match>);
     let selected = RwSignal::new(0usize);
-    view! {
-        <div class="tk-picker-wrap">
+    let id = StoredValue::new(field_id.clone());
+    let compute = move |text: &str, cursor: usize| match mode {
+        PickerMode::References => choices_for(text, cursor, &crate::app::tk_names(&m)),
+        PickerMode::EmojiOnly => emoji_match(text, cursor),
+    };
+    let refresh = move |target: Option<web_sys::EventTarget>| {
+        if let Some((text, cursor)) = field_state(target) {
+            matched.set(compute(&text, cursor));
+            selected.set(0);
+        }
+    };
+    // Picks a choice; a `#tk:kind:` choice immediately re-opens for its targets.
+    let pick = move |current: Match, choice: Choice| {
+        let next_cursor = current.start + choice.insert.len();
+        let next_kind = choice.insert.ends_with(':');
+        let next = insert_choice(value.get_untracked(), set_value, &id.read_value(), current, choice);
+        matched.set(if next_kind { compute(&next, next_cursor) } else { None });
+    };
+    let on_input = move |ev: web_sys::Event| {
+        if let Some((text, cursor)) = field_state(ev.target()) {
+            matched.set(compute(&text, cursor));
+            selected.set(0);
+            set_value.run(text);
+        }
+    };
+    let on_click = move |ev: web_sys::MouseEvent| refresh(ev.target());
+    let on_keyup = move |ev: web_sys::KeyboardEvent| {
+        if matches!(ev.key().as_str(), "ArrowLeft" | "ArrowRight" | "Home" | "End") {
+            refresh(ev.target());
+        }
+    };
+    let on_keydown = move |ev: web_sys::KeyboardEvent| {
+        let Some(current) = matched.get_untracked() else {
+            if let Some(handler) = hooks.on_keydown {
+                handler.run(ev);
+            }
+            return;
+        };
+        match ev.key().as_str() {
+            "ArrowDown" => { ev.prevent_default(); selected.set((selected.get_untracked() + 1) % current.choices.len()); },
+            "ArrowUp" => { ev.prevent_default(); selected.set((selected.get_untracked() + current.choices.len() - 1) % current.choices.len()); },
+            "Enter" | "Tab" => {
+                ev.prevent_default();
+                let choice = current.choices[selected.get_untracked()].clone();
+                pick(current, choice);
+            },
+            "Escape" => { ev.prevent_default(); ev.stop_propagation(); matched.set(None); },
+            _ => if let Some(handler) = hooks.on_keydown { handler.run(ev); },
+        }
+    };
+    let on_paste = move |ev: web_sys::ClipboardEvent| {
+        if let Some(handler) = hooks.on_paste {
+            handler.run(ev);
+        }
+    };
+    let on_blur = move |_: web_sys::FocusEvent| {
+        matched.set(None);
+        if let Some(handler) = hooks.on_blur {
+            handler.run(());
+        }
+    };
+    let field = match multiline {
+        Some((rows, max_len)) => view! {
             <textarea id=field_id class=class rows=rows maxlength=max_len.unwrap_or(100000) placeholder=placeholder
                 prop:value=move || value.get()
-                on:input=move |ev| {
-                    let Some(field) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlTextAreaElement>().ok()) else { return; };
-                    let text = field.value();
-                    let cursor = utf16_to_byte(&text, field.selection_start().ok().flatten().unwrap_or_default());
-                    matched.set(choices_for(&text, cursor, &crate::app::tk_names(&m)));
-                    selected.set(0);
-                    value.set(text);
-                }
-                on:click=move |ev| {
-                    let Some(field) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlTextAreaElement>().ok()) else { return; };
-                    let text = field.value();
-                    let cursor = utf16_to_byte(&text, field.selection_start().ok().flatten().unwrap_or_default());
-                    matched.set(choices_for(&text, cursor, &crate::app::tk_names(&m)));
-                    selected.set(0);
-                }
-                on:keyup=move |ev| {
-                    if !matches!(ev.key().as_str(), "ArrowLeft" | "ArrowRight" | "Home" | "End") { return; }
-                    let Some(field) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlTextAreaElement>().ok()) else { return; };
-                    let text = field.value();
-                    let cursor = utf16_to_byte(&text, field.selection_start().ok().flatten().unwrap_or_default());
-                    matched.set(choices_for(&text, cursor, &crate::app::tk_names(&m)));
-                    selected.set(0);
-                }
-                on:keydown=move |ev| {
-                    let Some(current) = matched.get_untracked() else { return; };
-                    match ev.key().as_str() {
-                        "ArrowDown" => { ev.prevent_default(); selected.set((selected.get_untracked() + 1) % current.choices.len()); },
-                        "ArrowUp" => { ev.prevent_default(); selected.set((selected.get_untracked() + current.choices.len() - 1) % current.choices.len()); },
-                        "Enter" | "Tab" => {
-                            ev.prevent_default();
-                            let choice = current.choices[selected.get_untracked()].clone();
-                            let next_cursor = current.start + choice.insert.len();
-                            let next_kind = choice.insert.ends_with(':');
-                            insert_choice(value, field_id, current.clone(), choice);
-                            matched.set(if next_kind { choices_for(&value.get_untracked(), next_cursor, &crate::app::tk_names(&m)) } else { None });
-                        },
-                        "Escape" => { ev.prevent_default(); matched.set(None); },
-                        _ => (),
-                    }
-                }
-                on:blur=move |_| matched.set(None)
+                on:input=on_input on:click=on_click on:keyup=on_keyup on:keydown=on_keydown on:paste=on_paste on:blur=on_blur
             ></textarea>
+        }.into_any(),
+        None => view! {
+            <input id=field_id class=class placeholder=placeholder autocomplete="off"
+                prop:value=move || value.get()
+                on:input=on_input on:click=on_click on:keyup=on_keyup on:keydown=on_keydown on:paste=on_paste on:blur=on_blur
+            />
+        }.into_any(),
+    };
+    view! {
+        <div class="tk-picker-wrap">
+            {field}
             {move || matched.get().map(|current| {
                 let is_emoji = current.emoji;
                 let aria_label = if is_emoji { "Emoji" } else { "Taskitty references" };
@@ -383,7 +490,7 @@ pub fn reference_textarea(
                             let code_text = if item_emoji { format!(":{}:", choice.label) } else { choice.insert.clone() };
                             view! { <button type="button" role="option" aria-selected=move || selected.get() == index class:active=move || selected.get() == index
                                 on:mousedown=move |ev| ev.prevent_default()
-                                on:click=move |_| { let next_cursor = span.start + picked.insert.len(); let next_kind = picked.insert.ends_with(':'); insert_choice(value, field_id, span.clone(), picked.clone()); matched.set(if next_kind { choices_for(&value.get_untracked(), next_cursor, &crate::app::tk_names(&m)) } else { None }); }>
+                                on:click=move |_| pick(span.clone(), picked.clone())>
                                 {if item_emoji { view! { <span class="tk-picker-glyph">{choice.insert.clone()}</span> }.into_any() } else if choice.insert.starts_with('@') { view! { <AtSign size=15 /> }.into_any() } else { view! { <Hash size=15 /> }.into_any() }}
                                 <span class="tk-picker-copy"><strong>{choice.label.clone()}</strong><small>{choice.detail.clone()}</small></span><code>{code_text}</code>
                             </button> }
@@ -393,6 +500,7 @@ pub fn reference_textarea(
             })}
         </div>
     }
+    .into_any()
 }
 
 #[cfg(test)]
