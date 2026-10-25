@@ -15743,8 +15743,35 @@ body::after {
   box-sizing: border-box;
   padding: 0 12px;
   white-space: nowrap;
+  transition: padding 0.28s ease;
 }
 
+.view-header {
+  interpolate-size: allow-keywords;
+}
+
+.view-header :is(.tb-label, .tb-full, .tb-short) {
+  display: inline-block;
+  overflow: hidden;
+  width: auto;
+  max-width: 14em;
+  vertical-align: bottom;
+  white-space: nowrap;
+  transition: width 0.28s ease, max-width 0.28s ease, opacity 0.2s ease, margin 0.28s ease;
+}
+
+.view-header .tb-short {
+  width: 0;
+  max-width: 0;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view-header .tb-btn,
+  .view-header :is(.tb-label, .tb-full, .tb-short) {
+    transition: none;
+  }
+}
 .view-header summary.tb-btn {
   list-style: none;
   cursor: pointer;
@@ -15770,7 +15797,6 @@ body::after {
   opacity: 0.7;
 }
 
-.tb-short,
 .vh-tools .tb-ovf-show,
 .tb-menu .tb-ovf-item,
 .tb-more {
@@ -15891,10 +15917,17 @@ body::after {
 @container viewhead (max-width: 1150px) {
   .view-header.view-header:not(.vh-mid, .vh-roomy) .tb-label,
   .view-header.view-header:not(.vh-mid, .vh-roomy) .tb-full {
-    display: none;
+    width: 0;
+    max-width: 0;
+    opacity: 0;
+  }
+  .view-header.view-header:not(.vh-mid, .vh-roomy) .tb-btn .tb-label {
+    margin-left: -7px;
   }
   .view-header.view-header:not(.vh-mid, .vh-roomy) .tb-short {
-    display: inline;
+    width: auto;
+    max-width: 4em;
+    opacity: 1;
   }
   .view-header.view-header:not(.vh-mid, .vh-roomy) .tb-btn {
     padding: 0 9px;
@@ -15906,10 +15939,17 @@ body::after {
 @container viewhead (max-width: 960px) {
   .view-header.view-header.vh-mid .tb-label,
   .view-header.view-header.vh-mid .tb-full {
-    display: none;
+    width: 0;
+    max-width: 0;
+    opacity: 0;
+  }
+  .view-header.view-header.vh-mid .tb-btn .tb-label {
+    margin-left: -7px;
   }
   .view-header.view-header.vh-mid .tb-short {
-    display: inline;
+    width: auto;
+    max-width: 4em;
+    opacity: 1;
   }
   .view-header.view-header.vh-mid .tb-btn {
     padding: 0 9px;
@@ -15918,10 +15958,17 @@ body::after {
 @container viewhead (max-width: 560px) {
   .view-header.view-header.vh-roomy .tb-label,
   .view-header.view-header.vh-roomy .tb-full {
-    display: none;
+    width: 0;
+    max-width: 0;
+    opacity: 0;
+  }
+  .view-header.view-header.vh-roomy .tb-btn .tb-label {
+    margin-left: -7px;
   }
   .view-header.view-header.vh-roomy .tb-short {
-    display: inline;
+    width: auto;
+    max-width: 4em;
+    opacity: 1;
   }
   .view-header.view-header.vh-roomy .tb-btn {
     padding: 0 9px;
