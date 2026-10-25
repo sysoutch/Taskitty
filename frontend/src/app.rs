@@ -2238,6 +2238,8 @@ pub enum TkRef {
     WorkspaceGroup(String),
     /// Resolved view key (see [`crate::markdown::resolve_view`]), e.g. `"calendar"`.
     View(String),
+    /// A rendered `@name` mention (`.tk-mention`), previewed on hover (card 252).
+    Member(i64),
 }
 
 /// Resolves a rendered Taskitty reference token (a `.tk-ref` anchor produced
@@ -2257,6 +2259,9 @@ where
 /// Resolves a rendered `#tk:` reference token from an `.tk-ref` anchor element —
 /// the shared core of [`tk_ref_from_event`] and the hover-preview handlers.
 pub fn tk_ref_from_element(anchor: &web_sys::Element) -> Option<TkRef> {
+    if anchor.class_list().contains("tk-mention") {
+        return anchor.get_attribute("data-member-id")?.parse().ok().map(TkRef::Member);
+    }
     let kind = anchor.get_attribute("data-tk-kind")?;
     match kind.as_str() {
         "workspace" => Some(TkRef::Workspace(
@@ -2351,6 +2356,7 @@ pub fn close_profile_overlay(m: AppModel) {
 /// view → switch to the named main view. Mirrors [`go_to_moved_list`] for the jump.
 pub async fn navigate_tk_ref(m: AppModel, ref_: TkRef) {
     match ref_ {
+        TkRef::Member(id) => open_profile_for_member(m, id),
         TkRef::Workspace(path) => switch_to_workspace(m, path).await,
         TkRef::WorkspaceGroup(key) => {
             // The key is a stable alias or a legacy numeric id; the group list is

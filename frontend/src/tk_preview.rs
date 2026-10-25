@@ -162,7 +162,7 @@ pub fn pointer_out(m: AppModel, ev: &web_sys::MouseEvent) {
     if let Some(node) = ev.related_target() {
         if let Ok(element) = node.dyn_into::<web_sys::Element>() {
             if element
-                .closest("a.tk-ref")
+                .closest("a.tk-ref, .tk-mention")
                 .ok()
                 .is_some_and(|anchor| anchor.is_some())
             {
@@ -196,7 +196,7 @@ fn tk_anchor_from_event(ev: &web_sys::MouseEvent) -> Option<web_sys::HtmlElement
         return None;
     };
     element
-        .closest("a.tk-ref")
+        .closest("a.tk-ref, .tk-mention")
         .ok()
         .flatten()
         .and_then(|anchor| anchor.dyn_into::<web_sys::HtmlElement>().ok())
@@ -289,6 +289,49 @@ async fn build_content(m: AppModel, ref_: TkRef) -> PreviewContent {
         TkRef::Workspace(path) => workspace_content(&m, &path),
         TkRef::WorkspaceGroup(key) => group_content(&m, &key),
         TkRef::View(key) => view_content(&key),
+        TkRef::Member(id) => member_content(&m, id),
+    }
+}
+
+/// Member mention preview (card 252): name, role, whether it is you, and the
+/// cards assigned to them on the open board.
+fn member_content(m: &AppModel, id: i64) -> PreviewContent {
+    let member = m.members.get_untracked().into_iter().find(|member| member.id == id);
+    let Some(member) = member else {
+        return PreviewContent {
+            kind_label: "Member",
+            title: format!("Member #{id}"),
+            badges: vec!["Not in this workspace".to_string()],
+            meta: None,
+            excerpt: None,
+            items: Vec::new(),
+            more_count: 0,
+        };
+    };
+    let assigned: Vec<String> = m
+        .board
+        .get_untracked()
+        .map(|board| {
+            board
+                .lists
+                .iter()
+                .flat_map(|list| list.tasks.iter().filter(|t| t.members.iter().any(|tm| tm.id == id)).map(move |t| format!("{} · {}", display_name(&t.name, "Untitled card"), list.name)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut badges = vec![format!("{} assigned on this board", assigned.len())];
+    if !member.name.is_empty() && member.name == m.my_member_name.get_untracked() {
+        badges.insert(0, "You".to_string());
+    }
+    let shown = assigned.len().min(MAX_ITEMS);
+    PreviewContent {
+        kind_label: "Member",
+        title: display_name(&member.name, "Unnamed member"),
+        badges,
+        meta: member.description.clone().filter(|d| !d.trim().is_empty()),
+        excerpt: None,
+        items: assigned.iter().take(shown).cloned().collect(),
+        more_count: (assigned.len() as i64).saturating_sub(shown as i64),
     }
 }
 

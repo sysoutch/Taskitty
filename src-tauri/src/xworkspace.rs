@@ -425,11 +425,7 @@ pub fn move_list(
     target_board_id: i64,
 ) -> Result<i64, rusqlite::Error> {
     // Validate both ends before touching anything.
-    let (name, has_color, color, hidden): (String, i64, Option<String>, i64) = src.query_row(
-        "SELECT name, hasColor, color, hidden FROM list WHERE id = ? AND deleted = 0",
-        params![list_id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-    )?;
+    src.query_row("SELECT id FROM list WHERE id = ? AND deleted = 0", params![list_id], |r| r.get::<_, i64>(0))?;
     dst.query_row(
         "SELECT id FROM board WHERE id = ? AND deleted = 0",
         params![target_board_id],
@@ -437,29 +433,44 @@ pub fn move_list(
     )?;
 
     let tx = dst.transaction()?;
-    let position: i64 = tx.query_row(
-        "SELECT COALESCE(MAX(position), -1) + 1 FROM list WHERE board_id = ? AND deleted = 0",
-        params![target_board_id],
-        |r| r.get(0),
-    )?;
-    tx.execute(
-        "INSERT INTO list (board_id, position, name, hasColor, color, hidden) VALUES (?, ?, ?, ?, ?, ?)",
-        params![target_board_id, position, name, has_color, color, hidden],
-    )?;
-    let new_list_id = tx.last_insert_rowid();
-
-    // Move all cards in their original order.
-    {
-        let mut s = src.prepare("SELECT id FROM card WHERE list_id = ? AND deleted = 0 ORDER BY position, rowid")?;
-        let ids = s.query_map(params![list_id], |r| r.get::<_, i64>(0))?;
-        for id in ids.collect::<Result<Vec<_>, _>>()? {
-            copy_card_into(&tx, src, id, new_list_id)?;
-        }
-    }
+    let new_list_id = copy_list_into(src, list_id, &tx, target_board_id)?;
     tx.commit()?;
 
     // The destination copy is durable now; drop the source list (cards cascade).
     mutate::remove_list(src, list_id)?;
+    Ok(new_list_id)
+}
+
+/// Copies a list and all of its cards (full fidelity, see [`copy_card_into`])
+/// to the end of `target_board_id`. `dst` must already be inside a
+/// transaction; it may be the same connection as `src` (a same-workspace copy):
+/// every source read is collected before the matching writes.
+pub fn copy_list_into(src: &Connection, list_id: i64, dst: &Connection, target_board_id: i64) -> Result<i64, rusqlite::Error> {
+    let (name, has_color, color, hidden): (String, i64, Option<String>, i64) = src.query_row(
+        "SELECT name, hasColor, color, hidden FROM list WHERE id = ? AND deleted = 0",
+        params![list_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+    let position: i64 = dst.query_row(
+        "SELECT COALESCE(MAX(position), -1) + 1 FROM list WHERE board_id = ? AND deleted = 0",
+        params![target_board_id],
+        |r| r.get(0),
+    )?;
+    dst.execute(
+        "INSERT INTO list (board_id, position, name, hasColor, color, hidden) VALUES (?, ?, ?, ?, ?, ?)",
+        params![target_board_id, position, name, has_color, color, hidden],
+    )?;
+    let new_list_id = dst.last_insert_rowid();
+
+    // All cards in their original order.
+    let ids: Vec<i64> = {
+        let mut s = src.prepare("SELECT id FROM card WHERE list_id = ? AND deleted = 0 ORDER BY position, rowid")?;
+        let ids = s.query_map(params![list_id], |r| r.get::<_, i64>(0))?;
+        ids.collect::<Result<Vec<_>, _>>()?
+    };
+    for id in ids {
+        copy_card_into(dst, src, id, new_list_id)?;
+    }
     Ok(new_list_id)
 }
 
@@ -486,6 +497,19 @@ struct BoardRow {
 /// rule target lists are remapped to the copied lists, and a rule whose target
 /// list was deleted in the source is disabled rather than left dangling.
 pub fn move_board(src: &Connection, board_id: i64, dst: &mut Connection) -> Result<i64, rusqlite::Error> {
+    let tx = dst.transaction()?;
+    let new_board_id = copy_board_into(src, board_id, &tx)?;
+    tx.commit()?;
+
+    // The destination copy is durable now; drop the source board (lists, cards and tags cascade).
+    mutate::remove_board(src, board_id)?;
+    Ok(new_board_id)
+}
+
+/// Copies a board with its tags, lists, members, cards and workflow rules into
+/// `dst` (already inside a transaction; may be the same connection as `src`
+/// for a same-workspace copy). Returns the new board id.
+pub fn copy_board_into(src: &Connection, board_id: i64, tx: &Connection) -> Result<i64, rusqlite::Error> {
     let b = src.query_row(
         "SELECT name, description, hasBackgroundColor, backgroundColor, backgroundImage, autoAssignSuggestedTags, \
                 colorCardsByFirstTag, moveCardOnMarkDone, moveCardOnMarkDoneToListId, moveCardOnMarkDoing, \
@@ -509,8 +533,6 @@ pub fn move_board(src: &Connection, board_id: i64, dst: &mut Connection) -> Resu
             })
         },
     )?;
-
-    let tx = dst.transaction()?;
 
     // New board at the end of the destination sidebar (workflow rules are set
     // below once the copied lists exist).
@@ -599,12 +621,45 @@ pub fn move_board(src: &Connection, board_id: i64, dst: &mut Connection) -> Resu
                 moveCardOnMarkOnHold = ?, moveCardOnMarkOnHoldToListId = ? WHERE id = ?",
         params![d_on, d_list, g_on, g_list, h_on, h_list, new_board_id],
     )?;
-
-    tx.commit()?;
-
-    // The destination copy is durable now; drop the source board (lists, cards and tags cascade).
-    mutate::remove_board(src, board_id)?;
     Ok(new_board_id)
+}
+
+/// Duplicates a list inside its own workspace (card 246), placed right after
+/// the original (or at the end of `target_board_id` when given) and named
+/// "<name> (copy)". Cards keep comments, checklists, attachments, tags and
+/// members. Returns the new list id.
+pub fn copy_list(conn: &mut Connection, list_id: i64, target_board_id: Option<i64>) -> Result<i64, rusqlite::Error> {
+    let (board_id, position, name): (i64, i64, String) = conn.query_row(
+        "SELECT board_id, position, name FROM list WHERE id = ? AND deleted = 0",
+        params![list_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let target = target_board_id.unwrap_or(board_id);
+    let tx = conn.transaction()?;
+    let new_id = copy_list_into(&tx, list_id, &tx, target)?;
+    tx.execute("UPDATE list SET name = ? WHERE id = ?", params![format!("{name} (copy)"), new_id])?;
+    if target == board_id {
+        // Slot the copy in directly after the original.
+        tx.execute(
+            "UPDATE list SET position = position + 1 WHERE board_id = ? AND deleted = 0 AND position > ? AND id != ?",
+            params![board_id, position, new_id],
+        )?;
+        tx.execute("UPDATE list SET position = ? WHERE id = ?", params![position + 1, new_id])?;
+    }
+    tx.commit()?;
+    Ok(new_id)
+}
+
+/// Duplicates a board inside its own workspace (card 246) as "<name> (copy)"
+/// at the end of the sidebar, with tags, lists, members, cards and workflow
+/// rules. Returns the new board id.
+pub fn copy_board(conn: &mut Connection, board_id: i64) -> Result<i64, rusqlite::Error> {
+    let name: Option<String> = conn.query_row("SELECT name FROM board WHERE id = ? AND deleted = 0", params![board_id], |r| r.get(0))?;
+    let tx = conn.transaction()?;
+    let new_id = copy_board_into(&tx, board_id, &tx)?;
+    tx.execute("UPDATE board SET name = ? WHERE id = ?", params![format!("{} (copy)", name.unwrap_or_default()), new_id])?;
+    tx.commit()?;
+    Ok(new_id)
 }
 
 #[cfg(test)]
@@ -888,6 +943,58 @@ mod tests {
             .unwrap();
         assert_eq!(lname, "A");
         assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn copy_list_duplicates_cards_after_the_original_and_keeps_tags() {
+        let db = open_db();
+        let (board_id, list_a, list_b, task_id) = seed(&db);
+        let new_list = db.with_conn(|c| copy_list(c, list_a, None)).unwrap();
+
+        db.with_conn(|c| {
+            // Source untouched; copy named "(copy)" and slotted right after A, B pushed down.
+            let pos = |id: i64| c.query_row("SELECT position FROM list WHERE id = ?", params![id], |r| r.get::<_, i64>(0)).unwrap();
+            assert_eq!(c.query_row("SELECT name FROM list WHERE id = ?", params![new_list], |r| r.get::<_, String>(0)).unwrap(), "A (copy)");
+            assert_eq!((pos(list_a), pos(new_list), pos(list_b)), (0, 1, 2));
+            assert_eq!(c.query_row("SELECT COUNT(*) FROM card WHERE id = ?", params![task_id], |r| r.get::<_, i64>(0)).unwrap(), 1);
+            let copy: i64 = c.query_row("SELECT id FROM card WHERE list_id = ?", params![new_list], |r| r.get(0)).unwrap();
+            assert_ne!(copy, task_id);
+            // Same board: the copied card reuses the existing tag instead of creating a duplicate.
+            assert_eq!(c.query_row("SELECT COUNT(*) FROM tag WHERE board_id = ?", params![board_id], |r| r.get::<_, i64>(0)).unwrap(), 1);
+            assert_eq!(c.query_row("SELECT COUNT(*) FROM card_tag WHERE card_id = ?", params![copy], |r| r.get::<_, i64>(0)).unwrap(), 1);
+            // Related rows came along; members are not duplicated workspace-wide.
+            assert_eq!(c.query_row("SELECT COUNT(*) FROM checklist WHERE card_id = ?", params![copy], |r| r.get::<_, i64>(0)).unwrap(), 1);
+            assert_eq!(c.query_row("SELECT COUNT(*) FROM comment WHERE card_id = ?", params![copy], |r| r.get::<_, i64>(0)).unwrap(), 1);
+            assert_eq!(c.query_row("SELECT COUNT(*) FROM member", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+            Ok::<(), rusqlite::Error>(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn copy_board_keeps_the_original_and_remaps_rules() {
+        let db = open_db();
+        let (board_id, _la, list_b, _task_id) = seed(&db);
+        db.with_conn(|c| c.execute("UPDATE board SET moveCardOnMarkDone = 1, moveCardOnMarkDoneToListId = ? WHERE id = ?", params![list_b, board_id]).map(|_| ())).unwrap();
+        let new_board = db.with_conn(|c| copy_board(c, board_id)).unwrap();
+
+        db.with_conn(|c| {
+            assert_eq!(c.query_row("SELECT COUNT(*) FROM board", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+            assert_eq!(c.query_row("SELECT name FROM board WHERE id = ?", params![new_board], |r| r.get::<_, String>(0)).unwrap(), "Src (copy)");
+            let (lists, cards, tags): (i64, i64, i64) = c.query_row(
+                "SELECT (SELECT COUNT(*) FROM list WHERE board_id = ?1),                         (SELECT COUNT(*) FROM card WHERE list_id IN (SELECT id FROM list WHERE board_id = ?1)),                         (SELECT COUNT(*) FROM tag WHERE board_id = ?1)",
+                params![new_board],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            ).unwrap();
+            assert_eq!((lists, cards, tags), (2, 1, 1));
+            let rule_list: i64 = c.query_row("SELECT moveCardOnMarkDoneToListId FROM board WHERE id = ?", params![new_board], |r| r.get(0)).unwrap();
+            assert_ne!(rule_list, list_b, "rule points at the copied list, not the original");
+            assert_eq!(c.query_row("SELECT board_id FROM list WHERE id = ?", params![rule_list], |r| r.get::<_, i64>(0)).unwrap(), new_board);
+            // Original board still intact.
+            assert_eq!(c.query_row("SELECT COUNT(*) FROM list WHERE board_id = ?", params![board_id], |r| r.get::<_, i64>(0)).unwrap(), 2);
+            Ok::<(), rusqlite::Error>(())
+        })
+        .unwrap();
     }
 
     #[test]

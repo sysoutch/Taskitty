@@ -2602,6 +2602,32 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
     }
 }
 
+/// Duplicates a list next to the original and reloads the board (card 246).
+async fn duplicate_list_flow(m: AppModel, list_id: i64) {
+    set_busy_status(m, "Duplicating list…");
+    match crate::ipc::copy_list(list_id).await {
+        Ok(_) => {
+            refresh_board(m).await;
+            set_status(m, "List duplicated");
+        }
+        Err(e) => set_error_status(m, format!("could not duplicate list: {e}")),
+    }
+}
+
+/// Duplicates the board and opens the copy (card 246).
+async fn duplicate_board_flow(m: AppModel, board_id: i64) {
+    set_busy_status(m, "Duplicating board…");
+    match crate::ipc::copy_board(board_id).await {
+        Ok(new_id) => {
+            let _ = refresh_boards(m).await;
+            // Same path as a sidebar click (saved filter, lazy load, view state).
+            crate::app::select_board(m, new_id);
+            set_status(m, "Board duplicated — now showing the copy");
+        }
+        Err(e) => set_error_status(m, format!("could not duplicate board: {e}")),
+    }
+}
+
 /// Card multi-select toggle (card 123); leaving select mode drops the selection.
 fn toggle_select_mode(m: AppModel) {
     m.select_mode.update(|open| *open = !*open);
@@ -4512,6 +4538,7 @@ pub fn SurfaceContextOverlay(m: AppModel) -> impl IntoView {
                                         <button type="button" on:click=move |_| { crate::app::close_surface_context(m); m.filter_panel_open.update(|open| *open = !*open); }><Star size=14 />{"Filter cards"}</button>
                                         <button type="button" on:click=move |_| { crate::app::close_surface_context(m); crate::header_tools::open_tool(".board-header .tb-workflow"); }><Play size=14 />{"Workflow routing"}</button>
                                         <button type="button" on:click=move |_| { crate::app::close_surface_context(m); crate::header_tools::open_tool(".board-header .tb-bulk"); }><Copy size=14 />{"Bulk list operations"}</button>
+                                        <button type="button" on:click=move |_| { crate::app::close_surface_context(m); let board_id = b.id; leptos::task::spawn_local(async move { duplicate_board_flow(m, board_id).await; }); }><Copy size=14 />{"Duplicate board"}</button>
                                         <div class="context-section">"Export"</div>
                                         <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(b.id, "board", "single", None, None, &m.card_filter.get_untracked()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&f.filename, &f.markdown).is_ok()) { set_status(m, "Markdown export download started"); } else { set_status(m, "could not start markdown download"); } }, Err(e) => set_status(m, format!("could not export board: {e}")) } }); }><FileText size=14 />{"Export markdown (board)"}</button>
                                         <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(b.id, "board", "lists", None, None, &m.card_filter.get_untracked()).await { Ok(files) => { if files.is_empty() { set_status(m, "no Markdown files to export"); } else { // Multi-file exports can pause on the browser's automatic-downloads permission prompt (desktop WebView2 / Chromium), so keep a visible hint up while the sequential download loop runs; the completion toast below replaces it.
@@ -4544,6 +4571,7 @@ pub fn SurfaceContextOverlay(m: AppModel) -> impl IntoView {
                                 <div class="context-section">"Color"</div>
                                 <div class="color-row">{list_swatches.iter().map(|(swatch_class, style, title, hex)| { let hex2 = hex.to_string(); view! { <button type="button" class=swatch_class.clone() style=style.clone() title=title.clone() on:click=move |_| { crate::app::close_surface_context(m); let value = hex2.clone(); leptos::task::spawn_local(async move { apply_list_color(m, list_id, true, value).await; }); }/> }}).collect::<Vec<_>>()}</div>
                                 <div class="color-row"><label class="color-custom"><input type="color" value=list_custom_value.clone() on:change=move |ev| { let hex = crate::app::event_target_value(&ev); if !hex.starts_with('#') || hex.len() != 7 { return; } crate::app::close_surface_context(m); leptos::task::spawn_local(async move { apply_list_color(m, list_id, true, hex).await }); }/><span>"Custom"</span></label>{if has_list_color { view! { <button type="button" on:click=move |_| { let keep = list_custom_value.clone(); crate::app::close_surface_context(m); leptos::task::spawn_local(async move { apply_list_color(m, list_id, false, keep).await }); }>{"No color"}</button> }.into_any() } else { view! {}.into_any() }}</div>
+                                <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { duplicate_list_flow(m, list_id).await; }); }><Copy size=14 />{"Duplicate list"}</button>
                                 <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { match crate::ipc::set_list_hidden(list_id, !column_is_hidden(&m, list_id)).await { Ok(()) => { refresh_board(m).await; }, Err(e) => set_status(m, format!("could not update list: {e}")) } }); }><Eye size=14 />{move || if column_is_hidden(&m, list_id) { "Show list" } else { "Hide list" }}</button>
                                 <button class="danger" type="button" on:click=move |_| { if confirm("Delete this list and all its cards?") { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { remove_list_flow(m, list_id).await; }); } }><Trash2 size=14 />{"Remove list"}</button>
                             </div>

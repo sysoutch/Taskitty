@@ -504,6 +504,16 @@ pub async fn delete_task(task_id: i64) -> Result<(), String> {
     }
     invoke::<()>("delete_task", one("taskId", serde_json::json!(task_id))).await
 }
+/// Duplicates a list right after the original (card 246); returns the new list id.
+pub async fn copy_list(list_id: i64) -> Result<i64, String> {
+    invoke("copy_list", one("listId", serde_json::json!(list_id))).await
+}
+
+/// Duplicates a board as "<name> (copy)" (card 246); returns the new board id.
+pub async fn copy_board(board_id: i64) -> Result<i64, String> {
+    invoke("copy_board", one("boardId", serde_json::json!(board_id))).await
+}
+
 pub async fn copy_task(task_id: i64) -> Result<i64, String> {
     invoke("copy_task", one("taskId", serde_json::json!(task_id))).await
 }

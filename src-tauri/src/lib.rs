@@ -559,6 +559,14 @@ fn delete_task(task_id: i64, state: State<'_, AppState>) -> Result<(), String> {
 }
 #[tauri::command]
 fn copy_task(task_id: i64, state: State<'_, AppState>) -> Result<i64, String> { with_db(&state, |conn| mutate::copy_task(conn, task_id)).map_err(|e| e.to_string()) }
+/// Duplicates a list (cards with checklists, comments, attachments, tags and
+/// members) right after the original (card 246). Returns the new list id.
+#[tauri::command]
+fn copy_list(list_id: i64, state: State<'_, AppState>) -> Result<i64, String> { with_db(&state, |conn| xworkspace::copy_list(conn, list_id, None)) }
+/// Duplicates a whole board (tags, lists, members, cards, workflow rules) as
+/// "<name> (copy)" (card 246). Returns the new board id.
+#[tauri::command]
+fn copy_board(board_id: i64, state: State<'_, AppState>) -> Result<i64, String> { with_db(&state, |conn| xworkspace::copy_board(conn, board_id)) }
 #[tauri::command]
 fn remove_all_checklists(task_id: i64, state: State<'_, AppState>) -> Result<usize, String> { with_db(&state, |conn| mutate::remove_all_checklists(conn, task_id)).map_err(|e| e.to_string()) }
 #[tauri::command]
@@ -2274,7 +2282,7 @@ pub fn run() {
             llm::test_voice_llm_provider, llm::interpret_voice_command,
             blog_credentials::blog_credential_status, blog_credentials::blog_saved_endpoint, blog_credentials::blog_save_endpoint, blog_credentials::load_blog_credentials, blog_credentials::save_blog_credentials, blog_credentials::publish_blog_post, blog_credentials::list_blog_posts,
             add_list, rename_list, remove_list, set_list_hidden, set_list_color, move_all_tasks, minimize_window, start_window_drag, toggle_window_maximized, window_is_maximized, close_window, open_external_url,
-            add_task, save_task, set_card_date, delete_task, copy_task, remove_all_checklists, remove_all_tags_from_card, set_task_hidden, toggle_done, toggle_doing, toggle_on_hold, toggle_released, move_task,
+            add_task, save_task, set_card_date, delete_task, copy_task, copy_list, copy_board, remove_all_checklists, remove_all_tags_from_card, set_task_hidden, toggle_done, toggle_doing, toggle_on_hold, toggle_released, move_task,
             card_attachments, card_cover, add_attachment, remove_attachment, migrate_attachments_to_filesystem, save_attachment_metadata, set_card_cover, task_comment_attachments, add_comment_attachment,
             list_media, upload_media, media_preview, remove_media,
             add_checklist, rename_checklist, remove_checklist,
