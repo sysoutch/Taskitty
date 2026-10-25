@@ -995,6 +995,20 @@
     background: color-mix(in srgb, var(--success) 13%, transparent);
 }
 
+/* Quieter cards: inactive quick actions recede until the card is hovered or
+   focused. Opacity only, so card heights (and the windowed spacers) stay put. */
+.card-quick-actions button:not(.active) {
+    opacity: .4;
+    transition: opacity .15s ease;
+}
+.card:hover .card-quick-actions button,
+.card:focus-within .card-quick-actions button {
+    opacity: 1;
+}
+@media (hover: none) {
+    .card-quick-actions button:not(.active) { opacity: 1; }
+}
+
 .add-task {
     flex: 0 0 auto;
     display: flex;

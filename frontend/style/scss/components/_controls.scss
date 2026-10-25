@@ -112,6 +112,16 @@ select:focus {
     display: none;
 }
 
+// Same for list column headers: idle, the hidden rename/search/delete/options
+// buttons used to reserve ~100px and truncate titles like "Under Review".
+// They return on hover and while keyboard focus is inside the header.
+.list-head:not(:hover):not(:focus-within) .icon-btn {
+    display: none;
+}
+.list-head:focus-within .icon-btn {
+    opacity: 1;
+}
+
 input.rename {
     min-width: 0;
     padding: 4px 7px;

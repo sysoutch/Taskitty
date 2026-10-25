@@ -1247,6 +1247,14 @@ select:focus {
   display: none;
 }
 
+.list-head:not(:hover):not(:focus-within) .icon-btn {
+  display: none;
+}
+
+.list-head:focus-within .icon-btn {
+  opacity: 1;
+}
+
 input.rename {
   min-width: 0;
   padding: 4px 7px;
@@ -2435,6 +2443,23 @@ input.rename {
   background: color-mix(in srgb, var(--success) 13%, transparent);
 }
 
+/* Quieter cards: inactive quick actions recede until the card is hovered or
+   focused. Opacity only, so card heights (and the windowed spacers) stay put. */
+.card-quick-actions button:not(.active) {
+  opacity: 0.4;
+  transition: opacity 0.15s ease;
+}
+
+.card:hover .card-quick-actions button,
+.card:focus-within .card-quick-actions button {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .card-quick-actions button:not(.active) {
+    opacity: 1;
+  }
+}
 .add-task {
   flex: 0 0 auto;
   display: flex;
@@ -5716,10 +5741,6 @@ textarea {
   accent-color: var(--accent);
 }
 
-.filter-clear {
-  align-self: flex-end;
-}
-
 .filter-panel .chips {
   gap: 7px;
 }
@@ -5736,24 +5757,273 @@ textarea {
   outline-offset: 2px;
 }
 
-.filter-panel .filter-hidden {
-  margin-top: 0;
-  padding: 12px 16px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
+.filter-panel:focus {
+  outline: none;
 }
 
-.filter-panel .filter-save-actions {
-  justify-content: flex-end;
+/* Filter panel UX pass: tab badges, active-filter summary, search box, labelled
+   sub-rows, hide-hidden switch and a fixed footer. */
+.filter-tab-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.filter-summary {
+  display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
+  align-items: center;
+  gap: 6px;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface-raised));
+}
+
+.filter-summary.empty {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 240px;
+  min-height: 26px;
+  padding: 2px 6px 2px 9px;
+  border: 1px solid color-mix(in srgb, var(--chip-color, var(--accent)) 55%, var(--line));
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--chip-color, var(--accent)) 14%, var(--surface));
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.filter-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-pill svg:first-child {
+  flex: 0 0 auto;
+  color: var(--chip-color, var(--accent));
+}
+
+.filter-pill svg:last-child {
+  flex: 0 0 auto;
+  opacity: 0.55;
+}
+
+.filter-pill:hover {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+}
+
+.filter-pill:hover svg:last-child {
+  opacity: 1;
+  color: var(--danger);
+}
+
+.filter-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.filter-search-box > svg {
+  position: absolute;
+  left: 12px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.filter-search-box .search-input {
+  padding-left: 38px;
+  padding-right: 38px;
+}
+
+.filter-search-box .filter-search-clear {
+  position: absolute;
+  right: 6px;
+}
+
+.filter-subrow {
+  display: grid;
+  grid-template-columns: 74px 1fr;
+  align-items: start;
+  gap: 10px;
+}
+
+.filter-sublabel {
+  padding-top: 7px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
 }
 
 @media (max-width: 580px) {
-  .filter-panel-head, .filter-section-tabs, .filter-panel-body {
+  .filter-subrow {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .filter-sublabel {
+    padding-top: 0;
+  }
+}
+.filter-panel .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chip-dot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--chip-color);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+.chip.active .chip-dot {
+  box-shadow: 0 0 0 2px var(--on-accent);
+}
+
+.filter-panel .filter-hidden {
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.filter-hidden-copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+}
+
+.filter-hidden-copy > span {
+  display: grid;
+  gap: 2px;
+}
+
+.filter-hidden-copy strong {
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.filter-hidden-copy small {
+  font-size: 11.5px;
+}
+
+.filter-panel input.filter-switch {
+  appearance: none;
+  position: relative;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 22px;
+  margin: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--text) 12%, var(--surface));
+  cursor: pointer;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.filter-panel input.filter-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: transform 0.18s ease;
+}
+
+.filter-panel input.filter-switch:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.filter-panel input.filter-switch:checked::after {
+  transform: translateX(16px);
+}
+
+.filter-panel input.filter-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.filter-panel-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+
+.filter-panel-foot .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.filter-panel-foot .filter-clear:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.filter-foot-spacer {
+  flex: 1;
+}
+
+.group-direction {
+  gap: 6px;
+}
+
+/* Filter toolbar button: count pill instead of "· n". */
+.filter-anchor > .btn:has(.filter-count) {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.filter-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  margin-left: 2px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+@media (max-width: 580px) {
+  .filter-panel-head, .filter-section-tabs, .filter-summary, .filter-panel-body, .filter-panel-foot {
     padding-right: 14px;
     padding-left: 14px;
   }
