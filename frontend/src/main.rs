@@ -13,6 +13,7 @@ mod calendar;
 mod comments;
 mod editor;
 mod flowchart;
+mod header_tools;
 pub mod ipc;
 mod markdown;
 mod milestones;

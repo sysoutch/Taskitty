@@ -67,9 +67,9 @@ pub fn MindMapArea(m: crate::app::AppModel) -> impl IntoView {
 
     view! {
         <main class="mind-map-view">
-            <header class="diagram-toolbar mind-map-head view-header">
+            <header class="diagram-toolbar mind-map-head view-header vh-roomy">
                 <div><span class="eyebrow">"VISUAL THINKING SPACE"</span><h2>"Mind map"</h2><p class="muted">"Connect loose ideas, inspect their detail, and shape the next useful action."</p></div>
-                <div class="diagram-actions"><span class="diagram-count">{move || format!("{} thoughts", thoughts.get().len())}</span><button class="btn primary" type="button" on:click=move |_| add_thought(m.clone(), thoughts, selected, set_dirty)><Plus size=16 />"Add thought"</button></div>
+                <div class="diagram-actions vh-tools"><span class="diagram-count vh-meta">{move || format!("{} thoughts", thoughts.get().len())}</span><button class="btn primary tb-btn" type="button" title="Add thought" aria-label="Add thought" on:click=move |_| add_thought(m.clone(), thoughts, selected, set_dirty)><Plus size=16 /><span class="tb-label">"Add thought"</span></button></div>
             </header>
 
             <div class="mind-workspace">

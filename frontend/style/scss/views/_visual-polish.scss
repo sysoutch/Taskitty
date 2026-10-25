@@ -1297,7 +1297,7 @@
   --metric-color: #a78bfa;
 }
 
-.ms-head .new-list {
+.ms-head .ms-tools {
   padding: 4px;
   border: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
   border-radius: 10px;
@@ -1305,12 +1305,12 @@
   box-shadow: 0 10px 26px rgba(0, 0, 0, .13);
 }
 
-.ms-head .new-list input {
+.ms-head .ms-tools input {
   border-color: transparent;
   background: transparent;
 }
 
-.ms-head .new-list input:focus {
+.ms-head .ms-tools input:focus {
   border-color: var(--accent);
   background: var(--surface);
 }

@@ -8,12 +8,8 @@
     background: var(--shell);
 }
 
-.board-header {
-    flex-wrap: wrap;
-}
-
 .board-title-block {
-    min-width: 220px;
+    min-width: 0;
 }
 
 .board-title-row {
@@ -1628,10 +1624,6 @@ textarea {
 
     /* The sidebar is the navigation anchor: preserve its 252px width and let the board keep using
        its own horizontal scroller without hiding list-local controls. */
-    .board-summary {
-        display: none;
-    }
-
     .new-list {
         width: 280px;
     }

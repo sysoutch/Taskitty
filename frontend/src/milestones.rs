@@ -9,6 +9,7 @@
 //! one-click "mark done" affordance (delivery health).
 
 use leptos::prelude::*;
+use lucide_leptos::{Download, Plus};
 use serde::Deserialize;
 use taskitty_model::{Milestone, MilestoneCategory, TemplateCategory};
 
@@ -86,23 +87,24 @@ pub fn MilestonesArea(m: AppModel) -> impl IntoView {
 
     view! {
         <main class="board ms">
-            <header class="ms-head view-header">
+            <header class="ms-head view-header vh-roomy">
                 <div>
                     <span class="ms-kicker">"DELIVERY MAP"</span>
                     <h2>Milestones</h2>
                     <p>Track what you are shipping and when.</p>
                 </div>
-                <div class="new-list">
-                    <button class="btn quiet" type="button" title="Import a default milestone template" on:click=move |_| {
+                <div class="vh-tools ms-tools" role="toolbar" aria-label="Milestone tools">
+                    <button class="btn quiet tb-btn tb-ovf" type="button" title="Import a default milestone template" aria-label="Import defaults" on:click=move |_| {
                             dialog.set(Some(MsDialog::ImportTemplate));
-                        }>{"Import defaults…"}</button>
+                        }><Download size=15 /><span class="tb-label">"Import defaults…"</span></button>
+                    <span class="tb-sep tb-ovf" aria-hidden="true"></span>
                     <input
                         class="text"
                         placeholder="Category name…"
                         prop:value=move || new_cat.get()
                         on:input=move |ev| new_cat.set(event_target_value(&ev))
                     />
-                    <button class="btn primary" type="button" on:click=move |_| {
+                    <button class="btn primary tb-btn" type="button" title="Add category" aria-label="Add category" on:click=move |_| {
                             let m2 = m.clone();
                             let name = new_cat.get().trim().to_string();
                             if name.is_empty() {
@@ -110,7 +112,11 @@ pub fn MilestonesArea(m: AppModel) -> impl IntoView {
                             }
                             new_cat.set(String::new());
                             leptos::task::spawn_local(async move { add_category_flow(m2, name).await });
-                        }>Add category</button>
+                        }><Plus size=15 /><span class="tb-label">"Add category"</span></button>
+                    {crate::header_tools::more_menu(view! {
+                        {crate::header_tools::menu_item(view! { <Download size=16 /> }.into_any(), "Import defaults", "Start from a milestone template", "tb-ovf-item", None,
+                            move |_| dialog.set(Some(MsDialog::ImportTemplate)))}
+                    }.into_any(), false)}
                 </div>
             </header>
 

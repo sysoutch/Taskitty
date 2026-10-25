@@ -748,9 +748,9 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
 
     view! {
         <div class="ws-view">
-            <header class="ws-head view-header">
+            <header class="ws-head view-header vh-roomy">
                 <div><span class="eyebrow">Data</span><h2>Workspaces</h2><p>A workspace is one Taskitty database file. Switching it changes every board, milestone and member you see.</p></div>
-                <button class="btn" type="button" title="Open settings for the active workspace" on:click=move |_| {
+                <button class="btn tb-btn" type="button" title="Open settings for the active workspace" aria-label="Workspace settings" on:click=move |_| {
                     let version = workspace_version;
                     leptos::task::spawn_local(async move {
                         match ipc::workspace_version().await {
@@ -758,7 +758,7 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
                             Err(error) => app::set_status(m, format!("could not load workspace settings: {error}")),
                         }
                     });
-                }><Pencil size=15 />"Workspace settings"</button>
+                }><Pencil size=15 /><span class="tb-label">"Workspace settings"</span></button>
             </header>
 
             {move || if version_open.get() {

@@ -192,7 +192,7 @@ pub fn OutlookArea(m: AppModel) -> impl IntoView {
     let refresh_tasks = set_tasks;
 
     view! { <main class="board outlook">
-        <header class="outlook-head view-header"><div><span class="outlook-kicker">"WORKLOAD FORECAST"</span><h2>"Project Outlook"</h2><p>"Forecast the remaining work from duration tags and your work schedule."</p></div><button class="btn quiet" type="button" on:click=move |_| { let m = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::get_outlook_tasks().await { Ok(rows) => { refresh_tasks.set(rows); loaded.set(true); }, Err(error) => set_status(m, format!("failed to refresh Project Outlook: {error}")) } }); }>{"Refresh"}</button></header>
+        <header class="outlook-head view-header vh-roomy"><div><span class="outlook-kicker">"WORKLOAD FORECAST"</span><h2>"Project Outlook"</h2><p>"Forecast the remaining work from duration tags and your work schedule."</p></div><button class="btn quiet tb-btn" type="button" title="Reload the forecast" aria-label="Refresh" on:click=move |_| { let m = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::get_outlook_tasks().await { Ok(rows) => { refresh_tasks.set(rows); loaded.set(true); }, Err(error) => set_status(m, format!("failed to refresh Project Outlook: {error}")) } }); }><lucide_leptos::RefreshCw size=15 /><span class="tb-label">"Refresh"</span></button></header>
         {move || { if !loaded.get() { return view! { <p class="muted outlook-loading">"Loading workspace forecast…"</p> }.into_any(); }
             let rows = tasks.get();
             let mut boards = rows.iter().map(|task| task.board_name.clone()).collect::<Vec<_>>(); boards.sort(); boards.dedup();

@@ -471,7 +471,9 @@ body {
 }
 
 body {
-    min-width: 820px;
+    // Matches the Tauri window minimum (tauri.conf.json minWidth); a wider body
+    // clipped the right edge of every view at the smallest window size.
+    min-width: 800px;
     overflow: hidden;
     color: var(--text);
     background: var(--shell);

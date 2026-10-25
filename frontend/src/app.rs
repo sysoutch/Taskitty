@@ -3269,6 +3269,8 @@ fn sidekitty_src() -> String {
 // ---------------------------------------------------------------------------
 
 pub fn App() -> impl IntoView {
+    // View-header tool popovers close on an outside click or Escape.
+    crate::header_tools::install_dismiss_handlers();
     // Theme is browser-shell state: do not put it in the Unity-compatible
     // workspace database. Applying it on `<html>` also makes the selection
     // reliable when a view is rebuilt and lets browser-native controls inherit

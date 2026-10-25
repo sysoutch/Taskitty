@@ -13,7 +13,7 @@
 use std::sync::{Arc, Mutex};
 
 use leptos::prelude::*;
-use lucide_leptos::{Download, Import};
+use lucide_leptos::{Download, Import, Plus};
 use wasm_bindgen::{closure::Closure, JsCast};
 
 use crate::app::{confirm, event_target_value, set_error_status, set_status, AppModel};
@@ -677,9 +677,9 @@ pub fn NotesArea(m: AppModel) -> impl IntoView {
     let timer_save = Arc::clone(&timer_handle);
     view! {
         <main class="board notes-view">
-            <header class="notes-head view-header">
+            <header class="notes-head view-header vh-roomy">
                 <div><span class="notes-kicker">"WORKSPACE NOTEBOOK"</span><h2>"Notes"</h2><p>"Free-form workspace notes, stored in the compatible Taskitty database."</p></div>
-                <button class="btn primary" type="button" on:click=move |_| { flush_pending(m, selected, title, content, saved_title, saved_content, saving, &timer_new); selected.set(None); title.set(String::new()); content.set(String::new()); *lock(&pending_new) = None; }>"New note"</button>
+                <button class="btn primary tb-btn" type="button" title="New note" aria-label="New note" on:click=move |_| { flush_pending(m, selected, title, content, saved_title, saved_content, saving, &timer_new); selected.set(None); title.set(String::new()); content.set(String::new()); *lock(&pending_new) = None; }><Plus size=15 /><span class="tb-label">"New note"</span></button>
             </header>
             <div class="notes-layout">
                 <section class="note-editor">

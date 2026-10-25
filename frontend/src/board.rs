@@ -14,7 +14,7 @@ use either_of::Either;
 use js_sys::{Array, Float32Array, Function, Object, Promise, Reflect};
 use leptos::prelude::*;
 use lucide_leptos::{
-    ArrowDownWideNarrow, ArrowUpNarrowWide, BookmarkPlus, BookmarkX, EyeOff, Milestone, Package,
+    ArrowRightLeft, ListPlus, Route, Settings2, ArrowDownWideNarrow, ArrowUpNarrowWide, BookmarkPlus, BookmarkX, EyeOff, Milestone, Package,
     RotateCcw, Tag as TagIcon, UserRound, Check, Copy, Download, EllipsisVertical, Eye, FileText, GitMerge, ListX, MessageSquare, Mic,
     CalendarDays, Maximize, Minimize, Pause, Play, Plus, Search, Send, SlidersHorizontal,
     SquareCheckBig, Star, Tags, Trash2, Users, X,
@@ -103,62 +103,6 @@ fn context_target_is_editable(ev: &web_sys::MouseEvent) -> bool {
 /// carrying the task color section) extend past it, leaving its lower items unreachable. After
 /// layout on the next frame — once the popover has its final height — re-anchor it upward so its
 /// bottom edge stays 8px above the viewport's bottom edge.
-/// Board header tools (Workflow routing / Bulk list operations): only one popover
-/// is open at a time, and an opened popover is nudged back inside the window.
-/// `name="board-tools"` already makes the `<details>` exclusive in current
-/// WebViews; closing siblings here keeps older engines in line too.
-fn board_tool_toggled(ev: web_sys::Event) {
-    let Some(details) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else {
-        return;
-    };
-    if !details.has_attribute("open") {
-        return;
-    }
-    if let Some(Ok(others)) = details.parent_element().map(|tools| tools.query_selector_all("details[open]")) {
-        for i in 0..others.length() {
-            if let Some(other) = others.item(i).and_then(|n| n.dyn_into::<web_sys::Element>().ok()) {
-                if other != details {
-                    let _ = other.remove_attribute("open");
-                }
-            }
-        }
-    }
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let frame_window = window.clone();
-    let frame = Closure::once(move |_ts: f64| {
-        let Ok(Some(popover)) = details.query_selector(".workflow-popover") else {
-            return;
-        };
-        let Ok(html) = popover.dyn_into::<web_sys::HtmlElement>() else {
-            return;
-        };
-        let style = html.style();
-        let _ = style.remove_property("transform");
-        let rect = html.get_bounding_client_rect();
-        // The visible width, not innerWidth: below the app's minimum width the
-        // layout is wider than the window and innerWidth reports the layout.
-        let viewport_width = frame_window
-            .document()
-            .and_then(|d| d.document_element())
-            .map(|el| f64::from(el.client_width()))
-            .unwrap_or(0.0);
-        let shift = if rect.left() < 8.0 {
-            8.0 - rect.left()
-        } else if rect.right() > viewport_width - 8.0 {
-            (viewport_width - 8.0 - rect.right()).max(8.0 - rect.left())
-        } else {
-            0.0
-        };
-        if shift != 0.0 {
-            let _ = style.set_property("transform", &format!("translateX({shift:.0}px)"));
-        }
-    });
-    let _ = window.request_animation_frame(frame.as_ref().unchecked_ref());
-    frame.forget();
-}
-
 fn clamp_context_menu_to_viewport(menu: &web_sys::Element, x: f64, y: f64) {
     let Some(window) = web_sys::window() else {
         return;
@@ -2565,40 +2509,29 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
         <header class="board-header view-header" on:contextmenu=move |ev| open_surface_context_menu(m, crate::app::SurfaceContextMenu::Board { x: ev.client_x() as f64, y: ev.client_y() as f64 }, &ev)>
             <div class="board-title-block">
                 <span class="eyebrow">"PROJECT BOARD"</span>
-                <div class="board-title-row"><h2>{b.name.clone()}</h2><button class="star-btn" title="Favourite board" aria-label="Favourite board"><Star size=18 /></button></div>
+                <div class="board-title-row"><h2 title=b.name.clone()>{b.name.clone()}</h2><button class="star-btn" title="Favourite board" aria-label="Favourite board"><Star size=18 /></button>
+                    <div class="board-summary vh-meta"><span>{format!("{} lists", b.lists.len())}</span><span>{format!("{task_total} tasks")}</span></div></div>
                 <p>{description}</p>
             </div>
-            <div class="board-summary"><span>{format!("{} lists", b.lists.len())}</span><span>{format!("{task_total} tasks")}</span></div>
-            <div class="board-actions">
+            // One toolbar row that never wraps: labels collapse to icons, then Select,
+            // Workflow, Bulk and the new-list field move into the More menu (see header_tools).
+            <div class="vh-tools board-toolbar" role="toolbar" aria-label="Board tools">
     {move || {
-        // Per-call clones: nested move closures below capture these locals instead of
-        // the closure's captured Board values — moving a captured value on every call
-        // would make this reactive block FnOnce.
+        // Per-call clone: the nested filter-panel closure captures this local
+        // instead of moving the captured Board on every call.
         let panel_board = panel_board.clone();
         view! {
-                <button class="board-options-trigger" title="Board options" aria-label="Board options" on:click=move |ev| { stop_propagation(&ev); open_surface_context_menu(m, crate::app::SurfaceContextMenu::Board { x: ev.client_x() as f64, y: ev.client_y() as f64 }, &ev) }><EllipsisVertical size=18 /></button>
                 <div class="filter-anchor">
                     <button
-                        class="btn quiet"
+                        class="btn quiet tb-btn"
                         title="Card filters"
+                        aria-label="Card filters"
                         type="button"
                         on:click=move |_| m.filter_panel_open.update(|open| *open = !*open)
-                    ><SlidersHorizontal size=15 />{ "Filter".to_string() }{move || {
+                    ><SlidersHorizontal size=15 /><span class="tb-label">"Filter"</span>{move || {
                         let n = m.card_filter.get().active_count();
                         (n > 0).then(|| view! { <span class="filter-count" aria-label=format!("{n} active filters")>{n}</span> })
                     }}</button>
-                    // Card multi-select toggle (card 123): while active, card clicks
-                    // select instead of opening the editor; the combine bar acts on them.
-                    <button
-                        class="btn quiet"
-                        class:select-active=move || m.select_mode.get()
-                        title="Select multiple cards to combine them into one"
-                        type="button"
-                        on:click=move |_| {
-                            m.select_mode.update(|open| *open = !*open);
-                            if !m.select_mode.get() { m.selected_task_ids.set(Vec::new()); }
-                        }
-                    ><SquareCheckBig size={14} />{"Select"}</button>
                     // Overlay popover: a transparent full-window backdrop closes on
                     // click, the panel itself floats above the lists (z-index below
                     // the editor overlay).
@@ -2615,7 +2548,23 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
                         }
                     }}
                 </div>
-                <div class="new-list">
+        }.into_any()
+    }}
+                // Card multi-select toggle (card 123): while active, card clicks
+                // select instead of opening the editor; the combine bar acts on them.
+                <button
+                    class="btn quiet tb-btn tb-ovf"
+                    class:select-active=move || m.select_mode.get()
+                    title="Select multiple cards to combine them into one"
+                    aria-label="Select cards"
+                    type="button"
+                    on:click=move |_| toggle_select_mode(m)
+                ><SquareCheckBig size={15} /><span class="tb-label">"Select"</span></button>
+                <span class="tb-sep tb-ovf" aria-hidden="true"></span>
+                {WorkflowRules(m, b.clone())}
+                {BulkOperations(m, b.clone())}
+                <span class="tb-sep tb-ovf" aria-hidden="true"></span>
+                <div class="new-list tb-ovf">
                     {crate::reference_picker::reference_input(
                         m,
                         m.new_list_text.into(),
@@ -2624,28 +2573,80 @@ fn board_header(m: AppModel, b: Board) -> impl IntoView {
                         "text",
                         "List name…".to_string(),
                         crate::reference_picker::PickerMode::EmojiOnly,
-                        crate::reference_picker::PickerHooks::default(),
+                        crate::reference_picker::PickerHooks {
+                            on_keydown: Some(Callback::new(move |ev: web_sys::KeyboardEvent| if ev.key() == "Enter" { submit_header_new_list(m, bid); })),
+                            ..Default::default()
+                        },
                     )}
-                    <button class="btn primary" type="button" on:click=move |_| {
-                        let m2 = m.clone();
-                        let name = m.new_list_text.get().trim().to_string();
-                        if name.is_empty() {
-                            return;
-                        }
-                        m.new_list_text.set(String::new());
-                        leptos::task::spawn_local(async move { add_list_flow(m2, bid, name).await });
-                    }><span>+</span> Add list</button>
+                    <button class="btn primary tb-btn" type="button" title="Add list" aria-label="Add list" on:click=move |_| submit_header_new_list(m, bid)><Plus size=15 /><span class="tb-label">"Add list"</span></button>
                 </div>
-                {if show_tag_preset { TagPreset(m, bid).into_any() } else { view! {}.into_any() }}
-            }.into_any()
-    }}
-            </div>
-            <div class="board-action-tools">
-                {WorkflowRules(m, b.clone())}
-                {BulkOperations(m, b.clone())}
+                // Compact stand-in for the field: jumps to the "New list" column.
+                <button class="btn primary tb-btn tb-ovf-show" type="button" title="New list" aria-label="New list" on:click=move |_| open_quick_new_list(m)><ListPlus size=16 /></button>
+                {crate::header_tools::more_menu(view! {
+                    {crate::header_tools::menu_item(view! { <SquareCheckBig size=16 /> }.into_any(), "Select cards", "Pick several cards to combine", "tb-ovf-item",
+                        Some(view! { {move || m.select_mode.get().then(|| view! { <span class="tb-menu-check"><Check size=15 /></span> })} }.into_any()),
+                        move |_| toggle_select_mode(m))}
+                    {crate::header_tools::menu_item(view! { <Route size=16 /> }.into_any(), "Workflow routing", "Auto-move cards when their state changes", "tb-ovf-item", None,
+                        |_| crate::header_tools::open_tool(".board-header .tb-workflow"))}
+                    {crate::header_tools::menu_item(view! { <ArrowRightLeft size=16 /> }.into_any(), "Bulk list operations", "Move every task or hide lists", "tb-ovf-item", None,
+                        |_| crate::header_tools::open_tool(".board-header .tb-bulk"))}
+                    {crate::header_tools::menu_item(view! { <ListPlus size=16 /> }.into_any(), "New list", "Add a column at the end of the board", "tb-ovf-item", None,
+                        move |_| open_quick_new_list(m))}
+                    {if show_tag_preset { view! { <div class="tb-menu-extra">{TagPreset(m, bid)}</div> }.into_any() } else { view! {}.into_any() }}
+                    <hr class="tb-menu-sep tb-ovf-item" />
+                    {crate::header_tools::menu_item(view! { <Settings2 size=16 /> }.into_any(), "Board options", "Rename, colours, export and more", "", None,
+                        move |ev| open_surface_context_menu(m, crate::app::SurfaceContextMenu::Board { x: ev.client_x() as f64, y: ev.client_y() as f64 }, &ev))}
+                }.into_any(), true)}
             </div>
         </header>
     }
+}
+
+/// Card multi-select toggle (card 123); leaving select mode drops the selection.
+fn toggle_select_mode(m: AppModel) {
+    m.select_mode.update(|open| *open = !*open);
+    if !m.select_mode.get_untracked() {
+        m.selected_task_ids.set(Vec::new());
+    }
+}
+
+/// Adds a list from the header's "List name…" field.
+fn submit_header_new_list(m: AppModel, board_id: i64) {
+    let name = m.new_list_text.get_untracked().trim().to_string();
+    if name.is_empty() {
+        return;
+    }
+    m.new_list_text.set(String::new());
+    leptos::task::spawn_local(async move { add_list_flow(m, board_id, name).await });
+}
+
+/// Compact header's "New list": opens the quick "New list" column at the end of
+/// the board, scrolls it into view and focuses its name field.
+fn open_quick_new_list(m: AppModel) {
+    if focused_list_id(m).is_some() {
+        set_status(m, "Leave the focused list to add a new list");
+        return;
+    }
+    m.new_list_text.set("New List".into());
+    m.quick_new_list_open.set(true);
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let focus_window = window.clone();
+    let callback = Closure::once_into_js(move || {
+        if let Some(viewport) = current_lists_viewport() {
+            viewport.set_scroll_left(viewport.scroll_width());
+        }
+        if let Some(input) = focus_window
+            .document()
+            .and_then(|d| d.query_selector(".quick-new-list-input").ok().flatten())
+            .and_then(|el| el.dyn_into::<web_sys::HtmlInputElement>().ok())
+        {
+            let _ = input.focus();
+            input.select();
+        }
+    });
+    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0);
 }
 
 /// Board-local settings for the existing Unity auto-move rule columns.
@@ -2672,9 +2673,9 @@ fn WorkflowRules(m: AppModel, b: Board) -> impl IntoView {
     let choices = b.lists.clone();
     let board_id = b.id;
     view! {
-        <details class="workflow-settings" name="board-tools" on:toggle=board_tool_toggled>
-            <summary>"Workflow routing"</summary>
-            <div class="workflow-popover">
+        <details class="workflow-settings tb-tool tb-ovf tb-workflow" name="vh-tools" on:toggle=crate::header_tools::tool_toggled>
+            <summary class="btn quiet tb-btn" title="Workflow routing" aria-label="Workflow routing"><Route size=15 /><span class="tb-label">"Workflow routing"</span></summary>
+            <div class="workflow-popover tb-pop">
                 <p class="muted">"Move a card into a selected list when its state is marked."</p>
                 <div class="workflow-rule"><label><input type="checkbox" prop:checked=move || done_enabled.get() on:change=move |_| done_enabled.update(|value| *value = !*value) />"Done"</label><select prop:value=move || done_target.get().to_string() on:change=move |ev| done_target.set(event_target_value(&ev).parse().unwrap_or(fallback))>{choices.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
                 <div class="workflow-rule"><label><input type="checkbox" prop:checked=move || doing_enabled.get() on:change=move |_| doing_enabled.update(|value| *value = !*value) />"Doing"</label><select prop:value=move || doing_target.get().to_string() on:change=move |ev| doing_target.set(event_target_value(&ev).parse().unwrap_or(fallback))>{choices.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
@@ -2740,9 +2741,9 @@ fn BulkOperations(m: AppModel, b: Board) -> impl IntoView {
             .unwrap_or_default(),
     );
     view! {
-        <details class="workflow-settings bulk-operations" name="board-tools" on:toggle=board_tool_toggled>
-            <summary>"Bulk list operations"</summary>
-            <div class="workflow-popover">
+        <details class="workflow-settings bulk-operations tb-tool tb-ovf tb-bulk" name="vh-tools" on:toggle=crate::header_tools::tool_toggled>
+            <summary class="btn quiet tb-btn" title="Bulk list operations" aria-label="Bulk list operations"><ArrowRightLeft size=15 /><span class="tb-label">"Bulk list operations"</span></summary>
+            <div class="workflow-popover tb-pop">
                 <p class="muted">"Move every task from one list to another, or change a list’s visibility."</p>
                 <div class="workflow-rule"><label>"Source list"</label><select prop:value=move || source.get().to_string() on:change=move |ev| source.set(event_target_value(&ev).parse().unwrap_or_default())>{lists.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
                 <div class="workflow-rule"><label>"Destination"</label><select prop:value=move || destination.get().to_string() on:change=move |ev| destination.set(event_target_value(&ev).parse().unwrap_or_default())>{lists.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
@@ -4509,8 +4510,8 @@ pub fn SurfaceContextOverlay(m: AppModel) -> impl IntoView {
                                 <details class="context-menu dismiss-on-outside surface-context surface-context-overlay" open style=format!("--context-x:{x:.1}px;--context-y:{y:.1}px") on:click=move |ev| stop_propagation(&ev)>
                                     <div class="context-popover">
                                         <button type="button" on:click=move |_| { crate::app::close_surface_context(m); m.filter_panel_open.update(|open| *open = !*open); }><Star size=14 />{"Filter cards"}</button>
-                                        <button type="button" on:click=move |_| { crate::app::close_surface_context(m); set_status(m, "Use Workflow routing below the board header"); }><Play size=14 />{"Workflow routing"}</button>
-                                        <button type="button" on:click=move |_| { crate::app::close_surface_context(m); set_status(m, "Use Bulk list operations below the board header"); }><Copy size=14 />{"Bulk list operations"}</button>
+                                        <button type="button" on:click=move |_| { crate::app::close_surface_context(m); crate::header_tools::open_tool(".board-header .tb-workflow"); }><Play size=14 />{"Workflow routing"}</button>
+                                        <button type="button" on:click=move |_| { crate::app::close_surface_context(m); crate::header_tools::open_tool(".board-header .tb-bulk"); }><Copy size=14 />{"Bulk list operations"}</button>
                                         <div class="context-section">"Export"</div>
                                         <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(b.id, "board", "single", None, None, &m.card_filter.get_untracked()).await { Ok(files) => { if files.iter().all(|f| download_text_file(&f.filename, &f.markdown).is_ok()) { set_status(m, "Markdown export download started"); } else { set_status(m, "could not start markdown download"); } }, Err(e) => set_status(m, format!("could not export board: {e}")) } }); }><FileText size=14 />{"Export markdown (board)"}</button>
                                         <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { match crate::ipc::export_markdown(b.id, "board", "lists", None, None, &m.card_filter.get_untracked()).await { Ok(files) => { if files.is_empty() { set_status(m, "no Markdown files to export"); } else { // Multi-file exports can pause on the browser's automatic-downloads permission prompt (desktop WebView2 / Chromium), so keep a visible hint up while the sequential download loop runs; the completion toast below replaces it.

@@ -96,3 +96,323 @@
     line-height: 1.35;
   }
 }
+
+// ---------------------------------------------------------------------------
+// One-row responsive headers (shared toolbar contract, see header_tools.rs).
+// Every view header is an inline-size container that never wraps. As it
+// narrows: button labels collapse to icons (.tb-label, .tb-full → .tb-short),
+// stat chips drop out (.vh-meta), then secondary controls (.tb-ovf) move into
+// the header's More menu (.tb-ovf-item) and finally the title block slims down.
+// Kept after the media blocks above so `flex-wrap: nowrap` wins.
+// ---------------------------------------------------------------------------
+.view-header.view-header {
+  container: viewhead / inline-size;
+  flex-wrap: nowrap;
+  // Never squash a header inside a view's column layout.
+  flex-shrink: 0;
+}
+
+.view-header.view-header > * {
+  flex-shrink: 0;
+}
+
+.view-header.view-header > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.view-header.view-header :is(h2, h3) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.view-header.view-header > :first-child > p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.vh-tools {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.view-header .tb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  min-width: 36px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+
+.view-header summary.tb-btn {
+  list-style: none;
+  cursor: pointer;
+}
+
+.view-header summary.tb-btn::-webkit-details-marker,
+.view-header summary.tb-btn::marker {
+  display: none;
+  content: "";
+}
+
+.vh-tools .text {
+  min-width: 0;
+  width: clamp(120px, 20cqw, 230px);
+}
+
+.tb-sep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 22px;
+  margin: 0 2px;
+  background: var(--line-strong);
+  opacity: .7;
+}
+
+.tb-short,
+.vh-tools .tb-ovf-show,
+.tb-menu .tb-ovf-item,
+.tb-more {
+  display: none;
+}
+
+.tb-more.tb-more-always {
+  display: block;
+}
+
+// Tool popovers anchor to the toolbar (the <details> stays static), so they open
+// toward the content instead of off the window; tool_toggled nudges the rest.
+.vh-tools details.tb-tool {
+  position: static;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.vh-tools details.tb-tool[open] > summary {
+  border-color: var(--accent);
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+
+.tb-pop {
+  position: absolute;
+  z-index: 55;
+  top: calc(100% + 8px);
+  right: 0;
+  max-height: calc(100vh - 150px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 12px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, .32);
+}
+
+.tb-menu {
+  display: grid;
+  gap: 2px;
+  width: min(320px, calc(100vw - 24px));
+  padding: 6px;
+}
+
+.tb-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 9px;
+  color: var(--text);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color .12s ease;
+}
+
+.tb-menu-item:hover,
+.tb-menu-item:focus-visible {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  outline: none;
+}
+
+.tb-menu-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+
+.tb-menu-copy {
+  display: grid;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.tb-menu-copy strong {
+  font-size: 13px;
+}
+
+.tb-menu-copy small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tb-menu-check {
+  color: var(--accent);
+}
+
+.tb-menu-sep {
+  margin: 4px 8px;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.tb-menu-extra {
+  padding: 4px 6px;
+}
+
+.tb-menu-extra .btn {
+  width: 100%;
+}
+
+// Stage 1 — icon-only buttons, one-line description.
+// Headers collapse their labels at a width that suits how many tools they
+// carry: the board (most tools) first, .vh-mid at 960px, .vh-roomy at 560px.
+@mixin icon-only-tools {
+  .tb-label,
+  .tb-full {
+    display: none;
+  }
+
+  .tb-short {
+    display: inline;
+  }
+
+  .tb-btn {
+    padding: 0 9px;
+  }
+}
+
+@container viewhead (max-width: 1150px) {
+  .view-header.view-header:not(.vh-mid, .vh-roomy) {
+    @include icon-only-tools;
+  }
+
+  .view-header.view-header > :first-child > p {
+    -webkit-line-clamp: 1;
+  }
+}
+
+@container viewhead (max-width: 960px) {
+  .view-header.view-header.vh-mid {
+    @include icon-only-tools;
+  }
+}
+
+@container viewhead (max-width: 560px) {
+  .view-header.view-header.vh-roomy {
+    @include icon-only-tools;
+  }
+}
+
+// Stage 2 — stat chips drop out.
+@container viewhead (max-width: 960px) {
+  .view-header.view-header .vh-meta {
+    display: none;
+  }
+}
+
+// Stage 3 — secondary controls move into the More menu.
+@container viewhead (max-width: 780px) {
+  .vh-tools > .tb-ovf:not(details) {
+    display: none;
+  }
+
+  // Keep the <details> (its popover still opens from the menu); hide its button
+  // and cancel the toolbar gap it would otherwise leave behind.
+  .vh-tools > details.tb-ovf {
+    margin-left: -6px;
+  }
+
+  .vh-tools > details.tb-ovf > summary {
+    display: none;
+  }
+
+  .tb-menu .tb-ovf-item {
+    display: flex;
+  }
+
+  .tb-menu hr.tb-ovf-item {
+    display: block;
+  }
+
+  .tb-more,
+  .vh-tools .tb-ovf-show {
+    display: inline-flex;
+  }
+
+  details.tb-more {
+    display: block;
+  }
+}
+
+// Stage 4 — the title block slims to just the title.
+@container viewhead (max-width: 600px) {
+  .view-header.view-header :is(.eyebrow, [class$="-kicker"]),
+  .view-header.view-header > :first-child > p {
+    display: none;
+  }
+
+  .view-header.view-header :is(h2, h3) {
+    font-size: 20px;
+  }
+}
+
+// Per-view toolbar touches.
+.board-toolbar .new-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+}
+
+.rep-kind-tabs {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.rep-kind-tabs .tb-btn {
+  height: 32px;
+}
+
+.cal-view-toggle .chip {
+  min-width: 30px;
+}

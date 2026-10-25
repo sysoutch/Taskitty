@@ -1648,28 +1648,28 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
             on:pointerup=move |ev| { set_pending_drag.set(None); finish_chip_drag(m, &ev, chip_drag, set_chip_drag, hover_day, view_mode, month, week, day, year, decade, scope_filter, set_tasks); }
             on:pointercancel=move |_| { set_pending_drag.set(None); set_chip_drag.set(None); hover_day.set(String::new()); suppress_click.set(false); set_drop_highlight(""); }
         >
-            <header class="cal-head view-header">
+            <header class="cal-head view-header vh-roomy">
                 <div>
                     <span class="cal-kicker">{move || match view_mode.get() { CalView::Day => "DAILY PLANNING", CalView::Week => "WEEKLY PLANNING", CalView::Month => "MONTHLY PLANNING", CalView::Year => "YEARLY PLANNING", CalView::Decade => "DECADE PLANNING" }}</span>
                     <h2>{move || match view_mode.get() { CalView::Day => day.get().label(), CalView::Week => week.get().label(), CalView::Month => month.get().label(), CalView::Year => year.get().label(), CalView::Decade => decade.get().label() }}</h2>
                     <p>"Cards shown by the enabled date fields"</p>
                 </div>
-                <div class="cal-summary" aria-label="Calendar summary">
+                <div class="cal-summary vh-meta" aria-label="Calendar summary">
                     <span><strong>{move || tasks.get().len().to_string()}</strong>" date markers"</span>
                     <span><strong>{move || tasks.get().iter().filter(|task| task.has_due_date && !task.done).count().to_string()}</strong>" open due"</span>
                     {move || legend_items(dates.get())}
                 </div>
-                <div class="cal-head-right">
+                <div class="cal-head-right vh-tools">
                     <div class="cal-view-toggle" role="group" aria-label="Calendar view">
-                        <button class="chip" class:active=move || view_mode.get() == CalView::Day type="button" on:click=move |_| switch_view(m, CalView::Day, view_mode, month, week, day, year, decade, scope_filter, set_tasks)>Day</button>
-                        <button class="chip" class:active=move || view_mode.get() == CalView::Week type="button" on:click=move |_| switch_view(m, CalView::Week, view_mode, month, week, day, year, decade, scope_filter, set_tasks)>Week</button>
-                        <button class="chip" class:active=move || view_mode.get() == CalView::Month type="button" on:click=move |_| switch_view(m, CalView::Month, view_mode, month, week, day, year, decade, scope_filter, set_tasks)>Month</button>
-                        <button class="chip" class:active=move || view_mode.get() == CalView::Year type="button" on:click=move |_| switch_view(m, CalView::Year, view_mode, month, week, day, year, decade, scope_filter, set_tasks)>Year</button>
-                        <button class="chip" class:active=move || view_mode.get() == CalView::Decade type="button" on:click=move |_| switch_view(m, CalView::Decade, view_mode, month, week, day, year, decade, scope_filter, set_tasks)>Decade</button>
+                        <button class="chip" class:active=move || view_mode.get() == CalView::Day type="button" on:click=move |_| switch_view(m, CalView::Day, view_mode, month, week, day, year, decade, scope_filter, set_tasks) title="Day"><span class="tb-full">"Day"</span><span class="tb-short">"D"</span></button>
+                        <button class="chip" class:active=move || view_mode.get() == CalView::Week type="button" on:click=move |_| switch_view(m, CalView::Week, view_mode, month, week, day, year, decade, scope_filter, set_tasks) title="Week"><span class="tb-full">"Week"</span><span class="tb-short">"W"</span></button>
+                        <button class="chip" class:active=move || view_mode.get() == CalView::Month type="button" on:click=move |_| switch_view(m, CalView::Month, view_mode, month, week, day, year, decade, scope_filter, set_tasks) title="Month"><span class="tb-full">"Month"</span><span class="tb-short">"M"</span></button>
+                        <button class="chip" class:active=move || view_mode.get() == CalView::Year type="button" on:click=move |_| switch_view(m, CalView::Year, view_mode, month, week, day, year, decade, scope_filter, set_tasks) title="Year"><span class="tb-full">"Year"</span><span class="tb-short">"Y"</span></button>
+                        <button class="chip" class:active=move || view_mode.get() == CalView::Decade type="button" on:click=move |_| switch_view(m, CalView::Decade, view_mode, month, week, day, year, decade, scope_filter, set_tasks) title="Decade"><span class="tb-full">"Decade"</span><span class="tb-short">"10Y"</span></button>
                     </div>
                     <div class="cal-nav">
                         <button class="icon-btn" title="Previous period" aria-label="Previous period" on:click=move |_| navigate(m, -1, view_mode, month, week, day, year, decade, scope_filter, set_month, set_week, set_day, set_year, set_decade, set_tasks)><ChevronLeft size=18 /></button>
-                        <button class="btn quiet" type="button" on:click=move |_| navigate(m, 0, view_mode, month, week, day, year, decade, scope_filter, set_month, set_week, set_day, set_year, set_decade, set_tasks)>Today</button>
+                        <button class="btn quiet tb-btn" title="Jump to today" aria-label="Today" type="button" on:click=move |_| navigate(m, 0, view_mode, month, week, day, year, decade, scope_filter, set_month, set_week, set_day, set_year, set_decade, set_tasks)><CalendarDays size=15 /><span class="tb-label">"Today"</span></button>
                         <button class="icon-btn" title="Next period" aria-label="Next period" on:click=move |_| navigate(m, 1, view_mode, month, week, day, year, decade, scope_filter, set_month, set_week, set_day, set_year, set_decade, set_tasks)><ChevronRight size=18 /></button>
                     </div>
                 </div>

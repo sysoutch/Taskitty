@@ -4,7 +4,7 @@
 use crate::app::{event_target_value, set_status, AppModel};
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 use leptos::prelude::*;
-use lucide_leptos::{Download, FileText, X};
+use lucide_leptos::{ChevronDown, Download, Eye, FileCode, FileText, Map as MapIcon, Pencil, RefreshCw, ScrollText, TrendingUp, X};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use taskitty_model::ReportTask;
@@ -1003,7 +1003,20 @@ pub fn ReportArea(m: AppModel) -> impl IntoView {
     let roadmap_order = RwSignal::new(RoadmapOrder::OldestFirst);
     leptos::task::spawn_local(async move { load(m, set_rows, set_loaded).await });
     view! { <main class=move || if kind.get() == ReportKind::Roadmap && !source.get() { "board rep rep-roadmap" } else { "board rep" }>
-        <header class="rep-head view-header"><div><span class="rep-kicker">"WORKSPACE NARRATIVE"</span><h2>{move || kind.get().label()}</h2><p>"Generate a shareable summary from the current workspace."</p></div><div class="rep-actions">{kind_button(kind, ReportKind::Progress)}{kind_button(kind, ReportKind::Changelog)}{kind_button(kind, ReportKind::Roadmap)}<button class="btn quiet" type="button" on:click=move |_| { source.update(|v| *v = !*v); if source.get_untracked() { draft.set(generated.get_untracked()); } }>{move || if source.get() { "Preview" } else { "Edit text" }}</button></div><div class="rep-export-actions"><button class="btn quiet" type="button" title="Download plain text" on:click=move |_| { let value = if source.get_untracked() { draft.get_untracked() } else { generated.get_untracked() }; match download_report(kind.get_untracked(), "txt", &value) { Ok(()) => set_status(m, "Text report download started"), Err(e) => set_status(m, format!("could not export report: {e}")) } }><Download size=15/>"TXT"</button><button class="btn quiet" type="button" title="Download Markdown" on:click=move |_| { let value = if source.get_untracked() { draft.get_untracked() } else { generated.get_untracked() }; match download_report(kind.get_untracked(), "md", &value) { Ok(()) => set_status(m, "Markdown report download started"), Err(e) => set_status(m, format!("could not export report: {e}")) } }><FileText size=15/>"Markdown"</button><button class="btn quiet" type="button" title="Download standalone HTML" on:click=move |_| { let value = if source.get_untracked() { draft.get_untracked() } else { generated.get_untracked() }; match download_report(kind.get_untracked(), "html", &value) { Ok(()) => set_status(m, "HTML report download started"), Err(e) => set_status(m, format!("could not export report: {e}")) } }><FileText size=15/>"HTML"</button><button class="btn quiet" type="button" title="Open print dialog to save as PDF" on:click=move |_| if let Some(window) = web_sys::window() { let _ = window.print(); }><FileText size=15/>"Print / PDF"</button><button class="btn quiet" type="button" on:click=move |_| { let copy = m; leptos::task::spawn_local(async move { load(copy, set_rows, set_loaded).await }); }>"Refresh"</button></div></header>
+        <header class="rep-head view-header vh-mid"><div><span class="rep-kicker">"WORKSPACE NARRATIVE"</span><h2>{move || kind.get().label()}</h2><p>"Generate a shareable summary from the current workspace."</p></div><div class="vh-tools rep-tools" role="toolbar" aria-label="Report tools"><div class="rep-kind-tabs" role="group" aria-label="Report type">{kind_button(kind, ReportKind::Progress)}{kind_button(kind, ReportKind::Changelog)}{kind_button(kind, ReportKind::Roadmap)}</div><span class="tb-sep" aria-hidden="true"></span><button class="btn quiet tb-btn tb-ovf" type="button" title=move || if source.get() { "Show the rendered report" } else { "Edit the report text" } on:click=move |_| toggle_report_source(source, draft, generated)>{move || if source.get() { view! { <Eye size=15 /><span class="tb-label">"Preview"</span> }.into_any() } else { view! { <Pencil size=15 /><span class="tb-label">"Edit text"</span> }.into_any() }}</button>
+            // The four download formats share one Export menu instead of four buttons.
+            <details class="tb-tool rep-export" name="vh-tools" on:toggle=crate::header_tools::tool_toggled><summary class="btn quiet tb-btn" title="Export report" aria-label="Export report"><Download size=15 /><span class="tb-label">"Export"</span><ChevronDown size=13 /></summary><div class="tb-pop tb-menu" role="menu">
+                {crate::header_tools::menu_item(view! { <FileText size=16 /> }.into_any(), "Plain text", "Download a .txt file", "", None, move |_| export_report(m, kind, source, draft, generated, "txt", "Text"))}
+                {crate::header_tools::menu_item(view! { <FileText size=16 /> }.into_any(), "Markdown", "Download a .md file", "", None, move |_| export_report(m, kind, source, draft, generated, "md", "Markdown"))}
+                {crate::header_tools::menu_item(view! { <FileCode size=16 /> }.into_any(), "HTML", "Download a standalone web page", "", None, move |_| export_report(m, kind, source, draft, generated, "html", "HTML"))}
+                {crate::header_tools::menu_item(view! { <FileText size=16 /> }.into_any(), "Print / PDF", "Open the print dialog to save as PDF", "", None, |_| if let Some(window) = web_sys::window() { let _ = window.print(); })}
+            </div></details>
+            <button class="btn quiet tb-btn tb-ovf" type="button" title="Reload report data" aria-label="Refresh" on:click=move |_| { let copy = m; leptos::task::spawn_local(async move { load(copy, set_rows, set_loaded).await }); }><RefreshCw size=15 /><span class="tb-label">"Refresh"</span></button>
+            {crate::header_tools::more_menu(view! {
+                {crate::header_tools::menu_item(view! { <Pencil size=16 /> }.into_any(), "Edit / preview", "Switch between the text and the rendered report", "tb-ovf-item", None, move |_| toggle_report_source(source, draft, generated))}
+                {crate::header_tools::menu_item(view! { <RefreshCw size=16 /> }.into_any(), "Refresh", "Reload report data", "tb-ovf-item", None, move |_| { let copy = m; leptos::task::spawn_local(async move { load(copy, set_rows, set_loaded).await }); })}
+            }.into_any(), false)}
+        </div></header>
         {move || { let now = rows.get(); if !loaded.get() && now.is_empty() { return view! { <p class="muted">"Loading report..."</p> }.into_any(); } let active_filter = filter.get(); let shown = active_filter.visible(&now); let total = shown.len(); let done = shown.iter().filter(|t| t.done).count(); let released = shown.iter().filter(|t| t.released).count(); let pct = if total == 0 { 0. } else { (done as f64 / total as f64 * 100.).round() }; let report_kind = kind.get(); let generated_text = generated.get(); let roadmap_controls = if report_kind == ReportKind::Roadmap && !source.get() { RoadmapControls(roadmap_date, roadmap_lane_period, roadmap_task_period, roadmap_order) } else { view! {}.into_any() }; if source.get() { view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone(), filters_open)}<section class="rep-document"><textarea class="rep-editor" prop:value=move || draft.get() on:input=move |ev| draft.set(event_target_value(&ev))></textarea></section></> }.into_any() } else { let preview = match report_kind { ReportKind::Roadmap => RoadmapView(&m, active_filter, now.clone(), roadmap_date.get(), roadmap_lane_period.get(), roadmap_task_period.get(), roadmap_order.get()), ReportKind::Progress => ProgressDoc(&m, now.clone(), active_filter), ReportKind::Changelog => MarkdownPreview(generated_text) }; view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone(), filters_open)}{roadmap_controls}<section class="rep-document roadmap-document">{preview}</section></> }.into_any() } }}
     </main> }
 }
@@ -1016,7 +1029,29 @@ fn RoadmapControls(
     view! { <div class="roadmap-controls"><span class="muted">"Date:"</span>{[RoadmapDate::Added, RoadmapDate::Done, RoadmapDate::Released].into_iter().map(|value| view! { <button class="chip" class:active=move || date.get() == value type="button" on:click=move |_| date.set(value)>{value.label()}</button> }).collect::<Vec<_>>()}<span class="muted">"Timeline:"</span>{[RoadmapPeriod::Hour, RoadmapPeriod::Day, RoadmapPeriod::Week, RoadmapPeriod::Month, RoadmapPeriod::Quarter].into_iter().map(|value| view! { <button class="chip" class:active=move || lane_period.get() == value type="button" on:click=move |_| lane_period.set(value)>{value.label()}</button> }).collect::<Vec<_>>()}<span class="muted">"Tasks:"</span>{[RoadmapPeriod::Hour, RoadmapPeriod::Day, RoadmapPeriod::Week, RoadmapPeriod::Month, RoadmapPeriod::Quarter].into_iter().map(|value| view! { <button class="chip" class:active=move || task_period.get() == value type="button" on:click=move |_| task_period.set(value)>{value.label()}</button> }).collect::<Vec<_>>()}<span class="muted">"Order:"</span>{[RoadmapOrder::OldestFirst, RoadmapOrder::NewestFirst].into_iter().map(|value| view! { <button class="chip" class:active=move || order.get() == value type="button" on:click=move |_| order.set(value)>{value.label()}</button> }).collect::<Vec<_>>()}</div> }.into_any()
 }
 fn kind_button(kind: RwSignal<ReportKind>, value: ReportKind) -> impl IntoView {
-    view! { <button class=move || if kind.get() == value { "btn rep-tab active" } else { "btn quiet rep-tab" } type="button" on:click=move |_| kind.set(value)>{value.label()}</button> }
+    let icon = match value {
+        ReportKind::Progress => view! { <TrendingUp size=15 /> }.into_any(),
+        ReportKind::Changelog => view! { <ScrollText size=15 /> }.into_any(),
+        ReportKind::Roadmap => view! { <MapIcon size=15 /> }.into_any(),
+    };
+    view! { <button class=move || if kind.get() == value { "btn rep-tab tb-btn active" } else { "btn quiet rep-tab tb-btn" } type="button" title=value.label() aria-label=value.label() aria-pressed=move || crate::app::aria_state(kind.get() == value) on:click=move |_| kind.set(value)>{icon}<span class="tb-label">{value.label()}</span></button> }
+}
+
+/// Header Edit text / Preview toggle: entering the editor seeds it with the generated text.
+fn toggle_report_source(source: RwSignal<bool>, draft: RwSignal<String>, generated: Memo<String>) {
+    source.update(|v| *v = !*v);
+    if source.get_untracked() {
+        draft.set(generated.get_untracked());
+    }
+}
+
+/// Export-menu action: downloads the edited text while editing, else the generated report.
+fn export_report(m: AppModel, kind: RwSignal<ReportKind>, source: RwSignal<bool>, draft: RwSignal<String>, generated: Memo<String>, ext: &str, label: &str) {
+    let value = if source.get_untracked() { draft.get_untracked() } else { generated.get_untracked() };
+    match download_report(kind.get_untracked(), ext, &value) {
+        Ok(()) => set_status(m, format!("{label} report download started")),
+        Err(e) => set_status(m, format!("could not export report: {e}")),
+    }
 }
 fn ReportFilters(filter: RwSignal<ReportFilter>, rows: Vec<ReportTask>, filters_open: RwSignal<bool>) -> AnyView {
     let mut boards: Vec<_> = rows
