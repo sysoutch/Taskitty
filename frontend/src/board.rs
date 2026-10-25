@@ -103,6 +103,62 @@ fn context_target_is_editable(ev: &web_sys::MouseEvent) -> bool {
 /// carrying the task color section) extend past it, leaving its lower items unreachable. After
 /// layout on the next frame — once the popover has its final height — re-anchor it upward so its
 /// bottom edge stays 8px above the viewport's bottom edge.
+/// Board header tools (Workflow routing / Bulk list operations): only one popover
+/// is open at a time, and an opened popover is nudged back inside the window.
+/// `name="board-tools"` already makes the `<details>` exclusive in current
+/// WebViews; closing siblings here keeps older engines in line too.
+fn board_tool_toggled(ev: web_sys::Event) {
+    let Some(details) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else {
+        return;
+    };
+    if !details.has_attribute("open") {
+        return;
+    }
+    if let Some(Ok(others)) = details.parent_element().map(|tools| tools.query_selector_all("details[open]")) {
+        for i in 0..others.length() {
+            if let Some(other) = others.item(i).and_then(|n| n.dyn_into::<web_sys::Element>().ok()) {
+                if other != details {
+                    let _ = other.remove_attribute("open");
+                }
+            }
+        }
+    }
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let frame_window = window.clone();
+    let frame = Closure::once(move |_ts: f64| {
+        let Ok(Some(popover)) = details.query_selector(".workflow-popover") else {
+            return;
+        };
+        let Ok(html) = popover.dyn_into::<web_sys::HtmlElement>() else {
+            return;
+        };
+        let style = html.style();
+        let _ = style.remove_property("transform");
+        let rect = html.get_bounding_client_rect();
+        // The visible width, not innerWidth: below the app's minimum width the
+        // layout is wider than the window and innerWidth reports the layout.
+        let viewport_width = frame_window
+            .document()
+            .and_then(|d| d.document_element())
+            .map(|el| f64::from(el.client_width()))
+            .unwrap_or(0.0);
+        let shift = if rect.left() < 8.0 {
+            8.0 - rect.left()
+        } else if rect.right() > viewport_width - 8.0 {
+            (viewport_width - 8.0 - rect.right()).max(8.0 - rect.left())
+        } else {
+            0.0
+        };
+        if shift != 0.0 {
+            let _ = style.set_property("transform", &format!("translateX({shift:.0}px)"));
+        }
+    });
+    let _ = window.request_animation_frame(frame.as_ref().unchecked_ref());
+    frame.forget();
+}
+
 fn clamp_context_menu_to_viewport(menu: &web_sys::Element, x: f64, y: f64) {
     let Some(window) = web_sys::window() else {
         return;
@@ -2616,7 +2672,7 @@ fn WorkflowRules(m: AppModel, b: Board) -> impl IntoView {
     let choices = b.lists.clone();
     let board_id = b.id;
     view! {
-        <details class="workflow-settings">
+        <details class="workflow-settings" name="board-tools" on:toggle=board_tool_toggled>
             <summary>"Workflow routing"</summary>
             <div class="workflow-popover">
                 <p class="muted">"Move a card into a selected list when its state is marked."</p>
@@ -2684,7 +2740,7 @@ fn BulkOperations(m: AppModel, b: Board) -> impl IntoView {
             .unwrap_or_default(),
     );
     view! {
-        <details class="workflow-settings bulk-operations">
+        <details class="workflow-settings bulk-operations" name="board-tools" on:toggle=board_tool_toggled>
             <summary>"Bulk list operations"</summary>
             <div class="workflow-popover">
                 <p class="muted">"Move every task from one list to another, or change a list’s visibility."</p>
@@ -4973,12 +5029,13 @@ fn FilterPanel(m: AppModel, b: Board) -> AnyView {
                 })}
             </section>
             <label class="filter-hidden filter-group-organize">
-                <span class="filter-hidden-copy"><EyeOff size=16 /><span><strong>"Hide hidden cards & lists"</strong><small>"Leave out items flagged as hidden."</small></span></span>
+                <span class="filter-hidden-copy"><Eye size=16 /><span><strong>"Show hidden lists and tasks"</strong><small>"Include items flagged as hidden."</small></span></span>
+                // The switch shows the inverse of `hide_hidden`: on = hidden items visible.
                 <input
                     class="filter-switch"
                     type="checkbox"
                     role="switch"
-                    prop:checked=move || m.card_filter.get().hide_hidden
+                    prop:checked=move || !m.card_filter.get().hide_hidden
                     on:change=move |_| m.card_filter.update(|f| f.hide_hidden = !f.hide_hidden)
                 />
             </label>
@@ -5102,7 +5159,7 @@ fn active_filter_pills(m: AppModel, names: StoredValue<FilterNames>) -> AnyView 
         pills.push(pill(view! { <Package size=12 /> }.into_any(), version.clone(), String::new(), Box::new(move |f| f.versions.retain(|v| v != &value))));
     }
     if f.hide_hidden {
-        pills.push(pill(view! { <EyeOff size=12 /> }.into_any(), "Hidden items hidden".into(), String::new(), Box::new(|f| f.hide_hidden = false)));
+        pills.push(pill(view! { <EyeOff size=12 /> }.into_any(), "Hidden lists and tasks off".into(), String::new(), Box::new(|f| f.hide_hidden = false)));
     }
     if pills.is_empty() {
         return view! { <div class="filter-summary empty"><span class="hint">"No filters active — every card is shown."</span></div> }.into_any();

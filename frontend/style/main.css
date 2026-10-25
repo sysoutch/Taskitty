@@ -1487,8 +1487,11 @@ input.rename {
   padding-top: 2px;
 }
 
+/* The tool popovers anchor to the toolbar's right edge (not each summary), so
+   they open toward the board instead of off the window; board_tool_toggled
+   nudges them back inside if the toolbar itself sits near an edge. */
 .board-action-tools .workflow-settings {
-  position: relative;
+  position: static;
   width: auto;
   min-width: 0;
   margin: 0;
@@ -1503,8 +1506,11 @@ input.rename {
   position: absolute;
   z-index: 55;
   top: calc(100% + 7px);
-  left: 0;
-  width: clamp(320px, 100vw - 370px, 480px);
+  right: 0;
+  width: min(480px, 100vw - 24px);
+  max-height: calc(100vh - 150px);
+  overflow-y: auto;
+  box-sizing: border-box;
   padding: 12px;
   color: var(--text);
   background: var(--surface);
@@ -1517,6 +1523,20 @@ input.rename {
   margin: 0 0 10px;
 }
 
+.board-action-tools .workflow-settings[open] {
+  border-color: var(--accent);
+}
+
+.board-action-tools .workflow-settings[open] > summary {
+  color: var(--text);
+}
+
+@media (max-width: 520px) {
+  .workflow-popover .workflow-rule {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}
 .new-list {
   width: 330px;
   display: flex;
