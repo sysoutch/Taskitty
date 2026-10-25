@@ -322,6 +322,32 @@ async fn browser_remove_note(headers: HeaderMap, State(state): State<BrowserStat
     state.db.with_conn(|conn| mutate::remove_note(conn, id)).map(|_| Json(json!(null))).map_err(db_error)
 }
 
+// --- Mind map thoughts (card 310) ------------------------------------------------
+
+/// GET /browser-api/mindmap — mirrors the desktop `list_mindmap_thoughts` command.
+async fn browser_list_thoughts(State(state): State<BrowserState>) -> Result<Json<Vec<taskitty_model::MindMapThought>>, (StatusCode, String)> {
+    state.db.with_conn(|conn| query::list_mindmap_thoughts(conn)).map(Json).map_err(db_error)
+}
+
+#[derive(serde::Deserialize)] struct CreateThoughtBody { title: String, body: Option<String>, x: f64, y: f64 }
+
+async fn browser_create_thought(headers: HeaderMap, State(state): State<BrowserState>, Json(b): Json<CreateThoughtBody>) -> Result<Json<i64>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::create_mindmap_thought(conn, &b.title, b.body.as_deref(), b.x, b.y)).map(Json).map_err(db_error)
+}
+
+#[derive(serde::Deserialize)] struct SaveThoughtBody { title: String, body: Option<String>, parent_id: Option<i64>, x: f64, y: f64 }
+
+async fn browser_save_thought(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>, Json(b): Json<SaveThoughtBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::save_mindmap_thought(conn, id, &b.title, b.body.as_deref(), b.parent_id, b.x, b.y)).map(|_| Json(json!(null))).map_err(db_error)
+}
+
+async fn browser_remove_thought(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::remove_mindmap_thought(conn, id)).map(|_| Json(json!(null))).map_err(db_error)
+}
+
 /// GET /browser-api/workspaces — mirrors the desktop `list_workspaces` command so
 /// browser mode can resolve #tk:workspace: refs and show the known-workspaces list.
 /// Read-only against the global registry (workspaces.json); no origin check needed.
@@ -484,6 +510,10 @@ async fn main() {
         .route("/browser-api/notes", post(browser_create_note))
         .route("/browser-api/notes/{id}", put(browser_save_note))
         .route("/browser-api/notes/{id}", delete(browser_remove_note))
+        .route("/browser-api/mindmap", get(browser_list_thoughts))
+        .route("/browser-api/mindmap", post(browser_create_thought))
+        .route("/browser-api/mindmap/{id}", put(browser_save_thought))
+        .route("/browser-api/mindmap/{id}", delete(browser_remove_thought))
         .with_state(BrowserState { db })
         // Browser deep links such as `/task=262` are client-side routes. Serve
         // the SPA entry point when no static asset matched so Leptos can resolve

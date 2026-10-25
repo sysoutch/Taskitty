@@ -62,8 +62,8 @@ struct Canvas {
     query: RwSignal<String>,
     /// In-flight saves; the inspector shows "Saving…" while non-zero.
     saving: RwSignal<u32>,
-    /// Browser preview (no Tauri backend): a sample map edited in memory only.
-    local: bool,
+    /// Fallback when no backend answers: a sample map edited in memory only.
+    local: StoredValue<bool>,
 }
 
 impl Canvas {
@@ -165,7 +165,7 @@ fn later(f: impl FnOnce() + 'static) {
 
 /// Persists the given thoughts (full rows) and tracks them as in-flight saves.
 fn persist(c: Canvas, ids: Vec<i64>) {
-    if c.local {
+    if c.local.get_value() {
         return;
     }
     for id in ids {
@@ -201,7 +201,7 @@ fn add_thought(c: Canvas, parent: Option<i64>) {
         None => viewport().map(|v| { let r = v.get_bounding_client_rect(); world_point(c, r.left() + r.width() / 2.0, r.top() + r.height() / 2.0) }).unwrap_or((400.0, 300.0)),
     };
     spawn_local(async move {
-        let id = if c.local {
+        let id = if c.local.get_value() {
             c.thoughts.with_untracked(|v| v.iter().map(|t| t.id).max().unwrap_or(0) + 1)
         } else {
             match crate::ipc::create_mindmap_thought(NEW_TITLE.into(), None, x, y).await {
@@ -209,7 +209,7 @@ fn add_thought(c: Canvas, parent: Option<i64>) {
                 Err(e) => return set_status(c.m, format!("could not add thought: {e}")),
             }
         };
-        if parent.is_some() && !c.local {
+        if parent.is_some() && !c.local.get_value() {
             if let Err(e) = crate::ipc::save_mindmap_thought(id, NEW_TITLE.into(), None, parent, x, y).await {
                 set_status(c.m, format!("could not attach thought: {e}"));
             }
@@ -243,7 +243,7 @@ fn delete_thought(c: Canvas, id: i64) {
     }
     persist(c, kids);
     spawn_local(async move {
-        let removed = if c.local { Ok(()) } else { crate::ipc::remove_mindmap_thought(id).await };
+        let removed = if c.local.get_value() { Ok(()) } else { crate::ipc::remove_mindmap_thought(id).await };
         match removed {
             Ok(()) => {
                 c.thoughts.update(|v| v.retain(|t| t.id != id));
@@ -400,19 +400,12 @@ pub fn MindMapArea(m: AppModel) -> impl IntoView {
         drop_target: RwSignal::new(None),
         query: RwSignal::new(String::new()),
         saving: RwSignal::new(0),
-        local: !crate::backend::is_tauri(),
+        local: StoredValue::new(false),
     };
     Effect::new(move |_| save_collapsed(m, &c.collapsed.get()));
 
     // Load persisted thoughts on mount; seed demo content only when empty.
     spawn_local(async move {
-        if c.local {
-            c.thoughts.set(sample_map());
-            c.selected.set(Some(1));
-            set_status(m, "Browser preview: a sample mind map — changes are not saved");
-            later(move || { fit_view(c); focus_viewport(); });
-            return;
-        }
         match crate::ipc::list_mindmap_thoughts().await {
             Ok(items) if !items.is_empty() => {
                 let root = items.iter().find(|t| t.parent_id.is_none()).or(items.first()).map(|t| t.id);
@@ -426,6 +419,14 @@ pub fn MindMapArea(m: AppModel) -> impl IntoView {
                 }
                 Err(e) => set_status(m, format!("could not load mind map: {e}")),
             },
+            // No backend reachable (e.g. an old browser-preview server): show an
+            // in-memory sample and keep edits local instead of failing every save.
+            Err(_) if !crate::backend::is_tauri() => {
+                c.local.set_value(true);
+                c.thoughts.set(sample_map());
+                c.selected.set(Some(1));
+                set_status(m, "Mind map preview: a sample map — changes are not saved");
+            }
             Err(e) => set_status(m, format!("could not load mind map: {e}")),
         }
         later(move || { fit_view(c); focus_viewport(); });

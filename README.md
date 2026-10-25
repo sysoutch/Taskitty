@@ -212,6 +212,15 @@ platform launcher; on Windows the same actions also run without Node via
 `api-server.log`. Developers can still point the scripts at a built sidecar
 from `target/release`; they never compile or launch Cargo automatically.
 
+**`taskitty` from any directory (Windows):** `npm run taskitty:install-path`
+copies the CLI clients to `%LOCALAPPDATA%\Taskitty\bin` and adds that folder to
+your *user* PATH (no admin rights). Open a new terminal, then `taskitty status`
+or `taskitty start-api` work anywhere; the clients find `taskitty-api.exe`
+through the `api-server-path` file the desktop app writes. Re-run after updates
+to refresh the copies; `npm run taskitty:uninstall-path` reverts it. The
+`taskitty:*` npm scripts themselves resolve the launcher from this repository,
+the surrounding suite folder or `~/.agents` (`scripts/taskitty-cli.js`).
+
 **From the desktop app (no Node, no Cargo):** installed users manage the same
 server from the settings overlay — gear button at the bottom of the left rail.
 It shows live status (URL + PID), a Start/Stop toggle, and the API token with a

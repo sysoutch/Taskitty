@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use leptos::prelude::*;
-use lucide_leptos::{ChevronRight, Download, Folder, Palette, Pencil, Star, Trash2, X};
+use lucide_leptos::{ChevronRight, Copy, Download, Folder, Palette, Pencil, Star, Trash2, X};
 use wasm_bindgen::JsCast;
 
 use crate::app::{self, AppModel};
@@ -323,6 +323,25 @@ fn ws_row(m: AppModel, w: ipc::WorkspaceEntry, groups: Vec<ipc::WorkspaceGroup>)
             leptos::task::spawn_local(async move { app::export_workspace_markdown_flow(m_exp, p).await });
         }><Download size=16 /></button>
     };
+    // Card 312: duplicate into an independent local workspace (same group).
+    let copy_path = w.path.clone();
+    let name_copy = name.clone();
+    let m_copy = m.clone();
+    let copy_button = view! {
+        <button class="icon-btn" title=format!("Duplicate {} as a new local workspace", name_copy) aria-label=format!("Duplicate workspace {name_copy}") on:click=move |_| {
+            let p = copy_path.clone();
+            leptos::task::spawn_local(async move {
+                app::set_status(m_copy, "Duplicating workspace…");
+                match ipc::duplicate_workspace(p).await {
+                    Ok(entry) => {
+                        app::refresh_workspaces(m_copy).await;
+                        app::set_status(m_copy, format!("Created {}", entry.name));
+                    }
+                    Err(e) => app::set_status(m_copy, format!("could not duplicate workspace: {e}")),
+                }
+            });
+        }><Copy size=16 /></button>
+    };
     // Trailing cell: the default workspace is locked, others get a remove button.
     let trailing = if is_default {
         view! { <span class="muted small">default</span> }.into_any()
@@ -342,6 +361,7 @@ fn ws_row(m: AppModel, w: ipc::WorkspaceEntry, groups: Vec<ipc::WorkspaceGroup>)
             </div>
             {group_select}
             {star_button}
+            {copy_button}
             {export_button}
             {trailing}
         </div>

@@ -1517,9 +1517,15 @@ pub async fn remove_note(note_id: i64) -> Result<(), String> {
 /// Thoughts live in the workspace database (`mindmap_thought` table), so they
 /// survive reloads and restarts — unlike the old in-memory signal.
 pub async fn list_mindmap_thoughts() -> Result<Vec<MindMapThought>, String> {
+    if !is_tauri() {
+        return browser_get("/browser-api/mindmap").await;
+    }
     invoke("list_mindmap_thoughts", Map::new()).await
 }
 pub async fn create_mindmap_thought(title: String, body: Option<String>, x: f64, y: f64) -> Result<i64, String> {
+    if !is_tauri() {
+        return browser_post::<i64>("/browser-api/mindmap", serde_json::json!({ "title": title, "body": body, "x": x, "y": y })).await;
+    }
     let mut args = one("title", Value::String(title));
     args.insert("body".into(), body.map_or(Value::Null, Value::String));
     args.insert("x".into(), serde_json::json!(x)); args.insert("y".into(), serde_json::json!(y));
@@ -1531,6 +1537,13 @@ pub async fn save_mindmap_thought(
     body: Option<String>,
     parent_id: Option<i64>, x: f64, y: f64,
 ) -> Result<(), String> {
+    if !is_tauri() {
+        return browser_put::<()>(
+            &format!("/browser-api/mindmap/{thought_id}"),
+            serde_json::json!({ "title": title, "body": body, "parent_id": parent_id, "x": x, "y": y }),
+        )
+        .await;
+    }
     let mut args = one("thoughtId", serde_json::json!(thought_id));
     args.insert("title".into(), Value::String(title));
     args.insert("body".into(), body.map_or(Value::Null, Value::String));
@@ -1538,6 +1551,9 @@ pub async fn save_mindmap_thought(
     invoke("save_mindmap_thought", args).await
 }
 pub async fn remove_mindmap_thought(thought_id: i64) -> Result<(), String> {
+    if !is_tauri() {
+        return browser_delete::<()>(&format!("/browser-api/mindmap/{thought_id}")).await;
+    }
     invoke(
         "remove_mindmap_thought",
         one("thoughtId", serde_json::json!(thought_id)),
@@ -1727,6 +1743,11 @@ pub async fn add_workspace(path: String) -> Result<WorkspaceEntry, String> {
 /// `create_workspace(name)` → new empty database in the data dir.
 pub async fn create_workspace(name: String) -> Result<WorkspaceEntry, String> {
     invoke("create_workspace", one("name", Value::String(name))).await
+}
+
+/// `duplicate_workspace(path)` → independent local copy "<name> (copy)" (card 312).
+pub async fn duplicate_workspace(path: String) -> Result<WorkspaceEntry, String> {
+    invoke("duplicate_workspace", one("path", Value::String(path))).await
 }
 
 /// `switch_workspace(path)` → open that database as the active workspace.

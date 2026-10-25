@@ -515,7 +515,12 @@ mod external_url_tests {
 #[tauri::command]
 fn add_task(list_id: i64, name: String, state: State<'_, AppState>) -> Result<i64, String> {
     eprintln!("[debug ipc] add_task list_id={list_id} name={name:?}");
-    let res = with_db(&state, |conn| mutate::add_task(conn, list_id, &name)).map_err(|e| e.to_string());
+    // Card 56: desktop-created tasks are authored by the profiled member, like comments.
+    let saved = saved_profile_member(&state);
+    let res = with_db(&state, |conn| {
+        let author = existing_member(conn, saved);
+        mutate::add_task_with_author(conn, list_id, &name, author)
+    }).map_err(|e| e.to_string());
     eprintln!("[debug ipc]   -> {:?}", res);
     res
 }
@@ -856,18 +861,28 @@ fn remove_todo(todo_id: i64, state: State<'_, AppState>) -> Result<(), String> {
 
 // --- Comments ---------------------------------------------------------------------
 
+/// The member the user marked as their profile in the active workspace (registry).
+fn saved_profile_member(state: &State<'_, AppState>) -> Option<i64> {
+    let path = state.db.lock().unwrap_or_else(|e| e.into_inner()).path.clone();
+    workspace::Registry::load(&workspace::registry_file()).my_member_for(path.to_string_lossy().as_ref())
+}
+
+/// `id` when that member still exists in this workspace (a stale profile id
+/// leaves the author unset instead of pointing at a missing member).
+fn existing_member(conn: &Connection, id: Option<i64>) -> Option<i64> {
+    id.filter(|id| {
+        conn.query_row("SELECT COUNT(*) FROM member WHERE id = ?", [id], |r| r.get::<_, i64>(0))
+            .is_ok_and(|count| count > 0)
+    })
+}
+
 #[tauri::command]
 fn add_comment(card_id: i64, message: String, state: State<'_, AppState>) -> Result<i64, String> {
     // Attribute the comment to the member the user marked as their profile in
-    // this workspace (falling back to the first member when unset or stale).
-    let path = state.db.lock().unwrap_or_else(|e| e.into_inner()).path.clone();
-    let saved = workspace::Registry::load(&workspace::registry_file())
-        .my_member_for(path.to_string_lossy().as_ref());
+    // this workspace; unset or stale profiles leave the author empty.
+    let saved = saved_profile_member(&state);
     with_db(&state, |conn| {
-        let author = saved.and_then(|id| conn
-            .query_row("SELECT COUNT(*) FROM member WHERE id = ?", [id], |r| r.get::<_, i64>(0))
-            .ok()
-            .filter(|count| *count > 0));
+        let author = existing_member(conn, saved);
         mutate::add_comment_with_author(conn, card_id, &message, author)
     }).map_err(|e| e.to_string())
 }
@@ -1218,6 +1233,36 @@ fn create_workspace(name: String, state: State<'_, AppState>) -> Result<workspac
     workspace::unsuppress_workspace(&mut reg, &path_str);
     reg.save(&reg_file)?; // backfills the new workspace's stable alias before writing
     Ok(workspace::entry_for(&reg, &path_str, &db_guard.path))
+}
+
+/// Duplicates a registered workspace into a new, independent local workspace
+/// next to the other data files (card 312): a `VACUUM INTO` snapshot, named
+/// "<name> (copy)", registered in the same group. Online caches become plain
+/// local copies (their link lives in the cache location, not the database).
+#[tauri::command]
+fn duplicate_workspace(path: String, state: State<'_, AppState>) -> Result<workspace::WorkspaceEntry, String> {
+    let db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let source = std::path::PathBuf::from(path.trim());
+    workspace::validate_taskitty_db(&source)?;
+    let dest = workspace::copy_destination(&workspace::data_dir(), &source);
+    if workspace::same_path_str(&db_guard.path.to_string_lossy(), &source.to_string_lossy()) {
+        db_guard.with_conn(|conn| Ok::<_, rusqlite::Error>(workspace::snapshot_database(conn, &dest))).map_err(|e| e.to_string())??;
+    } else {
+        let conn = Connection::open(&source).map_err(|e| format!("cannot open {}: {e}", source.display()))?;
+        workspace::snapshot_database(&conn, &dest)?;
+    }
+    let reg_file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&reg_file);
+    let source_str = source.to_string_lossy().into_owned();
+    let dest_str = dest.to_string_lossy().into_owned();
+    let source_name = workspace::entry_for(&reg, &source_str, &db_guard.path).name;
+    reg.workspaces.push(dest_str.clone());
+    if let Some(group) = reg.group_of.iter().find(|(known, _)| workspace::same_path_str(known, &source_str)).map(|(_, g)| *g) {
+        reg.group_of.insert(dest_str.clone(), group);
+    }
+    workspace::set_display_name(&mut reg, &dest_str, &format!("{source_name} (copy)"))?;
+    reg.save(&reg_file)?; // backfills the copy's own stable alias
+    Ok(workspace::entry_for(&reg, &dest_str, &db_guard.path))
 }
 
 /// Opens `path` as the active workspace (registering it first when needed).
@@ -2298,7 +2343,7 @@ pub fn run() {
             toggle_milestone_done, remove_milestone, import_milestones,
             link_card_to_milestone, unlink_card_from_milestone,
             calendar_tasks, list_all_tags, get_report_tasks, get_outlook_tasks,
-            list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, set_workspace_group_style, delete_workspace_group, assign_workspace_to_group, toggle_workspace_favorite, create_workspaces_from_dir,
+            list_workspaces, scan_dir_for_dbs, list_dir, add_workspace, create_workspace, duplicate_workspace, switch_workspace, forget_workspace, write_project_config, list_workspace_groups, create_workspace_group, move_workspace_group, rename_workspace_group, set_workspace_group_style, delete_workspace_group, assign_workspace_to_group, toggle_workspace_favorite, create_workspaces_from_dir,
             online_service_settings, save_online_service_settings, login_online_service, online_saved_login, logout_online_service, list_online_workspaces, create_online_workspace, open_online_workspace, delete_online_workspace, promote_online_cache_to_local, push_online_workspace, fetch_online_workspace, pull_online_workspace, sync_active_online_workspace,
             api_status, api_start, api_stop, api_token,
             automation_worker_get, automation_worker_save, automation_worker_run,
@@ -3612,6 +3657,18 @@ mod compatibility_tests {
         assert_eq!(notes[0].content, None);
         dbh.with_conn(|c| mutate::remove_note(c, id)).unwrap();
         assert!(dbh.with_conn(|c| query::list_notes(c)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn profile_author_is_used_only_while_the_member_exists() {
+        let dbh = open_test_db();
+        let member: i64 = dbh.with_conn(|c| { c.execute("INSERT INTO member (name) VALUES ('Rainer')", [])?; Ok::<i64, rusqlite::Error>(c.last_insert_rowid()) }).unwrap();
+        dbh.with_conn(|c| {
+            assert_eq!(super::existing_member(c, Some(member)), Some(member));
+            assert_eq!(super::existing_member(c, Some(member + 99)), None, "stale profile id");
+            assert_eq!(super::existing_member(c, None), None);
+            Ok::<(), rusqlite::Error>(())
+        }).unwrap();
     }
 
     #[test]

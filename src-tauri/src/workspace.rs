@@ -405,6 +405,26 @@ pub fn sanitize_workspace_name(input: &str) -> String {
     if trimmed.is_empty() { "workspace".to_string() } else { trimmed.to_string() }
 }
 
+/// First free `<stem>_copy[_n].sqlite` path in `dir` for a workspace copy (card 312).
+pub fn copy_destination(dir: &Path, source: &Path) -> PathBuf {
+    let stem = sanitize_workspace_name(&display_name(source));
+    let mut candidate = dir.join(format!("{stem}_copy.sqlite"));
+    let mut n = 2;
+    while candidate.exists() {
+        candidate = dir.join(format!("{stem}_copy_{n}.sqlite"));
+        n += 1;
+    }
+    candidate
+}
+
+/// Writes a consistent snapshot of the database behind `conn` to `dest` with
+/// `VACUUM INTO` (works on the live, open workspace without closing it).
+pub fn snapshot_database(conn: &rusqlite::Connection, dest: &Path) -> Result<(), String> {
+    conn.execute("VACUUM INTO ?1", [dest.to_string_lossy().as_ref()])
+        .map(|_| ())
+        .map_err(|e| format!("cannot copy workspace to {}: {e}", dest.display()))
+}
+
 /// Prepares one row for `list_workspaces`: display name, stable alias and group
 /// assignment all come from the registry.
 pub fn entry_for(reg: &Registry, path: &str, active_path: &Path) -> WorkspaceEntry {
@@ -1001,6 +1021,29 @@ fn write_project_config_for_registry(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_copy_gets_a_fresh_name_and_a_full_snapshot() {
+        let dir = std::env::temp_dir().join(format!("taskitty-ws-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("My Project.sqlite");
+        let db = crate::db::AppDb::open(&source).unwrap();
+        db.with_conn(|c| c.execute("INSERT INTO board (position, name) VALUES (0, 'Roadmap')", [])).unwrap();
+
+        let first = copy_destination(&dir, &source);
+        assert_eq!(first.file_name().unwrap(), "My_Project_copy.sqlite");
+        db.with_conn(|c| Ok::<_, rusqlite::Error>(snapshot_database(c, &first))).unwrap().unwrap();
+        assert_eq!(copy_destination(&dir, &source).file_name().unwrap(), "My_Project_copy_2.sqlite");
+
+        validate_taskitty_db(&first).unwrap();
+        let copy = rusqlite::Connection::open(&first).unwrap();
+        let name: String = copy.query_row("SELECT name FROM board", [], |r| r.get(0)).unwrap();
+        assert_eq!(name, "Roadmap");
+        drop(copy);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
