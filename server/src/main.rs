@@ -31,6 +31,11 @@ async fn browser_boards(State(state): State<BrowserState>) -> Result<Json<Vec<ta
     state.db.with_conn(|conn| query::list_boards(conn)).map(Json).map_err(db_error)
 }
 
+/// Workspace members for browser preview (`@` mention completion, card 306).
+async fn browser_members(State(state): State<BrowserState>) -> Result<Json<Vec<taskitty_model::Member>>, (StatusCode, String)> {
+    state.db.with_conn(|conn| mutate::list_members(conn)).map(Json).map_err(db_error)
+}
+
 async fn browser_board_lists(State(state): State<BrowserState>, Path(id): Path<i64>) -> Result<Json<taskitty_model::Board>, (StatusCode, String)> {
     state.db.with_conn(|conn| query::board_lists(conn, id)).map(Json).map_err(db_error)
 }
@@ -437,6 +442,7 @@ async fn main() {
     let db = Arc::new(active_db().expect("could not open active Taskitty workspace"));
     let app = Router::new()
         .route("/browser-api/boards", get(browser_boards))
+        .route("/browser-api/members", get(browser_members))
         .route("/browser-api/boards/{id}/lists", get(browser_board_lists))
         .route("/browser-api/lists/{id}/page", get(browser_list_page))
         .route("/browser-api/tasks/{id}", get(browser_task))

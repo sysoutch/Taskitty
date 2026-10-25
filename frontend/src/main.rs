@@ -24,6 +24,7 @@ mod reference_picker;
 mod report;
 mod tk_preview;
 mod workspace;
+mod workspace_switcher;
 
 use leptos::prelude::*;
 

@@ -1078,6 +1078,65 @@ fn hour_label(hour: u32) -> String {
     }
 }
 
+thread_local! {
+    /// Scroll offset of the timed schedule per period (first day + length), so a
+    /// re-render or a Day/Week round trip keeps the user's place.
+    static TIMED_SCROLL: std::cell::RefCell<std::collections::HashMap<String, i32>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Minutes since local midnight.
+fn current_minute() -> u32 {
+    let now = js_sys::Date::new_0();
+    now.get_hours() * 60 + now.get_minutes()
+}
+
+/// After mount: restore the saved offset for the same period, else open at the
+/// current time (today visible) or 7 AM, leaving an hour of context above.
+fn restore_timed_scroll(period_key: String, shows_today: bool) {
+    let saved = TIMED_SCROLL.with(|cell| cell.borrow().get(&period_key).copied());
+    let start_minute = if shows_today { current_minute().saturating_sub(60) } else { 7 * 60 };
+    let target = saved.unwrap_or((f64::from(start_minute) / 60.0 * TIMED_HOUR_HEIGHT) as i32);
+    let Some(window) = web_sys::window() else { return };
+    let callback = Closure::once_into_js(move || {
+        if let Some(el) = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.query_selector(".cal-time-scroll").ok().flatten())
+        {
+            el.set_scroll_top(target);
+            TIMED_SCROLL.with(|cell| { cell.borrow_mut().insert(period_key, target); });
+        }
+    });
+    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0);
+}
+
+/// Minutes a timed block visually covers when deciding overlaps (one block is
+/// about half an hour tall).
+const TIMED_BLOCK_MINUTES: u32 = 30;
+
+/// Side-by-side lanes for blocks whose half-hour boxes overlap. `minutes` must
+/// be sorted; returns `(lane, lanes_in_cluster)` per block.
+fn overlap_lanes(minutes: &[u32]) -> Vec<(usize, usize)> {
+    let mut out = vec![(0, 1); minutes.len()];
+    let mut i = 0;
+    while i < minutes.len() {
+        // A cluster grows while the next block starts before every earlier one ends.
+        let mut lane_ends: Vec<u32> = Vec::new();
+        let mut cluster_end = 0;
+        let start = i;
+        while i < minutes.len() && (i == start || minutes[i] < cluster_end) {
+            let lane = lane_ends.iter().position(|end| *end <= minutes[i]).unwrap_or_else(|| { lane_ends.push(0); lane_ends.len() - 1 });
+            lane_ends[lane] = minutes[i] + TIMED_BLOCK_MINUTES;
+            cluster_end = cluster_end.max(minutes[i] + TIMED_BLOCK_MINUTES);
+            out[i].0 = lane;
+            i += 1;
+        }
+        for entry in &mut out[start..i] {
+            entry.1 = lane_ends.len();
+        }
+    }
+    out
+}
+
 /// Timed schedule shared by Day and Week. Month keeps the compact chip grid;
 /// all-day values remain visible above the hour slots, while every enabled
 /// non-milestone timestamp with a real time-of-day gets an absolute position.
@@ -1106,7 +1165,7 @@ fn TimedScheduleView(
     }
     let columns = days.len();
     let hours = (0..24).map(|hour| view! { <div class="cal-time-label">{hour_label(hour)}</div> }).collect::<Vec<_>>();
-    let heads = days.iter().map(|(_, label)| view! { <span>{label.clone()}</span> }).collect::<Vec<_>>();
+    let heads = days.iter().map(|(key, label)| view! { <span class:today=*key == today_day_key()>{label.clone()}</span> }).collect::<Vec<_>>();
     let all_day_columns = all_day.into_iter().map(|chips| {
         view! { <div class="cal-all-day-column">{chips.into_iter().map(|chip| {
             let id = chip.id;
@@ -1116,20 +1175,44 @@ fn TimedScheduleView(
             view! { <button class=cls type="button" title=title style=format!("--chip-color:{};", chip.kind.color()) on:click=move |_| if opens_card { let m = m.clone(); leptos::task::spawn_local(async move { crate::app::reopen_editor(m, id).await; }); }>{chip.name}</button> }
         }).collect::<Vec<_>>()}</div> }
     }).collect::<Vec<_>>();
-    let time_columns = timed.into_iter().map(|items| {
-        view! { <div class="cal-time-column">{items.into_iter().map(|(chip, minute)| {
+    let today = today_day_key();
+    let today_index = days.iter().position(|(key, _)| *key == today);
+    let period_key = format!("{}+{}", days.first().map(|(key, _)| key.as_str()).unwrap_or_default(), days.len());
+    // A minute tick keeps the "now" line current; cleared when the view is rebuilt.
+    let now_minute = RwSignal::new(current_minute());
+    if let Some(window) = web_sys::window() {
+        let tick = Closure::<dyn Fn()>::new(move || now_minute.set(current_minute()));
+        let handle = window.set_interval_with_callback_and_timeout_and_arguments_0(tick.as_ref().unchecked_ref(), 60_000).unwrap_or(0);
+        tick.forget();
+        on_cleanup(move || if let Some(window) = web_sys::window() { window.clear_interval_with_handle(handle); });
+    }
+    restore_timed_scroll(period_key.clone(), today_index.is_some());
+    let time_columns = timed.into_iter().enumerate().map(|(column, items)| {
+        let lanes = overlap_lanes(&items.iter().map(|(_, minute)| *minute).collect::<Vec<_>>());
+        let is_today = Some(column) == today_index;
+        view! { <div class="cal-time-column" class:today=is_today>
+            {is_today.then(|| view! { <div class="cal-now-line" style=move || format!("top:{}px", f64::from(now_minute.get()) / 60.0 * TIMED_HOUR_HEIGHT) aria-hidden="true"></div> })}
+            {items.into_iter().zip(lanes).map(|((chip, minute), (lane, lane_count))| {
             let id = chip.id;
             let top = minute as f64 / 60.0 * TIMED_HOUR_HEIGHT;
             let title = format!("{} at {:02}:{:02} — {}", chip.kind.label(), minute / 60, minute % 60, chip.loc);
             let cls = format!("cal-time-block{}{}", if chip.done { " done" } else { "" }, if chip.is_occurrence { " occurrence" } else { "" });
-            view! { <button class=cls type="button" title=title style=format!("--time-top:{top}px;--chip-color:{};", chip.kind.color()) on:click=move |_| { let m = m.clone(); leptos::task::spawn_local(async move { crate::app::reopen_editor(m, id).await; }); }><span>{format!("{:02}:{:02}", minute / 60, minute % 60)}</span>{chip.name}</button> }
+            view! { <button class=cls type="button" title=title style=format!("--time-top:{top}px;--chip-color:{};--lane:{lane};--lanes:{lane_count};", chip.kind.color()) on:click=move |_| { let m = m.clone(); leptos::task::spawn_local(async move { crate::app::reopen_editor(m, id).await; }); }><span>{format!("{:02}:{:02}", minute / 60, minute % 60)}</span>{chip.name}</button> }
         }).collect::<Vec<_>>()}</div> }
     }).collect::<Vec<_>>();
     view! {
+        // One scroller: the day header and all-day lane stick to the top, the hour
+        // gutter to the left, so both stay aligned whichever way the grid scrolls.
         <section class="cal-timed-panel" style=format!("--timed-days:{columns}")>
-            <div class="cal-timed-head"><span>"Time"</span>{heads}</div>
-            <div class="cal-all-day"><span>"All day"</span>{all_day_columns}</div>
-            <div class="cal-time-scroll"><div class="cal-time-grid"><aside>{hours}</aside><div class="cal-time-columns">{time_columns}</div></div></div>
+            <div class="cal-time-scroll" on:scroll=move |ev| {
+                if let Some(el) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) {
+                    TIMED_SCROLL.with(|cell| { cell.borrow_mut().insert(period_key.clone(), el.scroll_top()); });
+                }
+            }>
+                <div class="cal-timed-head"><span class="cal-corner">"Time"</span>{heads}</div>
+                <div class="cal-all-day"><span class="cal-corner">"All day"</span>{all_day_columns}</div>
+                <div class="cal-time-grid"><aside>{hours}</aside><div class="cal-time-columns">{time_columns}</div></div>
+            </div>
         </section>
     }.into_any()
 }
@@ -1741,7 +1824,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
 
             <div class="cal-content">
                 {move || match view_mode.get() {
-                    CalView::Day => view! { <div>{move || {
+                    CalView::Day => view! { <div class="cal-timed-wrap">{move || {
                         let d = day.get();
                         TimedScheduleView(m.clone(), vec![(d.key(), format!("{} {}", d.weekday_name(), d.day))], tasks.get(), dates.get())
                     }}</div> }.into_any(),
@@ -1783,7 +1866,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                         }}
                         </div>
                     </section> }.into_any(),
-                    CalView::Week => view! { <div>{move || {
+                    CalView::Week => view! { <div class="cal-timed-wrap">{move || {
                         let wk = week.get();
                         let labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
                         let days = wk.days().iter().enumerate().map(|(i, key)| (key.clone(), format!("{} {}", labels[i], wk.day_num(i)))).collect();
@@ -1957,6 +2040,15 @@ fn ChipView(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlapping_timed_blocks_share_a_cluster_side_by_side() {
+        // 9:00 and 9:10 overlap (two lanes); 9:35 reuses lane 0 in that cluster
+        // because 9:00's box ended at 9:30; 11:00 stands alone.
+        assert_eq!(overlap_lanes(&[540, 550, 575, 660]), vec![(0, 2), (1, 2), (0, 2), (0, 1)]);
+        assert_eq!(overlap_lanes(&[]), vec![]);
+        assert_eq!(overlap_lanes(&[600, 600, 600]), vec![(0, 3), (1, 3), (2, 3)]);
+    }
 
     fn task(name: &str) -> CalendarTask {
         CalendarTask {

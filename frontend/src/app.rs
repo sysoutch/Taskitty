@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use leptos::prelude::*;
 use lucide_leptos::{
-    AtSign, CalendarDays, ChartColumn, Check, ChevronDown, ChevronRight, CircleAlert, CircleQuestionMark,
+    AtSign, CalendarDays, ChartColumn, Check, ChevronRight, CircleAlert, CircleQuestionMark,
     ClipboardCheck, Copy, Ellipsis, FileText, Flag, Folder, FolderKanban, GitBranch, House,
     Lightbulb, ListTodo, Maximize, Mic, Minus, Moon, Network, Palette, Pin, PinOff, Plus, Save, Search, Settings, StickyNote,
     Sun, Tag, TrendingUp, UserRound, X,
@@ -769,29 +769,6 @@ pub fn workspace_select_groups(
         .into_iter()
         .map(|(_, label, entries)| (label, entries))
         .collect()
-}
-
-/// Builds the current sidebar workspace options while preserving the active
-/// workspace when the selected group filter excludes it. Both the sections and
-/// database options are rendered with keyed `<For>` nodes so browser-native
-/// selected state cannot stick to a different workspace after options change.
-fn sidebar_workspace_groups(
-    m: AppModel,
-    filter: Option<i64>,
-) -> Vec<(String, Vec<crate::ipc::WorkspaceEntry>)> {
-    let list = m.workspaces.get();
-    let groups = m.workspace_groups.get();
-    let mut entries = workspaces_for_group_filter(
-        &list,
-        &groups,
-        effective_group_filter(&groups, filter),
-    );
-    if let Some(active) = list.iter().find(|workspace| workspace.active).cloned() {
-        if !entries.iter().any(|entry| entry.path == active.path) {
-            entries.push(active);
-        }
-    }
-    workspace_select_groups(entries, &groups)
 }
 
 /// Reloads the list of known workspaces, their named groups and the active workspace's name.
@@ -5428,7 +5405,6 @@ fn AppRail(m: AppModel) -> impl IntoView {
 fn Sidebar(m: AppModel) -> impl IntoView {
     let new_name = RwSignal::new(String::new());
     let note_filter = RwSignal::new(String::new());
-    let workspace_signal = m.workspaces;
     // Card 171: sidebar workspace-group filter (None = all groups). Session-local UI state.
     let ws_group_filter: RwSignal<Option<i64>> = RwSignal::new(None);
     view! {
@@ -5443,108 +5419,8 @@ fn Sidebar(m: AppModel) -> impl IntoView {
             </label>
             </div>
             <div class="workspace-head">
-                <div class="workspace-selects">
-                    <span class="eyebrow">Workspace</span>
-                    // Visible folder picker above the workspace selector; hidden if no groups exist.
-                    { move || {
-                        let groups = m.workspace_groups.get();
-                        if groups.is_empty() { return view! {}.into_any(); }
-                        view! {
-                            <details class="ws-group-picker dismiss-on-outside">
-                                <summary title="Filter workspaces by group" aria-label="Workspace group filter">
-                                    <FolderKanban size=15 />
-                                    <span class="ws-group-picker-label">{move || {
-                                        let all_groups = m.workspace_groups.get();
-                                        effective_group_filter(&all_groups, ws_group_filter.get())
-                                            .map(|id| crate::workspace::group_path(&all_groups, id))
-                                            .filter(|path| !path.is_empty())
-                                            .unwrap_or_else(|| "All workspace groups".into())
-                                    }}</span>
-                                    <span class="ws-group-picker-chevron"><ChevronDown size=14 /></span>
-                                </summary>
-                                <div class="ws-group-picker-menu" role="group" aria-label="Workspace groups">
-                                    <button type="button" class=move || if ws_group_filter.get().is_none() { "ws-group-picker-option selected" } else { "ws-group-picker-option" }
-                                        on:click=move |_| { ws_group_filter.set(None); close_open_popovers(); }>
-                                        <span class="ws-group-picker-mark"><FolderKanban size=14 /></span>
-                                        <span>"All workspace groups"</span>
-                                        <span class="ws-group-picker-check">{move || if ws_group_filter.get().is_none() { view! { <Check size=14 /> }.into_any() } else { view! {}.into_any() }}</span>
-                                    </button>
-                                // Card 171: keyed by group id so each <option> node survives list
-                                // changes — the browser's native selection lives on the element, and
-                                // positional node reuse would leave a stale selection on an option
-                                // that now carries different data.
-                                {workspace_group_picker_entries(&groups).into_iter().map(|(group, depth)| {
-                                    let id = group.id;
-                                    let name = group.name;
-                                    let mark: AnyView = match group.icon {
-                                        Some(icon) => view! { <span class="ws-group-picker-mark">{icon}</span> }.into_any(),
-                                        None => view! { <span class="ws-group-picker-mark"><Folder size=14 /></span> }.into_any(),
-                                    };
-                                        let indent = depth * 14;
-                                        let style = group.color.map(|color| format!("--group-indent:{indent}px;--ws-group-picker-color:{color}")).unwrap_or_else(|| format!("--group-indent:{indent}px"));
-                                    view! {
-                                        <button type="button" style=style
-                                            class=move || if ws_group_filter.get() == Some(id) { "ws-group-picker-option selected" } else { "ws-group-picker-option" }
-                                            aria-pressed=move || aria_state(ws_group_filter.get() == Some(id))
-                                            on:click=move |_| { ws_group_filter.set(Some(id)); close_open_popovers(); }>
-                                            {mark}
-                                            <span class="ws-group-picker-option-name">{name}</span>
-                                            <span class="ws-group-picker-check">{move || if ws_group_filter.get() == Some(id) { view! { <Check size=14 /> }.into_any() } else { view! {}.into_any() }}</span>
-                                        </button>
-                                    }
-                                }).collect::<Vec<_>>() }
-                                </div>
-                            </details>
-                        }.into_any()
-                    }}
-                    // Workspace selection: switching the database reloads all app data.
-                    <select class="ws-select" title="Switch workspace" aria-label="Workspace"
-                        prop:value=move || {
-                            // Card 171: re-apply on group-filter changes too, so a manual pick whose
-                            // option node was removed by the new filter (e.g., after a failed switch)
-                            // can't leave the dropdown unselected. With keyed options the active
-                            // workspace's node always survives, so this converges regardless of order.
-                            // The value intentionally mirrors the true active workspace at all times:
-                            // picking another option immediately triggers switch_to_workspace, so a
-                            // non-active selection is transient and there is nothing to preserve when
-                            // the group filter changes (a failed switch snapping back is correct).
-                            let _ = ws_group_filter.get();
-                            m.workspaces.get().iter().find(|w| w.active).map(|w| w.path.clone()).unwrap_or_default()
-                        }
-                        on:change=move |ev| {
-                            let path = event_target_value(&ev);
-                            // Re-picking the current workspace is a no-op (avoids a needless full reload).
-                            if path.is_empty() || m.workspaces.get().iter().any(|w| w.active && w.path == path) { return; }
-                            let m2 = m.clone();
-                            leptos::task::spawn_local(async move { switch_to_workspace(m2, path).await });
-                        }>
-                        // Grouped native options preserve keyboard behavior while showing each
-                        // workspace beneath a titled, full-path folder section.
-                        <For
-                            each=move || sidebar_workspace_groups(m.clone(), ws_group_filter.get())
-                            key=|(label, _): &(String, Vec<crate::ipc::WorkspaceEntry>)| label.clone()
-                            children=move |(label, entries): (String, Vec<crate::ipc::WorkspaceEntry>)| view! {
-                                <optgroup label=label>
-                                    <For
-                                        each=move || entries.clone()
-                                        key=|entry: &crate::ipc::WorkspaceEntry| entry.path.clone()
-                                        children=move |entry: crate::ipc::WorkspaceEntry| {
-                                            let path = entry.path;
-                                            let selected_path = path.clone();
-                                            let name = if entry.favorite {
-                                                format!("\u{2605} {}", entry.name)
-                                            } else {
-                                                entry.name
-                                            };
-                                            view! { <option value=path prop:selected=move || workspace_signal.get().iter().any(|workspace| workspace.active && workspace.path == selected_path)>{name}</option> }
-                                        }
-                                    />
-                                </optgroup>
-                            }
-                        />
-                    </select>
-                </div>
-                <button class="icon-btn" title="Manage workspaces" on:click=move |_| m.active_view.set(MainView::Workspaces)>{ "•••" }</button>
+                <span class="eyebrow">Workspace</span>
+                {crate::workspace_switcher::workspace_switcher(m, ws_group_filter)}
             </div>
             <div class="boards-only" hidden=move || m.active_view.get() != MainView::Boards>
             <div class="sidebar-section-title"><span>Boards</span><span>{move || m.boards.get().len()}</span></div>

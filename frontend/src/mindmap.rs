@@ -7,7 +7,8 @@
 //! renames inline, Delete removes (children move up to the parent), Space
 //! folds a branch, arrows walk the tree. Dragging a node moves its whole
 //! subtree; dropping it onto another node re-parents it. The canvas pans by
-//! dragging the background or scrolling and zooms with Ctrl+wheel.
+//! dragging the background (or Shift+wheel) and the wheel zooms around the
+//! pointer.
 //! Collapsed branches are a per-workspace view preference in localStorage.
 mod tree;
 
@@ -103,12 +104,18 @@ fn world_point(c: Canvas, client_x: f64, client_y: f64) -> (f64, f64) {
     ((client_x - left - px) / z, (client_y - top - py) / z)
 }
 
+/// New pan offset that keeps the map point under `point` (viewport-local
+/// pixels) fixed while the zoom changes from `zoom` to `next`.
+fn pan_for_zoom(pan: (f64, f64), zoom: f64, next: f64, point: (f64, f64)) -> (f64, f64) {
+    let world = ((point.0 - pan.0) / zoom, (point.1 - pan.1) / zoom);
+    (point.0 - world.0 * next, point.1 - world.1 * next)
+}
+
 fn set_zoom_at(c: Canvas, zoom: f64, client_x: f64, client_y: f64) {
-    let zoom = clamp_zoom(zoom);
-    let (wx, wy) = world_point(c, client_x, client_y);
+    let next = clamp_zoom(zoom);
     let (left, top) = viewport().map(|v| { let r = v.get_bounding_client_rect(); (r.left(), r.top()) }).unwrap_or((0.0, 0.0));
-    c.zoom.set(zoom);
-    c.pan.set((client_x - left - wx * zoom, client_y - top - wy * zoom));
+    c.pan.set(pan_for_zoom(c.pan.get_untracked(), c.zoom.get_untracked(), next, (client_x - left, client_y - top)));
+    c.zoom.set(next);
 }
 
 fn zoom_centered(c: Canvas, zoom: f64) {
@@ -702,16 +709,20 @@ fn on_pointerup(c: Canvas, ev: web_sys::PointerEvent) {
     }
 }
 
+/// Mouse wheel zooms around the pointer, scaled by the scroll distance so a
+/// trackpad zooms smoothly and a wheel notch steps about 10%. Shift+wheel pans.
 fn on_wheel(c: Canvas, ev: web_sys::WheelEvent) {
     ev.prevent_default();
-    if ev.ctrl_key() || ev.meta_key() {
-        let factor = if ev.delta_y() < 0.0 { 1.1 } else { 1.0 / 1.1 };
-        set_zoom_at(c, c.zoom.get_untracked() * factor, f64::from(ev.client_x()), f64::from(ev.client_y()));
-    } else {
+    // deltaMode 1 = lines, 2 = pages; normalise to pixels.
+    let unit = match ev.delta_mode() { 1 => 16.0, 2 => 400.0, _ => 1.0 };
+    if ev.shift_key() {
         let (x, y) = c.pan.get_untracked();
-        let (dx, dy) = if ev.shift_key() { (ev.delta_y(), ev.delta_x()) } else { (ev.delta_x(), ev.delta_y()) };
-        c.pan.set((x - dx, y - dy));
+        let delta = if ev.delta_x() != 0.0 { ev.delta_x() } else { ev.delta_y() };
+        c.pan.set((x - delta * unit, y));
+        return;
     }
+    let factor = (-ev.delta_y() * unit * 0.001).exp();
+    set_zoom_at(c, c.zoom.get_untracked() * factor, f64::from(ev.client_x()), f64::from(ev.client_y()));
 }
 
 fn on_keydown(c: Canvas, ev: web_sys::KeyboardEvent) {
@@ -800,7 +811,8 @@ fn shortcuts_help() -> impl IntoView {
         ("Space", "Fold or unfold a branch"),
         ("Arrows", "Walk the map"),
         ("Drag onto an idea", "Move it to that branch"),
-        ("Ctrl + wheel", "Zoom · drag background to pan"),
+        ("Mouse wheel", "Zoom at the pointer"),
+        ("Drag background", "Pan · Shift + wheel pans sideways"),
     ];
     view! {
         <div class="mind-inspector-empty">
@@ -823,6 +835,16 @@ mod tests {
         assert_eq!(next_zoom(1.0, -1.0), 0.9);
         assert_eq!(clamp_zoom(next_zoom(MIN_ZOOM, -1.0)), MIN_ZOOM);
         assert_eq!(clamp_zoom(next_zoom(MAX_ZOOM, 1.0)), MAX_ZOOM);
+    }
+
+    #[test]
+    fn zooming_keeps_the_point_under_the_cursor_fixed() {
+        let (pan, zoom, point) = ((40.0, -20.0), 0.8, (300.0, 200.0));
+        let world = ((point.0 - pan.0) / zoom, (point.1 - pan.1) / zoom);
+        let next = 1.6;
+        let moved = pan_for_zoom(pan, zoom, next, point);
+        assert!((moved.0 + world.0 * next - point.0).abs() < 1e-9);
+        assert!((moved.1 + world.1 * next - point.1).abs() < 1e-9);
     }
 
     #[test]

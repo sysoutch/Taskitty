@@ -828,6 +828,9 @@ pub async fn remove_tag_from_card(card_id: i64, tag_id: i64) -> Result<(), Strin
 }
 
 pub async fn list_members() -> Result<Vec<Member>, String> {
+    if !is_tauri() {
+        return browser_get("/browser-api/members").await;
+    }
     invoke("list_members", Map::new()).await
 }
 

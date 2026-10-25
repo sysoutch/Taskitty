@@ -242,15 +242,40 @@
   box-shadow: 0 18px 42px rgba(0, 0, 0, .18);
 }
 
+/* The Day/Week wrapper fills its calendar grid cell so the schedule below can
+   scroll instead of spilling past the window. */
+.cal-timed-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.cal-timed-wrap > .cal-timed-panel {
+  flex: 1;
+}
+
+/* Header, all-day lane and hour grid share one scroller and one column
+   template, so they stay aligned; each day column keeps a readable minimum. */
+.cal-timed-head,
+.cal-all-day,
+.cal-time-grid {
+  --timed-min: calc(64px + var(--timed-days) * 118px);
+  min-width: var(--timed-min);
+}
+
 .cal-timed-head,
 .cal-all-day {
   display: grid;
   grid-template-columns: 64px repeat(var(--timed-days), minmax(0, 1fr));
-  min-width: 620px;
 }
 
 .cal-timed-head {
-  flex: 0 0 auto;
+  position: sticky;
+  z-index: 4;
+  top: 0;
+  height: 43px;
+  box-sizing: border-box;
   border-bottom: 1px solid var(--line);
   background: color-mix(in srgb, var(--surface-raised) 92%, var(--accent));
   color: var(--muted);
@@ -259,14 +284,32 @@
 }
 
 .cal-timed-head > span {
-  min-height: 42px;
   padding: 12px 8px;
+  overflow: hidden;
   text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   border-right: 1px solid var(--line);
 }
 
+.cal-timed-head > span.today {
+  color: var(--accent);
+  box-shadow: inset 0 -3px var(--accent);
+}
+
+/* Top-left corner cells stay put in both scroll directions. */
+.cal-timed-head > .cal-corner,
+.cal-all-day > .cal-corner {
+  position: sticky;
+  z-index: 2;
+  left: 0;
+  background: inherit;
+}
+
 .cal-all-day {
-  flex: 0 0 auto;
+  position: sticky;
+  z-index: 4;
+  top: 43px;
   min-height: 30px;
   border-bottom: 1px solid var(--line);
   background: color-mix(in srgb, var(--surface) 96%, var(--accent));
@@ -300,15 +343,37 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text) 24%, transparent) transparent;
+}
+
+.cal-time-scroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.cal-time-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--text) 24%, transparent) content-box;
+}
+
+.cal-time-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
 .cal-time-grid {
   display: grid;
-  grid-template-columns: 64px minmax(556px, 1fr);
+  grid-template-columns: 64px minmax(0, 1fr);
   min-height: 1536px; /* 24 × 64px */
 }
 
+/* The hour gutter sticks to the left edge while the days scroll sideways. */
 .cal-time-grid > aside {
+  position: sticky;
+  z-index: 3;
+  left: 0;
   background: color-mix(in srgb, var(--surface) 96%, var(--accent));
   border-right: 1px solid var(--line);
 }
@@ -335,12 +400,42 @@
   background-image: repeating-linear-gradient(to bottom, transparent 0 63px, color-mix(in srgb, var(--line) 72%, transparent) 63px 64px);
 }
 
+.cal-time-column.today {
+  background-color: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+/* Current-time indicator in today's column. */
+.cal-now-line {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: #ef4444;
+  pointer-events: none;
+}
+
+.cal-now-line::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ef4444;
+}
+
+/* Overlapping blocks share the column side by side (--lane of --lanes). */
 .cal-time-block {
+  --lane: 0;
+  --lanes: 1;
   position: absolute;
   z-index: 1;
   top: var(--time-top);
-  left: 5px;
-  right: 5px;
+  left: calc(5px + (100% - 10px) * var(--lane) / var(--lanes));
+  width: calc((100% - 10px) / var(--lanes) - 3px);
+  box-sizing: border-box;
   min-height: 27px;
   border: 0;
   border-left: 4px solid var(--chip-color);
