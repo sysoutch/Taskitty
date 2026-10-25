@@ -141,9 +141,9 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
     }
     // Card 135 redesign: expandable rows + description preview/help toggles.
     let recurrence_open = RwSignal::new(t.repeat);
-    let tags_open = RwSignal::new(false);
-    let estimate_open = RwSignal::new(false);
-    let members_open = RwSignal::new(false);
+    let tags_open = m.edit_tags_open;
+    let estimate_open = m.edit_estimate_open;
+    let members_open = m.edit_members_open;
     let board_move_open = RwSignal::new(false);
     let visibility_open = RwSignal::new(false);
     let desc_preview = RwSignal::new(false);

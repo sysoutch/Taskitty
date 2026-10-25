@@ -320,6 +320,12 @@ pub struct AppModel {
     /// session (card 282): the save-time auto-assign (card 121) must not put
     /// them back when "Save changes" runs.
     pub edit_dismissed_tag_ids: RwSignal<Vec<i64>>,
+    /// Open state of the editor's tag / member / estimate foldouts for the
+    /// card being edited (card 305). Tag and member mutations re-open the
+    /// modal; keeping these here stops each change collapsing the panel.
+    pub edit_tags_open: RwSignal<bool>,
+    pub edit_members_open: RwSignal<bool>,
+    pub edit_estimate_open: RwSignal<bool>,
     pub new_checklist_text: RwSignal<String>,
     /// Draft text for the "add item" input inside each checklist.
     pub new_todo_text: RwSignal<String>,
@@ -2083,6 +2089,9 @@ pub fn open_editor(m: AppModel, t: Task) {
     // removed; a session for another card starts clean.
     if m.editing.get_untracked().map(|prev| prev.id) != Some(t.id) {
         m.edit_dismissed_tag_ids.set(Vec::new());
+        m.edit_tags_open.set(false);
+        m.edit_members_open.set(false);
+        m.edit_estimate_open.set(false);
     }
     let names = tk_names(&m);
     m.edit_title.set(crate::markdown::display_mentions(&t.name, &names));
@@ -2117,7 +2126,25 @@ pub async fn reopen_editor(m: AppModel, id: i64) {
             }
         }
     };
+    // Card 305: the re-open replaces the modal DOM, which resets its scroll
+    // offset. Carry the offset over and restore it once the new modal is
+    // mounted (Leptos flushes before the next frame).
+    let scroll_top = editor_scroll_element().map(|el| el.scroll_top());
     open_editor(m, t);
+    if let (Some(top), Some(window)) = (scroll_top.filter(|top| *top > 0), web_sys::window()) {
+        let frame = Closure::once(move |_ts: f64| {
+            if let Some(el) = editor_scroll_element() {
+                el.set_scroll_top(top);
+            }
+        });
+        let _ = window.request_animation_frame(frame.as_ref().unchecked_ref());
+        frame.forget();
+    }
+}
+
+/// The task editor's scroll container, while the modal is open.
+fn editor_scroll_element() -> Option<web_sys::Element> {
+    web_sys::window()?.document()?.query_selector(".overlay > .editor").ok().flatten()
 }
 
 // ---------------------------------------------------------------------------
@@ -3394,6 +3421,9 @@ pub fn App() -> impl IntoView {
         accent_overrides: RwSignal::new(accent_overrides),
         header_text_overrides: RwSignal::new(load_header_text_overrides()),
         edit_dismissed_tag_ids: RwSignal::new(Vec::new()),
+        edit_tags_open: RwSignal::new(false),
+        edit_members_open: RwSignal::new(false),
+        edit_estimate_open: RwSignal::new(false),
         column_space: RwSignal::new(Vec::new()),
     };
 
