@@ -389,6 +389,13 @@ pub struct AppModel {
     /// Measured outer card height per task (`task_id` -> px, including the column gap).
     /// Feeds the windowed-render spacer math; unmeasured rows fall back to an estimate.
     pub card_heights: RwSignal<HashMap<i64, f32>>,
+    /// Learned card footprint per list (`list_id` -> average measured outer height, px).
+    /// Unmeasured and not-yet-loaded rows reserve this instead of one global guess, so
+    /// a list of tall cards does not keep growing while it is scrolled to the end.
+    pub card_est: RwSignal<HashMap<i64, f32>>,
+    /// Scroller width each list's card heights were measured at; when the width
+    /// changes (window resize, sidebar, focus) the list's heights are re-measured.
+    pub card_measure_width: RwSignal<HashMap<i64, i32>>,
     /// Mounted-card window per visible list (`list_id` -> half-open index range into that
     /// list's resident rows). Rows outside the range are spacers, not DOM nodes; see
     /// `crate::board::schedule_card_window_update`. Cleared when a board is opened.
@@ -868,6 +875,8 @@ pub async fn reload_workspace_data(m: AppModel) {
     // Same for the windowed-render caches (a different database means different rows).
     m.list_scroll_positions.set(HashMap::new());
     m.card_heights.set(HashMap::new());
+    m.card_est.set(HashMap::new());
+    m.card_measure_width.set(HashMap::new());
     m.card_windows.set(HashMap::new());
     m.lazy_gen.update(|g| *g = g.wrapping_add(1));
     let boards = match crate::ipc::list_boards().await {
@@ -3388,6 +3397,8 @@ pub fn App() -> impl IntoView {
         active_list_scroll: RwSignal::new(None),
         list_scroll_drag: RwSignal::new(None),
         card_heights: RwSignal::new(HashMap::new()),
+        card_est: RwSignal::new(HashMap::new()),
+        card_measure_width: RwSignal::new(HashMap::new()),
         card_windows: RwSignal::new(HashMap::new()),
         card_window_scroll_gen: RwSignal::new(0),
         card_window_timer_pending: RwSignal::new(false),

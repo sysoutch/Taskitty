@@ -2160,6 +2160,9 @@ input.rename {
 .card-spacer {
   flex: none;
   pointer-events: none;
+  /* Spacer heights already include the gaps of the rows they stand for; cancel
+     the extra column gap the spacer itself would add (list scroll accuracy). */
+  margin-bottom: -8px;
 }
 
 .card-skeleton {
