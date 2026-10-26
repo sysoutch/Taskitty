@@ -34,20 +34,12 @@ pub(crate) fn download_text_file(filename: &str, content: &str) -> Result<(), St
     Ok(())
 }
 
-pub(super) fn download_board_export(board: &Board, html: bool) -> Result<(), String> {
-    let content = if html {
-        board_html(board)
+pub(super) fn download_board_export(m: AppModel, board: &Board, html: bool) {
+    if html {
+        save_export(m, "taskitty-board.html".into(), board_html(board), "HTML");
     } else {
-        board_text(board)
-    };
-    download_text_file(
-        if html {
-            "taskitty-board.html"
-        } else {
-            "taskitty-board.md"
-        },
-        &content,
-    )
+        save_export(m, "taskitty-board.md".into(), board_text(board), "Text");
+    }
 }
 
 /// Non-blocking pause between programmatic downloads. `std::thread::sleep` is
@@ -83,16 +75,54 @@ pub(super) async fn download_delay(ms: u64) {
     }
 }
 
-/// Downloads several text files one after another. Browsers throttle rapid,
-/// programmatic downloads, so a short pause between each click keeps them from
-/// being silently dropped (used by the per-list Markdown export and the
-/// workspace-scoped export in `app::export_workspace_markdown_flow`).
-pub async fn download_files_sequential(files: &[crate::ipc::ExportFile]) -> Result<(), String> {
-    for file in files {
-        download_text_file(&file.filename, &file.markdown)?;
+/// `(filename, content)` pairs for [`save_exports`] from a Markdown export.
+pub fn export_pairs(files: Vec<crate::ipc::ExportFile>) -> Vec<(String, String)> {
+    files.into_iter().map(|f| (f.filename, f.markdown)).collect()
+}
+
+/// Delivers exported files and reports them. The desktop app writes them into
+/// Downloads itself so the toast can offer "Show in Explorer" for the saved
+/// file; the browser preview falls back to ordinary downloads.
+pub async fn save_exports(m: AppModel, files: Vec<(String, String)>, what: &str) {
+    if files.is_empty() {
+        set_status(m, format!("no {what} files to export"));
+        return;
+    }
+    if crate::ipc::is_tauri() {
+        let mut saved: Vec<String> = Vec::new();
+        for (name, content) in &files {
+            match crate::ipc::save_export_file(name, content).await {
+                Ok(path) => saved.push(path),
+                Err(e) => {
+                    set_error_status(m, format!("could not save {what} export: {e}"));
+                    return;
+                }
+            }
+        }
+        let first = saved[0].clone();
+        let shown = first.rsplit(['/', '\\']).next().unwrap_or(&first).to_string();
+        let msg = if saved.len() == 1 { format!("Saved {shown} to Downloads") } else { format!("Saved {} {what} files to Downloads", saved.len()) };
+        crate::app::set_export_status(m, msg, first);
+        return;
+    }
+    // Multi-file exports can pause on the browser's automatic-downloads
+    // permission prompt, so keep a visible hint up while the loop runs.
+    if files.len() > 1 {
+        set_busy_status(m, format!("Downloading {} {what} files… (allow multiple downloads if prompted)", files.len()));
+    }
+    for (name, content) in &files {
+        if let Err(e) = download_text_file(name, content) {
+            set_error_status(m, format!("could not start {what} download: {e}"));
+            return;
+        }
         download_delay(350).await;
     }
-    Ok(())
+    set_status(m, if files.len() == 1 { format!("{what} export downloaded") } else { format!("{} {what} files downloaded", files.len()) });
+}
+
+/// Fire-and-forget [`save_exports`] for one file, for synchronous click handlers.
+pub fn save_export(m: AppModel, filename: String, content: String, what: &'static str) {
+    leptos::task::spawn_local(async move { save_exports(m, vec![(filename, content)], what).await });
 }
 
 pub(super) fn board_text(board: &Board) -> String {

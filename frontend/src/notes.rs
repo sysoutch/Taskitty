@@ -494,10 +494,7 @@ fn export_button(
             type="button"
             title="Export this note as a Markdown file"
             on:click=move |_| {
-                match crate::board::download_text_file(&filename, &markdown) {
-                    Ok(()) => set_status(m, format!("exported {filename}")),
-                    Err(e) => set_status(m, format!("could not export note: {e}")),
-                }
+                crate::board::save_export(m, filename.clone(), markdown.clone(), "Markdown");
             }
         ><Download size=14 />"Export Markdown"</button>
     }.into_any()

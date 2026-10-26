@@ -44,9 +44,9 @@ fn report_html(kind: ReportKind, source: &str) -> String {
     format!("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{}</title><style>body{{max-width:860px;margin:48px auto;padding:0 24px;font:16px/1.55 system-ui,sans-serif;color:#1d2430}}h1,h2,h3{{line-height:1.2}}code{{padding:2px 4px;background:#f3f5f7;border-radius:4px}}a{{color:#0969da}}</style></head><body>{}</body></html>", kind.label(), crate::markdown::render_rich(source))
 }
 
-fn download_report(kind: ReportKind, extension: &str, source: &str) -> Result<(), String> {
+fn report_file(kind: ReportKind, extension: &str, source: &str) -> (String, String) {
     let content = if extension == "html" { report_html(kind, source) } else { source.to_string() };
-    crate::board::download_text_file(&format!("{}.{}", export_stem(kind), extension), &content)
+    (format!("{}.{}", export_stem(kind), extension), content)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1048,10 +1048,9 @@ fn toggle_report_source(source: RwSignal<bool>, draft: RwSignal<String>, generat
 /// Export-menu action: downloads the edited text while editing, else the generated report.
 fn export_report(m: AppModel, kind: RwSignal<ReportKind>, source: RwSignal<bool>, draft: RwSignal<String>, generated: Memo<String>, ext: &str, label: &str) {
     let value = if source.get_untracked() { draft.get_untracked() } else { generated.get_untracked() };
-    match download_report(kind.get_untracked(), ext, &value) {
-        Ok(()) => set_status(m, format!("{label} report download started")),
-        Err(e) => set_status(m, format!("could not export report: {e}")),
-    }
+    let file = report_file(kind.get_untracked(), ext, &value);
+    let what = format!("{label} report");
+    leptos::task::spawn_local(async move { crate::board::save_exports(m, vec![file], &what).await });
 }
 fn ReportFilters(filter: RwSignal<ReportFilter>, rows: Vec<ReportTask>, filters_open: RwSignal<bool>) -> AnyView {
     let mut boards: Vec<_> = rows

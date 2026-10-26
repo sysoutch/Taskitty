@@ -335,6 +335,9 @@ pub struct AppModel {
     pub status_gen: RwSignal<u32>,
     /// "Go there…" target of the latest card move (None = no pending action).
     pub move_notice: RwSignal<Option<MoveNotice>>,
+    /// Path of the export the current toast reports (desktop): drives its
+    /// "Show in Explorer" action. Cleared by every newer status, like `move_notice`.
+    pub export_notice: RwSignal<Option<String>>,
     pub window_maximized: RwSignal<bool>,
     /// Bumped whenever the board header's content may have changed (data loads, metadata edits — see
     /// [`refresh_board`]). Drives the parity wrapper in `BoardArea` so the *header* DOM subtree is fully rebuilt instead of diffed in place — tachys keeps "static" children from stale snapshots when an opaque child view is rebuilt with the same erased type. Column scrollers deliberately no longer rebuild from this: they persist for the whole open-board session and read `column_space` reactively, so loads never replace a live scroll/focus target.
@@ -514,10 +517,24 @@ pub fn set_error_status(m: AppModel, msg: impl Into<String>) {
     set_status_for(m, msg.into(), 30_000);
 }
 
+/// Platform name of the file manager for the export toast's action.
+fn reveal_label() -> &'static str {
+    let platform = web_sys::window().and_then(|w| w.navigator().platform().ok()).unwrap_or_default().to_ascii_lowercase();
+    if platform.contains("mac") { "Show in Finder" } else if platform.contains("win") { "Show in Explorer" } else { "Show in folder" }
+}
+
+/// Reports a saved export with a "Show in Explorer" action; kept up a little
+/// longer than a plain status so the button can actually be reached.
+pub fn set_export_status(m: AppModel, msg: impl Into<String>, path: String) {
+    set_status_for(m, msg.into(), 12_000);
+    m.export_notice.set(Some(path));
+}
+
 fn set_status_for(m: AppModel, msg: String, timeout_ms: i32) {
     // A fresh message replaces any pending "Go there…" action so a stale jump
     // target can never surface next to an unrelated toast.
     m.move_notice.set(None);
+    m.export_notice.set(None);
     m.status.set(msg);
     m.status_gen
         .update(|generation| *generation = generation.wrapping_add(1));
@@ -1094,27 +1111,7 @@ pub async fn export_workspace_markdown_flow(m: AppModel, path: String) {
             "no Markdown files to export (workspace has no boards)".to_string(),
         ),
         Ok(files) => {
-            // Multi-file exports can pause on the browser's automatic-downloads
-            // permission prompt (desktop WebView2 / Chromium), so keep a visible
-            // hint up while the sequential download loop runs; the completion
-            // toast below replaces it.
-            if files.len() > 1 {
-                set_busy_status(
-                    m,
-                    format!(
-                        "Downloading {} Markdown files… (allow multiple downloads if prompted)",
-                        files.len()
-                    ),
-                );
-            }
-            if crate::board::download_files_sequential(&files)
-                .await
-                .is_ok()
-            {
-                set_status(m, format!("{} Markdown file(s) downloaded", files.len()));
-            } else {
-                set_status(m, "could not start markdown download".to_string());
-            }
+            crate::board::save_exports(m, crate::board::export_pairs(files), "Markdown").await;
         }
         Err(e) => set_status(m, format!("could not export workspace: {e}")),
     }
@@ -3484,6 +3481,7 @@ pub fn App() -> impl IntoView {
         status: RwSignal::new(String::new()),
         status_gen: RwSignal::new(0),
         move_notice: RwSignal::new(None),
+        export_notice: RwSignal::new(None),
         window_maximized: RwSignal::new(false),
         board_gen: RwSignal::new(0),
         list_state: RwSignal::new(HashMap::new()),
@@ -4004,7 +4002,15 @@ pub fn App() -> impl IntoView {
                         {move || m.move_notice.get().map(|notice| view! {
                             <button class="status-action" type="button" title="Jump to the card's new list" on:click=move |_| go_to_moved_list(m.clone(), notice)>{"Go there…"}</button>
                         })}
-                        <button class="status-close" type="button" title="Dismiss notification" aria-label="Dismiss notification" on:click=move |_| { m.status.set(String::new()); m.move_notice.set(None); }>{"×"}</button>
+                        {move || m.export_notice.get().map(|path| view! {
+                            <button class="status-action status-action-reveal" type="button" title=format!("Show {path} in the file manager") on:click=move |_| {
+                                let path = path.clone();
+                                leptos::task::spawn_local(async move {
+                                    if let Err(e) = crate::ipc::reveal_export_file(path).await { set_error_status(m, e); }
+                                });
+                            }><lucide_leptos::FolderOpen size=15 />{reveal_label()}</button>
+                        })}
+                        <button class="status-close" type="button" title="Dismiss notification" aria-label="Dismiss notification" on:click=move |_| { m.status.set(String::new()); m.move_notice.set(None); m.export_notice.set(None); }>{"×"}</button>
                     </div>
                 }.into_any()
             }}

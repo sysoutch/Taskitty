@@ -1451,6 +1451,47 @@
     background: var(--icon-hover-bg);
 }
 
+/* Toast actions ("Go there…", "Show in Explorer"): a compact pill that reads
+   as a button next to the message without competing with it. */
+.status-action {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 12px;
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line-strong));
+    border-radius: 999px;
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background .15s ease, color .15s ease, transform .15s ease, box-shadow .15s ease;
+}
+
+.status-action:hover {
+    color: var(--on-accent, #fff);
+    background: var(--accent);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 35%, transparent);
+    transform: translateY(-1px);
+}
+
+.status-action:active {
+    transform: translateY(0);
+}
+
+.status-action:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.status-action svg {
+    flex: none;
+}
+
 .overlay {
     position: fixed;
     z-index: 50;

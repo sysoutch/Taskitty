@@ -548,6 +548,20 @@ pub async fn close_window() -> Result<(), String> {
     invoke("close_window", Map::new()).await
 }
 
+/// `save_export_file(filename, content)` → desktop only: writes an export into
+/// the Downloads folder (sanitised name, never overwriting) and returns its path.
+pub async fn save_export_file(filename: &str, content: &str) -> Result<String, String> {
+    let mut args = Map::new();
+    args.insert("filename".into(), Value::String(filename.to_string()));
+    args.insert("content".into(), Value::String(content.to_string()));
+    invoke("save_export_file", args).await
+}
+
+/// `reveal_export_file(path)` → selects a saved export in Explorer/Finder.
+pub async fn reveal_export_file(path: String) -> Result<(), String> {
+    invoke("reveal_export_file", one("path", Value::String(path))).await
+}
+
 /// `open_external_url(url)` → opens a validated http(s) link in the system browser.
 pub async fn open_external(url: String) -> Result<(), String> {
     invoke("open_external_url", one("url", Value::String(url))).await
