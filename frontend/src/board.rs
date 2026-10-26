@@ -1847,7 +1847,12 @@ fn set_list_scroll_from_progress(m: AppModel, list_id: i64, progress: f32, user_
     };
     let progress = progress.clamp(0.0, 1.0);
     let actual_max = (scroller.scroll_height() - scroller.client_height()).max(0);
-    let next = if m.card_filter.get_untracked().active_count() == 0 {
+    // A list parked at the end stays pinned there however the content above or
+    // the unloaded tail re-measures; the logical mapping can land a few hundred
+    // pixels short while freshly loaded rows still differ from their estimate.
+    let next = if progress >= 0.9995 {
+        actual_max
+    } else if m.card_filter.get_untracked().active_count() == 0 {
         m.list_state
             .get_untracked()
             .get(&list_id)
@@ -2289,6 +2294,10 @@ fn measure_card_heights(m: AppModel) -> bool {
     }
     let mut material = false;
     let mut changed_lists = Vec::new();
+    // Geometry before this pass, per list: (full-list heights, slot, pinned to bottom).
+    // Used to keep the card under the viewport top in place when heights change.
+    let unfiltered = m.card_filter.with_untracked(|f| f.active_count() == 0);
+    let mut before: HashMap<i64, (Vec<f32>, f32, bool)> = HashMap::new();
     for list in &board.lists {
         if list.tasks.is_empty() || !visible.contains(&list.id) {
             continue;
@@ -2296,6 +2305,10 @@ fn measure_card_heights(m: AppModel) -> bool {
         let Some(scroller) = current_cards_scroller(list.id).filter(|s| s.is_connected()) else {
             continue;
         };
+        if unfiltered {
+            let at_bottom = scroller.scroll_top() >= scroller.scroll_height() - scroller.client_height() - 1;
+            before.insert(list.id, (full_list_heights(m, list.id), card_est_height(&m, list.id), at_bottom));
+        }
         // Cards re-wrap when the column width changes, so cached heights of rows
         // that are not mounted right now would be stale: drop them and re-measure.
         let width = scroller.client_width();
@@ -2393,13 +2406,58 @@ fn measure_card_heights(m: AppModel) -> bool {
             }
         }
     }
-    // Every scroller retains a logical full-list coordinate, not a raw pixel.
-    // Reapply it after estimates become real row heights, including after the
-    // user has released the thumb and a direct-jump page finishes rendering.
+    // Keep the reader's place after heights change: the card under the viewport
+    // top stays put (changes below it move nothing), a list pinned to the bottom
+    // stays pinned. Filtered lists fall back to the progress-based restore.
     for list_id in changed_lists {
-        schedule_list_scroll_restore(m, list_id);
+        match before.remove(&list_id) {
+            Some((old_heights, old_slot, at_bottom)) => schedule_anchor_restore(m, list_id, old_heights, old_slot, at_bottom),
+            None => schedule_list_scroll_restore(m, list_id),
+        }
     }
     material
+}
+
+/// Re-anchors a list after a measure pass (next frame, once the spacers have
+/// re-rendered). The current scroll offset is interpreted with the *old*
+/// heights to find the card index under the viewport top, then mapped through
+/// the new heights. Only a real difference is written, so a wheel's smooth
+/// scroll animation is not interrupted when the change was below the viewport
+/// (previously a progress-based restore re-placed the list on every
+/// re-measure, and the last cards kept jumping while wheel-scrolling).
+fn schedule_anchor_restore(m: AppModel, list_id: i64, old_heights: Vec<f32>, old_slot: f32, at_bottom: bool) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let callback = Closure::once_into_js(move || {
+        let Some(scroller) = current_cards_scroller(list_id).filter(|s| s.is_connected()) else {
+            return;
+        };
+        if m.list_scroll_drag.get_untracked().is_some_and(|(drag_list, ..)| drag_list == list_id) {
+            schedule_list_scroll_restore(m, list_id); // a held thumb owns the position
+            return;
+        }
+        let max = (scroller.scroll_height() - scroller.client_height()).max(0);
+        let current = scroller.scroll_top();
+        let target = if at_bottom {
+            max
+        } else {
+            let new_heights = full_list_heights(m, list_id);
+            let new_slot = card_est_height(&m, list_id);
+            let index = actual_to_logical_scroll(current as f32, &old_heights, old_slot) / old_slot.max(1.0);
+            logical_to_actual_scroll(index * new_slot, &new_heights, new_slot).round() as i32
+        }
+        .clamp(0, max);
+        if (target - current).abs() >= 1 {
+            scroller.set_scroll_top(target);
+        }
+        let actual = scroller.scroll_top() as f32;
+        let progress = logical_progress_from_actual(m, list_id, &scroller, actual);
+        m.list_scroll_positions.update(|positions| { positions.insert(list_id, actual); });
+        m.list_scroll_progress.update(|positions| { positions.insert(list_id, progress); });
+        schedule_card_window_update(m);
+    });
+    let _ = window.request_animation_frame(callback.unchecked_ref());
 }
 
 // ---------------------------------------------------------------------------
