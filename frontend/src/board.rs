@@ -1676,9 +1676,15 @@ fn tail_preview_window(
     let preview_rows = preview_rows
         .clamp(1, CARD_TAIL_PREVIEW_MAX_ROWS)
         .min(remaining_slots);
-    let leading = first_slot as f32 * slot_h;
-    let consumed = leading + preview_rows as f32 * slot_h;
-    (leading, preview_rows, (tail_height - consumed).max(0.0))
+    // `available` rounds up, so near the end of the tail the slots can reach
+    // past `tail_height` (by up to one slot). Never overshoot: shrink the
+    // leading spacer first, then drop previews, so the three parts always sum
+    // to exactly `tail_height` — an overshoot made the whole column shrink
+    // (and the last cards jump) when the real page replaced the previews.
+    let preview_rows = preview_rows.min((tail_height / slot_h).floor() as usize);
+    let rows_h = preview_rows as f32 * slot_h;
+    let leading = (first_slot as f32 * slot_h).min((tail_height - rows_h).max(0.0));
+    (leading, preview_rows, (tail_height - leading - rows_h).max(0.0))
 }
 
 fn current_cards_scrollbar(list_id: i64) -> Option<web_sys::HtmlElement> {
@@ -1816,13 +1822,23 @@ fn logical_progress_from_actual(
     if m.card_filter.get_untracked().active_count() != 0 {
         return (actual_y / actual_max.max(1.0)).clamp(0.0, 1.0);
     }
-    let Some(state) = m.list_state.get_untracked().get(&list_id).cloned() else {
+    if !m.list_state.with_untracked(|states| states.contains_key(&list_id)) {
         return (actual_y / actual_max.max(1.0)).clamp(0.0, 1.0);
-    };
+    }
     let slot = card_est_height(&m, list_id);
-    let logical_max = (state.total as f32 * slot - scroller.client_height() as f32).max(0.0);
-    let logical_y = actual_to_logical_scroll(actual_y, &full_list_heights(m, list_id), slot);
+    let heights = full_list_heights(m, list_id);
+    let logical_max = logical_scroll_max(actual_max, &heights, slot);
+    let logical_y = actual_to_logical_scroll(actual_y, &heights, slot);
     (logical_y / logical_max.max(1.0)).clamp(0.0, 1.0)
+}
+
+/// Logical (card-index) coordinate of the scroller's real maximum. Anchoring
+/// progress 1.0 to this — instead of `total × slot − viewport` — makes 0..1
+/// span exactly 0..actual_max: otherwise, when the last cards are taller than
+/// the average slot, the real bottom maps past 100% and every re-measure
+/// restores "100%" to a pixel above the bottom, so the last cards keep jumping.
+fn logical_scroll_max(actual_max: f32, heights: &[f32], slot: f32) -> f32 {
+    actual_to_logical_scroll(actual_max.max(0.0), heights, slot)
 }
 
 fn set_list_scroll_from_progress(m: AppModel, list_id: i64, progress: f32, user_movement: bool) {
@@ -1835,13 +1851,11 @@ fn set_list_scroll_from_progress(m: AppModel, list_id: i64, progress: f32, user_
         m.list_state
             .get_untracked()
             .get(&list_id)
-            .map(|state| {
+            .map(|_| {
                 let slot = card_est_height(&m, list_id);
-                let logical_max = (state.total as f32 * slot
-                    - scroller.client_height() as f32)
-                    .max(0.0);
-                logical_to_actual_scroll(progress * logical_max, &full_list_heights(m, list_id), slot)
-                .round() as i32
+                let heights = full_list_heights(m, list_id);
+                let logical_max = logical_scroll_max(actual_max as f32, &heights, slot);
+                logical_to_actual_scroll(progress * logical_max, &heights, slot).round() as i32
             })
             .unwrap_or_else(|| (progress * actual_max as f32).round() as i32)
     } else {
@@ -5514,6 +5528,35 @@ mod tests {
             let restored = actual_to_logical_scroll(actual, &heights, 100.0);
             assert!((restored - logical).abs() < 0.01, "{logical} -> {actual} -> {restored}");
         }
+    }
+
+    #[test]
+    fn tail_previews_never_overshoot_the_tail_at_its_end() {
+        // A tail that is not a whole number of slots, viewed at its very end.
+        let (slot, tail_start, tail) = (286.0, 9000.0, 41.0 * 270.0);
+        let view_h = 469.0;
+        let (leading, rows, trailing) = tail_preview_window(tail_start, tail, tail_start + tail - view_h, view_h, slot);
+        assert!(rows >= 1);
+        assert!((leading + rows as f32 * slot + trailing - tail).abs() < 0.01, "{leading} + {rows}×{slot} + {trailing} != {tail}");
+        // Tail shorter than one slot: no preview can fit.
+        let (l2, r2, t2) = tail_preview_window(0.0, 200.0, 0.0, view_h, slot);
+        assert_eq!((r2, l2 + t2), (0, 200.0));
+    }
+
+    #[test]
+    fn progress_ends_map_exactly_to_top_and_bottom() {
+        // Last cards taller than the slot: the old `total × slot − viewport`
+        // maximum put the real bottom past 100% (the jumping-last-cards bug).
+        let heights = [100.0, 100.0, 300.0, 300.0];
+        let slot = 100.0;
+        let viewport = 250.0;
+        let actual_max = heights.iter().sum::<f32>() + 8.0 - viewport;
+        let logical_max = logical_scroll_max(actual_max, &heights, slot);
+        assert!((logical_to_actual_scroll(logical_max, &heights, slot) - actual_max).abs() < 0.01);
+        assert_eq!(logical_to_actual_scroll(0.0, &heights, slot), 0.0);
+        let mid = actual_max * 0.4;
+        let progress = actual_to_logical_scroll(mid, &heights, slot) / logical_max;
+        assert!((logical_to_actual_scroll(progress * logical_max, &heights, slot) - mid).abs() < 0.01);
     }
 
     #[test]
