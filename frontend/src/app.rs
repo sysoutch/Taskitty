@@ -396,6 +396,11 @@ pub struct AppModel {
     /// Scroller width each list's card heights were measured at; when the width
     /// changes (window resize, sidebar, focus) the list's heights are re-measured.
     pub card_measure_width: RwSignal<HashMap<i64, i32>>,
+    /// Measured card heights by full-list index (`list_id` -> (card total the cache
+    /// was built for, index -> outer height px)). Unloaded cards above and below the
+    /// resident page use these once visited, so the column's total height stays the
+    /// same whichever page is loaded (card 314). Dropped when the card count changes.
+    pub card_heights_by_pos: RwSignal<HashMap<i64, (i64, HashMap<usize, f32>)>>,
     /// Mounted-card window per visible list (`list_id` -> half-open index range into that
     /// list's resident rows). Rows outside the range are spacers, not DOM nodes; see
     /// `crate::board::schedule_card_window_update`. Cleared when a board is opened.
@@ -877,6 +882,7 @@ pub async fn reload_workspace_data(m: AppModel) {
     m.card_heights.set(HashMap::new());
     m.card_est.set(HashMap::new());
     m.card_measure_width.set(HashMap::new());
+    m.card_heights_by_pos.set(HashMap::new());
     m.card_windows.set(HashMap::new());
     m.lazy_gen.update(|g| *g = g.wrapping_add(1));
     let boards = match crate::ipc::list_boards().await {
@@ -3399,6 +3405,7 @@ pub fn App() -> impl IntoView {
         card_heights: RwSignal::new(HashMap::new()),
         card_est: RwSignal::new(HashMap::new()),
         card_measure_width: RwSignal::new(HashMap::new()),
+        card_heights_by_pos: RwSignal::new(HashMap::new()),
         card_windows: RwSignal::new(HashMap::new()),
         card_window_scroll_gen: RwSignal::new(0),
         card_window_timer_pending: RwSignal::new(false),

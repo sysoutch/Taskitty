@@ -1725,65 +1725,83 @@ fn scroll_target_for_pointer(
         .round() as i32
 }
 
-fn logical_to_actual_scroll(logical_y: f32, page_start: usize, heights: &[f32], slot: f32) -> f32 {
-    let page_top = page_start as f32 * slot;
-    if logical_y <= page_top || heights.is_empty() {
+/// Card-index ("logical") coordinate → DOM pixels. Logically every card is
+/// `slot` px tall, so the custom thumb moves evenly per card; `heights` holds
+/// the real (or best-known) footprint of every card in the list (see
+/// [`full_list_heights`]), which places the pixel exactly.
+fn logical_to_actual_scroll(logical_y: f32, heights: &[f32], slot: f32) -> f32 {
+    if heights.is_empty() || slot <= 0.0 {
         return logical_y;
     }
-    let page_logical_height = heights.len() as f32 * slot;
-    if logical_y >= page_top + page_logical_height {
-        let measured_delta = heights.iter().sum::<f32>() - page_logical_height;
-        return logical_y + measured_delta;
+    let index = (logical_y / slot).max(0.0);
+    let i = index.floor() as usize;
+    if i >= heights.len() {
+        return heights.iter().sum::<f32>() + (logical_y - heights.len() as f32 * slot);
     }
-
-    let local = logical_y - page_top;
-    let index = (local / slot).floor() as usize;
-    let fraction = (local / slot) - index as f32;
-    page_top + heights[..index].iter().sum::<f32>() + heights[index] * fraction
+    heights[..i].iter().sum::<f32>() + heights[i] * (index - i as f32)
 }
 
-/// Inverse of [`logical_to_actual_scroll`]. Physical DOM pixels inside the
-/// resident page are mapped back to a stable full-list coordinate whose slots
-/// all use the list's slot height. This is the anchor retained across page swaps.
-fn actual_to_logical_scroll(actual_y: f32, page_start: usize, heights: &[f32], slot: f32) -> f32 {
-    let page_top = page_start as f32 * slot;
-    if actual_y <= page_top || heights.is_empty() {
+/// Inverse of [`logical_to_actual_scroll`]: DOM pixels → card-index coordinate.
+/// This is the anchor retained across page swaps and height corrections.
+fn actual_to_logical_scroll(actual_y: f32, heights: &[f32], slot: f32) -> f32 {
+    if heights.is_empty() || slot <= 0.0 {
         return actual_y;
     }
-    let measured_height = heights.iter().sum::<f32>();
-    let page_logical_height = heights.len() as f32 * slot;
-    if actual_y >= page_top + measured_height {
-        return actual_y - (measured_height - page_logical_height);
-    }
-
-    let local = actual_y - page_top;
-    let mut measured_top = 0.0;
-    for (index, height) in heights.iter().enumerate() {
-        if local < measured_top + *height {
-            let fraction = ((local - measured_top) / height.max(1.0)).clamp(0.0, 1.0);
-            return page_top + index as f32 * slot + fraction * slot;
+    let mut top = 0.0;
+    for (i, h) in heights.iter().enumerate() {
+        if actual_y < top + *h {
+            let fraction = ((actual_y - top) / h.max(1.0)).clamp(0.0, 1.0);
+            return (i as f32 + fraction) * slot;
         }
-        measured_top += *height;
+        top += *h;
     }
-    page_top + page_logical_height
+    heights.len() as f32 * slot + (actual_y - top)
 }
 
-fn resident_page_heights(m: AppModel, list_id: i64) -> Vec<f32> {
-    // Focused lists render a K-column grid: each task only advances the scroll by its card height / K.
+/// Best-known footprint of a card at full-list `index` that is not resident:
+/// its position-cache height when it was measured before, else the estimate.
+fn cached_or_est(cache: Option<&HashMap<usize, f32>>, index: usize, est: f32) -> f32 {
+    cache.and_then(|c| c.get(&index).copied()).unwrap_or(est)
+}
+
+/// Total footprint (px, one column) of full-list indices `from..to` that are
+/// not resident. Tracked: the spacer views re-render as the cache fills.
+fn range_height_tracked(m: &AppModel, list_id: i64, from: usize, to: usize, est: f32) -> f32 {
+    m.card_heights_by_pos.with(|all| {
+        let cache = all.get(&list_id).map(|(_, c)| c);
+        (from..to).map(|i| cached_or_est(cache, i, est)).sum()
+    })
+}
+
+/// Footprint of every card in the list in scroll order (resident rows: measured
+/// height; other rows: position cache or the learned estimate), divided by the
+/// focused grid's column count. Untracked — for scroll/window passes.
+fn full_list_heights(m: AppModel, list_id: i64) -> Vec<f32> {
     let cols = focused_grid_columns(&m, list_id) as f32;
     let est = list_card_est(&m, list_id);
+    let Some(state) = m.list_state.with_untracked(|s| s.get(&list_id).cloned()) else {
+        return Vec::new();
+    };
+    let total = state.total.max(0) as usize;
     m.board.with_untracked(|board| {
-        m.card_heights.with_untracked(|heights_map| {
-            board
-                .as_ref()
-                .and_then(|board| board.lists.iter().find(|list| list.id == list_id))
-                .map(|list| {
-                    list.tasks
-                        .iter()
-                        .map(|task| *heights_map.get(&task.id).unwrap_or(&est) / cols)
-                        .collect()
-                })
-                .unwrap_or_default()
+        m.card_heights.with_untracked(|by_id| {
+            m.card_heights_by_pos.with_untracked(|by_pos| {
+                let cache = by_pos.get(&list_id).map(|(_, c)| c);
+                let resident: &[Task] = board
+                    .as_ref()
+                    .and_then(|b| b.lists.iter().find(|l| l.id == list_id))
+                    .map(|l| l.tasks.as_slice())
+                    .unwrap_or(&[]);
+                (0..total.max(state.start + resident.len()))
+                    .map(|i| {
+                        let h = match i.checked_sub(state.start).and_then(|r| resident.get(r)) {
+                            Some(task) => by_id.get(&task.id).copied().unwrap_or_else(|| cached_or_est(cache, i, est)),
+                            None => cached_or_est(cache, i, est),
+                        };
+                        h / cols
+                    })
+                    .collect()
+            })
         })
     })
 }
@@ -1801,10 +1819,9 @@ fn logical_progress_from_actual(
     let Some(state) = m.list_state.get_untracked().get(&list_id).cloned() else {
         return (actual_y / actual_max.max(1.0)).clamp(0.0, 1.0);
     };
-    let slot = list_card_est(&m, list_id);
+    let slot = card_est_height(&m, list_id);
     let logical_max = (state.total as f32 * slot - scroller.client_height() as f32).max(0.0);
-    let logical_y =
-        actual_to_logical_scroll(actual_y, state.start, &resident_page_heights(m, list_id), slot);
+    let logical_y = actual_to_logical_scroll(actual_y, &full_list_heights(m, list_id), slot);
     (logical_y / logical_max.max(1.0)).clamp(0.0, 1.0)
 }
 
@@ -1819,16 +1836,11 @@ fn set_list_scroll_from_progress(m: AppModel, list_id: i64, progress: f32, user_
             .get_untracked()
             .get(&list_id)
             .map(|state| {
-                let slot = list_card_est(&m, list_id);
+                let slot = card_est_height(&m, list_id);
                 let logical_max = (state.total as f32 * slot
                     - scroller.client_height() as f32)
                     .max(0.0);
-                logical_to_actual_scroll(
-                    progress * logical_max,
-                    state.start,
-                    &resident_page_heights(m, list_id),
-                    slot,
-                )
+                logical_to_actual_scroll(progress * logical_max, &full_list_heights(m, list_id), slot)
                 .round() as i32
             })
             .unwrap_or_else(|| (progress * actual_max as f32).round() as i32)
@@ -1987,7 +1999,7 @@ fn list_scrollbar_thumb_style(m: AppModel, list_id: i64) -> String {
         m.list_state
             .get_untracked()
             .get(&list_id)
-            .map(|state| (state.total as f32 * list_card_est(&m, list_id)).max(viewport))
+            .map(|state| (state.total as f32 * card_est_height(&m, list_id)).max(viewport))
             .unwrap_or(actual_content)
     } else {
         actual_content
@@ -2162,8 +2174,8 @@ fn recompute_card_windows(m: AppModel) {
             if let Some(state) = list_states.get(&list_id) {
                 if !state.loading && state.total > 0 && filter.active_count() == 0 {
                     // The unloaded tail reserves `est` px per task in the current layout (grid-aware).
-                    let target = (actual_to_logical_scroll(scroll_top, state.start, &[], list_card_est(&m, list_id))
-                        / card_est_height(&m, list_id))
+                    let slot = card_est_height(&m, list_id);
+                    let target = (actual_to_logical_scroll(scroll_top, &full_list_heights(m, list_id), slot) / slot)
                         .floor()
                         .max(0.0) as usize;
                     schedule_list_load_after_scroll(
@@ -2193,7 +2205,8 @@ fn recompute_card_windows(m: AppModel) {
             // Global unloaded slots use a stable height. Recalculating them from
             // whichever real page just arrived changes thousands of spacer
             // pixels at once and makes the scrollbar visibly jump.
-            let resident_start = st.start as f32 * est_h;
+            let full = full_list_heights(m, list_id);
+            let resident_start: f32 = full.iter().take(st.start).sum();
             let resident_end = resident_start + content_h;
             let local_scroll_top = (scroll_top - resident_start).max(0.0);
             // Focused lists get a larger overscan proportional to viewport height so the single visible
@@ -2215,8 +2228,8 @@ fn recompute_card_windows(m: AppModel) {
                 && filter.active_count() == 0
                 && (scroll_top + view_h < resident_start || scroll_top > resident_end)
             {
-                let logical_scroll = actual_to_logical_scroll(scroll_top, st.start, &heights, est);
-                let target = (logical_scroll / est).floor().max(0.0) as usize;
+                let logical_scroll = actual_to_logical_scroll(scroll_top, &full, est_h);
+                let target = (logical_scroll / est_h).floor().max(0.0) as usize;
                 let start = target.saturating_sub(8);
                 schedule_list_load_after_scroll(m, list_id, DeferredListLoad::Jump(start));
                 continue;
@@ -2277,6 +2290,7 @@ fn measure_card_heights(m: AppModel) -> bool {
             m.card_measure_width.update(|w| { w.insert(list.id, width); });
             if measured_at.is_some() {
                 m.card_heights.update(|map| list.tasks.iter().for_each(|t| { map.remove(&t.id); }));
+                m.card_heights_by_pos.update(|all| { all.remove(&list.id); });
                 material = true;
                 if !changed_lists.contains(&list.id) {
                     changed_lists.push(list.id);
@@ -2326,9 +2340,33 @@ fn measure_card_heights(m: AppModel) -> bool {
     // so far (not only this pass's changes — otherwise the estimate freezes at
     // whatever the first few cards suggested), so unmeasured and unloaded rows
     // reserve realistic space.
+    let list_states = m.list_state.get_untracked();
     for list in board.lists.iter().filter(|l| visible.contains(&l.id)) {
-        let measured: Vec<f32> = m.card_heights.with_untracked(|map| {
-            list.tasks.iter().filter_map(|t| map.get(&t.id).copied()).collect()
+        // Card 314: remember resident heights by full-list index so the space of
+        // cards outside the resident page is exact once they have been seen. A
+        // changed card count shifts positions, so that list's cache starts over.
+        if let Some(st) = list_states.get(&list.id) {
+            let resident: Vec<(usize, f32)> = m.card_heights.with_untracked(|map| {
+                list.tasks.iter().enumerate().filter_map(|(i, t)| map.get(&t.id).map(|h| (st.start + i, *h))).collect()
+            });
+            let stale = m.card_heights_by_pos.with_untracked(|all| all.get(&list.id).is_some_and(|(total, _)| *total != st.total));
+            let changed = stale || m.card_heights_by_pos.with_untracked(|all| {
+                let cache = all.get(&list.id).map(|(_, c)| c);
+                resident.iter().any(|(i, h)| cache.and_then(|c| c.get(i)).is_none_or(|old| (old - h).abs() > 1.0))
+            });
+            if changed {
+                m.card_heights_by_pos.update(|all| {
+                    let entry = all.entry(list.id).or_insert_with(|| (st.total, HashMap::new()));
+                    if entry.0 != st.total {
+                        *entry = (st.total, HashMap::new());
+                    }
+                    entry.1.extend(resident.iter().copied());
+                });
+            }
+        }
+        // Learn from every card measured in this list so far, across pages.
+        let measured: Vec<f32> = m.card_heights_by_pos.with_untracked(|all| {
+            all.get(&list.id).map(|(_, c)| c.values().copied().collect()).unwrap_or_default()
         });
         if let Some(avg) = learned_card_estimate(&measured) {
             let current = list_card_est(&m, list.id);
@@ -4175,11 +4213,10 @@ fn card_window_top_spacer(m: AppModel, lid: i64) -> AnyView {
             .cloned()
             .map(|w| w.start.min(n))
             .unwrap_or(0);
-        // Focused lists render a K-column grid, so each unmounted task only reserves CARD_EST_HEIGHT/K.
+        // Focused lists render a K-column grid, so each unmounted task only reserves its height/K.
         let cols = focused_grid_columns(&m, lid) as f32;
         let est = list_card_est_tracked(&m, lid);
-        let est_h = est / cols;
-        let top_h: f32 = page_start as f32 * est_h
+        let top_h: f32 = range_height_tracked(&m, lid, 0, page_start, est) / cols
             + (0..start)
                 .map(|i| *heights_map.get(&rows[i].0).unwrap_or(&est) / cols)
                 .sum::<f32>();
@@ -4235,10 +4272,10 @@ fn card_window_bottom(m: AppModel, lid: i64) -> Vec<AnyView> {
         // reserves CARD_EST_HEIGHT/K of scroll space.
         let cols = focused_grid_columns(&m, lid);
         let est = list_card_est_tracked(&m, lid);
-        let est_h = est / cols as f32;
         let skeleton_style = skeleton_slot_style(est, cols);
         if start > 0 {
-            out.push(view! { <div class="card-spacer" style=format!("height:{:.2}px;", start as f32 * est_h) /> }.into_any());
+            let prefix = range_height_tracked(&m, lid, 0, start as usize, est) / cols as f32;
+            out.push(view! { <div class="card-spacer" style=format!("height:{prefix:.2}px;") /> }.into_any());
         }
         // Fill the viewport with placeholder cells in grid mode (K cells per visual row); keep up to 12 cards otherwise.
         let remaining_total = list_total.saturating_sub(start);
@@ -4253,7 +4290,9 @@ fn card_window_bottom(m: AppModel, lid: i64) -> Vec<AnyView> {
         }
         let remaining = remaining_total - placeholder_count as i64;
         if remaining > 0 {
-            out.push(view! { <div class="card-spacer" style=format!("height:{:.2}px;", remaining as f32 * est_h) /> }.into_any());
+            let from = (start + placeholder_count as i64) as usize;
+            let rest = range_height_tracked(&m, lid, from, list_total.max(0) as usize, est) / cols as f32;
+            out.push(view! { <div class="card-spacer" style=format!("height:{rest:.2}px;") /> }.into_any());
         }
         return out;
     }
@@ -4292,9 +4331,9 @@ fn card_window_bottom(m: AppModel, lid: i64) -> Vec<AnyView> {
         );
     }
 
-    let remaining = list_total.saturating_sub(start + loaded);
-    let tail_est = if m.card_filter.get().active_count() == 0 {
-        remaining as f32 * est_h
+    let tail_from = (start + loaded).max(0) as usize;
+    let tail_est = if m.card_filter.get().active_count() == 0 && list_total > start + loaded {
+        range_height_tracked(&m, lid, tail_from, list_total as usize, est) / cols
     } else {
         0.0
     };
@@ -4312,7 +4351,7 @@ fn card_window_bottom(m: AppModel, lid: i64) -> Vec<AnyView> {
         let view_h = current_cards_scroller(lid)
             .map(|scroller| scroller.client_height().max(1) as f32)
             .unwrap_or(CARD_EST_HEIGHT * 4.0);
-        let tail_start = start as f32 * est_h
+        let tail_start = range_height_tracked(&m, lid, 0, start.max(0) as usize, est) / cols
             + rows
                 .iter()
                 .map(|row| *heights_map.get(&row.0).unwrap_or(&est) / cols)
@@ -5458,40 +5497,31 @@ mod tests {
     }
 
     #[test]
-    fn logical_scroll_anchor_translates_measured_resident_rows() {
-        let page_top = 100.0 * CARD_EST_HEIGHT;
-        let heights = [80.0, 80.0];
-        assert_eq!(
-            logical_to_actual_scroll(page_top - 10.0, 100, &heights, CARD_EST_HEIGHT),
-            page_top - 10.0
-        );
-        assert_eq!(
-            logical_to_actual_scroll(page_top + CARD_EST_HEIGHT / 2.0, 100, &heights, CARD_EST_HEIGHT),
-            page_top + 40.0,
-        );
-        assert_eq!(
-            logical_to_actual_scroll(page_top + 2.0 * CARD_EST_HEIGHT + 10.0, 100, &heights, CARD_EST_HEIGHT),
-            page_top + 160.0 + 10.0,
-        );
+    fn logical_scroll_maps_card_index_onto_real_heights() {
+        let slot = 100.0;
+        let heights = [80.0, 300.0, 120.0];
+        assert_eq!(logical_to_actual_scroll(0.0, &heights, slot), 0.0);
+        assert_eq!(logical_to_actual_scroll(50.0, &heights, slot), 40.0, "half of card 0");
+        assert_eq!(logical_to_actual_scroll(150.0, &heights, slot), 80.0 + 150.0, "half of card 1");
+        assert_eq!(logical_to_actual_scroll(310.0, &heights, slot), 500.0 + 10.0, "past the end continues 1:1");
     }
 
     #[test]
-    fn logical_scroll_anchor_round_trips_through_measured_rows() {
-        let page_top = 100.0 * CARD_EST_HEIGHT;
-        let heights = [92.0, 168.0, 126.0];
-        for logical in [
-            page_top - 7.0,
-            page_top + CARD_EST_HEIGHT * 0.35,
-            page_top + CARD_EST_HEIGHT * 1.7,
-            page_top + CARD_EST_HEIGHT * 3.0 + 11.0,
-        ] {
-            let actual = logical_to_actual_scroll(logical, 100, &heights, CARD_EST_HEIGHT);
-            let restored = actual_to_logical_scroll(actual, 100, &heights, CARD_EST_HEIGHT);
-            assert!(
-                (restored - logical).abs() < 0.01,
-                "{logical} -> {actual} -> {restored}"
-            );
+    fn logical_scroll_round_trips_through_real_heights() {
+        let heights = [92.0, 168.0, 126.0, 300.0];
+        for logical in [0.0, 47.0, 170.0, 333.3, 410.0] {
+            let actual = logical_to_actual_scroll(logical, &heights, 100.0);
+            let restored = actual_to_logical_scroll(actual, &heights, 100.0);
+            assert!((restored - logical).abs() < 0.01, "{logical} -> {actual} -> {restored}");
         }
+    }
+
+    #[test]
+    fn unloaded_cards_use_their_cached_height_once_seen() {
+        let cache: HashMap<usize, f32> = [(3, 310.0)].into_iter().collect();
+        assert_eq!(cached_or_est(Some(&cache), 3, 134.0), 310.0);
+        assert_eq!(cached_or_est(Some(&cache), 4, 134.0), 134.0);
+        assert_eq!(cached_or_est(None, 3, 134.0), 134.0);
     }
 
     #[test]
