@@ -1784,6 +1784,98 @@ pub async fn load_more(m: AppModel, list_id: i64) {
     }
 }
 
+/// Prepends the page just before a deep resident window (`start > 0`), so
+/// scrolling *up* through a list fills in continuously the way scrolling down
+/// does via [`load_more`]. The prefix slots were already reserved at their
+/// cached/estimated heights, so prepending only swaps skeletons for real rows;
+/// the mounted-window indices are shifted in the same tick so nothing jumps.
+pub async fn load_prev(m: AppModel, list_id: i64) {
+    let board_id = m.board.get_untracked().map(|b| b.id).unwrap_or(0);
+    if board_id == 0 || board_id != m.selected.get_untracked() {
+        return;
+    }
+    let st = match m.list_state.get_untracked().get(&list_id).cloned() {
+        Some(st) if !st.loading && st.start > 0 => st,
+        _ => return,
+    };
+    let focused = m.focused_list.get_untracked() == Some(list_id);
+    let page_size = if focused { FOCUSED_LAZY_PAGE_SIZE } else { LAZY_PAGE_SIZE };
+    let budget = resident_budget(focused);
+    let mut limit = (page_size as usize).min(st.start);
+    if resident_count(m) + limit > budget {
+        evict_oldest_list_tasks(m, Some(list_id));
+        let room = budget.saturating_sub(resident_count(m));
+        if room == 0 {
+            return; // leaving the resident page triggers a direct jump instead.
+        }
+        limit = limit.min(room);
+    }
+    let offset = st.start - limit;
+    let gen = m.lazy_gen.get_untracked();
+    let scroll_gen = m.list_scroll_gen.get_untracked();
+    let tick = m.card_window_scroll_gen.get_untracked();
+    m.list_state.update(|s| {
+        if let Some(st) = s.get_mut(&list_id) {
+            st.loading = true;
+            st.last_used = tick;
+        }
+    });
+    let unchanged = |m: AppModel| {
+        m.lazy_gen.get_untracked() == gen
+            && m.list_scroll_gen.get_untracked() == scroll_gen
+            && m.selected.get_untracked() == board_id
+            && m.list_state.get_untracked().get(&list_id).is_some_and(|now| now.start == st.start && now.loaded == st.loaded)
+    };
+    match crate::ipc::list_page(list_id, offset as i64, limit as i64).await {
+        Ok(page) if unchanged(m) && page.tasks.len() == limit => {
+            let n = page.tasks.len();
+            m.board.update(move |b| {
+                if let Some(b) = b {
+                    if let Some(l) = b.lists.iter_mut().find(|l| l.id == list_id) {
+                        l.tasks.splice(0..0, page.tasks.iter().cloned());
+                    }
+                }
+            });
+            // Window ranges index resident rows; keep them on the same cards. Filtered
+            // or grouped rows are not 1:1 with positions, so those just recompute.
+            let filter = m.card_filter.get_untracked();
+            if filter.active_count() == 0 && filter.group_field == taskitty_model::GroupField::Off {
+                m.card_windows.update(|w| {
+                    if let Some(r) = w.get_mut(&list_id) {
+                        *r = (r.start + n)..(r.end + n);
+                    }
+                });
+            }
+            m.list_state.update(|s| {
+                if let Some(st) = s.get_mut(&list_id) {
+                    st.start = offset;
+                    st.loaded += n;
+                    st.total = page.task_total;
+                    st.loading = false;
+                    st.last_used = tick;
+                }
+            });
+            crate::board::schedule_card_window_update(m);
+        }
+        Ok(_) => {
+            m.list_state.update(|s| {
+                if let Some(st) = s.get_mut(&list_id) {
+                    st.loading = false;
+                }
+            });
+            crate::board::schedule_card_window_update(m);
+        }
+        Err(e) => {
+            set_status(m, format!("could not load earlier cards: {e}"));
+            m.list_state.update(|s| {
+                if let Some(st) = s.get_mut(&list_id) {
+                    st.loading = false;
+                }
+            });
+        }
+    }
+}
+
 /// Replaces a list's bounded resident page with the cards around `start`.
 /// This is used for scrollbar jumps: fetching one page at a deep offset is both
 /// faster and safer than walking every earlier page into memory.

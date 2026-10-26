@@ -1648,6 +1648,11 @@ fn should_prefetch_next_page(scroll_top: f32, view_h: f32, resident_end: f32) ->
     scroll_top + view_h + CARD_PREFETCH_AHEAD >= resident_end
 }
 
+/// Upward twin of [`should_prefetch_next_page`].
+fn should_prefetch_prev_page(scroll_top: f32, resident_start: f32) -> bool {
+    scroll_top - CARD_PREFETCH_AHEAD <= resident_start
+}
+
 /// Bounded card-preview window inside an unloaded tail. The returned values
 /// are `(leading spacer, preview row count, trailing spacer)` and always sum
 /// to `tail_height`, preserving the scroll geometry while making the currently
@@ -2181,6 +2186,7 @@ fn card_window_pass(m: AppModel, generation: u32) {
 enum DeferredListLoad {
     Jump(usize),
     More,
+    Prev,
 }
 
 /// Starts database paging after a short pause in real vertical scroll events.
@@ -2201,6 +2207,7 @@ fn schedule_list_load_after_scroll(m: AppModel, list_id: i64, action: DeferredLi
                     crate::app::jump_to_list_window(m, list_id, start).await
                 }
                 DeferredListLoad::More => crate::app::load_more(m, list_id).await,
+                DeferredListLoad::Prev => crate::app::load_prev(m, list_id).await,
             }
         });
     });
@@ -2304,6 +2311,16 @@ fn recompute_card_windows(m: AppModel) {
             // auto-loading while some visible row exists, so a strict filter does not chew
             // through every page hunting for matches the user cannot see.
             let worth_loading = content_h > 0.0 || filter.active_count() == 0;
+            // The same look-ahead upwards: a deep page fills in its predecessor
+            // before the reader reaches the reserved (skeleton) prefix.
+            if st.start > 0
+                && !st.loading
+                && filter.active_count() == 0
+                && should_prefetch_prev_page(scroll_top, resident_start)
+            {
+                schedule_list_load_after_scroll(m, list_id, DeferredListLoad::Prev);
+                continue;
+            }
             if ((st.start + st.loaded) as i64) < st.total
                 && !st.loading
                 && worth_loading
@@ -4346,10 +4363,45 @@ fn card_window_top_spacer(m: AppModel, lid: i64) -> AnyView {
         // Focused lists render a K-column grid, so each unmounted task only reserves its height/K.
         let cols = focused_grid_columns(&m, lid) as f32;
         let est = list_card_est_tracked(&m, lid);
-        let top_h: f32 = range_height_tracked(&m, lid, 0, page_start, est) / cols
-            + (0..start)
-                .map(|i| *heights_map.get(&rows[i].0).unwrap_or(&est) / cols)
-                .sum::<f32>();
+        let prefix_h = range_height_tracked(&m, lid, 0, page_start, est) / cols;
+        let above_h: f32 = (0..start)
+            .map(|i| *heights_map.get(&rows[i].0).unwrap_or(&est) / cols)
+            .sum();
+        let spacer = |h: f32| (h > 1.5).then(|| view! { <div class="card-spacer" style=format!("height:{h:.2}px;") /> });
+        // The unloaded prefix shows card-shaped previews where the viewport is,
+        // like the unloaded tail does, instead of blank space while scrolling up.
+        if prefix_h > 1.5 && m.card_filter.get().active_count() == 0 {
+            let scroll_top = m
+                .list_scroll_positions
+                .get()
+                .get(&lid)
+                .copied()
+                .or_else(|| current_cards_scroller(lid).map(|scroller| scroller.scroll_top() as f32))
+                .unwrap_or(0.0);
+            let view_h = current_cards_scroller(lid)
+                .map(|scroller| scroller.client_height().max(1) as f32)
+                .unwrap_or(CARD_EST_HEIGHT * 4.0);
+            let (leading, preview_rows, trailing) = if scroll_top < prefix_h + CARD_WINDOW_OVERSCAN {
+                tail_preview_window(0.0, prefix_h, scroll_top, view_h, est / cols)
+            } else {
+                (prefix_h, 0, 0.0)
+            };
+            let skeleton_style = skeleton_slot_style(est, cols as usize);
+            return view! {
+                {spacer(leading)}
+                {(0..preview_rows).map(|_| view! {
+                    <div class="card card-skeleton card-tail-preview" style=skeleton_style.clone() aria-hidden="true">
+                        <div class="sk-line" />
+                        <div class="sk-line" />
+                        <div class="sk-line sk-short" />
+                    </div>
+                }).collect::<Vec<_>>()}
+                {spacer(trailing)}
+                {spacer(above_h)}
+            }
+            .into_any();
+        }
+        let top_h = prefix_h + above_h;
         if top_h > 1.5 {
             return view! { <div class="card-spacer" style=format!("height:{top_h:.2}px;") /> }
                 .into_any();
