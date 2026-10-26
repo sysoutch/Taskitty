@@ -377,6 +377,11 @@ pub struct AppModel {
     /// Normalized logical full-list position per list. Unlike physical pixels,
     /// this survives replacement of estimated slots by measured card heights.
     pub list_scroll_progress: RwSignal<HashMap<i64, f32>>,
+    /// Lists the reader parked at their very end. Every restore path (scroller
+    /// replacement, page loads, re-measures) puts these back at the real bottom;
+    /// only explicit upward input (wheel, keys, thumb) clears the pin, so a
+    /// lossy pixel restore can never strand the list a few cards short.
+    pub list_scroll_pinned: RwSignal<HashSet<i64>>,
     /// Incremented only by real vertical list scroll events. Lazy requests
     /// capture it and discard responses if the user moves again in flight.
     pub list_scroll_gen: RwSignal<u32>,
@@ -879,6 +884,7 @@ pub async fn reload_workspace_data(m: AppModel) {
     m.board_scroll_positions.set(HashMap::new());
     // Same for the windowed-render caches (a different database means different rows).
     m.list_scroll_positions.set(HashMap::new());
+    m.list_scroll_pinned.set(HashSet::new());
     m.card_heights.set(HashMap::new());
     m.card_est.set(HashMap::new());
     m.card_measure_width.set(HashMap::new());
@@ -3399,6 +3405,7 @@ pub fn App() -> impl IntoView {
         board_scroll_positions: RwSignal::new(HashMap::new()),
         list_scroll_positions: RwSignal::new(HashMap::new()),
         list_scroll_progress: RwSignal::new(HashMap::new()),
+        list_scroll_pinned: RwSignal::new(HashSet::new()),
         list_scroll_gen: RwSignal::new(0),
         active_list_scroll: RwSignal::new(None),
         list_scroll_drag: RwSignal::new(None),

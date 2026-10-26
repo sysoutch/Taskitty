@@ -1439,7 +1439,7 @@ pub fn schedule_board_viewport_recompute(m: AppModel) {
                 let max_top = scroller
                     .scroll_height()
                     .saturating_sub(scroller.client_height());
-                let target = (*top as i32).clamp(0, max_top);
+                let target = if list_pinned(&m, *list_id) { max_top } else { (*top as i32).clamp(0, max_top) };
                 if scroller.scroll_top() != target {
                     scroller.set_scroll_top(target);
                 }
@@ -1489,7 +1489,7 @@ pub fn schedule_list_scroll_restore(m: AppModel, list_id: i64) {
             let max_top = scroller
                 .scroll_height()
                 .saturating_sub(scroller.client_height());
-            let target = (saved as i32).clamp(0, max_top);
+            let target = if list_pinned(&m, list_id) { max_top } else { (saved as i32).clamp(0, max_top) };
             if scroller.scroll_top() != target {
                 scroller.set_scroll_top(target);
             }
@@ -1841,6 +1841,42 @@ fn logical_scroll_max(actual_max: f32, heights: &[f32], slot: f32) -> f32 {
     actual_to_logical_scroll(actual_max.max(0.0), heights, slot)
 }
 
+/// Content can grow under a parked list without any scroll event (spacers
+/// re-render after a scroller swap, images load), so every settled window pass
+/// puts pinned lists back on their real bottom.
+fn repin_parked_lists(m: AppModel) {
+    if m.list_scroll_drag.get_untracked().is_some() {
+        return;
+    }
+    for list_id in m.list_scroll_pinned.get_untracked() {
+        if let Some(scroller) = current_cards_scroller(list_id).filter(|s| s.is_connected()) {
+            let max_top = (scroller.scroll_height() - scroller.client_height()).max(0);
+            if scroller.scroll_top() < max_top - 1 {
+                scroller.set_scroll_top(max_top);
+            }
+        }
+    }
+}
+
+/// Progress at or past this counts as "parked at the end" (see `list_scroll_pinned`).
+const PINNED_PROGRESS: f32 = 0.9995;
+
+fn list_pinned(m: &AppModel, list_id: i64) -> bool {
+    m.list_scroll_pinned.with_untracked(|pinned| pinned.contains(&list_id))
+}
+
+fn set_list_pinned(m: &AppModel, list_id: i64, pinned: bool) {
+    if list_pinned(m, list_id) != pinned {
+        m.list_scroll_pinned.update(|set| {
+            if pinned {
+                set.insert(list_id);
+            } else {
+                set.remove(&list_id);
+            }
+        });
+    }
+}
+
 fn set_list_scroll_from_progress(m: AppModel, list_id: i64, progress: f32, user_movement: bool) {
     let Some(scroller) = current_cards_scroller(list_id) else {
         return;
@@ -1850,7 +1886,15 @@ fn set_list_scroll_from_progress(m: AppModel, list_id: i64, progress: f32, user_
     // A list parked at the end stays pinned there however the content above or
     // the unloaded tail re-measures; the logical mapping can land a few hundred
     // pixels short while freshly loaded rows still differ from their estimate.
-    let next = if progress >= 0.9995 {
+    // Only the reader's own movement (thumb, keys) sets or clears the pin.
+    let pinned = if user_movement {
+        set_list_pinned(&m, list_id, progress >= PINNED_PROGRESS);
+        progress >= PINNED_PROGRESS
+    } else {
+        progress >= PINNED_PROGRESS || list_pinned(&m, list_id)
+    };
+    let progress = if pinned { 1.0 } else { progress };
+    let next = if pinned {
         actual_max
     } else if m.card_filter.get_untracked().active_count() == 0 {
         m.list_state
@@ -2119,7 +2163,9 @@ fn card_window_pass(m: AppModel, generation: u32) {
                 return;
             };
             let callback2 = Closure::once_into_js(move || {
-                if measure_card_heights(m) {
+                let material = measure_card_heights(m);
+                repin_parked_lists(m);
+                if material {
                     schedule_card_window_update(m);
                 } // material change → one settle pass with exact sizes.
             });
@@ -2439,7 +2485,7 @@ fn schedule_anchor_restore(m: AppModel, list_id: i64, old_heights: Vec<f32>, old
         }
         let max = (scroller.scroll_height() - scroller.client_height()).max(0);
         let current = scroller.scroll_top();
-        let target = if at_bottom {
+        let target = if at_bottom || list_pinned(&m, list_id) {
             max
         } else {
             let new_heights = full_list_heights(m, list_id);
@@ -3291,6 +3337,10 @@ on:dragend=move |_| m.dragging_list.set(None)
                 tabindex="0"
                 aria-label=move || format!("Cards in {}", column_name_now(&m, lid))
                 on:keydown=move |ev| list_keyboard_scroll(m, lid, &ev)
+                on:wheel=move |ev: web_sys::WheelEvent| if ev.delta_y() < 0.0 { set_list_pinned(&m, lid, false) }
+                on:touchmove=move |_| set_list_pinned(&m, lid, false)
+                on:dragenter=move |_| set_list_pinned(&m, lid, false)
+                on:mousedown=move |ev: web_sys::MouseEvent| if ev.button() == 1 { set_list_pinned(&m, lid, false) }
                 on:scroll=move |ev| {
                     let held = m.active_list_scroll.get_untracked() == Some(lid);
                     if let Some(target) = ev.current_target() {
@@ -3302,6 +3352,14 @@ on:dragend=move |_| m.dragging_list.set(None)
                             // resulting native events while held, including
                             // layout clamps and restoration events.
                             if !held {
+                                let max_top = (scroller.scroll_height() - scroller.client_height()).max(0);
+                                if scroller.scroll_top() >= max_top - 1 {
+                                    set_list_pinned(&m, lid, true);
+                                } else if list_pinned(&m, lid) {
+                                    // Not the reader (their upward input clears the pin first):
+                                    // a replaced scroller or re-laid-out content landed short.
+                                    scroller.set_scroll_top(max_top);
+                                }
                                 let actual = scroller.scroll_top() as f32;
                                 let progress = logical_progress_from_actual(m, lid, scroller, actual);
                                 m.list_scroll_positions.update(|positions| { positions.insert(lid, actual); });
