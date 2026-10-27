@@ -84,6 +84,33 @@ pub fn managed_objects(conn: &Connection) -> Result<Vec<(String, Vec<u8>)>, Erro
     Ok(objects)
 }
 
+/// Digests of managed objects this workspace references but does not hold in
+/// its sidecar folder, e.g. an online cache whose attachments were uploaded
+/// from another folder or device.
+pub fn missing_managed_hashes(conn: &Connection) -> Result<Vec<String>, Error> {
+    let keys: Vec<String> = conn
+        .prepare("SELECT DISTINCT filePath FROM attachment WHERE file IS NULL AND filePath LIKE 'taskitty-assets/%'")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut missing = Vec::new();
+    for key in keys {
+        let hash = managed_hash(&key).ok_or(Error::InvalidQuery)?;
+        if !object_path(conn, hash)?.is_file() {
+            missing.push(hash.to_string());
+        }
+    }
+    Ok(missing)
+}
+
+/// Stores bytes obtained elsewhere (upload source, shared service) only when
+/// they hash to the digest the workspace expects.
+pub fn store_verified(conn: &Connection, expected_hash: &str, bytes: &[u8]) -> Result<(), Error> {
+    if hash(bytes) != expected_hash {
+        return Err(Error::InvalidQuery);
+    }
+    put(conn, bytes).map(|_| ())
+}
+
 /// Explicitly moves embedded bytes into atomic SHA-256 objects and only then
 /// clears each BLOB. Callers must make a database backup before this operation.
 pub fn migrate_embedded_blobs(conn: &mut Connection) -> Result<usize, Error> {
@@ -116,8 +143,16 @@ mod tests {
         assert!(uses_managed_storage(&db).unwrap());
         assert_eq!(read(&db, None, &key).unwrap().unwrap(), vec![0x89,0x50,0x4e,0x47]);
         assert_eq!(managed_objects(&db).unwrap(), vec![(hash(&[0x89,0x50,0x4e,0x47]), vec![0x89,0x50,0x4e,0x47])]);
+        assert!(missing_managed_hashes(&db).unwrap().is_empty());
         let new_key = store_new(&db, b"new managed attachment").unwrap();
         assert_eq!(read(&db, None, &new_key).unwrap().unwrap(), b"new managed attachment");
+        // A snapshot copied elsewhere references objects its folder lacks.
+        let missing_hash = hash(b"from another device");
+        db.execute("INSERT INTO attachment (file,filePath) VALUES (NULL,?)", [format!("{MANAGED_PREFIX}{missing_hash}")]).unwrap();
+        assert_eq!(missing_managed_hashes(&db).unwrap(), vec![missing_hash.clone()]);
+        assert!(store_verified(&db, &missing_hash, b"tampered bytes").is_err());
+        store_verified(&db, &missing_hash, b"from another device").unwrap();
+        assert!(missing_managed_hashes(&db).unwrap().is_empty());
         drop(db);
         let _=std::fs::remove_file(&path);
         let _=std::fs::remove_dir_all(path.parent().unwrap().join(".taskitty-assets"));

@@ -11,6 +11,7 @@ use std::{path::PathBuf, time::Duration};
 const KEYRING_SERVICE: &str = "Taskitty shared workspace";
 const KEYRING_LOGIN_SERVICE: &str = "Taskitty shared workspace login";
 const UPLOAD_CHUNK_BYTES: usize = 1024 * 1024;
+const MAX_ASSET_BYTES: usize = 50 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct SavedService {
@@ -273,13 +274,37 @@ pub async fn delete_workspace(id: &str) -> Result<(), String> {
     else { let status = reply.status(); let body = reply.text().await.unwrap_or_default(); Err(format!("shared service returned {status}: {}", body.chars().take(300).collect::<String>())) }
 }
 
-pub async fn create_workspace(name: String, snapshot: Vec<u8>, initial_objects: Vec<(String, Vec<u8>)>) -> Result<OnlineWorkspace, String> {
+pub async fn create_workspace(name: String, snapshot: Vec<u8>, initial_objects: &[(String, Vec<u8>)]) -> Result<OnlineWorkspace, String> {
     if name.trim().is_empty() { return Err("online workspace name cannot be empty".into()); }
     upload_workspace(snapshot, serde_json::json!({"name": name.trim()}), initial_objects).await
 }
 
 pub async fn push_workspace(id: &str, expected_revision: i64, snapshot: Vec<u8>) -> Result<OnlineWorkspace, String> {
-    upload_workspace(snapshot, serde_json::json!({"workspace_id": id, "expected_revision": expected_revision}), Vec::new()).await
+    upload_workspace(snapshot, serde_json::json!({"workspace_id": id, "expected_revision": expected_revision}), &[]).await
+}
+
+fn is_asset_hash(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Downloads one managed attachment object from the workspace manifest. The
+/// digest is part of the request and is re-checked here, so a cache is only
+/// ever filled with exactly the bytes its snapshot names.
+pub async fn download_asset(id: &str, hash: &str) -> Result<Vec<u8>, String> {
+    if !is_asset_hash(hash) { return Err("managed attachment has an invalid SHA-256 key".into()); }
+    let (base_url, token) = configured_token()?;
+    let reply = client()?.get(format!("{base_url}/v1/shared-workspaces/{id}/assets/{hash}")).bearer_auth(token).send().await
+        .map_err(|error| format!("shared service is unreachable while downloading an attachment: {error}"))?;
+    if !reply.status().is_success() {
+        let status = reply.status();
+        let body = reply.text().await.unwrap_or_default();
+        return Err(format!("shared service rejected attachment download with {status}: {}", body.chars().take(300).collect::<String>()));
+    }
+    if reply.content_length().is_some_and(|len| len > MAX_ASSET_BYTES as u64) { return Err("managed attachment is larger than 50 MiB".into()); }
+    let bytes = reply.bytes().await.map_err(|error| format!("could not download attachment: {error}"))?;
+    if bytes.is_empty() || bytes.len() > MAX_ASSET_BYTES { return Err("managed attachment must be between 1 byte and 50 MiB".into()); }
+    if format!("{:x}", Sha256::digest(&bytes)) != hash { return Err("downloaded attachment failed its integrity check".into()); }
+    Ok(bytes.to_vec())
 }
 
 /// Uploads only managed attachment objects which are absent from the service
@@ -296,10 +321,10 @@ pub async fn upload_missing_assets(id: &str, objects: Vec<(String, Vec<u8>)>) ->
     let mut uploaded = 0;
     for (hash, bytes) in objects {
         if present.contains(&hash) { continue; }
-        if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+        if !is_asset_hash(&hash) {
             return Err("managed attachment has an invalid SHA-256 key".into());
         }
-        if bytes.is_empty() || bytes.len() > 50 * 1024 * 1024 {
+        if bytes.is_empty() || bytes.len() > MAX_ASSET_BYTES {
             return Err("managed attachment must be between 1 byte and 50 MiB".into());
         }
         let reply = client()?.put(format!("{base_url}/v1/shared-workspaces/{id}/assets/{hash}"))
@@ -318,18 +343,18 @@ pub async fn upload_missing_assets(id: &str, objects: Vec<(String, Vec<u8>)>) ->
     Ok(uploaded)
 }
 
-async fn upload_workspace(snapshot: Vec<u8>, mut details: serde_json::Value, staged_objects: Vec<(String, Vec<u8>)>) -> Result<OnlineWorkspace, String> {
+async fn upload_workspace(snapshot: Vec<u8>, mut details: serde_json::Value, staged_objects: &[(String, Vec<u8>)]) -> Result<OnlineWorkspace, String> {
     if snapshot.is_empty() || snapshot.len() > 100 * 1024 * 1024 { return Err("workspace snapshot is too large (maximum 100 MiB)".into()); }
     let (base_url, token) = configured_token()?;
     details["total_bytes"] = serde_json::json!(snapshot.len());
     let session: UploadSession = response(client()?.post(format!("{base_url}/v1/workspace-uploads")).bearer_auth(&token).json(&details)).await?;
     for (hash, bytes) in staged_objects {
-        if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+        if !is_asset_hash(hash) {
             return Err("managed attachment has an invalid SHA-256 key".into());
         }
         let reply = client()?.put(format!("{base_url}/v1/workspace-uploads/{}/assets/{hash}", session.id))
             .bearer_auth(&token)
-            .body(bytes)
+            .body(bytes.clone())
             .send()
             .await
             .map_err(|error| format!("shared service is unreachable while staging an attachment: {error}"))?;

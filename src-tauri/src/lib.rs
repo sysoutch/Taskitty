@@ -1425,10 +1425,22 @@ async fn create_online_workspace(
             .map_err(|error| format!("could not inspect local attachments: {error}"))?
     };
     let snapshot = local_workspace_snapshot(&source_workspace_path, allow_deleted_online_cache, &state)?;
-    let remote = online_workspace::create_workspace(name, snapshot.clone(), source_managed_objects).await?;
+    let remote = online_workspace::create_workspace(name, snapshot.clone(), &source_managed_objects).await?;
     let cache = online_workspace::replace_cache(&remote.id, remote.revision, &snapshot)?;
     let cache_path = cache.to_string_lossy().into_owned();
     switch_workspace(cache_path.clone(), state.clone())?;
+    // The objects live beside the source database; the cache needs its own
+    // copies or its covers and attachments would read as missing.
+    {
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        db.with_conn(|connection| {
+            for (hash, bytes) in &source_managed_objects {
+                crate::attachment_store::store_verified(connection, hash, bytes)?;
+            }
+            Ok::<(), rusqlite::Error>(())
+        })
+        .map_err(|error| format!("could not copy attachments into the online cache: {error}"))?;
+    }
     let registry_file = workspace::registry_file();
     let mut registry = workspace::Registry::load(&registry_file);
     let source_favorite = workspace::is_favorite(&registry, &source_workspace_path);
@@ -1620,12 +1632,48 @@ async fn open_online_workspace(
     let cache = online_workspace::replace_cache(&remote.id, remote.revision, &snapshot)?;
     let cache_path = cache.to_string_lossy().into_owned();
     switch_workspace(cache_path.clone(), state.clone())?;
+    hydrate_online_assets_best_effort(&remote.id, &state).await;
     let registry_file = workspace::registry_file();
     let mut registry = workspace::Registry::load(&registry_file);
     workspace::set_display_name(&mut registry, &cache_path, &remote.name)?;
     registry.save(&registry_file)?;
     let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     Ok(workspace::entry_for(&registry, &cache_path, &db.path))
+}
+
+/// Downloads the managed attachment objects the active online cache references
+/// but does not hold locally. Each object is fetched by digest and verified
+/// before it is written; the database lock is never held across a request.
+async fn hydrate_online_assets(workspace_id: &str, state: &State<'_, AppState>) -> Result<usize, String> {
+    let cache = online_workspace::cache_path(workspace_id)?;
+    let missing = {
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        if !workspace::same_path_str(&db.path.to_string_lossy(), &cache.to_string_lossy()) {
+            return Ok(0);
+        }
+        db.with_conn(|connection| crate::attachment_store::missing_managed_hashes(connection))
+            .map_err(|error| format!("could not inspect cached attachments: {error}"))?
+    };
+    let mut stored = 0;
+    for hash in missing {
+        let bytes = online_workspace::download_asset(workspace_id, &hash).await?;
+        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+        if !workspace::same_path_str(&db.path.to_string_lossy(), &cache.to_string_lossy()) {
+            break;
+        }
+        db.with_conn(|connection| crate::attachment_store::store_verified(connection, &hash, &bytes))
+            .map_err(|error| format!("could not cache a downloaded attachment: {error}"))?;
+        stored += 1;
+    }
+    Ok(stored)
+}
+
+/// Opening or syncing must not fail just because an attachment could not be
+/// fetched right now; the next open, pull or sync retries the missing ones.
+async fn hydrate_online_assets_best_effort(workspace_id: &str, state: &State<'_, AppState>) {
+    if let Err(error) = hydrate_online_assets(workspace_id, state).await {
+        eprintln!("taskitty: online attachments not fully downloaded: {error}");
+    }
 }
 
 /// Pushes the active online cache against the revision at which that cache was
@@ -1722,6 +1770,7 @@ async fn pull_online_workspace(
     let cache = online_workspace::replace_cache(&remote.id, remote.revision, &snapshot)?;
     let cache_path = cache.to_string_lossy().into_owned();
     switch_workspace(cache_path.clone(), state.clone())?;
+    hydrate_online_assets_best_effort(&remote.id, &state).await;
     let registry_file = workspace::registry_file();
     let mut registry = workspace::Registry::load(&registry_file);
     workspace::set_display_name(&mut registry, &cache_path, &remote.name)?;
@@ -1748,6 +1797,8 @@ async fn sync_active_online_workspace(
     if !workspace::same_path_str(&active_path.to_string_lossy(), &cache.to_string_lossy()) {
         return Ok(None);
     }
+    // Also heals caches created before attachments were copied into them.
+    hydrate_online_assets_best_effort(&id, &state).await;
     Ok(Some(publish_active_online_workspace(&id, &state).await?))
 }
 
