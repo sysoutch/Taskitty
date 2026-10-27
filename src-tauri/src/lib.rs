@@ -956,7 +956,7 @@ fn remove_tag(tag_id: i64, state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn add_tag_to_card(card_id: i64, tag_id: i64, state: State<'_, AppState>) -> Result<(), String> {
-    with_db(&state, |conn| mutate::add_tag_to_card(conn, card_id, tag_id)).map_err(|e| e.to_string())
+    with_db(&state, |conn| mutate::add_tag_to_card(conn, card_id, tag_id)).map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2843,6 +2843,42 @@ mod compatibility_tests {
         // The full load stamps the same authoritative counts.
         let full = dbh.with_conn(|c| query::load_board(c, bid)).unwrap();
         assert_eq!(full.lists[0].task_total, 7);
+    }
+
+    #[test]
+    fn tags_stay_on_the_cards_board() {
+        let dbh = open_test_db();
+        let (b1, l1) = create_board_with_list(&dbh, "One");
+        let (b2, l2) = create_board_with_list(&dbh, "Two");
+        let t1: i64 = dbh.with_conn(|c| mutate::add_task(c, l1, "a")).unwrap();
+        let t2: i64 = dbh.with_conn(|c| mutate::add_task(c, l2, "b")).unwrap();
+        let foreign: i64 = dbh.with_conn(|c| mutate::create_tag(c, b1, "Zebra", Some("#123456"))).unwrap();
+        let tag_names = |bid: i64| load(&dbh, bid).tags.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
+
+        // Linking another board's tag resolves to (and creates) the local one.
+        let linked = dbh.with_conn(|c| mutate::add_tag_to_card(c, t2, foreign)).unwrap();
+        assert_ne!(linked, foreign);
+        assert_eq!(tag_names(b2).iter().filter(|n| *n == "Zebra").count(), 1);
+        assert_eq!(load(&dbh, b2).lists[0].tasks[0].tags[0].id, linked);
+        assert_eq!(dbh.with_conn(|c| mutate::add_tag_to_card(c, t2, foreign)).unwrap(), linked);
+
+        // Moving a card onto another board carries its tags by name.
+        let own: i64 = dbh.with_conn(|c| mutate::create_tag(c, b1, "Moose", None)).unwrap();
+        dbh.with_conn(|c| mutate::add_tag_to_card(c, t1, own)).unwrap();
+        dbh.with_conn(|c| mutate::move_task(c, t1, l2, None)).unwrap();
+        let moved = load(&dbh, b2).lists[0].tasks.iter().find(|t| t.id == t1).unwrap().tags.clone();
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].name, "Moose"); // card tags load filtered by the card's board
+        assert_eq!(tag_names(b2).iter().filter(|n| *n == "Moose").count(), 1);
+
+        // Legacy foreign links (written before validation) are repaired on open.
+        dbh.with_conn(|c| c.execute("INSERT INTO card_tag (card_id, tag_id) VALUES (?, ?)", rusqlite::params![t2, own])).unwrap();
+        assert_eq!(dbh.with_conn(|c| mutate::repair_cross_board_tags(c)).unwrap(), 1);
+        assert_eq!(dbh.with_conn(|c| mutate::repair_cross_board_tags(c)).unwrap(), 0);
+        let mut names: Vec<_> = load(&dbh, b2).lists[0].tasks.iter().find(|t| t.id == t2).unwrap()
+            .tags.iter().map(|t| t.name.clone()).collect();
+        names.sort();
+        assert_eq!(names, vec!["Moose", "Zebra"]);
     }
 
     #[test]

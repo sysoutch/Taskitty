@@ -135,7 +135,7 @@ fn ensure_member(dst: &Connection, src: &Connection, member_id: i64) -> Result<i
 
 /// Resolves a source board tag into `board_id` of the destination workspace by
 /// name, creating it (with color and estimate fields) when missing.
-fn ensure_tag(dst: &Connection, src: &Connection, board_id: i64, tag_id: i64) -> Result<i64, rusqlite::Error> {
+pub(crate) fn ensure_tag(dst: &Connection, src: &Connection, board_id: i64, tag_id: i64) -> Result<i64, rusqlite::Error> {
     let t = src.query_row(
         "SELECT name, color, useEstimatedCompletionDuration, minEstimatedCompletionTime, \
                  minEstimatedCompletionTimeUnit, maxEstimatedCompletionTime, maxEstimatedCompletionTimeUnit \

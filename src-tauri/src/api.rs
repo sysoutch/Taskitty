@@ -1114,7 +1114,7 @@ async fn create_tag(headers: HeaderMap, State(state): State<ApiState>, Json(req)
     Ok(Json(json!({"id": id})))
 }
 async fn add_task_tag(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<TaskTag>) -> Result<Json<Value>, ApiError> {
-    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?; db.with_conn(|conn| mutate::add_tag_to_card(conn, id, req.tag_id))?; Ok(Json(json!({"task_id":id,"tag_id":req.tag_id})))
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?; let tag_id = db.with_conn(|conn| mutate::add_tag_to_card(conn, id, req.tag_id))?; Ok(Json(json!({"task_id":id,"tag_id":tag_id})))
 }
 async fn remove_task_tag(headers: HeaderMap, State(state): State<ApiState>, Path((id, tag_id)): Path<(i64, i64)>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?; db.with_conn(|conn| mutate::remove_tag_from_card(conn, id, tag_id))?; Ok(Json(json!({"task_id":id,"tag_id":tag_id})))

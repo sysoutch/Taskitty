@@ -506,6 +506,13 @@ pub fn move_task(conn: &mut Connection, task_id: i64, to_list_id: i64, position:
                 tx.execute("UPDATE card SET position = ? WHERE id = ?", params![pos as i64, id])?;
             }
         }
+
+        // A move onto another board carries its tags along by name (Trello does
+        // the same with labels); otherwise they would point at the old board.
+        if from_list_id != to_list_id {
+            let to_board: i64 = tx.query_row("SELECT board_id FROM list WHERE id = ?", params![to_list_id], |r| r.get(0))?;
+            localize_card_tags(&tx, task_id, to_board)?;
+        }
     }
 
     tx.commit()?;
@@ -795,8 +802,19 @@ pub fn remove_tag(conn: &Connection, tag_id: i64) -> Result<(), Error> {
     conn.execute("DELETE FROM tag WHERE id = ?", params![tag_id]).map(|_| ())
 }
 
-/// Links a card and a tag (no-ops when already linked).
-pub fn add_tag_to_card(conn: &Connection, card_id: i64, tag_id: i64) -> Result<(), Error> {
+/// Links a card and a tag (no-ops when already linked). Tags are board-scoped
+/// like Trello labels, so a tag from another board is resolved to the card's
+/// board's same-named tag (created there when missing) — every read filters by
+/// the card's board, and a foreign link would be stored but never shown.
+/// Returns the tag id that was actually linked.
+pub fn add_tag_to_card(conn: &Connection, card_id: i64, tag_id: i64) -> Result<i64, Error> {
+    let board_id = card_board_id(conn, card_id)?;
+    let tag_board: i64 = conn.query_row("SELECT board_id FROM tag WHERE id = ?", params![tag_id], |r| r.get(0))?;
+    let tag_id = if tag_board == board_id {
+        tag_id
+    } else {
+        crate::xworkspace::ensure_tag(conn, conn, board_id, tag_id)?
+    };
     let existing: i64 = conn.query_row(
         "SELECT COUNT(*) FROM card_tag WHERE card_id = ? AND tag_id = ?", params![card_id, tag_id], |r| r.get(0),
     )?;
@@ -805,7 +823,58 @@ pub fn add_tag_to_card(conn: &Connection, card_id: i64, tag_id: i64) -> Result<(
             "INSERT INTO card_tag (card_id, tag_id) VALUES (?, ?)", params![card_id, tag_id],
         )?;
     }
+    Ok(tag_id)
+}
+
+fn card_board_id(conn: &Connection, card_id: i64) -> Result<i64, Error> {
+    conn.query_row(
+        "SELECT l.board_id FROM card AS c JOIN list AS l ON l.id = c.list_id WHERE c.id = ?",
+        params![card_id], |r| r.get(0),
+    )
+}
+
+/// Relinks every tag of `card_id` that belongs to another board onto the
+/// same-named tag of `board_id` (created with the original color and
+/// estimates when missing). Used when a card moves between boards and to
+/// repair links written before tags were validated (task 86).
+pub fn localize_card_tags(conn: &Connection, card_id: i64, board_id: i64) -> Result<(), Error> {
+    let foreign: Vec<(i64, i64)> = {
+        let mut st = conn.prepare(
+            "SELECT ct.id, ct.tag_id FROM card_tag AS ct JOIN tag AS t ON t.id = ct.tag_id \
+             WHERE ct.card_id = ? AND t.board_id IS NOT ? AND t.deleted = 0")?;
+        let rows = st.query_map(params![card_id, board_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for (link_id, tag_id) in foreign {
+        let local = crate::xworkspace::ensure_tag(conn, conn, board_id, tag_id)?;
+        let already: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM card_tag WHERE card_id = ? AND tag_id = ?", params![card_id, local], |r| r.get(0),
+        )?;
+        if already > 0 {
+            conn.execute("DELETE FROM card_tag WHERE id = ?", params![link_id])?;
+        } else {
+            conn.execute("UPDATE card_tag SET tag_id = ? WHERE id = ?", params![local, link_id])?;
+        }
+    }
     Ok(())
+}
+
+/// Workspace-open repair: localizes every card whose tag links point at
+/// another board's tags. A cheap no-op query when the workspace is clean.
+pub fn repair_cross_board_tags(conn: &Connection) -> Result<usize, Error> {
+    let cards: Vec<(i64, i64)> = {
+        let mut st = conn.prepare(
+            "SELECT DISTINCT ct.card_id, l.board_id FROM card_tag AS ct \
+             JOIN tag AS t ON t.id = ct.tag_id JOIN card AS c ON c.id = ct.card_id \
+             JOIN list AS l ON l.id = c.list_id \
+             WHERE t.board_id IS NOT l.board_id AND t.deleted = 0")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for &(card_id, board_id) in &cards {
+        localize_card_tags(conn, card_id, board_id)?;
+    }
+    Ok(cards.len())
 }
 
 pub fn remove_tag_from_card(conn: &Connection, card_id: i64, tag_id: i64) -> Result<(), Error> {
