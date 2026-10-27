@@ -1360,6 +1360,69 @@ fn snapshot_from_connection(source: &Connection) -> Result<Vec<u8>, String> {
     bytes
 }
 
+/// Moves the embedded attachment BLOBs of a snapshot into content-addressed
+/// objects for upload, returning the compacted snapshot and those objects.
+fn externalize_snapshot_attachments(snapshot: Vec<u8>) -> Result<(Vec<u8>, Vec<(String, Vec<u8>)>), String> {
+    let temporary = workspace::data_dir().join(format!(
+        ".online-externalize-{}-{}.sqlite",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default(),
+    ));
+    std::fs::write(&temporary, &snapshot).map_err(|error| format!("could not prepare attachments for upload: {error}"))?;
+    let result: Result<Vec<(String, Vec<u8>)>, rusqlite::Error> = (|| {
+        let mut connection = Connection::open(&temporary)?;
+        let objects = crate::attachment_store::externalize_embedded_blobs(&mut connection)?;
+        if !objects.is_empty() {
+            connection.execute_batch("VACUUM")?;
+        }
+        Ok(objects)
+    })();
+    let outcome = match result {
+        Ok(objects) if objects.is_empty() => Ok((snapshot, objects)),
+        Ok(objects) => std::fs::read(&temporary)
+            .map(|bytes| (bytes, objects))
+            .map_err(|error| format!("could not read the converted workspace snapshot: {error}")),
+        Err(error) => Err(format!("could not prepare attachments for upload: {error}")),
+    };
+    let _ = std::fs::remove_file(&temporary);
+    outcome
+}
+
+/// Converts the active online cache's embedded BLOBs into managed objects
+/// before a push, so they are published to S3 like every newer attachment.
+/// A consistent backup of the cache is written first; caches without BLOBs
+/// are untouched.
+fn externalize_cache_attachments(state: &State<'_, AppState>) -> Result<(), String> {
+    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = db.path.clone();
+    db.with_conn(|connection| -> Result<(), String> {
+        let pending: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM attachment WHERE file IS NOT NULL AND length(file)>0 AND length(file)<=?",
+                [crate::attachment_store::MAX_SHARED_OBJECT_BYTES as i64],
+                |row| row.get(0),
+            )
+            .map_err(|error| format!("could not inspect cached attachments: {error}"))?;
+        if pending == 0 {
+            return Ok(());
+        }
+        let backup = cache.with_extension(format!(
+            "sqlite.before-attachment-migration-{}",
+            chrono::Utc::now().format("%Y%m%d-%H%M%S")
+        ));
+        std::fs::write(&backup, snapshot_from_connection(connection)?)
+            .map_err(|error| format!("could not back up the online cache before converting attachments: {error}"))?;
+        crate::attachment_store::migrate_embedded_blobs_for_sharing(connection)
+            .map_err(|error| format!("could not convert cached attachments; backup is at {}: {error}", backup.display()))?;
+        // Compaction only shrinks the next snapshot; another open connection
+        // can make it busy, which must not block publishing.
+        if let Err(error) = connection.execute_batch("VACUUM") {
+            eprintln!("taskitty: online cache not compacted after attachment conversion: {error}");
+        }
+        Ok(())
+    })
+}
+
 fn active_workspace_snapshot(state: &State<'_, AppState>) -> Result<Vec<u8>, String> {
     let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let mut snapshot = None;
@@ -1425,6 +1488,13 @@ async fn create_online_workspace(
             .map_err(|error| format!("could not inspect local attachments: {error}"))?
     };
     let snapshot = local_workspace_snapshot(&source_workspace_path, allow_deleted_online_cache, &state)?;
+    // Embedded BLOBs are published as S3 objects too; only the snapshot copy
+    // is rewritten, the local source keeps its attachments exactly as they are.
+    let (snapshot, embedded_objects) = externalize_snapshot_attachments(snapshot)?;
+    let mut source_managed_objects = source_managed_objects;
+    source_managed_objects.extend(embedded_objects);
+    source_managed_objects.sort_by(|left, right| left.0.cmp(&right.0));
+    source_managed_objects.dedup_by(|left, right| left.0 == right.0);
     let remote = online_workspace::create_workspace(name, snapshot.clone(), &source_managed_objects).await?;
     let cache = online_workspace::replace_cache(&remote.id, remote.revision, &snapshot)?;
     let cache_path = cache.to_string_lossy().into_owned();
@@ -1689,6 +1759,11 @@ async fn publish_active_online_workspace(
         if !workspace::same_path_str(&db.path.to_string_lossy(), &cache.to_string_lossy()) {
             return Err("open this online workspace before pushing its cache".into());
         }
+    }
+    // A failed conversion leaves the BLOBs embedded, which still publishes
+    // correctly; it is retried on the next push.
+    if let Err(error) = externalize_cache_attachments(state) {
+        eprintln!("taskitty: {error}");
     }
     let managed_objects = {
         let db = state.db.lock().unwrap_or_else(|e| e.into_inner());

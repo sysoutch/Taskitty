@@ -10,6 +10,8 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 pub const MANAGED_PREFIX: &str = "taskitty-assets/";
+/// Per-object limit of the shared service; larger BLOBs stay embedded.
+pub const MAX_SHARED_OBJECT_BYTES: usize = 50 * 1024 * 1024;
 const MANAGED_MARKER: &str = ".managed";
 
 fn io_error(error: std::io::Error) -> Error { Error::ToSqlConversionFailure(Box::new(error)) }
@@ -114,15 +116,52 @@ pub fn store_verified(conn: &Connection, expected_hash: &str, bytes: &[u8]) -> R
 /// Explicitly moves embedded bytes into atomic SHA-256 objects and only then
 /// clears each BLOB. Callers must make a database backup before this operation.
 pub fn migrate_embedded_blobs(conn: &mut Connection) -> Result<usize, Error> {
+    migrate_embedded_upto(conn, usize::MAX)
+}
+
+/// The migration for an online cache before it is pushed: only BLOBs the
+/// shared service accepts are moved, and a cache without any is left alone.
+pub fn migrate_embedded_blobs_for_sharing(conn: &mut Connection) -> Result<usize, Error> {
+    if embedded_rows(conn, MAX_SHARED_OBJECT_BYTES)?.is_empty() {
+        return Ok(0);
+    }
+    migrate_embedded_upto(conn, MAX_SHARED_OBJECT_BYTES)
+}
+
+/// Rewrites the embedded BLOBs of a throwaway snapshot copy into managed keys
+/// and returns the objects instead of writing sidecar files, so a workspace
+/// can be published with S3-backed attachments while its source stays as is.
+pub fn externalize_embedded_blobs(conn: &mut Connection) -> Result<Vec<(String, Vec<u8>)>, Error> {
+    let rows = embedded_rows(conn, MAX_SHARED_OBJECT_BYTES)?;
+    let updates: Vec<(i64, String)> = rows.iter().map(|(id, bytes)| (*id, managed_key(bytes))).collect();
+    point_at_managed(conn, &updates)?;
+    let mut objects: Vec<(String, Vec<u8>)> = rows.into_iter().map(|(_, bytes)| (hash(&bytes), bytes)).collect();
+    objects.sort_by(|left, right| left.0.cmp(&right.0));
+    objects.dedup_by(|left, right| left.0 == right.0);
+    Ok(objects)
+}
+
+fn embedded_rows(conn: &Connection, max_len: usize) -> Result<Vec<(i64, Vec<u8>)>, Error> {
+    let max_len = i64::try_from(max_len).unwrap_or(i64::MAX);
+    let mut statement = conn.prepare("SELECT id,file FROM attachment WHERE file IS NOT NULL AND length(file)>0 AND length(file)<=?")?;
+    let rows = statement.query_map([max_len], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    rows.collect()
+}
+
+fn point_at_managed(conn: &mut Connection, updates: &[(i64, String)]) -> Result<(), Error> {
+    let tx = conn.transaction()?;
+    for (id, key) in updates {
+        tx.execute("UPDATE attachment SET file=NULL,filePath=? WHERE id=?", params![key, id])?;
+    }
+    tx.commit()
+}
+
+fn migrate_embedded_upto(conn: &mut Connection, max_len: usize) -> Result<usize, Error> {
     let asset_root = root(conn)?;
     std::fs::create_dir_all(&asset_root).map_err(io_error)?;
-    let rows: Vec<(i64, Vec<u8>)> = {
-        let mut statement = conn.prepare("SELECT id,file FROM attachment WHERE file IS NOT NULL AND length(file)>0")?;
-        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        rows.collect::<Result<_, _>>()?
-    };
+    let rows = embedded_rows(conn, max_len)?;
     let mut updates=Vec::with_capacity(rows.len()); for (id,bytes) in rows { updates.push((id,put(conn,&bytes)?)); }
-    let tx=conn.transaction()?; for (id,key) in &updates { tx.execute("UPDATE attachment SET file=NULL,filePath=? WHERE id=?",params![key,id])?; } tx.commit()?;
+    point_at_managed(conn, &updates)?;
     std::fs::write(asset_root.join(MANAGED_MARKER), b"Taskitty managed attachment storage\n").map_err(io_error)?;
     Ok(updates.len())
 }
@@ -156,5 +195,18 @@ mod tests {
         drop(db);
         let _=std::fs::remove_file(&path);
         let _=std::fs::remove_dir_all(path.parent().unwrap().join(".taskitty-assets"));
+    }
+
+    #[test]
+    fn externalize_rewrites_rows_without_writing_sidecar_files() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE attachment (id INTEGER PRIMARY KEY,file BLOB,filePath TEXT); INSERT INTO attachment (file,filePath) VALUES (X'0102',''),(X'0102',''),(X'03','');").unwrap();
+        let objects = externalize_embedded_blobs(&mut db).unwrap();
+        assert_eq!(objects.len(), 2, "identical bytes become one object");
+        let embedded: i64 = db.query_row("SELECT COUNT(*) FROM attachment WHERE file IS NOT NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!(embedded, 0);
+        let key: String = db.query_row("SELECT filePath FROM attachment WHERE id=3", [], |r| r.get(0)).unwrap();
+        assert_eq!(key, managed_key(&[3]));
+        assert!(objects.contains(&(hash(&[3]), vec![3])));
     }
 }
