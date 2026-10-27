@@ -21,10 +21,12 @@ mod sections;
 mod checklists;
 mod attachments;
 mod flows;
+mod scripts;
 pub use sections::*;
 use checklists::*;
 pub(crate) use attachments::*;
 use flows::*;
+use scripts::*;
 
 /// Renders the modal overlay while `m.editing` is Some.
 pub fn TaskEditorOverlay(m: AppModel) -> impl IntoView {
@@ -480,6 +482,9 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                                 }).collect::<Vec<_>>().into_any(),
                             }}
                         </section>
+
+                        // Scripts run on this computer only, so the card is desktop-only.
+                        {if crate::ipc::is_tauri() { scripts_card(m, id) } else { view! {}.into_any() }}
 
                         <section class="ed-card">
                             <header class="ed-card-head">

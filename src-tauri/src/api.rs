@@ -2327,6 +2327,7 @@ fn shared_api_stores() -> (Arc<CompanionStore>, Arc<MutationStore>, Arc<Revision
 /// opt-in, so the default deployment never exposes anything beyond this machine.
 pub async fn serve_with_companion(port: u16, companion: Option<CompanionEndpoint>) -> Result<(), String> {
     tokio::spawn(automation_worker::scheduler());
+    tokio::spawn(crate::task_scripts::scheduler());
     install_crypto_provider();
     let token = Arc::new(token().map_err(|e| e.1)?);
     let (devices, mutations, revisions) = shared_api_stores();

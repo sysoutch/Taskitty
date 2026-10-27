@@ -39,6 +39,7 @@ mod online;
 mod shell;
 mod automation;
 mod companion;
+mod scripts;
 pub use boards::*;
 pub use cards::*;
 pub use members::*;
@@ -51,6 +52,7 @@ pub use online::*;
 pub use shell::*;
 pub use automation::*;
 pub use companion::*;
+pub use scripts::*;
 
 /// Converts a `serde_json` value into the matching JS value. Tauri's invoke
 /// expects its arguments as a plain JSON object in the payload.

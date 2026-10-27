@@ -45,7 +45,7 @@ pub(super) fn download_board_export(m: AppModel, board: &Board, html: bool) {
 /// Non-blocking pause between programmatic downloads. `std::thread::sleep` is
 /// unimplemented on wasm32-unknown-unknown (it panics at runtime), so the wait
 /// is a JS timer awaited through a promise instead.
-pub(super) async fn download_delay(ms: u64) {
+pub(crate) async fn download_delay(ms: u64) {
     #[cfg(target_arch = "wasm32")]
     {
         let Some(window) = web_sys::window() else {

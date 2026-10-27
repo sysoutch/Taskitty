@@ -6,6 +6,7 @@
 
 pub mod api;
 pub mod automation_worker;
+pub mod task_scripts;
 pub mod attachment_store;
 pub mod blog_credentials;
 pub mod db;
@@ -2432,6 +2433,35 @@ fn companion_device_revoke(device_id: String) -> Result<CompanionStatus, String>
 }
 
 // ---------------------------------------------------------------------------
+// Task scripts (task 303). Desktop-only on purpose: the local API exposes no
+// way to add, approve or start a script, see task_scripts.rs.
+// ---------------------------------------------------------------------------
+
+fn active_workspace_path(state: &State<'_, AppState>) -> String {
+    state.db.lock().unwrap_or_else(|e| e.into_inner()).path.to_string_lossy().into_owned()
+}
+
+#[tauri::command]
+fn task_scripts_list(task_id: i64, state: State<'_, AppState>) -> Result<Vec<task_scripts::JobView>, String> {
+    task_scripts::list(&active_workspace_path(&state), task_id)
+}
+
+#[tauri::command]
+fn task_script_save(job: task_scripts::ScriptJob, state: State<'_, AppState>) -> Result<task_scripts::JobView, String> {
+    task_scripts::save(&active_workspace_path(&state), job)
+}
+
+#[tauri::command]
+fn task_script_delete(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    task_scripts::delete(&active_workspace_path(&state), &id)
+}
+
+#[tauri::command]
+fn task_script_run(id: String, state: State<'_, AppState>) -> Result<task_scripts::JobView, String> {
+    task_scripts::start(Some(&active_workspace_path(&state)), &id)
+}
+
+// ---------------------------------------------------------------------------
 // Application entry
 // ---------------------------------------------------------------------------
 
@@ -2439,6 +2469,12 @@ fn companion_device_revoke(device_id: String) -> Result<CompanionStatus, String>
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
+        .setup(|_| {
+            // The API process runs the same scheduler; whichever holds its
+            // lock fires due scripts, so they also run while the app is closed.
+            tauri::async_runtime::spawn(task_scripts::scheduler());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             dbg_log,
             list_boards, workspace_activity_stamp, take_launch_task_id, open_board, board_lists, list_page, task_detail, task_for_comment, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, save_board_auto_assign_tags, save_board_color_cards_by_first_tag, remove_board,
@@ -2475,6 +2511,7 @@ pub fn run() {
             api_status, api_start, api_stop, api_token,
             automation_worker_get, automation_worker_save, automation_worker_run,
             companion_status, companion_set_enabled, companion_pairing_start, companion_pairing_cancel, companion_device_revoke,
+            task_scripts_list, task_script_save, task_script_delete, task_script_run,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
