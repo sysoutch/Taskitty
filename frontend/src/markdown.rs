@@ -204,8 +204,13 @@ fn render_with(source: &str, inline: bool, names: &TkNames) -> String {
     // Inside a drop-content tag (script/style/…) across fragments: its body is
     // suppressed until the matching close tag arrives in a later fragment.
     let mut dropped_html: Option<String> = None;
+    // Open anchors (Markdown links and sanitised raw `<a>`): bare URLs are only
+    // auto-linked outside them, so a link label never nests a second anchor.
+    let mut anchor_depth: usize = 0;
 
-    for event in Parser::new_ext(source, rich_options()) {
+    // Merged text events keep a bare URL (or token) in one piece even where
+    // the parser split it at a potential emphasis delimiter such as `_`.
+    for event in pulldown_cmark::TextMergeStream::new(Parser::new_ext(source, rich_options())) {
         match event {
             Event::Start(tag) => match tag {
                 Tag::Paragraph if !inline => out.push_str("<p>"),
@@ -237,13 +242,16 @@ fn render_with(source: &str, inline: bool, names: &TkNames) -> String {
                 Tag::Strikethrough => out.push_str("<del>"),
                 Tag::Superscript => out.push_str("<sup>"),
                 Tag::Subscript => out.push_str("<sub>"),
-                Tag::Link { dest_url, .. } => match safe_web_url(&dest_url) {
-                    Some(url) => out.push_str(&format!(
-                        "<a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">",
-                        escape_html(&url)
-                    )),
-                    None => {} // unsafe destination: render the label as plain text
-                },
+                Tag::Link { dest_url, .. } => {
+                    anchor_depth += 1;
+                    match safe_web_url(&dest_url) {
+                        Some(url) => out.push_str(&format!(
+                            "<a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">",
+                            escape_html(&url)
+                        )),
+                        None => {} // unsafe destination: render the label as plain text
+                    }
+                }
                 Tag::Image { dest_url, .. } => match safe_web_url(&dest_url) {
                     Some(url) => img = Img::Keep(escape_html(&url)),
                     None => img = Img::Skip,
@@ -274,7 +282,10 @@ fn render_with(source: &str, inline: bool, names: &TkNames) -> String {
                 TagEnd::Strikethrough => out.push_str("</del>"),
                 TagEnd::Superscript => out.push_str("</sup>"),
                 TagEnd::Subscript => out.push_str("</sub>"),
-                TagEnd::Link => out.push_str("</a>"),
+                TagEnd::Link => {
+                    anchor_depth = anchor_depth.saturating_sub(1);
+                    out.push_str("</a>");
+                }
                 TagEnd::Image => match std::mem::replace(&mut img, Img::None) {
                     Img::Keep(src) => out.push_str(&format!("<img src=\"{src}\" alt=\"\" />")),
                     _ => {}
@@ -285,7 +296,7 @@ fn render_with(source: &str, inline: bool, names: &TkNames) -> String {
                 // Image inner text is not rendered; text inside a dropped
                 // container (script/style/…) is suppressed entirely.
                 if dropped_html.is_none() && matches!(&img, Img::None) {
-                    push_text(&mut out, &text, inline, names);
+                    push_text(&mut out, &text, inline, names, anchor_depth == 0);
                 }
             }
             Event::Code(code) => {
@@ -301,6 +312,8 @@ fn render_with(source: &str, inline: bool, names: &TkNames) -> String {
                 Some(buf) => buf.push_str(&raw), // flushed at TagEnd::HtmlBlock
                 None => {
                     let clean = sanitize_with_state(&raw, &mut dropped_html);
+                    anchor_depth = (anchor_depth + clean.matches("<a ").count() + clean.matches("<a>").count())
+                        .saturating_sub(clean.matches("</a>").count());
                     if !clean.trim().is_empty() {
                         out.push_str(&clean);
                     }
@@ -353,7 +366,7 @@ fn push_plain(out: &mut String, text: &str, inline: bool) {
 /// stay plain text. The host surface (card title, editor preview) intercepts
 /// clicks on `.tk-ref` / `.tk-mention` to navigate; everything else is escaped
 /// exactly like plain text.
-fn push_text(out: &mut String, text: &str, inline: bool, names: &TkNames) {
+fn push_text(out: &mut String, text: &str, inline: bool, names: &TkNames, autolink: bool) {
     let mentions = names.mention_targets();
     let mut rest = text;
     loop {
@@ -368,7 +381,7 @@ fn push_text(out: &mut String, text: &str, inline: bool, names: &TkNames) {
         };
         if mention_first {
             let (start, end, id) = men.unwrap();
-            push_plain(out, &rest[..start], inline);
+            push_linked(out, &rest[..start], inline, autolink);
             // The anchor shows the canonical member name; unknown ids cannot
             // happen (the token only exists when a member matched).
             let label = names.members.get(&id).cloned().unwrap_or_default();
@@ -379,7 +392,7 @@ fn push_text(out: &mut String, text: &str, inline: bool, names: &TkNames) {
             ));
             rest = &rest[end..];
         } else if let Some((start, end, token)) = tk {
-            push_plain(out, &rest[..start], inline);
+            push_linked(out, &rest[..start], inline, autolink);
             match token {
             TkToken::Board(id) => {
                 push_id_ref(out, "board", id, names.boards.get(&id), &rest[start..end])
@@ -431,7 +444,59 @@ fn push_text(out: &mut String, text: &str, inline: bool, names: &TkNames) {
             break;
         }
     }
+    push_linked(out, rest, inline, autolink);
+}
+
+/// Pushes plain text, turning bare `http(s)://` URLs into external links when
+/// `autolink` is set. Trailing sentence punctuation (and an unbalanced closing
+/// parenthesis) stays outside the link; the URL still passes [`safe_web_url`].
+fn push_linked(out: &mut String, text: &str, inline: bool, autolink: bool) {
+    if !autolink {
+        push_plain(out, text, inline);
+        return;
+    }
+    let mut rest = text;
+    while let Some(start) = find_bare_url(rest) {
+        let candidate = &rest[start..];
+        let mut end = candidate.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`')).unwrap_or(candidate.len());
+        loop {
+            let url = &candidate[..end];
+            let Some(last) = url.chars().last() else { break };
+            let unbalanced_paren = last == ')' && url.matches('(').count() < url.matches(')').count();
+            if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | ']' | '}') || unbalanced_paren {
+                end -= last.len_utf8();
+            } else {
+                break;
+            }
+        }
+        let url = &candidate[..end];
+        push_plain(out, &rest[..start], inline);
+        match safe_web_url(url).filter(|_| url.len() > "https://".len()) {
+            Some(safe) => {
+                out.push_str(&format!("<a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">", escape_html(&safe)));
+                escape_html_into(url, out);
+                out.push_str("</a>");
+            }
+            None => push_plain(out, url, inline),
+        }
+        rest = &candidate[end.max(1)..];
+    }
     push_plain(out, rest, inline);
+}
+
+/// Byte offset of the next `http://` / `https://` that starts a word.
+fn find_bare_url(text: &str) -> Option<usize> {
+    let lower = text.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(pos) = lower[from..].find("http").map(|p| p + from) {
+        let tail = &lower[pos..];
+        let word_start = text[..pos].chars().last().is_none_or(|c| !c.is_alphanumeric() && c != '/' && c != '=');
+        if word_start && (tail.starts_with("https://") || tail.starts_with("http://")) {
+            return Some(pos);
+        }
+        from = pos + 4;
+    }
+    None
 }
 
 /// Finds the first `@mention` in `text` among `mentions` (lowercase member
@@ -1662,6 +1727,31 @@ mod tests {
         assert!(safe_web_url("//evil.example/x").is_none());
         // control characters are not allowed in task links
         assert!(safe_web_url("https://ok.net/\u{1}").is_none());
+    }
+
+    #[test]
+    fn bare_urls_become_links_without_trailing_punctuation() {
+        let html = render_rich("See https://bare.example.org/a?b=1, and (https://x.test/wiki_(y)).");
+        assert!(html.contains(r#"<a href="https://bare.example.org/a?b=1" target="_blank" rel="noopener noreferrer">https://bare.example.org/a?b=1</a>,"#), "{html}");
+        assert!(html.contains(r#">https://x.test/wiki_(y)</a>)."#), "{html}");
+        let title = render_rich_inline("Deploy notes http://host.test/x");
+        assert!(title.contains(r#"<a href="http://host.test/x""#), "{title}");
+    }
+
+    #[test]
+    fn existing_links_are_not_linked_twice() {
+        let md = render_rich("[https://a.test/](https://a.test/)");
+        assert_eq!(md.matches("<a ").count(), 1, "{md}");
+        let raw = render_rich(r#"raw <a href="https://urage.net/" target="_blank">https://urage.net/</a> then https://b.test"#);
+        assert_eq!(raw.matches("<a ").count(), 2, "{raw}");
+        assert!(raw.contains(r#">https://b.test</a>"#), "{raw}");
+    }
+
+    #[test]
+    fn autolink_ignores_non_urls_and_code() {
+        assert!(!render_rich("httpd and xhttps://no.test").contains("<a "));
+        assert!(!render_rich("`https://in.code/`").contains("<a "));
+        assert!(!render_rich("javascript:alert(1) https://").contains("<a "));
     }
 
     #[test]

@@ -33,7 +33,15 @@ pub async fn reveal_export_file(path: String) -> Result<(), String> {
 }
 
 /// `open_external_url(url)` → opens a validated http(s) link in the system browser.
+/// The browser preview has no shell, so it opens a new tab without an opener.
 pub async fn open_external(url: String) -> Result<(), String> {
+    if !is_tauri() {
+        let window = web_sys::window().ok_or("no window available")?;
+        window
+            .open_with_url_and_target_and_features(&url, "_blank", "noopener,noreferrer")
+            .map_err(|e| js_err_brief(&e))?;
+        return Ok(());
+    }
     invoke("open_external_url", one("url", Value::String(url))).await
 }
 
