@@ -3929,20 +3929,24 @@ textarea {
   background: #ef4444;
 }
 
-/* One line per block. stacked_block_tops keeps them from covering each other;
-   its pitch is this height plus a 1px gap. */
+/* One line per block, at its exact time. Blocks that would touch sit side by
+   side: overlap_lanes gives --lane of --lanes and widens into free lanes (--span).
+   The height matches TIMED_BLOCK_HEIGHT in calendar/timed.rs. */
 .cal-time-block {
+  --lane: 0;
+  --span: 1;
+  --lanes: 1;
   position: absolute;
   z-index: 1;
   top: var(--time-top);
-  left: 4px;
-  width: calc(100% - 8px);
+  left: calc(3px + (100% - 6px) * var(--lane) / var(--lanes));
+  width: calc((100% - 6px) * var(--span) / var(--lanes) - 2px);
   box-sizing: border-box;
   height: 21px;
   border: 0;
   border-left: 3px solid var(--chip-color);
   border-radius: 5px;
-  padding: 0 6px;
+  padding: 0 4px;
   overflow: hidden;
   font-size: 11.5px;
   font-weight: 600;
@@ -3959,7 +3963,10 @@ textarea {
 
 .cal-time-block:hover,
 .cal-time-block:focus-visible {
+  /* A block sharing its moment is narrow: open it across the day to read it. */
   z-index: 2;
+  left: 3px;
+  width: calc(100% - 6px);
   background: color-mix(in srgb, var(--chip-color) 34%, var(--surface-raised));
   box-shadow: 0 4px 10px rgba(0, 0, 0, 0.18);
 }

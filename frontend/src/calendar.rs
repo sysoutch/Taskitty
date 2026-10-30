@@ -442,13 +442,15 @@ mod tests {
     fn overlapping_timed_blocks_share_a_cluster_side_by_side() {
         // 9:00 and 9:10 overlap (two lanes); 9:35 reuses lane 0 in that cluster
         // because 9:00's box ended at 9:30; 11:00 stands alone.
-        // Far apart: exact time. 9:00 and 9:05 collide, so the second sits below.
-        assert_eq!(stacked_block_tops(&[60, 600]), vec![64.0, 640.0]);
-        assert_eq!(stacked_block_tops(&[540, 545]), vec![576.0, 598.0]);
-        assert_eq!(stacked_block_tops(&[]), Vec::<f64>::new());
-        // A run at midnight stays on the grid, in order.
-        let late = stacked_block_tops(&[1439, 1439, 1439]);
-        assert_eq!(late, vec![1470.0, 1492.0, 1514.0]);
+        assert_eq!(overlap_lanes(&[]), vec![]);
+        // Far apart: each block keeps the whole column.
+        assert_eq!(overlap_lanes(&[540, 660]), vec![(0, 1, 1), (0, 1, 1)]);
+        // Same moment: three equal lanes.
+        assert_eq!(overlap_lanes(&[600, 600, 600]), vec![(0, 1, 3), (1, 1, 3), (2, 1, 3)]);
+        // A chain: 9:00 touches 9:10, which touches 9:25. 9:25 reuses lane 0.
+        assert_eq!(overlap_lanes(&[540, 550, 565]), vec![(0, 1, 2), (1, 1, 2), (0, 1, 2)]);
+        // 9:30 clears 9:05 but touches 9:15, so it widens over the second lane only.
+        assert_eq!(overlap_lanes(&[540, 545, 555, 570]), vec![(0, 1, 3), (1, 1, 3), (2, 1, 3), (0, 2, 3)]);
     }
 
     fn task(name: &str) -> CalendarTask {

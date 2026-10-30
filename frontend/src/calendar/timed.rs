@@ -63,25 +63,43 @@ pub(super) fn restore_timed_scroll(period_key: String, shows_today: bool) {
     let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0);
 }
 
-/// Vertical space one timed block takes, including the gap to the next.
-pub(super) const TIMED_BLOCK_PITCH: f64 = 22.0;
+/// Height of a one-line timed block; keep in step with `.cal-time-block`.
+pub(super) const TIMED_BLOCK_HEIGHT: f64 = 21.0;
 
-/// Tops (px) for blocks sorted by time. Each sits at its own time unless the
-/// previous block would cover it, then directly below that one: these are
-/// moments rather than durations, so a busy hour stays readable in order. A
-/// run reaching the end of the day is pushed back up to stay on the grid.
-pub(super) fn stacked_block_tops(minutes: &[u32]) -> Vec<f64> {
-    let mut tops: Vec<f64> = Vec::with_capacity(minutes.len());
-    for minute in minutes {
-        let exact = f64::from(*minute) / 60.0 * TIMED_HOUR_HEIGHT;
-        tops.push(tops.last().map_or(exact, |previous| exact.max(previous + TIMED_BLOCK_PITCH)));
+/// Minutes a timed block visually covers when deciding overlaps.
+pub(super) const TIMED_BLOCK_MINUTES: u32 = 20;
+
+/// Side-by-side placement for blocks that would touch. `minutes` must be sorted;
+/// returns `(lane, span, lanes_in_cluster)` per block. A block widens across
+/// neighbouring lanes that are free at its time, so one crowded moment does not
+/// narrow every block in the cluster.
+pub(super) fn overlap_lanes(minutes: &[u32]) -> Vec<(usize, usize, usize)> {
+    let mut out = vec![(0, 1, 1); minutes.len()];
+    let mut i = 0;
+    while i < minutes.len() {
+        // A cluster grows while the next block starts before every earlier one ends.
+        let mut lane_ends: Vec<u32> = Vec::new();
+        let mut cluster_end = 0;
+        let start = i;
+        while i < minutes.len() && (i == start || minutes[i] < cluster_end) {
+            let lane = lane_ends.iter().position(|end| *end <= minutes[i]).unwrap_or_else(|| { lane_ends.push(0); lane_ends.len() - 1 });
+            lane_ends[lane] = minutes[i] + TIMED_BLOCK_MINUTES;
+            cluster_end = cluster_end.max(minutes[i] + TIMED_BLOCK_MINUTES);
+            out[i].0 = lane;
+            i += 1;
+        }
+        let lanes = lane_ends.len();
+        for block in start..i {
+            let lane = out[block].0;
+            let free = |candidate: usize| (start..i).all(|other| {
+                out[other].0 != candidate || minutes[block].abs_diff(minutes[other]) >= TIMED_BLOCK_MINUTES
+            });
+            let span = (lane + 1..lanes).take_while(|candidate| free(*candidate)).count() + 1;
+            out[block].1 = span;
+            out[block].2 = lanes;
+        }
     }
-    let mut limit = 24.0 * TIMED_HOUR_HEIGHT - TIMED_BLOCK_PITCH;
-    for top in tops.iter_mut().rev() {
-        *top = top.min(limit);
-        limit = *top - TIMED_BLOCK_PITCH;
-    }
-    tops
+    out
 }
 
 /// Timed schedule shared by Day and Week. Month keeps the compact chip grid;
@@ -135,15 +153,16 @@ pub(super) fn TimedScheduleView(
     }
     restore_timed_scroll(period_key.clone(), today_index.is_some());
     let time_columns = timed.into_iter().enumerate().map(|(column, items)| {
-        let tops = stacked_block_tops(&items.iter().map(|(_, minute)| *minute).collect::<Vec<_>>());
+        let lanes = overlap_lanes(&items.iter().map(|(_, minute)| *minute).collect::<Vec<_>>());
         let is_today = Some(column) == today_index;
         view! { <div class="cal-time-column" class:today=is_today>
             {is_today.then(|| view! { <div class="cal-now-line" style=move || format!("top:{}px", f64::from(now_minute.get()) / 60.0 * TIMED_HOUR_HEIGHT) aria-hidden="true"></div> })}
-            {items.into_iter().zip(tops).map(|((chip, minute), top)| {
+            {items.into_iter().zip(lanes).map(|((chip, minute), (lane, span, lane_count))| {
             let id = chip.id;
+            let top = (f64::from(minute) / 60.0 * TIMED_HOUR_HEIGHT).min(24.0 * TIMED_HOUR_HEIGHT - TIMED_BLOCK_HEIGHT);
             let title = format!("{} at {:02}:{:02} — {}", chip.kind.label(), minute / 60, minute % 60, chip.loc);
             let cls = format!("cal-time-block{}{}", if chip.done { " done" } else { "" }, if chip.is_occurrence { " occurrence" } else { "" });
-            view! { <button class=cls type="button" title=title style=format!("--time-top:{top}px;--chip-color:{};", chip.kind.color()) on:click=move |_| { let m = m.clone(); leptos::task::spawn_local(async move { crate::app::reopen_editor(m, id).await; }); }><span class="cal-block-time">{format!("{:02}:{:02}", minute / 60, minute % 60)}</span><span class="cal-block-name">{chip.name}</span></button> }
+            view! { <button class=cls type="button" title=title style=format!("--time-top:{top}px;--chip-color:{};--lane:{lane};--span:{span};--lanes:{lane_count};", chip.kind.color()) on:click=move |_| { let m = m.clone(); leptos::task::spawn_local(async move { crate::app::reopen_editor(m, id).await; }); }><span class="cal-block-time">{format!("{:02}:{:02}", minute / 60, minute % 60)}</span><span class="cal-block-name">{chip.name}</span></button> }
         }).collect::<Vec<_>>()}</div> }
     }).collect::<Vec<_>>();
     view! {
