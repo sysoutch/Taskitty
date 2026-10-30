@@ -1077,9 +1077,36 @@ pub(super) fn recompute_card_windows(m: AppModel) {
             next.insert(list_id, compute_card_window(&heights, scroll_top, view_h, focused_overscan));
         }
     }
-    if m.card_windows.get_untracked() != next {
+    let current = m.card_windows.get_untracked();
+    if current != next {
+        for (list_id, range) in &next {
+            if current.get(list_id) != Some(range) {
+                hold_scroll_extent(*list_id);
+            }
+        }
         m.card_windows.set(next);
     }
+}
+
+/// Keeps a scroller's current extent until the next frame while its card window
+/// slides. The row list and the spacers render as separate effects, and a layout
+/// read between them sees the removed card without its replacement space. Near
+/// the end of a list the browser then clamps `scrollTop` by that card's height,
+/// the card remounts there, and the next wheel notch repeats it, so the bottom
+/// is never reached. The hold is a stylesheet-only box (`.cards::before`).
+pub(super) fn hold_scroll_extent(list_id: i64) {
+    const HOLD_PROPERTY: &str = "--cards-extent-hold";
+    let Some(scroller) = current_cards_scroller(list_id).filter(|s| s.is_connected()) else {
+        return;
+    };
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let _ = scroller.style().set_property(HOLD_PROPERTY, &format!("{}px", scroller.scroll_height()));
+    let callback = Closure::once_into_js(move || {
+        let _ = scroller.style().remove_property(HOLD_PROPERTY);
+    });
+    let _ = window.request_animation_frame(callback.unchecked_ref());
 }
 
 /// Measure every rendered card's outer height (content + border + column gap) into

@@ -454,9 +454,23 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+    position: relative;
     overflow-y: auto;
     overflow-anchor: none;
     scrollbar-width: none;
+}
+
+/* Out-of-flow, so it adds no flex gap: holds the scroll extent for the one frame
+   a card window slides (see hold_scroll_extent in board/scroll.rs). */
+.cards::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1px;
+    height: var(--cards-extent-hold, 0);
+    visibility: hidden;
+    pointer-events: none;
 }
 
 .cards:focus {

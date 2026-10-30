@@ -51,6 +51,7 @@ pub use card::*;
 
 /// Main area to the right of the sidebar.
 pub fn BoardArea(m: AppModel) -> impl IntoView {
+    let board_open = Memo::new(move |_| m.board.with(|board| board.is_some()));
     view! {
         <main class="board">
             // Header slot. The parity wrapper (div/section flip per `board_gen`) forces a fresh header DOM on
@@ -100,7 +101,9 @@ pub fn BoardArea(m: AppModel) -> impl IntoView {
             // Column scroller slot. One stable `.lists` element per open board: re-renders diff it in place (same
             // concrete node type), so page appends, renames and evictions never replace this scroller — the webview
             // keeps its scroll/focus target through every load and an active scrollbar drag is not interrupted.
-            {move || if m.board.get().is_some() {
+            // The slot tracks only whether a board is open: a page load must not re-run it, or the rebuild can
+            // swap the column scrollers mid-gesture and drop the reader back to a restored position.
+            {move || if board_open.get() {
                 view! {
                     <div
                         class="lists"
