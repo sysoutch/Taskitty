@@ -190,10 +190,24 @@ pub fn schedule_board_viewport_recompute(m: AppModel) {
     let _ = window.request_animation_frame(callback.unchecked_ref());
 }
 
+/// Runs `f` once the pending reactive renders have reached the DOM but before
+/// the browser paints. Render effects run as microtasks, so a position fixed
+/// here is never shown: restoring on the next frame painted one frame of the
+/// new heights at the old offset, which reads as the list jumping.
+pub(super) fn after_render(f: impl FnOnce() + 'static) {
+    const RENDER_SETTLE_TICKS: usize = 4;
+    leptos::task::spawn_local(async move {
+        for _ in 0..RENDER_SETTLE_TICKS {
+            let _ = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&JsValue::NULL)).await;
+        }
+        f();
+    });
+}
+
 /// Restores one stable list scroller after its resident data window changes.
 /// The element itself is keyed and remains mounted; setting only `scrollTop`
-/// on the next frame preserves the user's logical position without moving DOM
-/// focus or fighting an active pointer event with a full-board restore.
+/// preserves the user's logical position without moving DOM focus or fighting
+/// an active pointer event with a full-board restore.
 pub fn schedule_list_scroll_restore(m: AppModel, list_id: i64) {
     // Capture now, before reactive row replacement can produce a geometry-
     // generated scroll event and mutate the remembered position.
@@ -202,10 +216,7 @@ pub fn schedule_list_scroll_restore(m: AppModel, list_id: i64) {
         .get_untracked()
         .get(&list_id)
         .copied();
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let callback = Closure::once_into_js(move || {
+    after_render(move || {
         let Some(scroller) =
             current_cards_scroller(list_id).filter(|element| element.is_connected())
         else {
@@ -235,7 +246,6 @@ pub fn schedule_list_scroll_restore(m: AppModel, list_id: i64) {
         }
         schedule_card_window_update(m);
     });
-    let _ = window.request_animation_frame(callback.unchecked_ref());
 }
 
 // ---------------------------------------------------------------------------
@@ -728,15 +738,35 @@ pub(super) fn begin_list_scroll_drag(m: AppModel, list_id: i64, ev: &web_sys::Po
     }
 
     let _ = thumb.set_pointer_capture(ev.pointer_id());
-    let _ = scroller.focus();
-    let start_top = scroller.scroll_top();
     let grab_offset = (ev.client_y() as f64 - thumb.get_bounding_client_rect().top())
         .round()
         .clamp(0.0, thumb.client_height() as f64) as i32;
+    hold_list_thumb(m, list_id, &scroller, ev, grab_offset);
+}
+
+/// A press this close to the thumb grabs it. The thumb is only 28px tall on a
+/// very large list, where one track pixel can span many cards, so a near miss
+/// must not count as a track click that moves the list.
+pub(super) const THUMB_GRAB_TOLERANCE_PX: f64 = 14.0;
+
+/// The grab offset for a press on or near the thumb, measured from its top
+/// (outside the thumb it is negative or past its height, so the thumb stays
+/// where it is); `None` for a press farther along the track.
+pub(super) fn near_thumb_grab_offset(pointer_y: f64, thumb_top: f64, thumb_height: f64) -> Option<i32> {
+    let offset = pointer_y - thumb_top;
+    (-THUMB_GRAB_TOLERANCE_PX..=thumb_height + THUMB_GRAB_TOLERANCE_PX)
+        .contains(&offset)
+        .then(|| offset.round() as i32)
+}
+
+/// Starts a held thumb gesture at the current scroll position, without moving it.
+fn hold_list_thumb(m: AppModel, list_id: i64, scroller: &web_sys::HtmlElement, ev: &web_sys::PointerEvent, grab_offset: i32) {
+    let _ = scroller.focus();
+    let start_top = scroller.scroll_top();
     m.list_scroll_positions.update(|positions| {
         positions.insert(list_id, start_top as f32);
     });
-    let progress = logical_progress_from_actual(m, list_id, &scroller, start_top as f32);
+    let progress = logical_progress_from_actual(m, list_id, scroller, start_top as f32);
     m.list_scroll_progress.update(|positions| {
         positions.insert(list_id, progress);
     });
@@ -762,20 +792,26 @@ pub(super) fn begin_list_scroll_track_drag(m: AppModel, list_id: i64, ev: &web_s
     let Some(scroller) = current_cards_scroller(list_id) else {
         return;
     };
-    let thumb_height = track
+    let thumb = track
         .query_selector(".cards-scrollbar-thumb")
         .ok()
         .flatten()
-        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
-        .map(|thumb| thumb.client_height())
-        .unwrap_or(28);
+        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
+    let thumb_height = thumb.as_ref().map(|thumb| thumb.client_height()).unwrap_or(28);
     let max_scroll = (scroller.scroll_height() - scroller.client_height()).max(0);
     if max_scroll == 0 {
         return;
     }
 
-    let grab_offset = thumb_height / 2;
     let _ = track.set_pointer_capture(ev.pointer_id());
+    if let Some(grab_offset) = thumb.and_then(|thumb| {
+        let rect = thumb.get_bounding_client_rect();
+        near_thumb_grab_offset(ev.client_y() as f64, rect.top(), rect.height())
+    }) {
+        hold_list_thumb(m, list_id, &scroller, ev, grab_offset);
+        return;
+    }
+    let grab_offset = thumb_height / 2;
     let _ = scroller.focus();
     m.list_scroll_drag
         .set(Some((list_id, ev.pointer_id(), ev.client_y(), grab_offset)));
@@ -901,6 +937,10 @@ pub(super) fn card_window_pass(m: AppModel, generation: u32) {
     let callback = Closure::once_into_js(move || {
         if m.card_window_scroll_gen.get_untracked() == generation {
             m.card_window_timer_pending.set(false);
+            // A freshly applied page mounts all its rows for one pass. Measure them
+            // before the window shrinks: a row unmounted unmeasured leaves a spacer
+            // at the estimate, and everything below it shifts by the difference.
+            measure_card_heights(m);
             recompute_card_windows(m);
             // One frame later: measure the (possibly newly mounted) rows so spacer sums use exact heights.
             let Some(next) = web_sys::window() else {
@@ -1247,18 +1287,15 @@ pub(super) fn measure_card_heights(m: AppModel) -> bool {
     material
 }
 
-/// Re-anchors a list after a measure pass (next frame, once the spacers have
-/// re-rendered). The current scroll offset is interpreted with the *old*
+/// Re-anchors a list after a measure pass, once the spacers have re-rendered
+/// and before they are painted. The current scroll offset is interpreted with the *old*
 /// heights to find the card index under the viewport top, then mapped through
 /// the new heights. Only a real difference is written, so a wheel's smooth
 /// scroll animation is not interrupted when the change was below the viewport
 /// (previously a progress-based restore re-placed the list on every
 /// re-measure, and the last cards kept jumping while wheel-scrolling).
 pub(super) fn schedule_anchor_restore(m: AppModel, list_id: i64, old_heights: Vec<f32>, old_slot: f32, at_bottom: bool) {
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let callback = Closure::once_into_js(move || {
+    after_render(move || {
         let Some(scroller) = current_cards_scroller(list_id).filter(|s| s.is_connected()) else {
             return;
         };
@@ -1286,7 +1323,6 @@ pub(super) fn schedule_anchor_restore(m: AppModel, list_id: i64, old_heights: Ve
         m.list_scroll_progress.update(|positions| { positions.insert(list_id, progress); });
         schedule_card_window_update(m);
     });
-    let _ = window.request_animation_frame(callback.unchecked_ref());
 }
 
 /// The keyed card window for one column — the heart of per-column virtualization. [`card_window_items`] runs inside `For::each`, so as

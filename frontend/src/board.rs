@@ -268,6 +268,21 @@ mod tests {
     }
 
     #[test]
+    fn a_press_near_the_thumb_grabs_it_without_moving_the_list() {
+        // Thumb spans 400..=428: a press on it or just beside it keeps its offset.
+        assert_eq!(near_thumb_grab_offset(410.0, 400.0, 28.0), Some(10));
+        assert_eq!(near_thumb_grab_offset(397.0, 400.0, 28.0), Some(-3));
+        assert_eq!(near_thumb_grab_offset(431.0, 400.0, 28.0), Some(31));
+        // The kept offset leaves the thumb in place for a press outside it.
+        let held = scroll_target_for_pointer(597.0, 200.0, -3.0, 600, 28, 10_000);
+        let top = (400.0 / 572.0 * 10_000.0_f64).round() as i32;
+        assert!((held - top).abs() <= 1, "{held} != {top}");
+        // Farther along the track it stays a normal track click.
+        assert_eq!(near_thumb_grab_offset(380.0, 400.0, 28.0), None);
+        assert_eq!(near_thumb_grab_offset(450.0, 400.0, 28.0), None);
+    }
+
+    #[test]
     fn logical_scroll_maps_card_index_onto_real_heights() {
         let slot = 100.0;
         let heights = [80.0, 300.0, 120.0];
