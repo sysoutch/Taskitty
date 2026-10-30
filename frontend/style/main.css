@@ -3509,10 +3509,17 @@ textarea {
   border-color: var(--accent);
 }
 
+/* One row under the header: filters on the left, the period's stats on the right. */
+.cal-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 30px 0;
+}
+
 /* Persistent scope filters (board/tag/member chips) under the calendar header. */
 .cal-scope-filters {
   position: relative;
-  padding: 8px 30px;
 }
 
 .cal-scope-filters summary {
@@ -3661,7 +3668,7 @@ textarea {
     grid-template-columns: 1fr;
     padding: 14px;
   }
-  .cal-scope-filters {
+  .cal-toolbar {
     padding-right: 16px;
     padding-left: 16px;
   }
@@ -3754,7 +3761,7 @@ textarea {
 .cal-timed-head,
 .cal-all-day,
 .cal-time-grid {
-  --timed-min: calc(64px + var(--timed-days) * 118px);
+  --timed-min: calc(64px + var(--timed-days) * 84px);
   min-width: var(--timed-min);
 }
 
@@ -3889,6 +3896,8 @@ textarea {
 
 .cal-time-column {
   position: relative;
+  /* Narrow days drop a block's clock first: the grid already shows the time. */
+  container-type: inline-size;
   min-width: 0;
   border-right: 1px solid var(--line);
   background-image: repeating-linear-gradient(to bottom, transparent 0 63px, color-mix(in srgb, var(--line) 72%, transparent) 63px 64px);
@@ -3920,51 +3929,69 @@ textarea {
   background: #ef4444;
 }
 
-/* Overlapping blocks share the column side by side (--lane of --lanes). */
+/* One line per block. stacked_block_tops keeps them from covering each other;
+   its pitch is this height plus a 1px gap. */
 .cal-time-block {
-  --lane: 0;
-  --lanes: 1;
   position: absolute;
   z-index: 1;
   top: var(--time-top);
-  left: calc(5px + (100% - 10px) * var(--lane) / var(--lanes));
-  width: calc((100% - 10px) / var(--lanes) - 3px);
+  left: 4px;
+  width: calc(100% - 8px);
   box-sizing: border-box;
-  min-height: 27px;
+  height: 21px;
   border: 0;
-  border-left: 4px solid var(--chip-color);
+  border-left: 3px solid var(--chip-color);
   border-radius: 5px;
-  padding: 4px 6px;
+  padding: 0 6px;
   overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 21px;
   text-align: left;
   white-space: nowrap;
   text-overflow: ellipsis;
   cursor: pointer;
-  color: color-mix(in srgb, var(--chip-color) 58%, var(--text));
-  background: color-mix(in srgb, var(--chip-color) 24%, var(--surface-raised));
-  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.12);
+  color: var(--text);
+  background: color-mix(in srgb, var(--chip-color) 20%, var(--surface-raised));
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  transition: background 0.12s, box-shadow 0.12s;
 }
 
-.cal-time-block:hover {
+.cal-time-block:hover,
+.cal-time-block:focus-visible {
   z-index: 2;
-  background: color-mix(in srgb, var(--chip-color) 38%, var(--surface-raised));
+  background: color-mix(in srgb, var(--chip-color) 34%, var(--surface-raised));
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.18);
 }
 
-.cal-time-block > span {
-  margin-right: 5px;
+.cal-block-time {
+  margin-right: 6px;
+  color: color-mix(in srgb, var(--chip-color) 62%, var(--text));
   font-size: 10px;
   font-weight: 750;
+  font-variant-numeric: tabular-nums;
 }
 
+/* Done work recedes through colour; it stays readable. */
 .cal-time-block.done {
-  opacity: 0.58;
+  background: color-mix(in srgb, var(--chip-color) 9%, var(--surface-raised));
+  color: var(--text-soft);
+}
+
+.cal-time-block.done .cal-block-name {
   text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--text-soft) 55%, transparent);
 }
 
 .cal-time-block.occurrence {
   cursor: default;
 }
 
+@container (max-width: 124px) {
+  .cal-block-time {
+    display: none;
+  }
+}
 /* Day view: one full-height day cell under a single weekday header. */
 .cal-day-panel .cal-grid {
   grid-template-columns: minmax(0, 1fr);

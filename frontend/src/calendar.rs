@@ -131,12 +131,6 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                 <div>
                     <span class="cal-kicker">{move || match view_mode.get() { CalView::Day => "DAILY PLANNING", CalView::Week => "WEEKLY PLANNING", CalView::Month => "MONTHLY PLANNING", CalView::Year => "YEARLY PLANNING", CalView::Decade => "DECADE PLANNING" }}</span>
                     <h2>{move || match view_mode.get() { CalView::Day => day.get().label(), CalView::Week => week.get().label(), CalView::Month => month.get().label(), CalView::Year => year.get().label(), CalView::Decade => decade.get().label() }}</h2>
-                    <p>"Cards shown by the enabled date fields"</p>
-                </div>
-                <div class="cal-summary vh-meta" aria-label="Calendar summary">
-                    <span><strong>{move || tasks.get().len().to_string()}</strong>" date markers"</span>
-                    <span><strong>{move || tasks.get().iter().filter(|task| task.has_due_date && !task.done).count().to_string()}</strong>" open due"</span>
-                    {move || legend_items(dates.get())}
                 </div>
                 <div class="cal-head-right vh-tools">
                     <div class="cal-view-toggle" role="group" aria-label="Calendar view">
@@ -154,6 +148,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                 </div>
             </header>
 
+            <div class="cal-toolbar">
             <details class="cal-scope-filters" aria-label="Calendar filters"><summary><span class="chip cal-filter-trigger"><SlidersHorizontal size=15 />"Filters"{move || { let f = scope_filter.get(); let count = f.boards.len() + f.tags.len() + f.members.len(); if count > 0 { format!(" · {count}") } else { String::new() } }}</span></summary><div class="cal-scope-filter-window" role="dialog" aria-label="Calendar filters">
                 <div class="cal-filter-head"><div><span class="eyebrow">"CALENDAR FILTERS"</span><h3>"Choose what appears"</h3><p>"Select date markers and narrow the boards, tags, or people shown."</p></div><button class="icon-btn" type="button" aria-label="Close calendar filters" on:click=move |_| { if let Some(element) = web_sys::window().and_then(|window| window.document()).and_then(|document| document.query_selector(".cal-scope-filters").ok().flatten()) { let _ = element.remove_attribute("open"); } }><X size=18 /></button></div>
                 <div class="cal-scope-group cal-date-group"><span>"Date markers"</span>
@@ -217,6 +212,12 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                     Some(view! { <button class="chip cal-scope-clear" type="button" on:click=move |_| clear_scope(m, scope_filter, view_mode, month, week, day, year, decade, set_tasks)>Clear filters</button> }.into_any())
                 }}
             </div></details>
+                <div class="cal-summary" aria-label="Calendar summary">
+                    <span><strong>{move || tasks.get().len().to_string()}</strong>" date markers"</span>
+                    <span><strong>{move || tasks.get().iter().filter(|task| task.has_due_date && !task.done).count().to_string()}</strong>" open due"</span>
+                    {move || legend_items(dates.get())}
+                </div>
+            </div>
 
             <div class="cal-content">
                 {move || match view_mode.get() {
@@ -441,9 +442,13 @@ mod tests {
     fn overlapping_timed_blocks_share_a_cluster_side_by_side() {
         // 9:00 and 9:10 overlap (two lanes); 9:35 reuses lane 0 in that cluster
         // because 9:00's box ended at 9:30; 11:00 stands alone.
-        assert_eq!(overlap_lanes(&[540, 550, 575, 660]), vec![(0, 2), (1, 2), (0, 2), (0, 1)]);
-        assert_eq!(overlap_lanes(&[]), vec![]);
-        assert_eq!(overlap_lanes(&[600, 600, 600]), vec![(0, 3), (1, 3), (2, 3)]);
+        // Far apart: exact time. 9:00 and 9:05 collide, so the second sits below.
+        assert_eq!(stacked_block_tops(&[60, 600]), vec![64.0, 640.0]);
+        assert_eq!(stacked_block_tops(&[540, 545]), vec![576.0, 598.0]);
+        assert_eq!(stacked_block_tops(&[]), Vec::<f64>::new());
+        // A run at midnight stays on the grid, in order.
+        let late = stacked_block_tops(&[1439, 1439, 1439]);
+        assert_eq!(late, vec![1470.0, 1492.0, 1514.0]);
     }
 
     fn task(name: &str) -> CalendarTask {
