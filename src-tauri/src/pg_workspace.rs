@@ -305,11 +305,16 @@ mod tests {
     #[ignore]
     fn a_copied_workspace_reads_the_same_on_both_engines() {
         let (url, source) = (std::env::var("TASKITTY_TEST_POSTGRES").unwrap(), std::env::var("TASKITTY_TEST_COPY_SOURCE").unwrap());
-        let schema = format!("copy_{}", std::process::id());
-        let bootstrap = crate::sql::PostgresConnection::connect(&url, None).unwrap();
-        Connection::Postgres(bootstrap).execute_batch(&format!("CREATE SCHEMA {schema}")).unwrap();
-        let separator = if url.contains('?') { '&' } else { '?' };
-        let target = AppDb::open_postgres(&format!("{url}{separator}options=-csearch_path%3D{schema}"), None).unwrap();
+        // TASKITTY_TEST_COPY_PUBLIC keeps the copy in the default schema for the Unity app.
+        let target = if std::env::var("TASKITTY_TEST_COPY_PUBLIC").is_ok() {
+            AppDb::open_postgres(&url, None).unwrap()
+        } else {
+            let schema = format!("copy_{}", std::process::id());
+            let bootstrap = crate::sql::PostgresConnection::connect(&url, None).unwrap();
+            Connection::Postgres(bootstrap).execute_batch(&format!("CREATE SCHEMA {schema}")).unwrap();
+            let separator = if url.contains('?') { '&' } else { '?' };
+            AppDb::open_postgres(&format!("{url}{separator}options=-csearch_path%3D{schema}"), None).unwrap()
+        };
         let sqlite = AppDb::open(Path::new(&source)).unwrap();
         let report = copy_sqlite_to_postgres(Path::new(&source), &target).unwrap();
         println!("copied {report:?}");
@@ -326,6 +331,28 @@ mod tests {
         let highest = target.with_conn(|c| c.query_row("SELECT MAX(id) FROM card", [], |r| r.get::<_, i64>(0))).unwrap();
         let created = target.with_conn(|c| crate::mutate::add_task(c, list, "after the copy")).unwrap();
         assert!(created > highest, "{created} must follow {highest}");
+    }
+
+    /// Checks data written by the Unity app, and leaves the password in the vault
+    /// for Unity to find: `TASKITTY_TEST_SHARED=<url without password>
+    /// TASKITTY_TEST_SHARED_PASSWORD=<password> cargo test -p taskitty --lib shared_with_unity -- --ignored`.
+    #[test]
+    #[ignore]
+    fn a_workspace_shared_with_unity_reads_here() {
+        let url = std::env::var("TASKITTY_TEST_SHARED").unwrap();
+        let password = std::env::var("TASKITTY_TEST_SHARED_PASSWORD").unwrap();
+        save_password(&url, &password).unwrap();
+        let shared = AppDb::open(Path::new(&url)).expect("opens with the vault password");
+        let boards = shared.with_conn(|c| crate::query::list_boards(c)).unwrap();
+        for board in &boards {
+            let loaded = shared.with_conn(|c| crate::query::load_board(c, board.id)).unwrap();
+            println!("{}: {} tasks", board.name, loaded.lists.iter().map(|l| l.tasks.len()).sum::<usize>());
+        }
+        let unity = boards.iter().find(|board| board.name == "Unity board").expect("Unity wrote a board");
+        let loaded = shared.with_conn(|c| crate::query::load_board(c, unity.id)).unwrap();
+        let task = loaded.lists.iter().flat_map(|l| &l.tasks).find(|t| t.name == "Renamed in Unity").expect("Unity wrote a task");
+        assert!(task.done, "done flag crosses over");
+        assert_eq!(task.tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Unity tag"]);
     }
 
     #[test]

@@ -64,7 +64,24 @@ These depend on a local file and stay on SQLite workspaces:
 - The duplicate command.
 
 The Android app and the shared server do not read PostgreSQL workspaces directly.
-The Unity app still uses SQLite.
+
+## Unity
+
+The Unity app can open the same PostgreSQL workspace as the desktop app. Choose
+**Tools > Taskitty > PostgreSQL Connection** and enter the same URL. On Windows it
+reads the password the desktop app saved in the credential vault; elsewhere set
+`TASKITTY_POSTGRES_PASSWORD`. The URL is kept in the database config asset without
+the password.
+
+- `UR_TkPostgres.cs` wraps Npgsql behind `IDbConnection`, translating SQL, parameters
+  and column types, so Taskitty's data code is unchanged. Results are buffered,
+  because that code runs queries while reading another query's rows.
+- The Unity project bundles the schema as `UR_TkPostgresSchema.cs`. After changing the
+  schema here, regenerate it with `cargo run -p taskitty --example print_postgres_schema`.
+- `UR_TkPostgresSmokeTest` runs the real data classes in batch mode against a server,
+  or against SQLite with `TASKITTY_TEST_SQLITE_DIR`.
+
+Unity's backup and dump features work on local files, so back up with `pg_dump`.
 
 ## Testing
 
