@@ -7624,6 +7624,7 @@ select.sr-only {
 .ed-title-preview {
   max-height: 34vh;
   overflow-y: auto;
+  border-color: transparent;
   background: transparent;
 }
 
@@ -7768,7 +7769,9 @@ select.sr-only {
 
 .ed-desc-preview {
   min-height: 96px;
-  padding: 2px 2px 4px;
+  padding: 10px 12px;
+  border-color: transparent;
+  background: transparent;
   font-size: 13.5px;
   line-height: 1.55;
 }
