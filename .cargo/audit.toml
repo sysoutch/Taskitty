@@ -1,0 +1,10 @@
+# Reviewed exceptions for `cargo audit`. Remove entries once upstream ships a fix.
+[advisories]
+ignore = [
+    # zstd 0.13 arrives through tower-http's compression support in reqwest
+    # (including Tauri's own). Those crates pin the 0.13 line, so the 0.14 fix
+    # cannot be reached from this workspace yet.
+    "RUSTSEC-2026-0391",
+    "RUSTSEC-2026-0398",
+    "RUSTSEC-2026-0403",
+]
