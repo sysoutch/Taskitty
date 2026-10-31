@@ -14241,6 +14241,23 @@ select.sr-only {
   border-radius: 7px;
 }
 
+.ws-pg-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.ws-pg-actions {
+  gap: 8px;
+  margin-top: 10px;
+}
+
+@media (max-width: 760px) {
+  .ws-pg-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .ws-new-row {
   padding: 5px;
   border: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));

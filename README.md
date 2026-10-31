@@ -10,6 +10,9 @@ written in Unity/C#. The goal is full
 `taskitty.sqlite` files as the original, so you can switch between the two at
 any time.
 
+Workspaces are local SQLite files by default and can also live on a PostgreSQL
+server: see [docs/postgresql.md](docs/postgresql.md).
+
 ![Taskitty](docs/images/taskitty.png)
 
 ## Workspace layout

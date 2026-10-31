@@ -5,7 +5,7 @@
 //! Managed keys use taskitty-assets/<sha256>; the actual object lives beside
 //! the workspace and is never resolved from an arbitrary user-provided path.
 
-use rusqlite::{params, Connection, Error};
+use crate::sql::{params, Connection, Error};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -42,6 +42,10 @@ fn put(conn: &Connection, bytes: &[u8]) -> Result<String, Error> {
 /// The marker also preserves that decision for a workspace which had no legacy
 /// attachments at migration time.
 pub fn uses_managed_storage(conn: &Connection) -> Result<bool, Error> {
+    // Sidecar objects live beside a database file, which PostgreSQL does not have.
+    if conn.is_postgres() {
+        return Ok(false);
+    }
     if root(conn)?.join(MANAGED_MARKER).is_file() {
         return Ok(true);
     }

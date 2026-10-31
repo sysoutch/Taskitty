@@ -26,6 +26,14 @@ jobs:
       - run: npm run wasm
       - run: npm run dist-css
       - run: cargo test --workspace --locked
+      # PostgreSQL is preinstalled on Windows runners, stopped, with this password.
+      - name: Start PostgreSQL
+        shell: pwsh
+        run: Get-Service -Name 'postgresql*' | Set-Service -StartupType Manual -PassThru | Start-Service
+      - name: Run the database tests on PostgreSQL
+        run: cargo test -p taskitty --lib --locked
+        env:
+          TASKITTY_TEST_POSTGRES: postgres://postgres:root@localhost:5432/postgres?sslmode=disable
 
   audit:
     runs-on: ubuntu-latest

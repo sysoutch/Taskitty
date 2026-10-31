@@ -144,6 +144,27 @@ pub async fn create_workspace(name: String) -> Result<WorkspaceEntry, String> {
     invoke("create_workspace", one("name", Value::String(name))).await
 }
 
+/// `add_postgres_workspace(url, password, name)` → connect a PostgreSQL database.
+/// The password goes to the OS vault; the workspace list keeps only the URL.
+pub async fn add_postgres_workspace(url: String, password: String, name: String) -> Result<WorkspaceEntry, String> {
+    let mut args = Map::new();
+    args.insert("url".into(), Value::String(url));
+    args.insert("password".into(), Value::String(password));
+    args.insert("name".into(), Value::String(name));
+    invoke("add_postgres_workspace", args).await
+}
+
+/// `copy_workspace_to_postgres(source, url, password, name)` → copy a local
+/// workspace into an empty PostgreSQL database, leaving the source untouched.
+pub async fn copy_workspace_to_postgres(source: String, url: String, password: String, name: String) -> Result<WorkspaceEntry, String> {
+    let mut args = Map::new();
+    args.insert("source".into(), Value::String(source));
+    args.insert("url".into(), Value::String(url));
+    args.insert("password".into(), Value::String(password));
+    args.insert("name".into(), Value::String(name));
+    invoke("copy_workspace_to_postgres", args).await
+}
+
 /// `duplicate_workspace(path)` → independent local copy "<name> (copy)" (card 312).
 pub async fn duplicate_workspace(path: String) -> Result<WorkspaceEntry, String> {
     invoke("duplicate_workspace", one("path", Value::String(path))).await

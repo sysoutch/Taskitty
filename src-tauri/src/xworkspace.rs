@@ -12,7 +12,7 @@
 //! Milestone links are intentionally not carried over: milestones belong to a
 //! workspace's project timeline and have no cross-workspace identity.
 
-use rusqlite::{params, Connection};
+use crate::sql::{params, Connection};
 
 use crate::mutate;
 
@@ -120,7 +120,7 @@ fn ensure_member(dst: &Connection, src: &Connection, member_id: i64) -> Result<i
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     if let Ok(id) = dst.query_row(
-        "SELECT id FROM member WHERE name = ? COLLATE NOCASE",
+        "SELECT id FROM member WHERE LOWER(name) = LOWER(?)",
         params![name],
         |r| r.get(0),
     ) {
@@ -154,7 +154,7 @@ pub(crate) fn ensure_tag(dst: &Connection, src: &Connection, board_id: i64, tag_
         },
     )?;
     if let Ok(id) = dst.query_row(
-        "SELECT id FROM tag WHERE board_id = ? AND name = ? COLLATE NOCASE AND deleted = 0",
+        "SELECT id FROM tag WHERE board_id = ? AND LOWER(name) = LOWER(?) AND deleted = 0",
         params![board_id, t.0],
         |r| r.get(0),
     ) {

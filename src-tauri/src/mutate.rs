@@ -2,7 +2,7 @@
 //! Unity's `UR_TkWorkspace.cs` (AddBoard/AddList/AddTask/MoveCard/...), minus
 //! undo/redo and Trello sync, which are not part of v0.1.
 
-use rusqlite::{params, Connection, Error};
+use crate::sql::{params, Connection, Error};
 
 use crate::db::now_utc;
 
@@ -143,7 +143,7 @@ pub fn bump_workspace_version(conn: &Connection, kind: &str) -> Result<String, E
 /// insert arm covers workspaces that never got the key.
 pub fn set_workspace_description(conn: &Connection, description: &str) -> Result<(), Error> {
     conn.execute(
-        "INSERT OR REPLACE INTO workspace_setting (key, value) VALUES ('description', ?1)",
+        "INSERT INTO workspace_setting (key, value) VALUES ('description', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         params![description],
     ).map(|_| ())
 }
@@ -622,7 +622,7 @@ pub fn save_task_if_current(
             maxEstimatedCompletionTimeUnit = ?, maxEstimatedCompletionTime = ?, \
             doneInVersion = ?, releasedInVersion = ?, \
             edited_datetime = ?, last_activity_datetime = ? \
-         WHERE id = ? AND (? IS NULL OR edited_datetime = ?)",
+         WHERE id = ? AND (CAST(? AS TEXT) IS NULL OR edited_datetime = ?)",
         params![
             t.name, t.description, t.has_color as i64, t.color,
             t.hidden as i64, t.done as i64, t.doing as i64, t.on_hold as i64, t.released as i64,
@@ -643,7 +643,7 @@ pub fn save_task_if_current(
 #[cfg(test)]
 mod stale_save_tests {
     use super::*;
-    use rusqlite::Connection;
+    use crate::sql::Connection;
     use taskitty_model::Task;
 
     #[test]

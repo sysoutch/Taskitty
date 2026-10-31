@@ -326,6 +326,20 @@ pub async fn create_and_open_workspace(m: AppModel, name: String) {
     }
 }
 
+/// Connects a PostgreSQL workspace, or with `copy_from` copies a local one into
+/// it first. Either way the new workspace opens once it is ready.
+pub async fn connect_postgres_workspace(m: AppModel, url: String, password: String, name: String, copy_from: Option<String>) {
+    set_status(m, if copy_from.is_some() { "copying workspace to PostgreSQL…" } else { "connecting to PostgreSQL…" });
+    let result = match copy_from {
+        Some(source) => crate::ipc::copy_workspace_to_postgres(source, url, password, name).await,
+        None => crate::ipc::add_postgres_workspace(url, password, name).await,
+    };
+    match result {
+        Ok(entry) => switch_to_workspace(m, entry.path).await,
+        Err(e) => set_status(m, format!("PostgreSQL: {e}")),
+    }
+}
+
 /// Registers an existing database file (picked in the browser or a scan).
 pub async fn add_existing_workspace(m: AppModel, path: String) {
     match crate::ipc::add_workspace(path).await {

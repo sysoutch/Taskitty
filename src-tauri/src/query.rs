@@ -1,7 +1,7 @@
 //! Read-side queries that load a whole board graph from SQLite into model
 //! structs. All datetimes come back as stored (ISO-8601 UTC strings).
 
-use rusqlite::{params, Connection, Error, OptionalExtension, Row};
+use crate::sql::{params, Connection, Error, OptionalExtension, Row};
 use std::collections::HashMap;
 use taskitty_model::*;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeDelta, Timelike};
@@ -341,7 +341,7 @@ pub fn load_board(conn: &Connection, board_id: i64) -> Result<Board, Error> {
         let sql = format!(
             "SELECT ct.card_id, t.id, t.trelloTagId, t.name, t.color \
              FROM card_tag ct JOIN tag t ON t.id = ct.tag_id \
-             WHERE ct.deleted = 0 AND t.board_id = ? AND t.deleted = 0");
+             WHERE ct.deleted = 0 AND t.board_id = ? AND t.deleted = 0 ORDER BY ct.id");
         let mut st = conn.prepare(&sql)?;
         let rows = st.query_map(params![board_id], |r| {
             Ok((int_(r, 0)?, Tag {
@@ -493,7 +493,7 @@ fn attach_task_details(conn: &Connection, tasks: &mut [Task]) -> Result<(), Erro
     }
     let placeholders = (1..=tasks.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
     let ids: Vec<i64> = tasks.iter().map(|t| t.id).collect();
-    let args = rusqlite::params_from_iter(ids.iter().copied());
+    let args = crate::sql::params_from_iter(ids.iter().copied());
 
     // Checklists + todos -----------------------------------------------------
     let mut checklists_by_card: HashMap<i64, Vec<Checklist>> = HashMap::new();
@@ -516,7 +516,7 @@ fn attach_task_details(conn: &Connection, tasks: &mut [Task]) -> Result<(), Erro
             "SELECT id,checklist_id,position,name,done FROM todo \
              WHERE checklist_id IN ({ck_ph}) ORDER BY position, rowid");
         let mut st = conn.prepare(&sql)?;
-        let rows = st.query_map(rusqlite::params_from_iter(checklist_ids.into_iter()), |r| {
+        let rows = st.query_map(crate::sql::params_from_iter(checklist_ids.into_iter()), |r| {
             Ok(Todo { id: r.get(0)?, checklist_id: int_(r, 1)?, position: int_(r, 2)?, name: str_(r, 3)?, done: bool_(r, 4)? })
         })?;
         for r in rows { let td = r?; todos_by_checklist.entry(td.checklist_id).or_default().push(td); }
@@ -547,7 +547,7 @@ fn attach_task_details(conn: &Connection, tasks: &mut [Task]) -> Result<(), Erro
         let sql = format!(
             "SELECT ct.card_id, t.id, t.trelloTagId, t.name, t.color \
              FROM card_tag ct JOIN tag t ON t.id = ct.tag_id \
-             WHERE ct.card_id IN ({placeholders}) AND ct.deleted = 0 AND t.deleted = 0");
+             WHERE ct.card_id IN ({placeholders}) AND ct.deleted = 0 AND t.deleted = 0 ORDER BY ct.id");
         let mut st = conn.prepare(&sql)?;
         let rows = st.query_map(args.clone(), |r| {
             Ok((int_(r, 0)?, Tag { id: r.get(1)?, trello_tag_id: opt_str(r, 2)?, name: str_(r, 3)?, color: opt_str(r, 4)?, has_color: true, ..Default::default() }))
@@ -991,7 +991,7 @@ pub fn calendar_tasks(
 
     // Scope filters: each non-empty dimension appends one clause plus its id list
     // to the parameter vector, in order.
-    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
+    let mut params: Vec<Box<dyn crate::sql::ToSql>> =
         vec![Box::new(from.to_string()), Box::new(to.to_string())];
     append_scope_clauses(&mut where_sql, &mut params, board_ids, tag_ids, member_ids);
 
@@ -1006,7 +1006,7 @@ pub fn calendar_tasks(
          ORDER BY COALESCE(c.start_datetime, c.due_datetime), c.rowid"
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(rusqlite::params_from_iter(params), |r| {
+    let rows = stmt.query_map(crate::sql::params_from_iter(params), |r| {
         Ok(CalendarTask {
             id: r.get(0)?,
             board_id: int_(r, 1)?,
@@ -1077,28 +1077,28 @@ fn milestone_rows(conn: &Connection, from: &str, to: &str) -> Result<Vec<Calenda
 /// [`recurring_occurrences`] so both queries honor identical filters.
 fn append_scope_clauses(
     where_sql: &mut String,
-    params: &mut Vec<Box<dyn rusqlite::types::ToSql>>,
+    params: &mut Vec<Box<dyn crate::sql::ToSql>>,
     board_ids: &[i64],
     tag_ids: &[i64],
     member_ids: &[i64],
 ) {
     if !board_ids.is_empty() {
         where_sql.push_str(&format!(" AND b.id IN ({})", placeholders(params.len(), board_ids.len())));
-        params.extend(board_ids.iter().map(|id| Box::new(*id) as Box<dyn rusqlite::types::ToSql>));
+        params.extend(board_ids.iter().map(|id| Box::new(*id) as Box<dyn crate::sql::ToSql>));
     }
     if !tag_ids.is_empty() {
         where_sql.push_str(&format!(
             " AND c.id IN (SELECT card_id FROM card_tag WHERE deleted = 0 AND tag_id IN ({}))",
             placeholders(params.len(), tag_ids.len())
         ));
-        params.extend(tag_ids.iter().map(|id| Box::new(*id) as Box<dyn rusqlite::types::ToSql>));
+        params.extend(tag_ids.iter().map(|id| Box::new(*id) as Box<dyn crate::sql::ToSql>));
     }
     if !member_ids.is_empty() {
         where_sql.push_str(&format!(
             " AND c.id IN (SELECT card_id FROM card_member WHERE member_id IN ({}))",
             placeholders(params.len(), member_ids.len())
         ));
-        params.extend(member_ids.iter().map(|id| Box::new(*id) as Box<dyn rusqlite::types::ToSql>));
+        params.extend(member_ids.iter().map(|id| Box::new(*id) as Box<dyn crate::sql::ToSql>));
     }
 }
 
@@ -1125,12 +1125,12 @@ fn recurring_occurrences(
     // Only cards whose anchor can still produce occurrences before `to` are
     // fetched; the end-date cutoff is applied in Rust (stored formats vary).
     let mut where_sql = String::from("WHERE c.deleted = 0 AND c.repeat = 1 AND ( (c.hasDueDate = 1 AND c.due_datetime IS NOT NULL AND c.due_datetime < ?1) OR (c.hasStartDate = 1 AND c.start_datetime IS NOT NULL AND c.start_datetime < ?1))");
-    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(to.to_string())];
+    let mut params: Vec<Box<dyn crate::sql::ToSql>> = vec![Box::new(to.to_string())];
     append_scope_clauses(&mut where_sql, &mut params, board_ids, tag_ids, member_ids);
 
     let sql = format!("SELECT c.id, b.id, b.name, l.name, c.name, c.hasColor, c.color, c.done, c.hasStartDate, c.start_datetime, c.hasDueDate, c.due_datetime, c.repeat_interval, c.repeat_unit, c.repeat_day_of_week, c.repeat_ordinal_in_month, c.repeat_month_of_year, c.repeat_endDateTime FROM card c JOIN list l ON l.id = c.list_id AND l.deleted = 0 JOIN board b ON b.id = l.board_id AND b.deleted = 0 {where_sql} ORDER BY c.rowid");
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(rusqlite::params_from_iter(params), |r| {
+    let rows = stmt.query_map(crate::sql::params_from_iter(params), |r| {
         Ok((
             CalendarTask {
                 id: r.get(0)?,
@@ -1573,7 +1573,7 @@ pub fn get_outlook_tasks(conn: &Connection) -> Result<Vec<OutlookTask>, Error> {
     let mut st = conn.prepare(
         "SELECT ct.card_id,t.id,t.trelloTagId,t.board_id,t.name,t.color,t.useEstimatedCompletionDuration,\
          t.minEstimatedCompletionTimeUnit,t.minEstimatedCompletionTime,t.maxEstimatedCompletionTimeUnit,t.maxEstimatedCompletionTime \
-         FROM card_tag ct JOIN tag t ON t.id = ct.tag_id WHERE ct.deleted = 0 AND t.deleted = 0"
+         FROM card_tag ct JOIN tag t ON t.id = ct.tag_id WHERE ct.deleted = 0 AND t.deleted = 0 ORDER BY ct.id"
     )?;
     let rows = st.query_map([], |r| Ok((int_(r, 0)?, Tag {
         id: int_(r, 1)?, trello_tag_id: opt_str(r, 2)?, board_id: int_(r, 3)?, name: str_(r, 4)?, color: opt_str(r, 5)?,
@@ -1588,7 +1588,7 @@ pub fn get_outlook_tasks(conn: &Connection) -> Result<Vec<OutlookTask>, Error> {
     {
         let placeholders = (1..=tasks.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
         let ids: Vec<i64> = tasks.iter().map(|t| t.id).collect();
-        let args = rusqlite::params_from_iter(ids.iter().copied());
+        let args = crate::sql::params_from_iter(ids.iter().copied());
         let mut st = conn.prepare(&format!(
             "SELECT cm.card_id, mem.name \
              FROM card_member cm JOIN member mem ON mem.id = cm.member_id \

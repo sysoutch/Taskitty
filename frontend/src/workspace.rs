@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use leptos::prelude::*;
-use lucide_leptos::{ChevronRight, Copy, Download, Folder, Palette, Pencil, Star, Trash2, X};
+use lucide_leptos::{ChevronRight, Copy, Database, Download, Folder, Palette, Pencil, Star, Trash2, X};
 use wasm_bindgen::JsCast;
 
 use crate::app::{self, AppModel};
@@ -735,6 +735,18 @@ fn picked_bar(m: AppModel, path: String) -> impl IntoView {
 pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
     // Local UI state for the "add existing" browser.
     let new_name = RwSignal::new(String::new());
+    let pg_url = RwSignal::new(String::new());
+    let pg_password = RwSignal::new(String::new());
+    let pg_name = RwSignal::new(String::new());
+    // The password is only held until it is handed to the vault.
+    let pg_submit = move |copy_from: Option<String>| {
+        let url = pg_url.get_untracked().trim().to_string();
+        if url.is_empty() { app::set_status(m, "enter a PostgreSQL URL first"); return; }
+        let password = pg_password.get_untracked();
+        pg_password.set(String::new());
+        let name = pg_name.get_untracked();
+        leptos::task::spawn_local(async move { app::connect_postgres_workspace(m, url, password, name, copy_from).await });
+    };
     // Name typed into the "add group" input of the known-workspaces section.
     let new_group_name = RwSignal::new(String::new());
     // Folder currently shown in the browser ("" = current working directory).
@@ -884,6 +896,25 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
 
             {move || if ipc::is_tauri() {
                 view! {
+                    <section class="ws-section">
+                        <h4 class="ws-section-title"><span>PostgreSQL workspace</span></h4>
+                        <p class="muted small">{"Keep a workspace on a PostgreSQL server instead of a local file. Use an empty database. The password is saved in your system's credential vault, not in Taskitty's files. Shared online workspaces and file-based attachments stay on local workspaces."}</p>
+                        <div class="ws-pg-grid">
+                            <label class="field"><span>"Connection URL"</span><input class="text" placeholder="postgres://user@host:5432/taskitty?sslmode=require" autocomplete="off" spellcheck="false" prop:value=move || pg_url.get() on:input=move |ev| pg_url.set(app::event_target_value(&ev)) /></label>
+                            <label class="field"><span>"Password"</span><input class="text" type="password" autocomplete="off" prop:value=move || pg_password.get() on:input=move |ev| pg_password.set(app::event_target_value(&ev)) /></label>
+                            <label class="field"><span>"Name (optional)"</span><input class="text" placeholder="Team board" prop:value=move || pg_name.get() on:input=move |ev| pg_name.set(app::event_target_value(&ev)) /></label>
+                        </div>
+                        <div class="row ws-pg-actions">
+                            <button class="btn primary" type="button" title="Connect to the database, creating the workspace tables if it is empty" on:click=move |_| pg_submit(None)><Database size=15 />{ "Connect" }</button>
+                            <button class="btn" type="button" title="Copy the open workspace into this empty database. The local workspace is not changed." on:click=move |_| {
+                                let active = m.workspaces.get_untracked().into_iter().find(|w| w.active).map(|w| w.path);
+                                match active {
+                                    Some(path) => pg_submit(Some(path)),
+                                    None => app::set_status(m, "open a workspace to copy first"),
+                                }
+                            }><Copy size=15 />{ "Copy open workspace here" }</button>
+                        </div>
+                    </section>
                     <section class="ws-section">
                         <h4 class="ws-section-title"><span>Link this project</span></h4>
                         <p class="muted small">{"Create taskitty.json in the folder currently shown below. It links that project to the active workspace and optionally records a default author."}</p>

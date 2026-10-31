@@ -10,6 +10,8 @@ pub mod task_scripts;
 pub mod attachment_store;
 pub mod blog_credentials;
 pub mod db;
+pub mod pg_workspace;
+pub mod sql;
 pub mod exports;
 pub mod mutate;
 pub mod llm;
@@ -20,7 +22,7 @@ pub mod voice;
 pub mod workspace;
 pub mod xworkspace;
 
-use rusqlite::Connection;
+use crate::sql::Connection;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use taskitty_model::{Attachment, Board, CalendarTask, CardFilter, ExportFormat, ExportScope, FlowChart, List, MediaItem, MentionEntry, Member, MindMapThought, Milestone, MilestoneCategory, Note, OutlookTask, ReportTask, Tag, Task, TemplateCategory};
@@ -87,7 +89,7 @@ impl Default for AppState {
             .active
             .as_deref()
             .map(std::path::PathBuf::from)
-            .filter(|p| p.is_file())
+            .filter(|p| p.is_file() || sql::is_postgres_url(&p.to_string_lossy()))
             .unwrap_or_else(|| default_path.clone()));
         if !reg.workspaces.iter().any(|p| workspace::same_path_str(p, &active_path.to_string_lossy())) {
             reg.workspaces.push(active_path.to_string_lossy().into_owned());
@@ -1237,6 +1239,59 @@ fn create_workspace(name: String, state: State<'_, AppState>) -> Result<workspac
     Ok(workspace::entry_for(&reg, &path_str, &db_guard.path))
 }
 
+/// Connects to a PostgreSQL workspace, creating its tables when it is empty.
+fn open_postgres(url: &str, password: Option<&str>) -> Result<(String, Option<String>, AppDb), String> {
+    let (reference, in_url) = pg_workspace::split_password(url)?;
+    let password = password.filter(|p| !p.is_empty()).map(str::to_string).or(in_url);
+    let target = AppDb::open_postgres(&reference, password.as_deref())?;
+    Ok((reference, password, target))
+}
+
+/// Remembers a PostgreSQL workspace once it is ready. The password goes to the
+/// OS vault; the registry keeps only the URL.
+fn register_postgres(reference: &str, password: Option<&str>, name: Option<&str>) -> Result<(), String> {
+    if let Some(password) = password {
+        pg_workspace::save_password(reference, password)?;
+    }
+    let reg_file = workspace::registry_file();
+    let mut reg = workspace::Registry::load(&reg_file);
+    if !reg.workspaces.iter().any(|known| workspace::same_path_str(known, reference)) {
+        reg.workspaces.push(reference.to_string());
+    }
+    workspace::unsuppress_workspace(&mut reg, reference);
+    if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
+        workspace::set_display_name(&mut reg, reference, name)?;
+    }
+    reg.save(&reg_file)
+}
+
+/// Adds a PostgreSQL database as a workspace.
+#[tauri::command]
+fn add_postgres_workspace(url: String, password: Option<String>, name: Option<String>, state: State<'_, AppState>) -> Result<workspace::WorkspaceEntry, String> {
+    let (reference, password, _) = open_postgres(&url, password.as_deref())?;
+    register_postgres(&reference, password.as_deref(), name.as_deref())?;
+    let db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let reg = workspace::Registry::load(&workspace::registry_file());
+    Ok(workspace::entry_for(&reg, &reference, &db_guard.path))
+}
+
+/// Copies the SQLite workspace at `source` into an empty PostgreSQL database and
+/// registers it. The source stays as it was, so the copy can be tried safely.
+#[tauri::command]
+fn copy_workspace_to_postgres(source: String, url: String, password: Option<String>, name: Option<String>, state: State<'_, AppState>) -> Result<workspace::WorkspaceEntry, String> {
+    let source_path = std::path::PathBuf::from(source.trim());
+    if sql::is_postgres_url(source.trim()) {
+        return Err("This workspace is already on PostgreSQL.".into());
+    }
+    workspace::validate_taskitty_db(&source_path)?;
+    let (reference, password, target) = open_postgres(&url, password.as_deref())?;
+    pg_workspace::copy_sqlite_to_postgres(&source_path, &target)?;
+    register_postgres(&reference, password.as_deref(), name.as_deref())?;
+    let db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let reg = workspace::Registry::load(&workspace::registry_file());
+    Ok(workspace::entry_for(&reg, &reference, &db_guard.path))
+}
+
 /// Duplicates a registered workspace into a new, independent local workspace
 /// next to the other data files (card 312): a `VACUUM INTO` snapshot, named
 /// "<name> (copy)", registered in the same group. Online caches become plain
@@ -1245,6 +1300,9 @@ fn create_workspace(name: String, state: State<'_, AppState>) -> Result<workspac
 fn duplicate_workspace(path: String, state: State<'_, AppState>) -> Result<workspace::WorkspaceEntry, String> {
     let db_guard = state.db.lock().unwrap_or_else(|e| e.into_inner());
     let source = std::path::PathBuf::from(path.trim());
+    if sql::is_postgres_url(path.trim()) {
+        return Err("A PostgreSQL workspace cannot be duplicated here. Back it up with pg_dump.".into());
+    }
     workspace::validate_taskitty_db(&source)?;
     let dest = workspace::copy_destination(&workspace::data_dir(), &source);
     if workspace::same_path_str(&db_guard.path.to_string_lossy(), &source.to_string_lossy()) {
@@ -1340,13 +1398,14 @@ fn logout_online_service() -> Result<online_workspace::OnlineServiceSettings, St
 /// open in Taskitty. Copying its database file directly is unsafe when SQLite
 /// is using a WAL, so shared-workspace upload always uses SQLite's backup API.
 fn snapshot_from_connection(source: &Connection) -> Result<Vec<u8>, String> {
+    let source = source.as_sqlite().ok_or("a PostgreSQL workspace cannot be published as a shared snapshot")?;
     let temporary = workspace::data_dir().join(format!(
         ".online-snapshot-{}-{}.sqlite",
         std::process::id(),
         chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default(),
     ));
     let result: Result<(), rusqlite::Error> = (|| {
-        let mut destination = Connection::open(&temporary)?;
+        let mut destination = rusqlite::Connection::open(&temporary)?;
         let backup = rusqlite::backup::Backup::new(source, &mut destination)?;
         backup.run_to_completion(64, std::time::Duration::from_millis(5), None)?;
         Ok(())
@@ -1897,6 +1956,9 @@ fn forget_workspace(path: String, state: State<'_, AppState>) -> Result<(), Stri
     let reg_file = workspace::registry_file();
     let mut reg = workspace::Registry::load(&reg_file);
     workspace::unregister_workspace(&mut reg, &path_str);
+    if sql::is_postgres_url(&path_str) {
+        pg_workspace::forget_password(&path_str);
+    }
     if reg.active.as_deref().map(|a| workspace::same_path_str(a, &path_str)) == Some(true) {
         reg.active = Some(default_path.to_string_lossy().into_owned());
     }
@@ -2497,6 +2559,7 @@ pub fn run() {
             add_todo, rename_todo, toggle_todo, remove_todo,
             add_comment, delete_comment, edit_comment, open_comments_window,
             create_tag, save_tag, remove_tag, add_tag_to_card, remove_tag_from_card,
+            add_postgres_workspace, copy_workspace_to_postgres,
             list_members, create_member, save_member, remove_member, save_member_avatar,
             add_member_to_card, remove_member_from_card,
             add_member_to_board, remove_member_from_board, get_my_member, set_my_member, get_member_mentions,
@@ -2536,6 +2599,15 @@ mod compatibility_tests {
     /// Opens a throwaway database (fresh file per test run).
     fn open_test_db() -> db::AppDb {
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // TASKITTY_TEST_POSTGRES runs these same tests against a real server,
+        // each in its own schema.
+        if let Ok(url) = std::env::var("TASKITTY_TEST_POSTGRES") {
+            let schema = format!("t_{}_{n}", std::process::id());
+            let bootstrap = crate::sql::PostgresConnection::connect(&url, None).unwrap();
+            crate::sql::Connection::Postgres(bootstrap).execute_batch(&format!("CREATE SCHEMA {schema}")).unwrap();
+            let separator = if url.contains('?') { '&' } else { '?' };
+            return db::AppDb::open_postgres(&format!("{url}{separator}options=-csearch_path%3D{schema}"), None).expect("schema must apply cleanly");
+        }
         let dir = std::env::temp_dir().join(format!("taskitty-test-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("test.sqlite");
@@ -2567,7 +2639,7 @@ mod compatibility_tests {
 
         let tables: Vec<String> = dbh
             .with_conn(|c| {
-                let mut st = c.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?;
+                let mut st = c.prepare(if c.is_postgres() { "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()" } else { "SELECT name FROM sqlite_master WHERE type = 'table'" })?;
                 let rows = st.query_map([], |r| -> Result<String, rusqlite::Error> { r.get(0) })?;
                 rows.collect::<Result<Vec<_>, _>>()
             })
@@ -2577,12 +2649,12 @@ mod compatibility_tests {
             "milestone", "milestonecategory", "attachment", "note", "card_tag",
             "card_milestone", "card_member", "card_attachment", "importedTask",
         ] {
-            assert!(tables.iter().any(|t| t == expected), "missing table `{expected}`");
+            assert!(tables.iter().any(|t| t.eq_ignore_ascii_case(expected)), "missing table `{expected}`");
         }
 
         let cols: Vec<String> = dbh
             .with_conn(|c| {
-                let mut st = c.prepare("PRAGMA table_info(card)")?;
+                let mut st = c.prepare(if c.is_postgres() { "SELECT '', column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'card'" } else { "PRAGMA table_info(card)" })?;
                 let rows = st.query_map([], |r| -> Result<String, rusqlite::Error> { r.get(1) })?;
                 rows.collect::<Result<Vec<_>, _>>()
             })
@@ -2591,7 +2663,7 @@ mod compatibility_tests {
             "trelloCardId", "list_id", "position", "hasColor", "repeat_unit",
             "repeat_endDateTime", "hasDueDate", "due_datetime", "deleted",
         ] {
-            assert!(cols.iter().any(|c| c == expected), "missing card.{expected}");
+            assert!(cols.iter().any(|c| c.eq_ignore_ascii_case(expected)), "missing card.{expected}");
         }
     }
 
@@ -3877,8 +3949,7 @@ mod compatibility_tests {
 
         // The table exists on a fresh workspace and starts empty — the UI seeds
         // demo content through create_mindmap_thought on first load.
-        let has_table: i64 = dbh.with_conn(|c| c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'mindmap_thought'", [], |r| r.get(0))).unwrap();
-        assert_eq!(has_table, 1);
+        dbh.with_conn(|c| c.query_row("SELECT COUNT(*) FROM mindmap_thought", [], |r| r.get::<_, i64>(0))).expect("table exists");
         assert!(dbh.with_conn(|c| query::list_mindmap_thoughts(c)).unwrap().is_empty());
 
         let id = dbh.with_conn(|c| mutate::create_mindmap_thought(c, "Central idea", Some("Start collecting thoughts here."), 42.0, 84.0)).unwrap();
@@ -3908,8 +3979,7 @@ mod compatibility_tests {
 
         // The table exists on a fresh workspace and starts empty — the UI shows
         // the demo document until the user saves (card 64).
-        let has_table: i64 = dbh.with_conn(|c| c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'flow_chart'", [], |r| r.get(0))).unwrap();
-        assert_eq!(has_table, 1);
+        dbh.with_conn(|c| c.query_row("SELECT COUNT(*) FROM flow_chart", [], |r| r.get::<_, i64>(0))).expect("table exists");
         assert!(dbh.with_conn(|c| query::load_flow_chart(c)).unwrap().is_none());
 
         let payload = r#"{"nodes":[],"edges":[],"groups":[]}"#;

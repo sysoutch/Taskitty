@@ -60,6 +60,7 @@ fn dump() {
 
     // Now run the EXACT backend read path against this live db.
     use taskitty_lib::query;
+    let conn = taskitty_lib::sql::Connection::from(conn);
     for (bid, bname, deleted) in &boards {
         if *deleted != 0 {
             continue;

@@ -2,7 +2,7 @@
 
 use chrono::{SecondsFormat, Utc};
 pub use crate::schema::SCHEMA;
-use rusqlite::{params, Connection};
+use crate::sql::{params, Connection};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -19,12 +19,18 @@ impl AppDb {
     /// Taskitty schema exists. Foreign key enforcement is turned on so the
     /// cascade rules in the DDL behave like they do for Unity.
     pub fn open(path: &Path) -> Result<Self, rusqlite::Error> {
-        let conn = Connection::open(path)?;
+        let reference = path.to_string_lossy();
+        if crate::sql::is_postgres_url(&reference) {
+            let password = crate::pg_workspace::load_password(&reference).map_err(open_error)?;
+            return Self::open_postgres(&reference, password.as_deref()).map_err(open_error);
+        }
+        let conn = rusqlite::Connection::open(path)?;
         // The desktop app and the optional local API may legitimately open the
         // same workspace. Wait briefly for a writer instead of immediately
         // failing a request with SQLite's "database is locked" error.
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        let conn = Connection::Sqlite(conn);
         conn.execute_batch(SCHEMA)?;
         migrate_board_position(&conn)?;
         migrate_card_attachments(&conn)?;
@@ -33,11 +39,31 @@ impl AppDb {
         migrate_mindmap_thought_layout(&conn)?;
         crate::mutate::repair_cross_board_tags(&conn)?;
         // Existing workspaces keep their saved value; new ones start at 0.1.0.
-        conn.execute("INSERT OR IGNORE INTO workspace_setting (key, value) VALUES ('version', '0.1.0')", [])?;
+        conn.execute("INSERT INTO workspace_setting (key, value) VALUES ('version', '0.1.0') ON CONFLICT DO NOTHING", [])?;
         // The workspace description (task 283) lives in the same workspace-owned
         // table, so it travels with the database file. Empty means "not written yet".
-        conn.execute("INSERT OR IGNORE INTO workspace_setting (key, value) VALUES ('description', '')", [])?;
+        conn.execute("INSERT INTO workspace_setting (key, value) VALUES ('description', '') ON CONFLICT DO NOTHING", [])?;
         Ok(Self { path: path.to_path_buf(), conn: Mutex::new(conn) })
+    }
+
+    /// Opens a PostgreSQL workspace, creating its tables on first use. `url`
+    /// carries no password (it is what the workspace registry stores), and also
+    /// serves as the workspace's `path`. The tables come straight from the current
+    /// SQLite schema, so a PostgreSQL workspace never needs the file migrations.
+    pub fn open_postgres(url: &str, password: Option<&str>) -> Result<Self, String> {
+        let conn = Connection::Postgres(crate::sql::PostgresConnection::connect(url, password)?);
+        let exists: bool = conn
+            .query_row("SELECT to_regclass('board') IS NOT NULL", [], |r| r.get(0))
+            .map_err(|e| format!("cannot read the PostgreSQL workspace: {e}"))?;
+        if !exists {
+            conn.execute_batch(&crate::sql::postgres_schema(SCHEMA))
+                .map_err(|e| format!("cannot create the PostgreSQL workspace: {e}"))?;
+        }
+        for setting in ["INSERT INTO workspace_setting (key, value) VALUES ('version', '0.1.0') ON CONFLICT DO NOTHING",
+            "INSERT INTO workspace_setting (key, value) VALUES ('description', '') ON CONFLICT DO NOTHING"] {
+            conn.execute(setting, []).map_err(|e| e.to_string())?;
+        }
+        Ok(Self { path: PathBuf::from(url), conn: Mutex::new(conn) })
     }
 
     /// Runs `f` with the connection locked (mutable, so operations may start a
@@ -53,6 +79,10 @@ impl AppDb {
     pub fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
+}
+
+fn open_error(message: String) -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(message)))
 }
 
 /// Additive schema evolution for sidebar board reordering: workspaces created

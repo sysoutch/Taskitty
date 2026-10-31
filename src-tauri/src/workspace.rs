@@ -386,6 +386,9 @@ pub fn same_path_str(a: &str, b: &str) -> bool {
 
 /// Human label for a workspace file: the file name without extension.
 pub fn display_name(path: &Path) -> String {
+    if crate::sql::is_postgres_url(&path.to_string_lossy()) {
+        return crate::pg_workspace::database_name(&path.to_string_lossy());
+    }
     path.file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .filter(|s| !s.is_empty())
@@ -419,7 +422,7 @@ pub fn copy_destination(dir: &Path, source: &Path) -> PathBuf {
 
 /// Writes a consistent snapshot of the database behind `conn` to `dest` with
 /// `VACUUM INTO` (works on the live, open workspace without closing it).
-pub fn snapshot_database(conn: &rusqlite::Connection, dest: &Path) -> Result<(), String> {
+pub fn snapshot_database(conn: &crate::sql::Connection, dest: &Path) -> Result<(), String> {
     conn.execute("VACUUM INTO ?1", [dest.to_string_lossy().as_ref()])
         .map(|_| ())
         .map_err(|e| format!("cannot copy workspace to {}: {e}", dest.display()))
@@ -914,6 +917,9 @@ fn walk_for_dbs(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) -> Result<()
 /// opening runs the Unity DDL, which would otherwise stamp 19 empty tables
 /// into a foreign file.
 pub fn validate_taskitty_db(path: &Path) -> Result<(), String> {
+    if crate::sql::is_postgres_url(&path.to_string_lossy()) {
+        return crate::db::AppDb::open(path).map(|_| ()).map_err(|e| format!("cannot open {}: {e}", path.display()));
+    }
     if !path.is_file() {
         return Err(format!("no such file: {}", path.display()));
     }

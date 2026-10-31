@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["model", "frontend", "server", "src-tauri", "tools/sqlite2pg"]
+members = ["model", "frontend", "server", "src-tauri"]
 
 # The Leptos UI lives in `frontend` and is compiled to wasm by Trunk into
 # `frontend/dist/`, which the Tauri desktop app (src-tauri) embeds via
@@ -56,6 +56,10 @@ web-sys = { version = "0.3", features = ["HtmlInputElement", "HtmlTextAreaElemen
 tauri = "2"
 tauri-build = "2"
 rusqlite = { version = "0.40", features = ["bundled"] }
+postgres = "0.19"
+postgres-native-tls = "0.5"
+native-tls = "0.2"
+bytes = "1"
 chrono = "0.4"
 dirs = "6"
 base64 = "0.22" # attachment payloads cross the IPC boundary as base64

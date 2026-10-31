@@ -375,7 +375,7 @@ fn resolve_workspace_path(reg: &workspace::Registry, raw: &str) -> Result<String
     Err(ApiError::not_found(format!("workspace '{trimmed}' is not registered (no matching path or alias)")))
 }
 
-fn loaded_task(conn: &rusqlite::Connection, task_id: i64) -> Result<Task, ApiError> {
+fn loaded_task(conn: &crate::sql::Connection, task_id: i64) -> Result<Task, ApiError> {
     let board_id: i64 = conn.query_row(
         "SELECT l.board_id FROM card c JOIN list l ON l.id = c.list_id WHERE c.id = ? AND c.deleted = 0",
         [task_id], |row| row.get(0),
@@ -396,7 +396,7 @@ struct TaskStamps {
     done: Option<String>,
 }
 
-fn task_stamps(conn: &rusqlite::Connection, task_id: i64) -> Result<TaskStamps, ApiError> {
+fn task_stamps(conn: &crate::sql::Connection, task_id: i64) -> Result<TaskStamps, ApiError> {
     let (added, edited, last_activity, done) = conn.query_row(
         "SELECT added_datetime, edited_datetime, last_activity_datetime, done_datetime FROM card WHERE id = ? AND deleted = 0",
         [task_id],
