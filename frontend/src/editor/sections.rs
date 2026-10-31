@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// Edit/Preview switch for a Markdown field: the button names what a click shows.
+pub(super) fn preview_toggle(preview: RwSignal<bool>) -> impl IntoView {
+    view! {
+        <button type="button" class="tb-toggle ed-mode-toggle" aria-pressed=move || preview.get().to_string() on:click=move |_| preview.update(|on| *on = !*on)>
+            {move || if preview.get() { view! { <Pencil size=14 />"Edit" }.into_any() } else { view! { <Eye size=14 />"Preview" }.into_any() }}
+        </button>
+    }
+}
+
 /// Match keywords for a tag name (card 121): the tag's own name plus — for the
 /// "bug" tag — "fix", since fixing something is bug work.
 pub(super) fn tag_match_keywords(tag_name: &str) -> Vec<String> {

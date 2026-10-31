@@ -5,8 +5,8 @@
 use leptos::prelude::*;
 use leptos_shadcn_ui::{Button, ButtonSize, ButtonVariant, Checkbox, Input};
 use lucide_leptos::{
-    Bold, Calendar, CalendarDays, ChartColumn, Check, ChevronRight, Clock, Code, Eye, EyeOff,
-    FileText, Italic, LayoutGrid, Link, List, ListOrdered, MessageSquare, Paperclip, Plus, Repeat,
+    Bold, Calendar, CalendarDays, ChartColumn, Check, ChevronRight, Code, Eye, EyeOff,
+    FileText, Italic, LayoutGrid, Link, List, ListOrdered, MessageSquare, Paperclip, Pencil, Plus, Repeat,
     Save, Scissors, Send, Tag as TagIcon, Tags, Trash2, Underline, Users, X,
 };
 use taskitty_model::{Attachment, Checklist, Member, Tag, Task};
@@ -157,6 +157,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
     let members_open = m.edit_members_open;
     let board_move_open = RwSignal::new(false);
     let visibility_open = RwSignal::new(false);
+    let title_preview = RwSignal::new(false);
     let desc_preview = RwSignal::new(false);
     let desc_help = RwSignal::new(false);
     // Card 123 two-step split confirm: the checklist id whose "Split into cards" button is armed — first click changes its icon + label, second executes.
@@ -182,6 +183,10 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
     let t_members = t.clone();
     let t_tags = t.clone();
     let est_tags = t.tags.clone();
+    // Where this card lives; a card opened from another view may be on an unopened board.
+    let location = m.board.get_untracked()
+        .and_then(|board| board.lists.iter().find(|list| list.id == t.list_id).map(|list| format!("{} › {}", board.name, list.name)))
+        .unwrap_or_else(|| "Task details".to_string());
     focus_editor_for_paste();
     view! {
         <div class="overlay" on:click=move |_| m.editing.set(None)>
@@ -195,27 +200,28 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                 leptos::task::spawn_local(async move { paste_images_flow(m2, id, files).await });
             }>
                 <header class="ed-head">
-                    <span class="ed-tile ico-violet" aria-hidden="true"><Save size=24 /></span>
+                    <span class="ed-tile ico-violet" aria-hidden="true"><Pencil size=20 /></span>
                     <div class="ed-head-text">
                         <h3>"Edit task"</h3>
-                        <p>"Update the details, schedule, and settings for this task."</p>
+                        <p>{location}</p>
                     </div>
                     <button class="icon-btn ed-close" title="Close" on:click=move |_| m.editing.set(None)><X size=16 /></button>
                 </header>
 
                 <div class="ed-field">
-                    <label class="ed-label" for="ed-title">"Title"<span class="req">*</span></label>
-                    <div class="ed-input-row">
-                        {crate::reference_picker::reference_textarea(m, m.edit_title, "ed-title", "task-title-input ed-title", "Task title", 1, Some(255))}
-                        <span class="ed-count">{move || format!("{}/255", m.edit_title.get().chars().count())}</span>
+                    <div class="ed-field-head">
+                        <label class="ed-label" for="ed-title">"Title"<span class="req">*</span></label>
+                        <span class="meta-spacer"></span>
+                        <span class="ed-count" class:over=move || m.edit_title.get().chars().count().gt(&255)>{move || format!("{}/255", m.edit_title.get().chars().count())}</span>
+                        {preview_toggle(title_preview)}
                     </div>
-                    {move || if m.edit_title.get().trim().is_empty() { view! {}.into_any() } else { let html = crate::markdown::render_rich_inline_named(&m.edit_title.get(), &crate::app::tk_names(&m)); view! { <div class="field-preview" on:click=move |ev| open_editor_rich_link(&ev, m.clone()) inner_html=html></div> }.into_any() }}
+                    {move || if title_preview.get() {
+                        let html = crate::markdown::render_rich_inline_named(&m.edit_title.get(), &crate::app::tk_names(&m));
+                        view! { <div class="ed-title-preview" on:click=move |ev| open_editor_rich_link(&ev, m.clone()) inner_html=html></div> }.into_any()
+                    } else {
+                        view! { {crate::reference_picker::reference_textarea(m, m.edit_title, "ed-title", "task-title-input ed-title", "Task title", 1, Some(255))} }.into_any()
+                    }}
                 </div>
-
-                <section class="ed-card ed-context">
-                    <header class="ed-card-head"><span class="ed-ico ico-violet" aria-hidden="true"><FileText size=16 /></span><h4>"Task context / details"</h4></header>
-                    <p class="ed-context-text">{snapshot.name.clone()}</p>
-                </section>
 
                 <div class="ed-dates">
                     <label class="field ed-date-field">
@@ -240,6 +246,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                         <h4>"Description"</h4>
                         <span class="meta-spacer"></span>
                         <span class="ed-count">{move || format!("{}/5000", m.edit_desc.get().chars().count())}</span>
+                        {preview_toggle(desc_preview)}
                     </header>
                     {move || if desc_preview.get() {
                         let html = crate::markdown::render_rich_named(&m.edit_desc.get(), &crate::app::tk_names(&m));
@@ -260,7 +267,6 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                         <button type="button" class="tb-fmt" title="Link ([text](url))" on:click=move |_| apply_markdown(m.clone(), MdKind::Link)><Link size=14 /></button>
                         <button type="button" class="tb-fmt" title="Code (`code`)" on:click=move |_| apply_markdown(m.clone(), MdKind::Code)><Code size=14 /></button>
                         <span class="meta-spacer"></span>
-                        <button type="button" class="tb-toggle" class:active=move || desc_preview.get() on:click=move |_| desc_preview.update(|v| *v = !*v)><Eye size=14 />{"Preview"}</button>
                         <button type="button" class="tb-help" title="Markdown help" class:active=move || desc_help.get() on:click=move |_| desc_help.update(|v| *v = !*v)>{"?"}</button>
                     </div>
                     {move || if desc_help.get() { view! { <p class="ed-help-note">"Markdown supported: **bold**, *italic*, __underline__, - bulleted lists, 1. numbered lists, [text](url) links and `code`."</p> }.into_any() } else { view! {}.into_any() }}
@@ -302,11 +308,6 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                                     </div>
                                 }.into_any()
                             } else { view! {}.into_any() }}
-                            <div class="ed-row ed-row-static" title="Reminders are not supported yet">
-                                <span class="ed-ico-sm ico-violet" aria-hidden="true"><Clock size=14 /></span>
-                                <span class="ed-row-label">"Reminders"</span>
-                                <span class="ed-row-value muted">"None"</span>
-                            </div>
                         </section>
 
                         <section class="ed-card">
@@ -387,19 +388,18 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                                 Some(cs) if cs.is_empty() => {
                                     view! { <p class="muted small">"No checklists yet."</p> }.into_any()
                                 }
-                                Some(cs) => cs.iter().map(|c| {
-                                    let done = c.todos.iter().filter(|todo| todo.done).count();
-                                    let total = c.todos.len();
+                                // One bar for the whole task; each list below shows its own items.
+                                Some(cs) => {
+                                    let total: usize = cs.iter().map(|c| c.todos.len()).sum();
+                                    let done = cs.iter().flat_map(|c| &c.todos).filter(|todo| todo.done).count();
                                     let pct = if total == 0 { 0.0 } else { done as f64 / total as f64 * 100.0 };
-                                    // Checklist names render rich text so @mentions and #tk: refs are clickable (task 223).
-                                    let head_html = crate::markdown::render_rich_inline_named(&c.name, &crate::app::tk_names(&m));
                                     view! {
                                         <div class="ed-checklist">
-                                            <div class="ed-checklist-head" on:click=move |ev| open_editor_rich_link(&ev, m.clone())><strong inner_html=head_html></strong><span class="muted small">{format!("{done}/{total}")}</span></div>
+                                            <div class="ed-checklist-head"><strong>"Progress"</strong><span class="muted small">{format!("{done}/{total}")}</span></div>
                                             <div class="ed-progress"><i style:width=format!("{pct:.0}%")></i></div>
                                         </div>
-                                    }
-                                }).collect::<Vec<_>>().into_any(),
+                                    }.into_any()
+                                }
                             }}
                             { move || match fresh_checklists(m, t.list_id, id) {
                                 None => view! {}.into_any(),
@@ -427,7 +427,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                             </div>
                         </section>
 
-                        <section class="ed-card">
+                        <section class="ed-card" class:hidden=move || !fresh_checklists(m, t.list_id, id).is_some_and(|cs| cs.iter().any(|c| !c.todos.is_empty()))>
                             <header class="ed-card-head">
                                 <span class="ed-ico ico-blue" aria-hidden="true"><Scissors size=16 /></span>
                                 <div><h4>"Split"</h4><p>"Turn checklist items into separate cards."</p></div>
@@ -435,9 +435,6 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                             // Re-read from the live board graph (see `fresh_checklists`).
                             { move || match fresh_checklists(m, t.list_id, id) {
                                 None => view! {}.into_any(),
-                                Some(cs) if cs.iter().all(|c| c.todos.is_empty()) => {
-                                    view! { <p class="muted small">"Add checklist items first — each one becomes its own card when split."</p> }.into_any()
-                                }
                                 Some(cs) => cs.iter().map(|c| {
                                     let total = c.todos.len();
                                     if total == 0 { return view! {}.into_any(); }

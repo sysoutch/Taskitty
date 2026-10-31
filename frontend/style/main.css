@@ -7352,7 +7352,7 @@ select.sr-only {
 
 /* ==========================================================================
    Task editor modal — card layout redesign.
-   The modal is a header, the title field, a context/dates strip, and a
+   The modal is a header, the title field, a dates strip, and a
    two-column grid of section cards (description, schedule, tags, checklists,
    members, activity, attachments, visibility/move). Section bodies collapse
    behind row toggles so the surface stays short.
@@ -7427,6 +7427,16 @@ select.sr-only {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.ed-field-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ed-field > .tk-picker-wrap {
+  flex: none;
 }
 
 .ed-label {
@@ -7574,21 +7584,58 @@ select.sr-only {
   font-size: 16px;
 }
 
-.ed-title {
-  flex: 1;
-  min-height: 34px;
-  height: auto;
-  padding: 5px 2px;
-  border: none;
-  background: transparent;
+/* Edit and Preview share one box, so switching does not move the page. */
+.ed-title,
+.ed-title-preview {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
   color: var(--text);
-  font-size: 16.5px;
+  font-size: 16px;
   font-weight: 650;
+  line-height: 1.4;
   letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.ed-title {
+  display: block;
+  /* Grows with the title until it would crowd out the rest of the task. */
+  field-sizing: content;
+  height: auto;
+  max-height: 34vh;
+  overflow-y: auto;
+  resize: none;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.ed-title:hover {
+  border-color: var(--line-strong);
 }
 
 .ed-title:focus {
   outline: none;
+  border-color: var(--accent);
+}
+
+.ed-title-preview {
+  max-height: 34vh;
+  overflow-y: auto;
+  background: transparent;
+}
+
+.ed-title-preview a {
+  color: var(--accent);
+}
+
+.ed-title-preview code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  font-size: 0.88em;
 }
 
 .ed-count {
@@ -7596,6 +7643,18 @@ select.sr-only {
   color: var(--muted);
   font-size: 11px;
   opacity: 0.8;
+}
+
+.ed-count.over {
+  color: #e5484d;
+  font-weight: 700;
+  opacity: 1;
+}
+
+.ed-mode-toggle {
+  flex: none;
+  border-color: var(--line);
+  font-weight: 650;
 }
 
 /* Section cards ----------------------------------------------------------- */
@@ -7626,13 +7685,6 @@ select.sr-only {
   margin: 1px 0 0;
   font-size: 11.5px;
   color: var(--muted);
-}
-
-.ed-context-text {
-  margin: 0;
-  color: var(--text-soft);
-  font-size: 13px;
-  overflow-wrap: anywhere;
 }
 
 /* Dates + state strip ------------------------------------------------------ */
@@ -7769,10 +7821,8 @@ select.sr-only {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
-.ed-toolbar.previewing .tb-fmt,
-.ed-toolbar.previewing .tb-sep {
-  opacity: 0.4;
-  pointer-events: none;
+.ed-toolbar.previewing {
+  display: none;
 }
 
 .ed-help-note {
