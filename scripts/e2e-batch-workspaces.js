@@ -33,7 +33,7 @@ const EXPECTED_REGISTERED_TOTAL = 125; // registry size before the idempotent re
 // workspace between groups and corrupt the registry under test.
 const BATCH_SELECT = ".ws-batch-bar select.ws-group-select";
 // On-disk registry used as ground truth for the dynamic pre/post group-count assertions.
-const REGISTRY_PATH = process.env.TASKITTY_REGISTRY || "C:\\Users\\rainer\\AppData\\Roaming\\taskitty\\workspaces.json";
+const REGISTRY_PATH = process.env.TASKITTY_REGISTRY || `${process.env.APPDATA}\\taskitty\\workspaces.json`;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let liveCdp = null;

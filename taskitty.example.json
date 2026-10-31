@@ -1,0 +1,7 @@
+{
+  "description": "Copy to taskitty.json (ignored by git) to point the Taskitty tools at your own workspace.",
+  "databasePath": "/path/to/your/workspace.sqlite",
+  "authorId": 1,
+  "authorName": "Your name",
+  "apiBaseUrl": "http://127.0.0.1:38473"
+}

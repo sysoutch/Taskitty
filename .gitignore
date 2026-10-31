@@ -46,3 +46,6 @@ test-results/
 
 # Playwright MCP session artifacts
 .playwright-mcp/
+
+# Machine-specific tool config; see taskitty.example.json
+taskitty.json

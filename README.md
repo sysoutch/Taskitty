@@ -1,7 +1,11 @@
 # Taskitty (Rust)
 
-A Rust re-implementation of [Taskitty](C:\Files\git\Taskitty\Assets\URage\Taskitty\Scripts), a
-Trello-style kanban board app originally written in Unity/C#. The goal is full
+> **Status: alpha.** Taskitty is in active development. Back up your workspaces
+> before upgrading. See [CONTRIBUTING.md](CONTRIBUTING.md) and
+> [SECURITY.md](SECURITY.md).
+
+A Rust re-implementation of Taskitty, a Trello-style kanban board app originally
+written in Unity/C#. The goal is full
 **database compatibility**: this app opens and saves the exact same
 `taskitty.sqlite` files as the original, so you can switch between the two at
 any time.
@@ -574,7 +578,7 @@ only deletes the uniquely named data it creates.
 
 ## Roadmap / feature parity vs. Unity
 
-The Rust port tracks the original Unity app (`C:\Files\git\Taskitty\Assets\URage\Taskitty\Scripts`). Status as of 2026-10:
+The Rust port tracks the original Unity app. Status as of 2026-10:
 
 ### Done (model + IPC + UI)
 - [x] Extract Unity DDL into Rust (`schema.rs`)
