@@ -63,7 +63,7 @@ bytes = "1"
 chrono = "0.4"
 dirs = "6"
 base64 = "0.22" # attachment payloads cross the IPC boundary as base64
-getrandom = "0.3"
+getrandom = "0.4"
 pulldown-cmark = "0.13.4"
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "stream"] }
 whisper-rs = "0.16"
