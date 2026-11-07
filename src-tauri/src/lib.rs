@@ -3918,6 +3918,48 @@ mod compatibility_tests {
     }
 
     #[test]
+    fn release_done_tasks_stamps_date_and_version() {
+        let dbh = open_test_db();
+        let (bid, lid) = create_board_with_list(&dbh, "Release");
+        let (other_bid, other_lid) = create_board_with_list(&dbh, "Other");
+        let done_a: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "done a")).unwrap();
+        let done_b: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "done b")).unwrap();
+        let open: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "still open")).unwrap();
+        let elsewhere: i64 = dbh.with_conn(|c| mutate::add_task(c, other_lid, "other board")).unwrap();
+        for id in [done_a, done_b, elsewhere] { assert!(dbh.with_conn(|c| mutate::toggle_done(c, id)).unwrap()); }
+
+        // The workspace version can be set outright, and rejects anything but MAJOR.MINOR.PATCH.
+        assert_eq!(dbh.with_conn(|c| mutate::set_workspace_version(c, "0.9.0")).unwrap(), "0.9.0");
+        assert!(dbh.with_conn(|c| mutate::set_workspace_version(c, "v1")).is_err());
+        assert_eq!(dbh.with_conn(|c| query::workspace_version(c)).unwrap(), "0.9.0");
+
+        // A dry run reports without writing.
+        let (_, _, preview) = dbh.with_conn(|c| mutate::release_done_tasks(c, Some(bid), None, None, None, true)).unwrap();
+        assert_eq!(preview.iter().map(|t| t.id).collect::<Vec<_>>(), vec![done_a, done_b]);
+        assert!(!load(&dbh, bid).lists.into_iter().flat_map(|l| l.tasks).any(|t| t.released));
+
+        // One board's done tasks: version from the workspace, the given date.
+        let (version, when, released) = dbh.with_conn(|c| mutate::release_done_tasks(c, Some(bid), None, None, Some("2026-11-07T01:00:00.000Z"), false)).unwrap();
+        assert_eq!((version.as_str(), when.as_str(), released.len()), ("0.9.0", "2026-11-07T01:00:00.000Z", 2));
+        let tasks: Vec<_> = load(&dbh, bid).lists.into_iter().flat_map(|l| l.tasks).collect();
+        for task in &tasks {
+            if task.id == open { assert!(!task.released); continue; }
+            assert!(task.released);
+            assert_eq!(task.released_in_version.as_deref(), Some("0.9.0"));
+            assert_eq!(task.released_datetime.as_deref(), Some("2026-11-07T01:00:00.000Z"));
+        }
+        // Already released tasks are left alone; the other board is untouched until asked.
+        let (_, _, again) = dbh.with_conn(|c| mutate::release_done_tasks(c, Some(bid), None, None, None, false)).unwrap();
+        assert!(again.is_empty());
+        let other = load(&dbh, other_bid).lists.into_iter().flat_map(|l| l.tasks).find(|t| t.id == elsewhere).unwrap();
+        assert!(!other.released);
+        // An explicit version wins; a bad one is refused.
+        assert!(dbh.with_conn(|c| mutate::release_done_tasks(c, None, None, Some("nope"), None, false)).is_err());
+        let (version, _, released) = dbh.with_conn(|c| mutate::release_done_tasks(c, None, Some(&[elsewhere]), Some("1.0.0"), None, false)).unwrap();
+        assert_eq!((version.as_str(), released.len()), ("1.0.0", 1));
+    }
+
+    #[test]
     fn notes_create_update_list_and_remove() {
         let dbh = open_test_db();
         let id = dbh.with_conn(|c| mutate::create_note(c, "Idea", Some("First draft"))).unwrap();

@@ -72,6 +72,16 @@ impl axum::response::IntoResponse for ApiError {
 
 #[derive(Deserialize)]
 struct WorkspaceRequest { workspace: Option<String> }
+/// Releases done tasks that aren't released yet (all of them, one board's, or the given ids): they get
+/// `released`, a `released_datetime` (default now) and `releasedInVersion` (default the workspace version).
+#[derive(Deserialize)]
+struct ReleaseRequest {
+    workspace: Option<String>, board_id: Option<i64>, task_ids: Option<Vec<i64>>, version: Option<String>,
+    released_datetime: Option<String>, dry_run: Option<bool>,
+}
+/// Reads the workspace's release version, or sets it when `version` is given (MAJOR.MINOR.PATCH).
+#[derive(Deserialize)]
+struct WorkspaceVersionRequest { workspace: Option<String>, version: Option<String> }
 #[derive(Deserialize)]
 struct WorkerRunRequest { task_id: Option<i64>, workspace: Option<String>, prompt: Option<String> }
 
@@ -794,6 +804,38 @@ async fn edit_task(headers: HeaderMap, State(state): State<ApiState>, Path(id): 
         // so callers can report the completion time the server chose without re-reading.
         "done_datetime": stamps.done,
     })))
+}
+
+async fn release_tasks(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<ReleaseRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    if let Some(version) = req.version.as_deref().filter(|v| !v.trim().is_empty()) {
+        if !mutate::is_release_version(version.trim()) { return Err(ApiError::bad("version must be MAJOR.MINOR.PATCH, e.g. 0.9.0")); }
+    }
+    let dry_run = req.dry_run.unwrap_or(false);
+    let (version, when, tasks) = db.with_conn(|conn| {
+        mutate::release_done_tasks(conn, req.board_id, req.task_ids.as_deref(), req.version.as_deref(), req.released_datetime.as_deref(), dry_run)
+            .map_err(|error| match error {
+                crate::sql::Error::InvalidQuery => ApiError::bad("released_datetime must be an ISO date or timestamp"),
+                other => ApiError::from(other),
+            })
+    })?;
+    Ok(Json(json!({
+        "version": version,
+        "released_datetime": when,
+        "dry_run": dry_run,
+        "count": tasks.len(),
+        "tasks": tasks.iter().map(|t| json!({ "id": t.id, "name": t.name, "board_id": t.board_id })).collect::<Vec<_>>(),
+    })))
+}
+
+async fn workspace_version_api(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<WorkspaceVersionRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    let version = db.with_conn(|conn| match req.version.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        Some(version) if mutate::is_release_version(version) => mutate::set_workspace_version(conn, version).map_err(ApiError::from),
+        Some(_) => Err(ApiError::bad("version must be MAJOR.MINOR.PATCH, e.g. 0.9.0")),
+        None => crate::query::workspace_version(conn).map_err(ApiError::from),
+    })?;
+    Ok(Json(json!({ "version": version })))
 }
 
 async fn delete_task(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
@@ -2216,6 +2258,8 @@ fn task_router() -> Router<ApiState> {
         .route("/v1/tasks/{id}/reflections", post(save_reflections))
         .route("/v1/tasks/{id}/attachments", post(attach_task))
         .route("/v1/tasks/{id}/move", post(move_task_api))
+        .route("/v1/release", post(release_tasks))
+        .route("/v1/workspace/version", post(workspace_version_api))
         .route("/v1/lists/{id}/move", post(move_list_api))
         .route("/v1/boards/{id}/move", post(move_board_api))
         .route("/v1/comments/{id}", patch(edit_comment).delete(delete_comment))

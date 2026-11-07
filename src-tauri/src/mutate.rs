@@ -138,6 +138,77 @@ pub fn bump_workspace_version(conn: &Connection, kind: &str) -> Result<String, E
     Ok(next)
 }
 
+/// Whether `version` is a plain MAJOR.MINOR.PATCH release version ("0.9.0").
+pub fn is_release_version(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    parts.len() == 3 && parts.iter().all(|part| !part.is_empty() && part.len() <= 9 && part.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Sets the workspace's release version outright (a project's own version, such as a game's 0.9.0), where
+/// `bump_workspace_version` only steps it. Returns the stored version.
+pub fn set_workspace_version(conn: &Connection, version: &str) -> Result<String, Error> {
+    let version = version.trim();
+    if !is_release_version(version) { return Err(Error::InvalidQuery); }
+    conn.execute(
+        "INSERT INTO workspace_setting (key, value) VALUES ('version', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![version],
+    )?;
+    Ok(version.to_string())
+}
+
+/// One task a release marked released.
+pub struct ReleasedTask { pub id: i64, pub name: String, pub board_id: i64 }
+
+/// Releases every done task that isn't released yet: stamps `released`, `released_datetime` and
+/// `releasedInVersion`. Narrowed to one board and/or to given task ids when asked; deleted tasks are never
+/// touched. `version` defaults to the workspace's version and `released_datetime` to now. With `dry_run` it only
+/// reports which tasks it would release. Returns the version and datetime used, and the tasks.
+pub fn release_done_tasks(
+    conn: &mut Connection, board_id: Option<i64>, task_ids: Option<&[i64]>, version: Option<&str>,
+    released_datetime: Option<&str>, dry_run: bool,
+) -> Result<(String, String, Vec<ReleasedTask>), Error> {
+    let version = match version.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(v) if is_release_version(v) => v.to_string(),
+        Some(_) => return Err(Error::InvalidQuery),
+        None => crate::query::workspace_version(conn)?,
+    };
+    let when = match released_datetime.map(str::trim).filter(|d| !d.is_empty()) {
+        Some(d) if d.len() >= 10 && d.as_bytes()[4] == b'-' && d.as_bytes()[7] == b'-' => d.to_string(),
+        Some(_) => return Err(Error::InvalidQuery),
+        None => now_utc(),
+    };
+    let mut sql = String::from(
+        "SELECT c.id, c.name, l.board_id FROM card AS c JOIN list AS l ON l.id = c.list_id          WHERE c.deleted = 0 AND c.done = 1 AND c.released = 0",
+    );
+    let mut values: Vec<i64> = Vec::new();
+    if let Some(board) = board_id { sql.push_str(" AND l.board_id = ?"); values.push(board); }
+    if let Some(ids) = task_ids {
+        if ids.is_empty() { return Ok((version, when, Vec::new())); }
+        sql.push_str(&format!(" AND c.id IN ({})", vec!["?"; ids.len()].join(",")));
+        values.extend_from_slice(ids);
+    }
+    sql.push_str(" ORDER BY c.done_datetime, c.id");
+    let tasks: Vec<ReleasedTask> = {
+        let mut statement = conn.prepare(&sql)?;
+        let rows = statement.query_map(crate::sql::params_from_iter(values), |row| {
+            let name: Option<String> = row.get(1)?;
+            Ok(ReleasedTask { id: row.get(0)?, name: name.unwrap_or_default(), board_id: row.get(2)? })
+        })?;
+        rows.collect::<Result<_, _>>()?
+    };
+    if dry_run || tasks.is_empty() { return Ok((version, when, tasks)); }
+    let now = now_utc();
+    let tx = conn.transaction()?;
+    for task in &tasks {
+        tx.execute(
+            "UPDATE card SET released = 1, released_datetime = ?, releasedInVersion = ?, last_activity_datetime = ? WHERE id = ?",
+            params![when, version, now, task.id],
+        )?;
+    }
+    tx.commit()?;
+    Ok((version, when, tasks))
+}
+
 /// Stores the workspace description in the workspace-owned key/value table
 /// (task 283). `value` is NOT NULL, so clearing writes an empty string; the
 /// insert arm covers workspaces that never got the key.
