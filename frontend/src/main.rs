@@ -4,6 +4,7 @@
 //! into the page once the bundle loads. All data comes from the Tauri backend
 //! through [`ipc`] — there is no other source of truth.
 
+mod agent_context;
 mod app;
 mod automation;
 mod backend;

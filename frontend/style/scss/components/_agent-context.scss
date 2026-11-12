@@ -1,0 +1,122 @@
+// Agent context overlay: first-start interview + USER.md / SOUL.md / project prompt editor.
+
+.agent-ctx-content {
+  width: min(720px, 100vw - 32px);
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: auto;
+
+  header { margin-bottom: 4px; }
+
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  textarea,
+  input {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+}
+
+.agent-ctx-interview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+
+  h4 {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+}
+
+.agent-ctx-progress {
+  display: flex;
+  gap: 6px;
+
+  span {
+    flex: 1;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--line-strong);
+    transition: background 0.2s ease;
+  }
+
+  span.done { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+  span.current { background: var(--accent); }
+}
+
+.agent-ctx-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  font-size: 0.8rem;
+}
+
+.agent-ctx-answer,
+.agent-ctx-doc {
+  width: 100%;
+  resize: vertical;
+  border-radius: 10px;
+  line-height: 1.5;
+}
+
+.agent-ctx-doc {
+  min-height: 280px;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.88rem;
+}
+
+.agent-ctx-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+
+  .tabs button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  p { margin: 0; }
+}
+
+.agent-ctx-remember {
+  display: flex;
+  gap: 8px;
+
+  input { flex: 1; }
+}
+
+.agent-ctx-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.agent-ctx-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.agent-ctx-skip { align-self: center; }

@@ -838,6 +838,20 @@ async fn workspace_version_api(headers: HeaderMap, State(state): State<ApiState>
     Ok(Json(json!({ "version": version })))
 }
 
+/// Agent context for one workspace: global SOUL.md and USER.md plus the
+/// workspace's project system prompt, and one combined Markdown document
+/// agents read before they start work. Read-only.
+async fn agent_context_api(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    let context = db.with_conn(|conn| crate::agent_context::load(conn)).map_err(ApiError::from)?;
+    let markdown = crate::agent_context::combined_markdown(&context);
+    Ok(Json(json!({
+        "markdown": markdown,
+        "soul_md": context.soul_md, "user_md": context.user_md, "project_prompt": context.project_prompt,
+        "soul_path": context.soul_path, "user_path": context.user_path,
+    })))
+}
+
 async fn delete_task(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
     db.with_conn(|conn| mutate::delete_task(conn, id))?; Ok(Json(json!({ "id": id })))
@@ -2260,6 +2274,7 @@ fn task_router() -> Router<ApiState> {
         .route("/v1/tasks/{id}/move", post(move_task_api))
         .route("/v1/release", post(release_tasks))
         .route("/v1/workspace/version", post(workspace_version_api))
+        .route("/v1/agent-context", post(agent_context_api))
         .route("/v1/lists/{id}/move", post(move_list_api))
         .route("/v1/boards/{id}/move", post(move_board_api))
         .route("/v1/comments/{id}", patch(edit_comment).delete(delete_comment))

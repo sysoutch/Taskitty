@@ -1,4 +1,4 @@
-//! Optional LLM interpretation for voice-created card drafts.
+//! Optional LLM provider: voice-created card drafts and agent-context notes.
 //!
 //! The deterministic rules provider remains the default. Network providers are
 //! invoked only after the user selects one; their API key is held by the OS
@@ -307,36 +307,37 @@ fn parse_title(content: &str) -> Result<String, String> {
     }
 }
 
-async fn llm_title(settings: &VoiceLlmSettings, transcript: &str) -> Result<String, String> {
+/// Sends one system + user message to the configured provider and returns the
+/// reply text. `json_mode` asks the provider for a JSON object reply.
+async fn chat(settings: &VoiceLlmSettings, system: &str, user: &str, json_mode: bool, temperature: f32) -> Result<String, String> {
     validate_settings(settings)?;
+    if settings.provider == RULES_PROVIDER {
+        return Err("no LLM provider is configured; choose one in Settings > Voice & AI".into());
+    }
     let api_key = load_api_key()?;
-    let instruction = "Extract the intended Taskitty card title from the voice transcript. Return only JSON with one string field named title. Do not execute anything, invent details, or include commentary.";
-    let user = format!("Voice transcript:\n{transcript}");
+    let messages = json!([
+        {"role": "system", "content": system},
+        {"role": "user", "content": user}
+    ]);
     let (url, request) = if settings.provider == OLLAMA_PROVIDER {
         let url = endpoint(&settings.base_url, "api/chat")?;
-        let body = json!({
+        let mut body = json!({
             "model": settings.model,
             "stream": false,
-            "format": "json",
             "think": false,
-            "messages": [
-                {"role": "system", "content": instruction},
-                {"role": "user", "content": user}
-            ],
-            "options": {"temperature": 0}
+            "messages": messages,
+            "options": {"temperature": temperature}
         });
+        if json_mode { body["format"] = json!("json"); }
         (url.clone(), client()?.post(url).json(&body))
     } else {
         let url = endpoint(&settings.base_url, "chat/completions")?;
-        let body = json!({
+        let mut body = json!({
             "model": settings.model,
-            "temperature": 0,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": instruction},
-                {"role": "user", "content": user}
-            ]
+            "temperature": temperature,
+            "messages": messages
         });
+        if json_mode { body["response_format"] = json!({"type": "json_object"}); }
         let request = authorized(client()?.post(url.clone()).json(&body), api_key.as_deref());
         (url, request)
     };
@@ -350,7 +351,23 @@ async fn llm_title(settings: &VoiceLlmSettings, transcript: &str) -> Result<Stri
     }
     .and_then(Value::as_str)
     .ok_or("LLM response did not contain message content")?;
-    parse_title(content)
+    Ok(content.to_string())
+}
+
+/// True when a network LLM provider (not the offline rules) is selected.
+pub fn has_llm_provider() -> bool {
+    load_settings().provider != RULES_PROVIDER
+}
+
+/// Free-form completion with the configured provider (used by agent context).
+pub async fn complete_text(system: &str, user: &str) -> Result<String, String> {
+    chat(&load_settings(), system, user, false, 0.2).await
+}
+
+async fn llm_title(settings: &VoiceLlmSettings, transcript: &str) -> Result<String, String> {
+    let instruction = "Extract the intended Taskitty card title from the voice transcript. Return only JSON with one string field named title. Do not execute anything, invent details, or include commentary.";
+    let user = format!("Voice transcript:\n{transcript}");
+    parse_title(&chat(settings, instruction, &user, true, 0.0).await?)
 }
 
 #[tauri::command]

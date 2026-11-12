@@ -4,6 +4,7 @@
 //! commands operate on the real database, so boards created here open in the
 //! original app (and vice versa).
 
+pub mod agent_context;
 pub mod api;
 pub mod automation_worker;
 pub mod task_scripts;
@@ -123,6 +124,11 @@ impl Default for AppState {
 /// Runs `f` with the single database connection (serializing all access).
 fn with_db<R>(state: &State<'_, AppState>, f: impl FnOnce(&mut Connection) -> Result<R, rusqlite::Error>) -> Result<R, String> {
     state.db.lock().unwrap_or_else(|e| e.into_inner()).with_conn(f).map_err(|e| e.to_string())
+}
+
+/// Like [`with_db`] for closures that already report errors as text.
+fn with_db_str<R>(state: &State<'_, AppState>, f: impl FnOnce(&mut Connection) -> Result<R, String>) -> Result<R, String> {
+    state.db.lock().unwrap_or_else(|e| e.into_inner()).with_conn(f)
 }
 
 // ---------------------------------------------------------------------------
@@ -2550,6 +2556,8 @@ pub fn run() {
             llm::voice_llm_settings, llm::save_voice_llm_settings,
             llm::clear_voice_llm_api_key, llm::list_voice_llm_models,
             llm::test_voice_llm_provider, llm::interpret_voice_command,
+            agent_context::agent_context, agent_context::save_agent_context,
+            agent_context::skip_agent_onboarding, agent_context::remember_agent_note,
             blog_credentials::blog_credential_status, blog_credentials::blog_saved_endpoint, blog_credentials::blog_save_endpoint, blog_credentials::load_blog_credentials, blog_credentials::save_blog_credentials, blog_credentials::publish_blog_post, blog_credentials::list_blog_posts,
             add_list, rename_list, remove_list, set_list_hidden, set_list_color, move_all_tasks, minimize_window, start_window_drag, toggle_window_maximized, window_is_maximized, close_window, open_external_url, exports::save_export_file, exports::reveal_export_file,
             add_task, save_task, set_card_date, delete_task, copy_task, copy_list, copy_board, remove_all_checklists, remove_all_tags_from_card, set_task_hidden, toggle_done, toggle_doing, toggle_on_hold, toggle_released, move_task,

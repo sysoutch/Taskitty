@@ -68,6 +68,7 @@ pub(super) fn AppRail(m: AppModel) -> impl IntoView {
                 { rail_button(m, "Workspaces", view! { <FolderKanban size=20 /> }.into_any(), MainView::Workspaces) }
             </div>
             <div class="rail-footer">
+                <button class="rail-btn" title="Agent context (USER.md, SOUL.md, project prompt)" aria-label="Agent context" on:click=move |_| { m.agent_interview.set(false); m.agent_context_open.set(true); }><lucide_leptos::Bot size=20 /></button>
                 <button class="rail-btn" title="Settings" aria-label="Settings" on:click=move |_| m.settings_open.set(true)><Settings size=20 /></button>
                 <button class="rail-btn user-avatar" title="Profile" aria-label="Open profile" on:click=move |_| m.profile_open.set(true)>{move || { let n = m.my_member_name.get(); if n.is_empty() { "?".to_string() } else { n.chars().next().unwrap_or('?').to_ascii_uppercase().to_string() } }}</button>
             </div>

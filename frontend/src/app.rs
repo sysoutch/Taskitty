@@ -325,6 +325,10 @@ pub struct AppModel {
     pub board_settings_pinned: RwSignal<bool>,
     /// The profile overlay (the user's own member) is open; launched from the rail avatar.
     pub profile_open: RwSignal<bool>,
+    /// Agent context overlay (USER.md, SOUL.md, project prompt); opened from the rail or on first start.
+    pub agent_context_open: RwSignal<bool>,
+    /// The agent context overlay shows the interview instead of the editor.
+    pub agent_interview: RwSignal<bool>,
     /// Display name of the member marked as "me" in the active workspace ("?" when unset); drives the rail avatar initial.
     pub my_member_name: RwSignal<String>,
     /// The member being viewed in the profile overlay (set by clicking a `.tk-mention`); `None` = own-profile editor. Cleared on close so the next open returns to "Who are you?".
@@ -631,6 +635,8 @@ pub fn App() -> impl IntoView {
         board_settings_id: RwSignal::new(None),
         board_settings_pinned: RwSignal::new(false),
         profile_open: RwSignal::new(false),
+        agent_context_open: RwSignal::new(false),
+        agent_interview: RwSignal::new(false),
         my_member_name: RwSignal::new(String::new()),
         profile_member_id: RwSignal::new(None),
         edit_title: RwSignal::new(String::new()),
@@ -1010,6 +1016,18 @@ pub fn App() -> impl IntoView {
     }
 
     let detached_comments = detached_comments_context();
+    // First start: ask the user about themselves so agents get USER.md,
+    // SOUL.md and a project prompt. Desktop main window only.
+    if detached_comments.is_none() && crate::ipc::is_tauri() {
+        leptos::task::spawn_local(async move {
+            if let Ok(context) = crate::ipc::agent_context().await {
+                if !context.onboarding_done {
+                    m.agent_interview.set(true);
+                    m.agent_context_open.set(true);
+                }
+            }
+        });
+    }
     // Load workspace metadata first so last-board restoration is scoped to the
     // correct SQLite database. A detached comments window keeps its explicit board.
     leptos::task::spawn_local(async move {
@@ -1146,6 +1164,7 @@ pub fn App() -> impl IntoView {
                     { BoardSettingsOverlay(m.clone()) }
                     { move || if m.profile_open.get() { ProfileOverlay(m).into_any() } else { view! {}.into_any() } }
                     { move || if m.settings_open.get() { SettingsOverlay(m).into_any() } else { view! {}.into_any() } }
+                    { move || if m.agent_context_open.get() { crate::agent_context::AgentContextOverlay(m.agent_context_open, m.agent_interview, m.active_workspace_name.into()) } else { view! {}.into_any() } }
                     // Task 181: Ctrl+G "Go to" palette — above every other overlay.
                     { GoToOverlay(m.clone()) }
                 }.into_any()
