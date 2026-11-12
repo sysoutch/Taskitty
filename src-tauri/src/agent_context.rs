@@ -174,6 +174,44 @@ pub fn append_note(document: &str, note: &str) -> String {
     out
 }
 
+/// How an agent's edit lands (the API's update and the MCP tool `taskitty_update_agent_context`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateMode {
+    /// The given text becomes the whole document (a rewrite).
+    Replace,
+    /// The given text is added as a bullet under "## Notes" (`append_note`).
+    Append,
+}
+
+impl UpdateMode {
+    pub fn parse(value: Option<&str>) -> Result<Self, String> {
+        match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            None | Some("") | Some("replace") => Ok(Self::Replace),
+            Some("append") => Ok(Self::Append),
+            _ => Err("mode must be replace or append".into()),
+        }
+    }
+}
+
+/// Writes one document, rewritten whole or with a note appended, and returns
+/// what it holds now. USER.md and SOUL.md are the global files; the project
+/// prompt goes into this workspace's database.
+pub fn update(conn: &Connection, target: Target, mode: UpdateMode, text: &str) -> Result<String, String> {
+    let next = match mode {
+        UpdateMode::Replace => normalized(text),
+        UpdateMode::Append => {
+            if text.trim().is_empty() { return Err("the note is empty".into()); }
+            append_note(&current_text(conn, target)?, text)
+        }
+    };
+    check_size(&next)?;
+    match target {
+        Target::Project => set_project_prompt(conn, &next).map_err(|error| error.to_string())?,
+        global => write_global(global, &next)?,
+    }
+    current_text(conn, target)
+}
+
 fn current_text(conn: &Connection, target: Target) -> Result<String, String> {
     match target {
         Target::Project => project_prompt(conn).map_err(|error| error.to_string()),

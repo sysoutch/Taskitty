@@ -852,6 +852,22 @@ async fn agent_context_api(headers: HeaderMap, State(state): State<ApiState>, Js
     })))
 }
 
+/// An agent's edit to its context: `target` user (USER.md), soul (SOUL.md) or
+/// project (this workspace's prompt); `mode` replace (default, a rewrite) or
+/// append (a note under "## Notes").
+#[derive(Deserialize)]
+struct AgentContextUpdate { workspace: Option<String>, target: String, content: String, mode: Option<String> }
+
+/// Rewrites one agent context document, or appends a note to it, and returns
+/// the document as it is now.
+async fn agent_context_update_api(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<AgentContextUpdate>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
+    let target = crate::agent_context::Target::parse(&req.target).map_err(ApiError::bad)?;
+    let mode = crate::agent_context::UpdateMode::parse(req.mode.as_deref()).map_err(ApiError::bad)?;
+    let text = db.with_conn(|conn| crate::agent_context::update(conn, target, mode, &req.content)).map_err(ApiError::bad)?;
+    Ok(Json(json!({ "target": req.target.trim().to_ascii_lowercase(), "content": text, "bytes": text.len() })))
+}
+
 async fn delete_task(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
     db.with_conn(|conn| mutate::delete_task(conn, id))?; Ok(Json(json!({ "id": id })))
@@ -2275,6 +2291,7 @@ fn task_router() -> Router<ApiState> {
         .route("/v1/release", post(release_tasks))
         .route("/v1/workspace/version", post(workspace_version_api))
         .route("/v1/agent-context", post(agent_context_api))
+        .route("/v1/agent-context/update", post(agent_context_update_api))
         .route("/v1/lists/{id}/move", post(move_list_api))
         .route("/v1/boards/{id}/move", post(move_board_api))
         .route("/v1/comments/{id}", patch(edit_comment).delete(delete_comment))
