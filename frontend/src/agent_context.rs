@@ -130,7 +130,7 @@ pub fn AgentContextOverlay(open: RwSignal<bool>, interview: RwSignal<bool>, work
                     user_md.set(ctx.user_md);
                     soul_md.set(ctx.soul_md);
                     project_prompt.set(ctx.project_prompt);
-                    message.set("Saved. Agents read this through the Taskitty skill before they start.".into());
+                    message.set("Saved. Agents read this before they start, and can update it through the Taskitty API.".into());
                 }
                 Err(e) => error.set(e),
             }
@@ -216,6 +216,7 @@ pub fn AgentContextOverlay(open: RwSignal<bool>, interview: RwSignal<bool>, work
                 Doc::Soul => "How your agent behaves and sounds. Shared by all projects.".to_string(),
                 Doc::Project => format!("Extra system prompt only for the workspace \"{}\". Stored in the workspace, so it travels with it.", workspace_name.get()),
             }}</p>
+            <p class="muted small">"Agents read all three before they start work. With taskitty_update_agent_context they can also replace a whole document or add a note under \"## Notes\". Reopen this screen to see their changes."</p>
             <textarea class="agent-ctx-doc" rows="14" spellcheck="false"
                 prop:value=move || doc_signal(tab.get()).get()
                 on:input=move |ev| doc_signal(tab.get_untracked()).set(event_target_value(&ev))
@@ -242,7 +243,7 @@ pub fn AgentContextOverlay(open: RwSignal<bool>, interview: RwSignal<bool>, work
                 <header>
                     <div>
                         <span class="eyebrow"><Bot size=13 />"Agent context"</span>
-                        <h3>{move || if interview.get() { "Tell your agents about you" } else { "What every agent reads first" }}</h3>
+                        <h3>{move || if interview.get() { "Tell your agents about you" } else { "What every agent reads and keeps up to date" }}</h3>
                     </div>
                     <button class="modal-close" title="Close" on:click=move |_| close()><X size=18 /></button>
                 </header>
