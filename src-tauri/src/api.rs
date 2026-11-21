@@ -752,35 +752,19 @@ async fn create_task(headers: HeaderMap, State(state): State<ApiState>, Json(req
 async fn edit_task(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<EditTask>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
     let stamps = db.with_conn(|conn| {
-        // Read current values from DB so we can decide whether to toggle or just set.
-        let (cur_done, cur_doing, cur_on_hold): (i64, i64, i64) = conn.query_row(
-            "SELECT done, doing, onhold FROM card WHERE id = ? AND deleted = 0", [id], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
-            },
-        ).map_err(|_| ApiError::not_found("task not found"))?;
+        conn.query_row("SELECT 1 FROM card WHERE id = ? AND deleted = 0", [id], |r| r.get::<_, i64>(0))
+            .map_err(|_| ApiError::not_found("task not found"))?;
 
-        // Handle workflow flags (done/doing/on_hold) via toggle_card_flag so auto-move rules fire.
-        if let Some(done) = req.done {
-            if done && cur_done == 0 {
-                mutate::toggle_card_flag(conn, id, mutate::CardFlag::Done)?;
-            } else if !done && cur_done != 0 {
-                // Turn off: just set directly (no auto-move when flag turns off).
-                conn.execute("UPDATE card SET done = 0, done_datetime = NULL WHERE id = ?", [id])?;
-            }
-        }
-        if let Some(doing) = req.doing {
-            if doing && cur_doing == 0 {
-                mutate::toggle_card_flag(conn, id, mutate::CardFlag::Doing)?;
-            } else if !doing && cur_doing != 0 {
-                conn.execute("UPDATE card SET doing = 0 WHERE id = ?", [id])?;
-            }
-        }
-        if let Some(on_hold) = req.on_hold {
-            if on_hold && cur_on_hold == 0 {
-                mutate::toggle_card_flag(conn, id, mutate::CardFlag::OnHold)?;
-            } else if !on_hold && cur_on_hold != 0 {
-                conn.execute("UPDATE card SET onhold = 0 WHERE id = ?", [id])?;
-            }
+        // Workflow flags (done/doing/on_hold) go through the desktop's toggle, so the
+        // board's Workflow routing moves the card exactly as in the app. A flag that is
+        // already on still routes a card left outside its target list; turning a flag
+        // off never moves the card.
+        for (value, flag) in [
+            (req.done, mutate::CardFlag::Done),
+            (req.doing, mutate::CardFlag::Doing),
+            (req.on_hold, mutate::CardFlag::OnHold),
+        ] {
+            if let Some(on) = value { mutate::set_card_flag(conn, id, flag, on)?; }
         }
 
         // Non-workflow fields: still use save_task for name/description/hidden/due.
@@ -1030,18 +1014,21 @@ async fn save_reflections(headers: HeaderMap, State(state): State<ApiState>, Pat
         // The completion note is stored as a card comment - the Progress Report convention.
         let comment_id = mutate::add_comment_with_author(conn, id, &note_text, req.author_id)?;
         // Todos become real tasks in the list the card was in when this request arrived
-        // (the CLI convention calls reflections before `done`, so that is the source list).
+        // (the CLI convention calls reflections before `done`, so that is the source list),
+        // unless that list is a workflow routing target such as Doing: new work nobody has
+        // started goes to the board's Normal Priority list then (see follow_up_list_id).
+        let follow_up_list = mutate::follow_up_list_id(conn, task.list_id)?;
         let mut todo_task_ids: Vec<i64> = vec![];
         if let Some(todos) = filled.iter().find(|(title, _)| *title == "Todos").map(|(_, text)| (*text).to_string()) {
             for title in taskitty_model::parse_todo_lines(&todos) {
-                todo_task_ids.push(mutate::add_task_with_author(conn, task.list_id, &title, req.author_id)?);
+                todo_task_ids.push(mutate::add_task_with_author(conn, follow_up_list, &title, req.author_id)?);
             }
         }
         // Optional follow-up card in the same list; its description carries Todos (or Other).
         let mut follow_up_task_id: Option<i64> = None;
         if req.create_follow_up_task.unwrap_or(false) {
             let name = format!("Follow-up: {}", task.name);
-            let new_id = mutate::add_task_with_author(conn, task.list_id, &name, req.author_id)?;
+            let new_id = mutate::add_task_with_author(conn, follow_up_list, &name, req.author_id)?;
             let description = filled.iter().find(|(title, _)| *title == "Todos")
                 .or_else(|| filled.iter().find(|(title, _)| *title == "Other"))
                 .map(|(_, text)| (*text).to_string());
@@ -3202,6 +3189,111 @@ mod tests {
         assert!(groups[0]["parent_id"].is_null());
         assert_eq!(groups[1]["name"], "Client A");
         assert_eq!(groups[1]["parent_id"], top.id);
+
+        server.abort();
+    }
+    /// MCP state changes (PATCH done/doing/on_hold, what `taskitty_set_task_state`,
+    /// `taskitty_start_work` and `taskitty_finish_work` send) follow the board's
+    /// Workflow routing like the desktop toggles; with routing off nothing moves; and
+    /// follow-up tasks from a finishing reflection never land in Doing.
+    #[tokio::test]
+    async fn state_changes_follow_workflow_routing_and_follow_ups_skip_doing() {
+        let dir = temp_dir();
+        let _env = with_data_dir(&dir);
+        let ws = dir.join("ws.sqlite");
+        let mut reg = workspace::Registry { workspaces: vec![ws.to_string_lossy().into_owned()], active: Some(ws.to_string_lossy().into_owned()), ..Default::default() };
+        reg.save(&workspace::registry_file()).unwrap();
+
+        let port = free_port().await;
+        let server = tokio::spawn(async move { serve_with_companion(port, None).await });
+        install_crypto_provider();
+        let client = reqwest::Client::new();
+        let base = format!("http://127.0.0.1:{port}");
+        let mut up = false;
+        for _ in 0..100 {
+            if client.get(format!("{base}/v1/health")).send().await.is_ok() { up = true; break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(up, "loopback API did not come up on port {port}");
+        let token = std::fs::read_to_string(workspace::api_token_file()).unwrap().trim().to_string();
+        async fn call(client: &reqwest::Client, token: &str, base: &str, method: reqwest::Method, path: &str, body: Value) -> (u16, Value) {
+            let resp = client.request(method, format!("{base}{path}")).bearer_auth(token).json(&body).send().await.unwrap();
+            let status = resp.status().as_u16();
+            (status, resp.json().await.unwrap_or(Value::Null))
+        }
+        let post = reqwest::Method::POST;
+        let patch = reqwest::Method::PATCH;
+
+        // Bottlefield's layout: Done, Under Review, Doing, Backlog, High/Normal Priority, On Hold.
+        let (_, b) = call(&client, &token, &base, post.clone(), "/v1/boards/create", json!({ "name": "Routed" })).await;
+        let board = b["id"].as_i64().unwrap();
+        let mut list = std::collections::HashMap::new();
+        for name in ["Done", "Under Review", "Doing", "Backlog", "High Priority", "Normal Priority", "On Hold"] {
+            let (_, l) = call(&client, &token, &base, post.clone(), "/v1/lists", json!({ "board_id": board, "name": name })).await;
+            list.insert(name, l["id"].as_i64().unwrap());
+        }
+        let db = AppDb::open(&ws).unwrap();
+        db.with_conn(|conn| mutate::save_board_workflow_rules(conn, board, true, list["Done"], true, list["Doing"], true, list["On Hold"])).unwrap();
+        let card = |id: i64| db.with_conn(|conn| conn.query_row(
+            "SELECT list_id, done, doing, onhold FROM card WHERE id = ?", [id],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)? != 0, r.get::<_, i64>(2)? != 0, r.get::<_, i64>(3)? != 0)),
+        )).unwrap();
+        async fn add(client: &reqwest::Client, token: &str, base: &str, list_id: i64, name: &str) -> i64 {
+            call(client, token, base, reqwest::Method::POST, "/v1/tasks", json!({ "list_id": list_id, "name": name })).await.1["id"].as_i64().unwrap()
+        }
+
+        // start_work on an existing task elsewhere: doing moves it into Doing.
+        let task = add(&client, &token, &base, list["Normal Priority"], "picked up").await;
+        let (s, _) = call(&client, &token, &base, patch.clone(), &format!("/v1/tasks/{task}"), json!({ "doing": true })).await;
+        assert_eq!(s, 200);
+        assert_eq!(card(task), (list["Doing"], false, true, false));
+
+        // finish_work: the reflection (with todos) first, then done.
+        let (s, r) = call(&client, &token, &base, post.clone(), &format!("/v1/tasks/{task}/reflections"),
+            json!({ "findings": "Verified: test", "todos": "first follow-up\nsecond follow-up", "create_follow_up_task": true })).await;
+        assert_eq!(s, 200, "{r}");
+        let mut follow_ups: Vec<i64> = r["todo_task_ids"].as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect();
+        follow_ups.push(r["follow_up_task_id"].as_i64().unwrap());
+        assert_eq!(follow_ups.len(), 3);
+        for id in follow_ups {
+            assert_eq!(card(id), (list["Normal Priority"], false, false, false), "follow-up {id} must not land in Doing");
+        }
+        let (s, d) = call(&client, &token, &base, patch.clone(), &format!("/v1/tasks/{task}"), json!({ "done": true })).await;
+        assert_eq!(s, 200);
+        assert!(d["done_datetime"].as_str().is_some());
+        assert_eq!(card(task), (list["Done"], true, false, false));
+
+        // A done card left in Doing (an earlier failed move) is routed by a repeated "done".
+        let stuck = add(&client, &token, &base, list["Doing"], "done but stuck").await;
+        db.with_conn(|conn| conn.execute("UPDATE card SET done = 1, doing = 1 WHERE id = ?", [stuck])).unwrap();
+        call(&client, &token, &base, patch.clone(), &format!("/v1/tasks/{stuck}"), json!({ "done": true })).await;
+        assert_eq!(card(stuck), (list["Done"], true, false, false));
+
+        // On hold goes to On Hold and stops doing.
+        let parked = add(&client, &token, &base, list["Backlog"], "parked").await;
+        call(&client, &token, &base, patch.clone(), &format!("/v1/tasks/{parked}"), json!({ "doing": true })).await;
+        call(&client, &token, &base, patch.clone(), &format!("/v1/tasks/{parked}"), json!({ "on_hold": true })).await;
+        assert_eq!(card(parked), (list["On Hold"], false, false, true));
+
+        // Turning a flag off never moves the card.
+        call(&client, &token, &base, patch.clone(), &format!("/v1/tasks/{task}"), json!({ "done": false })).await;
+        assert_eq!(card(task), (list["Done"], false, false, false));
+
+        // A reflection on a card outside the routing targets keeps its todos in that list.
+        let plain = add(&client, &token, &base, list["Backlog"], "backlog card").await;
+        let (_, r) = call(&client, &token, &base, post.clone(), &format!("/v1/tasks/{plain}/reflections"), json!({ "todos": "stays here" })).await;
+        assert_eq!(card(r["todo_task_ids"][0].as_i64().unwrap()).0, list["Backlog"]);
+
+        // Routing off: state changes leave the card where it is.
+        db.with_conn(|conn| mutate::save_board_workflow_rules(conn, board, false, list["Done"], false, list["Doing"], false, list["On Hold"])).unwrap();
+        let unrouted = add(&client, &token, &base, list["Doing"], "unrouted").await;
+        call(&client, &token, &base, patch.clone(), &format!("/v1/tasks/{unrouted}"), json!({ "done": true })).await;
+        assert_eq!(card(unrouted), (list["Doing"], true, false, false));
+        let elsewhere = add(&client, &token, &base, list["Backlog"], "unrouted doing").await;
+        call(&client, &token, &base, patch.clone(), &format!("/v1/tasks/{elsewhere}"), json!({ "doing": true, "on_hold": true })).await;
+        assert_eq!(card(elsewhere).0, list["Backlog"]);
+        let (_, r) = call(&client, &token, &base, post.clone(), &format!("/v1/tasks/{unrouted}/reflections"), json!({ "todos": "same list" })).await;
+        assert_eq!(card(r["todo_task_ids"][0].as_i64().unwrap()).0, list["Doing"]);
 
         server.abort();
     }

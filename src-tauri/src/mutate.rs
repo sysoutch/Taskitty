@@ -473,9 +473,14 @@ impl CardFlag {
 /// turns *on* and the board has an auto-move rule for it, the card is moved to
 /// the end of that list (Unity: `MoveCardOnMark*` / `...ToListId`). Turning a
 /// flag off never moves the card.
+///
+/// The flag change and the routed move run in one transaction: a move that
+/// fails (a busy database, say) leaves the card exactly as it was, never done
+/// but still sitting in Doing.
 pub fn toggle_card_flag(conn: &mut Connection, task_id: i64, flag: CardFlag) -> Result<bool, Error> {
-    let (col, rule_col, target_col) = flag.columns();
-    let current: bool = conn.query_row(
+    let col = flag.columns().0;
+    let tx = conn.transaction()?;
+    let current: bool = tx.query_row(
         &format!("SELECT {col} FROM card WHERE id = ? AND deleted = 0"),
         params![task_id],
         |r| -> Result<i64, Error> { r.get(0) },
@@ -483,12 +488,12 @@ pub fn toggle_card_flag(conn: &mut Connection, task_id: i64, flag: CardFlag) -> 
     let now = now_utc();
     if flag == CardFlag::Done {
         // Done additionally stamps `done_datetime` (existing behaviour).
-        conn.execute(
+        tx.execute(
             "UPDATE card SET done = ?, done_datetime = ?, last_activity_datetime = ? WHERE id = ?",
             params![(if current { 0 } else { 1 }) as i64, if current { None } else { Some(now.clone()) }, now, task_id],
         )?;
     } else {
-        conn.execute(
+        tx.execute(
             &format!("UPDATE card SET {col} = ?, last_activity_datetime = ? WHERE id = ?"),
             params![(if current { 0 } else { 1 }) as i64, now, task_id],
         )?;
@@ -496,25 +501,113 @@ pub fn toggle_card_flag(conn: &mut Connection, task_id: i64, flag: CardFlag) -> 
 
     let new_value = !current;
     if new_value {
-        // Auto-move rule (Unity: MoveCardOnMark*ToListId), read from the board.
-        let (rule_on, target_list): (bool, i64) = conn.query_row(
-            &format!(
-                "SELECT b.{rule_col}, b.{target_col} FROM board AS b JOIN list AS l ON l.board_id = b.id \
-                 WHERE l.id = (SELECT list_id FROM card WHERE id = ? AND deleted = 0)"
-            ),
-            params![task_id],
-            |r| -> Result<(bool, i64), Error> { Ok((r.get::<_, i64>(0)? != 0, r.get(1)?)) },
-        )?;
-        if rule_on && target_list > 0 {
-            let cur_list: i64 = conn.query_row(
-                "SELECT list_id FROM card WHERE id = ? AND deleted = 0", params![task_id], |r| r.get(0),
-            )?;
-            if target_list != cur_list {
-                move_task(conn, task_id, target_list, None)?;
+        route_to_flag_target(&tx, task_id, flag)?;
+    }
+    tx.commit()?;
+    Ok(new_value)
+}
+
+/// Board workflow routing for one flag (Unity: MoveCardOnMark*ToListId): when the
+/// card's board has the rule on and the card is not in its target list yet, the
+/// card goes to the end of that list, and the list's own status rules apply
+/// ([`check_task_state_on_moving_to_list`]). Returns whether the card moved.
+fn route_to_flag_target(conn: &Connection, task_id: i64, flag: CardFlag) -> Result<bool, Error> {
+    let (_, rule_col, target_col) = flag.columns();
+    let (rule_on, target_list, cur_list): (bool, i64, i64) = conn.query_row(
+        &format!(
+            "SELECT b.{rule_col}, b.{target_col}, c.list_id FROM card AS c \
+             JOIN list AS l ON l.id = c.list_id JOIN board AS b ON b.id = l.board_id \
+             WHERE c.id = ? AND c.deleted = 0"
+        ),
+        params![task_id],
+        |r| -> Result<(bool, i64, i64), Error> { Ok((r.get::<_, i64>(0)? != 0, r.get(1)?, r.get(2)?)) },
+    )?;
+    if !rule_on || target_list <= 0 || target_list == cur_list {
+        return Ok(false);
+    }
+    let from_list_id = move_task_rows(conn, task_id, target_list, None)?;
+    check_task_state_on_moving_to_list(conn, task_id, from_list_id, target_list)?;
+    Ok(true)
+}
+
+/// Sets one workflow flag to `on` (the API's "mark done / doing / on hold"), as
+/// opposed to the desktop's toggle. Turning a flag on goes through
+/// [`toggle_card_flag`], so board routing applies exactly as in the app. A card
+/// that already has the flag is still routed when it sits outside the target
+/// list, so a repeated "done" puts a done card that was left in Doing into
+/// Done. Turning a flag off never moves the card. Returns whether the card
+/// changed (flag or list).
+pub fn set_card_flag(conn: &mut Connection, task_id: i64, flag: CardFlag, on: bool) -> Result<bool, Error> {
+    let col = flag.columns().0;
+    let current: bool = conn.query_row(
+        &format!("SELECT {col} FROM card WHERE id = ? AND deleted = 0"),
+        params![task_id],
+        |r| -> Result<i64, Error> { r.get(0) },
+    )? != 0;
+    match (on, current) {
+        (true, false) => toggle_card_flag(conn, task_id, flag).map(|_| true),
+        (true, true) => {
+            let tx = conn.transaction()?;
+            let moved = route_to_flag_target(&tx, task_id, flag)?;
+            tx.commit()?;
+            Ok(moved)
+        }
+        (false, true) => {
+            let now = now_utc();
+            if flag == CardFlag::Done {
+                conn.execute(
+                    "UPDATE card SET done = 0, done_datetime = NULL, last_activity_datetime = ? WHERE id = ?",
+                    params![now, task_id],
+                )?;
+            } else {
+                conn.execute(
+                    &format!("UPDATE card SET {col} = 0, last_activity_datetime = ? WHERE id = ?"),
+                    params![now, task_id],
+                )?;
             }
+            Ok(true)
+        }
+        (false, false) => Ok(false),
+    }
+}
+
+/// Where a follow-up task made from a card in `source_list_id` goes (todos from a
+/// finishing reflection, "Follow-up:" cards). Normally that source list. When the
+/// source list is one of its board's workflow routing targets (Done, Doing, On
+/// hold), a new task there would look done, in progress or parked although nobody
+/// has touched it, so it goes to the board's Normal Priority list instead (where
+/// `taskitty_capture` puts new work), or Backlog when there is none. Without either,
+/// the source list is kept.
+pub fn follow_up_list_id(conn: &Connection, source_list_id: i64) -> Result<i64, Error> {
+    let (board_id, targets): (i64, Vec<i64>) = conn.query_row(
+        "SELECT b.id, b.moveCardOnMarkDone, b.moveCardOnMarkDoneToListId, \
+                b.moveCardOnMarkDoing, b.moveCardOnMarkDoingToListId, \
+                b.moveCardOnMarkOnHold, b.moveCardOnMarkOnHoldToListId \
+         FROM list AS l JOIN board AS b ON b.id = l.board_id WHERE l.id = ?",
+        params![source_list_id],
+        |r| -> Result<(i64, Vec<i64>), Error> {
+            let mut targets = vec![];
+            for (rule, list) in [(1, 2), (3, 4), (5, 6)] {
+                let (on, id): (i64, i64) = (r.get(rule)?, r.get(list)?);
+                if on != 0 && id > 0 { targets.push(id); }
+            }
+            Ok((r.get(0)?, targets))
+        },
+    )?;
+    if !targets.contains(&source_list_id) {
+        return Ok(source_list_id);
+    }
+    let lists: Vec<(i64, String)> = {
+        let mut st = conn.prepare("SELECT id, COALESCE(name, '') FROM list WHERE board_id = ? AND deleted = 0 ORDER BY position, id")?;
+        let rows = st.query_map(params![board_id], |r| -> Result<(i64, String), Error> { Ok((r.get(0)?, r.get(1)?)) })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for prefix in ["normal", "backlog"] {
+        if let Some((id, _)) = lists.iter().find(|(id, name)| !targets.contains(id) && name.trim().to_lowercase().starts_with(prefix)) {
+            return Ok(*id);
         }
     }
-    Ok(new_value)
+    Ok(source_list_id)
 }
 
 /// Toggles `done` (stamps `done_datetime`). Returns the new state.
@@ -542,6 +635,22 @@ pub fn toggle_released(conn: &Connection, task_id: i64) -> Result<bool, Error> {
 /// `UpdateTaskPositions`.
 pub fn move_task(conn: &mut Connection, task_id: i64, to_list_id: i64, position: Option<i64>) -> Result<(), Error> {
     let tx = conn.transaction()?;
+    let from_list_id = move_task_rows(&tx, task_id, to_list_id, position)?;
+
+    // Unity's CheckTaskStateOnMovingToList: a cross-list move also updates the card's
+    // workflow status from the board's routing rules. Pure reordering (same list) never
+    // touches status, mirroring Unity's early return in MoveTask. It runs in the same
+    // transaction as the move, so the two land together or not at all.
+    if from_list_id != to_list_id {
+        check_task_state_on_moving_to_list(&tx, task_id, from_list_id, to_list_id)?;
+    }
+    tx.commit()
+}
+
+/// The row work of [`move_task`] (membership, dense positions, tags) without its
+/// own transaction or status rules; the caller provides both. Returns the list
+/// the card came from.
+fn move_task_rows(tx: &Connection, task_id: i64, to_list_id: i64, position: Option<i64>) -> Result<i64, Error> {
     let from_list_id: i64 = tx.query_row(
         "SELECT list_id FROM card WHERE id = ? AND deleted = 0", params![task_id], |r| r.get(0),
     )?;
@@ -582,19 +691,10 @@ pub fn move_task(conn: &mut Connection, task_id: i64, to_list_id: i64, position:
         // the same with labels); otherwise they would point at the old board.
         if from_list_id != to_list_id {
             let to_board: i64 = tx.query_row("SELECT board_id FROM list WHERE id = ?", params![to_list_id], |r| r.get(0))?;
-            localize_card_tags(&tx, task_id, to_board)?;
+            localize_card_tags(tx, task_id, to_board)?;
         }
     }
-
-    tx.commit()?;
-
-    // Unity's CheckTaskStateOnMovingToList: a cross-list move also updates the card's
-    // workflow status from the board's routing rules. Pure reordering (same list) never
-    // touches status, mirroring Unity's early return in MoveTask.
-    if from_list_id != to_list_id {
-        check_task_state_on_moving_to_list(conn, task_id, from_list_id, to_list_id)?;
-    }
-    Ok(())
+    Ok(from_list_id)
 }
 
 /// Port of Unity's `CheckTaskStateOnMovingToList` (UR_TkWorkspace.cs): moving a card
@@ -751,6 +851,57 @@ mod added_datetime_tests {
         assert!(returned.ends_with("Z"));
         let stored: String = conn.query_row("SELECT added_datetime FROM card WHERE id = ?", params![id], |r| r.get(0)).unwrap();
         assert_eq!(stored, returned);
+    }
+}
+
+#[cfg(test)]
+mod workflow_routing_tests {
+    use super::*;
+
+    /// Board 1: Done (1), Doing (2), Normal Priority (3), On Hold (4), routing on.
+    fn routed_board() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(crate::schema::SCHEMA).unwrap();
+        conn.execute("INSERT INTO board (name) VALUES ('board')", []).unwrap();
+        for (position, name) in ["Done", "Doing", "Normal Priority", "On Hold"].iter().enumerate() {
+            conn.execute("INSERT INTO list (board_id, position, name) VALUES (1, ?, ?)", params![position as i64, *name]).unwrap();
+        }
+        save_board_workflow_rules(&conn, 1, true, 1, true, 2, true, 4).unwrap();
+        conn
+    }
+
+    fn state(conn: &Connection, id: i64) -> (i64, bool, bool) {
+        conn.query_row("SELECT list_id, done, doing FROM card WHERE id = ?", params![id],
+            |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0, r.get::<_, i64>(2)? != 0))).unwrap()
+    }
+
+    /// A routed move that fails must not leave the flag behind: before, "done" was
+    /// written first and a failed move left a done card in Doing for good, since a
+    /// retry saw it already done and skipped the move.
+    #[test]
+    fn a_failed_routed_move_leaves_the_card_unchanged() {
+        let mut conn = routed_board();
+        let id = add_task(&conn, 2, "in progress").unwrap();
+        conn.execute("UPDATE card SET doing = 1 WHERE id = ?", params![id]).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER block_move BEFORE UPDATE OF list_id ON card BEGIN SELECT RAISE(ABORT, 'busy'); END;",
+        ).unwrap();
+        assert!(set_card_flag(&mut conn, id, CardFlag::Done, true).is_err());
+        assert_eq!(state(&conn, id), (2, false, true));
+
+        conn.execute_batch("DROP TRIGGER block_move").unwrap();
+        set_card_flag(&mut conn, id, CardFlag::Done, true).unwrap();
+        assert_eq!(state(&conn, id), (1, true, false));
+    }
+
+    #[test]
+    fn follow_ups_from_a_routing_target_go_to_normal_priority() {
+        let conn = routed_board();
+        assert_eq!(follow_up_list_id(&conn, 2).unwrap(), 3); // Doing -> Normal Priority
+        assert_eq!(follow_up_list_id(&conn, 1).unwrap(), 3); // Done -> Normal Priority
+        assert_eq!(follow_up_list_id(&conn, 3).unwrap(), 3); // a plain list keeps them
+        save_board_workflow_rules(&conn, 1, false, 1, false, 2, false, 4).unwrap();
+        assert_eq!(follow_up_list_id(&conn, 2).unwrap(), 2); // routing off: source list
     }
 }
 
