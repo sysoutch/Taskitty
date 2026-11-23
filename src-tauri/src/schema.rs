@@ -12,7 +12,9 @@
 /// standalone `mindmap_thought` table persists the Mind map view's thoughts in
 /// the workspace database instead of an in-memory signal (card 61), and the
 /// standalone `flow_chart` table persists the Flow chart view's document in the
-/// workspace database instead of browser localStorage (card 64). Existing
+/// workspace database instead of browser localStorage (card 64), and the
+/// standalone `card_link` table stores explicit task links (Connections view,
+/// task #341). Existing
 /// workspaces get all six via the migrations in [`crate::db::AppDb::open`] —
 /// whole new tables need no migration because SCHEMA re-runs with
 /// `IF NOT EXISTS` on every open.
@@ -39,6 +41,7 @@ CREATE TABLE IF NOT EXISTS note (id INTEGER PRIMARY KEY, title TEXT, content TEX
 CREATE TABLE IF NOT EXISTS note_attachment (id INTEGER PRIMARY KEY, note_id INTEGER, attachment_id INTEGER, FOREIGN KEY(note_id) REFERENCES note(id) ON DELETE CASCADE, FOREIGN KEY(attachment_id) REFERENCES attachment(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS mindmap_thought (id INTEGER PRIMARY KEY, title TEXT, body TEXT, parent_id INTEGER, x REAL NOT NULL DEFAULT 0, y REAL NOT NULL DEFAULT 0, FOREIGN KEY(parent_id) REFERENCES mindmap_thought(id) ON DELETE SET NULL);
 CREATE TABLE IF NOT EXISTS flow_chart (id INTEGER PRIMARY KEY, title TEXT, document TEXT);
+CREATE TABLE IF NOT EXISTS card_link (id INTEGER PRIMARY KEY, from_card_id INTEGER NOT NULL, to_card_id INTEGER NOT NULL, kind TEXT NOT NULL, added_datetime TEXT, UNIQUE(from_card_id, to_card_id, kind), FOREIGN KEY(from_card_id) REFERENCES card(id) ON DELETE CASCADE, FOREIGN KEY(to_card_id) REFERENCES card(id) ON DELETE CASCADE);
 -- Workspace-owned metadata. Unlike the local registry, this travels with the database.
 CREATE TABLE IF NOT EXISTS workspace_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 

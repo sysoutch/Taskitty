@@ -2,6 +2,11 @@
 
 use chrono::{SecondsFormat, Utc};
 pub use crate::schema::SCHEMA;
+
+/// The `card_link` line of [`SCHEMA`], for PostgreSQL workspaces created before it existed.
+fn card_link_table() -> &'static str {
+    SCHEMA.lines().find(|l| l.contains("TABLE IF NOT EXISTS card_link ")).expect("card_link is in SCHEMA")
+}
 use crate::sql::{params, Connection};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -38,6 +43,8 @@ impl AppDb {
         migrate_board_color_cards_by_first_tag(&conn)?;
         migrate_mindmap_thought_layout(&conn)?;
         crate::mutate::repair_cross_board_tags(&conn)?;
+        // Links whose cards vanished without a cascade (snapshot edits by taskitty-server).
+        crate::links::remove_orphan_links(&conn)?;
         // Existing workspaces keep their saved value; new ones start at 0.1.0.
         conn.execute("INSERT INTO workspace_setting (key, value) VALUES ('version', '0.1.0') ON CONFLICT DO NOTHING", [])?;
         // The workspace description (task 283) lives in the same workspace-owned
@@ -58,6 +65,15 @@ impl AppDb {
         if !exists {
             conn.execute_batch(&crate::sql::postgres_schema(SCHEMA))
                 .map_err(|e| format!("cannot create the PostgreSQL workspace: {e}"))?;
+        } else {
+            // Tables added after a PostgreSQL workspace was created (task links, #341).
+            let has_links: bool = conn
+                .query_row("SELECT to_regclass('card_link') IS NOT NULL", [], |r| r.get(0))
+                .map_err(|e| format!("cannot read the PostgreSQL workspace: {e}"))?;
+            if !has_links {
+                conn.execute_batch(&crate::sql::postgres_schema(card_link_table()))
+                    .map_err(|e| format!("cannot add task links to the PostgreSQL workspace: {e}"))?;
+            }
         }
         for setting in ["INSERT INTO workspace_setting (key, value) VALUES ('version', '0.1.0') ON CONFLICT DO NOTHING",
             "INSERT INTO workspace_setting (key, value) VALUES ('description', '') ON CONFLICT DO NOTHING"] {

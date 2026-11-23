@@ -468,9 +468,12 @@ pub fn copy_list_into(src: &Connection, list_id: i64, dst: &Connection, target_b
         let ids = s.query_map(params![list_id], |r| r.get::<_, i64>(0))?;
         ids.collect::<Result<Vec<_>, _>>()?
     };
+    let mut card_map = std::collections::HashMap::new();
     for id in ids {
-        copy_card_into(dst, src, id, new_list_id)?;
+        card_map.insert(id, copy_card_into(dst, src, id, new_list_id)?);
     }
+    // Task links between the copied cards come along; links to cards left behind do not.
+    crate::links::copy_links_within(src, dst, &card_map)?;
     Ok(new_list_id)
 }
 
@@ -596,13 +599,16 @@ pub fn copy_board_into(src: &Connection, board_id: i64, tx: &Connection) -> Resu
     }
 
     // Cards: per source list (in order), copy each card into the mapped list.
+    let mut card_map = std::collections::HashMap::new();
     for (&old_list_id, &new_list_id) in &list_map {
         let mut s = src.prepare("SELECT id FROM card WHERE list_id = ? AND deleted = 0 ORDER BY position, rowid")?;
         let ids = s.query_map(params![old_list_id], |r| r.get::<_, i64>(0))?;
         for id in ids.collect::<Result<Vec<_>, _>>()? {
-            copy_card_into(&tx, src, id, new_list_id)?;
+            card_map.insert(id, copy_card_into(&tx, src, id, new_list_id)?);
         }
     }
+    // Task links between the copied cards come along; links leaving the board do not.
+    crate::links::copy_links_within(src, &tx, &card_map)?;
 
     // Workflow rules: remap target lists to the copied ones; disable a rule
     // whose target list no longer exists.
@@ -1074,5 +1080,79 @@ mod tests {
             })
             .unwrap();
         assert_eq!(comments, 1);
+    }
+
+    /// Links between cards that move together survive (remapped); links to a card left behind are dropped.
+    #[test]
+    fn board_copy_remaps_internal_links() {
+        use crate::links::{add_task_link, all_links, TaskLinkKind};
+        let src_db = open_db();
+        let dst_db = open_db();
+        let (board, list) = new_board_with_list(&src_db, "Src");
+        let (_other_board, other_list) = new_board_with_list(&src_db, "Other");
+        let (a, b, outside) = src_db.with_conn(|c| {
+            let a = mutate::add_task(c, list, "A").unwrap();
+            let b = mutate::add_task(c, list, "B").unwrap();
+            let outside = mutate::add_task(c, other_list, "Outside").unwrap();
+            add_task_link(c, a, b, TaskLinkKind::Blocks).unwrap();
+            add_task_link(c, b, a, TaskLinkKind::Related).unwrap();
+            add_task_link(c, a, outside, TaskLinkKind::Parent).unwrap();
+            (a, b, outside)
+        });
+        assert_eq!(src_db.with_conn(|c| crate::links::links_leaving(c, &[a, b])).unwrap(), 1);
+        let _ = outside;
+        {
+            let s = src_db.conn();
+            let mut d = dst_db.conn();
+            move_board(&s, board, &mut d).unwrap();
+        }
+        let names = |id: i64| dst_db.with_conn(|c| c.query_row("SELECT name FROM card WHERE id = ?", params![id], |r| r.get::<_, String>(0))).unwrap();
+        let links = dst_db.with_conn(|c| all_links(c)).unwrap();
+        let mut seen: Vec<(String, String, TaskLinkKind)> = links.iter().map(|(f, t, k)| (names(*f), names(*t), *k)).collect();
+        seen.sort_by_key(|(f, t, k)| (f.clone(), t.clone(), k.as_str()));
+        assert_eq!(seen, vec![("A".into(), "B".into(), TaskLinkKind::Blocks), ("A".into(), "B".into(), TaskLinkKind::Related)]);
+    }
+
+    #[test]
+    fn list_move_drops_external_links() {
+        use crate::links::{add_task_link, all_links, TaskLinkKind};
+        let src_db = open_db();
+        let dst_db = open_db();
+        let (_board, list) = new_board_with_list(&src_db, "Src");
+        let (_b2, stay_list) = new_board_with_list(&src_db, "Stay");
+        let (_db_board, dst_board) = {
+            let (b, _) = new_board_with_list(&dst_db, "Dst");
+            ((), b)
+        };
+        src_db.with_conn(|c| {
+            let a = mutate::add_task(c, list, "A").unwrap();
+            let b = mutate::add_task(c, list, "B").unwrap();
+            let stay = mutate::add_task(c, stay_list, "Stay").unwrap();
+            add_task_link(c, a, b, TaskLinkKind::Parent).unwrap();
+            add_task_link(c, stay, a, TaskLinkKind::Blocks).unwrap();
+        });
+        {
+            let s = src_db.conn();
+            let mut d = dst_db.conn();
+            move_list(&s, list, &mut d, dst_board).unwrap();
+        }
+        let dst_links = dst_db.with_conn(|c| all_links(c)).unwrap();
+        assert_eq!(dst_links.len(), 1);
+        assert_eq!(dst_links[0].2, TaskLinkKind::Parent);
+        assert!(src_db.with_conn(|c| all_links(c)).unwrap().is_empty(), "source links go with the deleted cards");
+    }
+
+    #[test]
+    fn same_workspace_list_copy_copies_internal_links() {
+        use crate::links::{add_task_link, all_links, TaskLinkKind};
+        let dbh = open_db();
+        let (board, list) = new_board_with_list(&dbh, "Src");
+        dbh.with_conn(|c| {
+            let a = mutate::add_task(c, list, "A").unwrap();
+            let b = mutate::add_task(c, list, "B").unwrap();
+            add_task_link(c, a, b, TaskLinkKind::Blocks).unwrap();
+        });
+        dbh.with_conn(|c| copy_list(c, list, Some(board))).unwrap();
+        assert_eq!(dbh.with_conn(|c| all_links(c)).unwrap().len(), 2);
     }
 }

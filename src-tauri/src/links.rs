@@ -1,0 +1,339 @@
+//! Task links (`card_link` table): storage plus the integrity rules every entry
+//! point shares (desktop IPC, browser server, local API, CLI and MCP all call
+//! these functions, so an agent cannot store a link the editor would refuse).
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use crate::db::now_utc;
+use crate::sql::{params, Connection};
+pub use taskitty_model::{TaskLink, TaskLinkKind};
+
+/// The card is live: not soft-deleted, and neither is its list or board.
+const LIVE_CARD: &str = "SELECT c.id FROM card c JOIN list l ON l.id = c.list_id JOIN board b ON b.id = l.board_id \
+     WHERE c.id = ? AND c.deleted = 0 AND l.deleted = 0 AND b.deleted = 0";
+
+fn card_is_live(conn: &Connection, card_id: i64) -> Result<bool, String> {
+    let mut st = conn.prepare(LIVE_CARD).map_err(|e| e.to_string())?;
+    let found = st.query_map(params![card_id], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())?.next().is_some();
+    Ok(found)
+}
+
+/// Every link between live cards, as `(from, to, kind)`. Rows with an unknown
+/// kind (written by a newer app) are skipped rather than failing the graph.
+pub fn all_links(conn: &Connection) -> Result<Vec<(i64, i64, TaskLinkKind)>, rusqlite::Error> {
+    let mut st = conn.prepare(
+        "SELECT k.from_card_id, k.to_card_id, k.kind FROM card_link k \
+         JOIN card a ON a.id = k.from_card_id JOIN card b ON b.id = k.to_card_id \
+         WHERE a.deleted = 0 AND b.deleted = 0 ORDER BY k.id",
+    )?;
+    let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (from, to, kind) = row?;
+        if let Some(kind) = TaskLinkKind::parse(&kind) {
+            out.push((from, to, kind));
+        }
+    }
+    Ok(out)
+}
+
+/// The links of one task, seen from that task (see [`TaskLink`]).
+pub fn list_task_links(conn: &Connection, card_id: i64) -> Result<Vec<TaskLink>, String> {
+    let mut st = conn
+        .prepare(
+            "SELECT k.id, k.from_card_id, k.to_card_id, k.kind, k.added_datetime, o.id, o.name, o.done \
+             FROM card_link k JOIN card o ON o.id = CASE WHEN k.from_card_id = ? THEN k.to_card_id ELSE k.from_card_id END \
+             JOIN card s ON s.id = ? \
+             WHERE (k.from_card_id = ? OR k.to_card_id = ?) AND o.deleted = 0 AND s.deleted = 0 ORDER BY k.id",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = st
+        .query_map(params![card_id, card_id, card_id, card_id], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, Option<String>>(6)?,
+                r.get::<_, Option<bool>>(7)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, from, to, kind, added, other_id, other_name, other_done) = row.map_err(|e| e.to_string())?;
+        let Some(kind) = TaskLinkKind::parse(&kind) else { continue };
+        out.push(TaskLink {
+            id,
+            from_card_id: from,
+            to_card_id: to,
+            kind,
+            added_datetime: added,
+            other_id,
+            other_name: other_name.unwrap_or_default(),
+            other_done: other_done.unwrap_or(false),
+            outgoing: from == card_id,
+        });
+    }
+    Ok(out)
+}
+
+/// Whether `start` reaches `goal` following `kind` links forward (from → to).
+fn reaches(conn: &Connection, start: i64, goal: i64, kind: TaskLinkKind) -> Result<bool, String> {
+    let mut st = conn.prepare("SELECT to_card_id FROM card_link WHERE from_card_id = ? AND kind = ?").map_err(|e| e.to_string())?;
+    let mut seen = HashSet::from([start]);
+    let mut queue = VecDeque::from([start]);
+    while let Some(node) = queue.pop_front() {
+        if node == goal {
+            return Ok(true);
+        }
+        let next = st
+            .query_map(params![node, kind.as_str()], |r| r.get::<_, i64>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        for n in next {
+            if seen.insert(n) {
+                queue.push_back(n);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Adds a link after checking every rule; returns the new link id. Errors are
+/// plain sentences meant to be shown to the user or returned to an agent.
+pub fn add_task_link(conn: &Connection, from: i64, to: i64, kind: TaskLinkKind) -> Result<i64, String> {
+    if from == to {
+        return Err("a task cannot link to itself".into());
+    }
+    for id in [from, to] {
+        if !card_is_live(conn, id)? {
+            return Err(format!("task #{id} does not exist"));
+        }
+    }
+    // `related` has no direction: one row per pair, smaller id first.
+    let (from, to) = if kind == TaskLinkKind::Related { (from.min(to), from.max(to)) } else { (from, to) };
+    let exists: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM card_link WHERE from_card_id = ? AND to_card_id = ? AND kind = ?",
+            params![from, to, kind.as_str()],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if exists > 0 {
+        return Err("that link already exists".into());
+    }
+    if kind == TaskLinkKind::Parent {
+        let mut st = conn
+            .prepare("SELECT from_card_id FROM card_link WHERE to_card_id = ? AND kind = 'parent'")
+            .map_err(|e| e.to_string())?;
+        let parent = st.query_map(params![to], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())?.next();
+        if let Some(parent) = parent {
+            let parent = parent.map_err(|e| e.to_string())?;
+            return Err(format!("task #{to} already has a parent (#{parent})"));
+        }
+    }
+    if matches!(kind, TaskLinkKind::Parent | TaskLinkKind::Blocks) && reaches(conn, to, from, kind)? {
+        return Err("that link would create a loop".into());
+    }
+    conn.execute(
+        "INSERT INTO card_link (from_card_id, to_card_id, kind, added_datetime) VALUES (?, ?, ?, ?)",
+        params![from, to, kind.as_str(), now_utc()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn remove_task_link(conn: &Connection, link_id: i64) -> Result<(), String> {
+    let removed = conn.execute("DELETE FROM card_link WHERE id = ?", params![link_id]).map_err(|e| e.to_string())?;
+    if removed == 0 {
+        return Err(format!("link {link_id} does not exist"));
+    }
+    Ok(())
+}
+
+/// Deletes links whose cards no longer exist. Cascades handle normal deletes;
+/// this catches snapshots edited without foreign keys (e.g. by taskitty-server).
+pub fn remove_orphan_links(conn: &Connection) -> Result<usize, rusqlite::Error> {
+    conn.execute(
+        "DELETE FROM card_link WHERE from_card_id NOT IN (SELECT id FROM card) OR to_card_id NOT IN (SELECT id FROM card)",
+        [],
+    )
+}
+
+/// Copies the links among a copied set of cards (`map`: source id → new id) into
+/// `dst`. Returns how many links touching the set were dropped because their
+/// other end stayed behind.
+pub fn copy_links_within(src: &Connection, dst: &Connection, map: &HashMap<i64, i64>) -> Result<usize, rusqlite::Error> {
+    let mut dropped = 0;
+    for (from, to, kind) in all_links(src)? {
+        match (map.get(&from), map.get(&to)) {
+            (Some(&new_from), Some(&new_to)) => {
+                let (a, b) = if kind == TaskLinkKind::Related { (new_from.min(new_to), new_from.max(new_to)) } else { (new_from, new_to) };
+                dst.execute(
+                    "INSERT INTO card_link (from_card_id, to_card_id, kind, added_datetime) VALUES (?, ?, ?, ?)",
+                    params![a, b, kind.as_str(), now_utc()],
+                )?;
+            }
+            (Some(_), None) | (None, Some(_)) => dropped += 1,
+            (None, None) => {}
+        }
+    }
+    Ok(dropped)
+}
+
+/// How many links connect `card_ids` to cards outside that set (they are lost
+/// when the set moves to another workspace).
+pub fn links_leaving(conn: &Connection, card_ids: &[i64]) -> Result<usize, rusqlite::Error> {
+    let set: HashSet<i64> = card_ids.iter().copied().collect();
+    Ok(all_links(conn)?.into_iter().filter(|(a, b, _)| set.contains(a) != set.contains(b)).count())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::AppDb;
+    use crate::mutate;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_path() -> std::path::PathBuf {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("taskitty-links-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("links.sqlite")
+    }
+
+    /// A workspace with one board, one list and `count` cards; returns the db and card ids.
+    fn seeded(count: usize) -> (AppDb, Vec<i64>) {
+        let db = AppDb::open(&temp_path()).unwrap();
+        let ids = db.with_conn(|c| {
+            let board = mutate::create_board(c, "B", None).unwrap();
+            let list = mutate::add_list(c, board, "L").unwrap();
+            (0..count).map(|i| mutate::add_task(c, list, &format!("Task {i}")).unwrap()).collect::<Vec<_>>()
+        });
+        (db, ids)
+    }
+
+    #[test]
+    fn link_rules_refuse_self() {
+        let (db, t) = seeded(1);
+        let err = db.with_conn(|c| add_task_link(c, t[0], t[0], TaskLinkKind::Blocks)).unwrap_err();
+        assert_eq!(err, "a task cannot link to itself");
+    }
+
+    #[test]
+    fn link_rules_refuse_missing_card() {
+        let (db, t) = seeded(1);
+        let err = db.with_conn(|c| add_task_link(c, t[0], 9999, TaskLinkKind::Related)).unwrap_err();
+        assert_eq!(err, "task #9999 does not exist");
+    }
+
+    #[test]
+    fn link_rules_single_parent() {
+        let (db, t) = seeded(3);
+        db.with_conn(|c| add_task_link(c, t[0], t[2], TaskLinkKind::Parent)).unwrap();
+        let err = db.with_conn(|c| add_task_link(c, t[1], t[2], TaskLinkKind::Parent)).unwrap_err();
+        assert_eq!(err, format!("task #{} already has a parent (#{})", t[2], t[0]));
+    }
+
+    #[test]
+    fn link_rules_parent_cycle() {
+        let (db, t) = seeded(3);
+        db.with_conn(|c| add_task_link(c, t[0], t[1], TaskLinkKind::Parent)).unwrap();
+        db.with_conn(|c| add_task_link(c, t[1], t[2], TaskLinkKind::Parent)).unwrap();
+        let err = db.with_conn(|c| add_task_link(c, t[2], t[0], TaskLinkKind::Parent)).unwrap_err();
+        assert_eq!(err, "that link would create a loop");
+    }
+
+    #[test]
+    fn link_rules_blocks_cycle() {
+        let (db, t) = seeded(2);
+        db.with_conn(|c| add_task_link(c, t[0], t[1], TaskLinkKind::Blocks)).unwrap();
+        let err = db.with_conn(|c| add_task_link(c, t[1], t[0], TaskLinkKind::Blocks)).unwrap_err();
+        assert_eq!(err, "that link would create a loop");
+    }
+
+    #[test]
+    fn link_rules_related_is_symmetric() {
+        let (db, t) = seeded(2);
+        db.with_conn(|c| add_task_link(c, t[1], t[0], TaskLinkKind::Related)).unwrap();
+        let err = db.with_conn(|c| add_task_link(c, t[0], t[1], TaskLinkKind::Related)).unwrap_err();
+        assert_eq!(err, "that link already exists");
+        let (from, to): (i64, i64) = db
+            .with_conn(|c| c.query_row("SELECT from_card_id, to_card_id FROM card_link", [], |r| Ok((r.get(0)?, r.get(1)?))))
+            .unwrap();
+        assert_eq!((from, to), (t[0].min(t[1]), t[0].max(t[1])));
+    }
+
+    #[test]
+    fn link_rules_duplicate() {
+        let (db, t) = seeded(2);
+        db.with_conn(|c| add_task_link(c, t[0], t[1], TaskLinkKind::Blocks)).unwrap();
+        let err = db.with_conn(|c| add_task_link(c, t[0], t[1], TaskLinkKind::Blocks)).unwrap_err();
+        assert_eq!(err, "that link already exists");
+    }
+
+    #[test]
+    fn links_cascade_on_card_delete() {
+        let (db, t) = seeded(2);
+        db.with_conn(|c| add_task_link(c, t[0], t[1], TaskLinkKind::Blocks)).unwrap();
+        db.with_conn(|c| mutate::delete_task(c, t[1])).unwrap();
+        assert!(db.with_conn(|c| list_task_links(c, t[0])).unwrap().is_empty());
+        let rows: i64 = db.with_conn(|c| c.query_row("SELECT COUNT(*) FROM card_link", [], |r| r.get(0))).unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    #[test]
+    fn orphan_links_removed_on_open() {
+        let path = temp_path();
+        let db = AppDb::open(&path).unwrap();
+        db.with_conn(|c| {
+            c.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
+            c.execute("INSERT INTO card_link (from_card_id, to_card_id, kind) VALUES (500, 501, 'blocks')", []).unwrap();
+        });
+        drop(db);
+        let db = AppDb::open(&path).unwrap();
+        let rows: i64 = db.with_conn(|c| c.query_row("SELECT COUNT(*) FROM card_link", [], |r| r.get(0))).unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    #[test]
+    fn list_links_both_directions() {
+        let (db, t) = seeded(2);
+        let id = db.with_conn(|c| add_task_link(c, t[0], t[1], TaskLinkKind::Blocks)).unwrap();
+        let from_side = db.with_conn(|c| list_task_links(c, t[0])).unwrap();
+        let to_side = db.with_conn(|c| list_task_links(c, t[1])).unwrap();
+        assert_eq!(from_side.len(), 1);
+        assert_eq!(from_side[0].id, id);
+        assert!(from_side[0].outgoing);
+        assert_eq!(from_side[0].other_id, t[1]);
+        assert_eq!(from_side[0].other_name, "Task 1");
+        assert!(!to_side[0].outgoing);
+        assert_eq!(to_side[0].other_id, t[0]);
+    }
+
+    #[test]
+    fn soft_deleted_cards_hidden_from_links() {
+        let (db, t) = seeded(2);
+        db.with_conn(|c| add_task_link(c, t[0], t[1], TaskLinkKind::Related)).unwrap();
+        db.with_conn(|c| c.execute("UPDATE card SET deleted = 1 WHERE id = ?", [t[1]])).unwrap();
+        assert!(db.with_conn(|c| list_task_links(c, t[0])).unwrap().is_empty());
+        assert!(db.with_conn(|c| all_links(c)).unwrap().is_empty());
+        let err = db.with_conn(|c| add_task_link(c, t[0], t[1], TaskLinkKind::Blocks)).unwrap_err();
+        assert_eq!(err, format!("task #{} does not exist", t[1]));
+    }
+
+    #[test]
+    fn remove_link_deletes_the_row() {
+        let (db, t) = seeded(2);
+        let id = db.with_conn(|c| add_task_link(c, t[0], t[1], TaskLinkKind::Blocks)).unwrap();
+        db.with_conn(|c| remove_task_link(c, id)).unwrap();
+        assert!(db.with_conn(|c| all_links(c)).unwrap().is_empty());
+        assert_eq!(db.with_conn(|c| remove_task_link(c, id)).unwrap_err(), format!("link {id} does not exist"));
+    }
+}

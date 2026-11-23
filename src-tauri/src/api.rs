@@ -887,12 +887,13 @@ async fn move_task_api(headers: HeaderMap, State(state): State<ApiState>, Path(i
             .map_err(|_| ApiError::not_found("task not found"))?;
         dst_db.with_conn(|c| c.query_row("SELECT id FROM list WHERE id = ? AND deleted = 0", [req.list_id], |r| r.get::<_, i64>(0)))
             .map_err(|_| ApiError::not_found(format!("list {} not found in target workspace", req.list_id)))?;
+        let links_dropped = src_db.with_conn(|c| crate::links::links_leaving(c, &[id]))?;
         let new_id = {
             let s = src_db.conn();
             let mut d = dst_db.conn();
             xworkspace::move_task(&s, id, &mut d, req.list_id).map_err(ApiError::from)
         }?;
-        return Ok(Json(json!({ "id": new_id, "listId": req.list_id, "workspace": dst_path })));
+        return Ok(Json(json!({ "id": new_id, "listId": req.list_id, "workspace": dst_path, "links_dropped": links_dropped })));
     }
     let db = db_for(req.workspace.as_deref())?;
     let stamps = db.with_conn(|conn| {
@@ -925,12 +926,13 @@ async fn move_list_api(headers: HeaderMap, State(state): State<ApiState>, Path(i
             .map_err(|_| ApiError::not_found(format!("list {id} not found")))?;
         dst_db.with_conn(|c| c.query_row("SELECT id FROM board WHERE id = ? AND deleted = 0", [req.board_id], |r| r.get::<_, i64>(0)))
             .map_err(|_| ApiError::not_found(format!("board {} not found in target workspace", req.board_id)))?;
+        let links_dropped = src_db.with_conn(|c| links_leaving_scope(c, "SELECT id FROM card WHERE list_id = ? AND deleted = 0", id))?;
         let new_list = {
             let s = src_db.conn();
             let mut d = dst_db.conn();
             xworkspace::move_list(&s, id, &mut d, req.board_id).map_err(ApiError::from)
         }?;
-        return Ok(Json(json!({ "id": new_list, "boardId": req.board_id, "workspace": dst_path })));
+        return Ok(Json(json!({ "id": new_list, "boardId": req.board_id, "workspace": dst_path, "links_dropped": links_dropped })));
     }
     let db = db_for(req.workspace.as_deref())?;
     db.with_conn(|conn| {
@@ -951,12 +953,22 @@ async fn move_board_api(headers: HeaderMap, State(state): State<ApiState>, Path(
     let (src_db, dst_db, dst_path) = xws_pair(req.workspace.as_deref(), dst_raw)?;
     src_db.with_conn(|c| c.query_row("SELECT id FROM board WHERE id = ? AND deleted = 0", [id], |r| r.get::<_, i64>(0)))
         .map_err(|_| ApiError::not_found(format!("board {id} not found")))?;
+    let links_dropped = src_db.with_conn(|c| links_leaving_scope(c,
+        "SELECT c.id FROM card c JOIN list l ON l.id = c.list_id WHERE l.board_id = ? AND c.deleted = 0 AND l.deleted = 0", id))?;
     let new_board = {
         let s = src_db.conn();
         let mut d = dst_db.conn();
         xworkspace::move_board(&s, id, &mut d).map_err(ApiError::from)
     }?;
-    Ok(Json(json!({ "id": new_board, "workspace": dst_path })))
+    Ok(Json(json!({ "id": new_board, "workspace": dst_path, "links_dropped": links_dropped })))
+}
+
+/// Task links that a cross-workspace move loses: those from the cards `cards_sql`
+/// selects (one `?` bound to `scope_id`) to cards that stay behind.
+fn links_leaving_scope(conn: &crate::sql::Connection, cards_sql: &str, scope_id: i64) -> Result<usize, rusqlite::Error> {
+    let mut st = conn.prepare(cards_sql)?;
+    let ids = st.query_map([scope_id], |r| r.get::<_, i64>(0))?.collect::<Result<Vec<_>, _>>()?;
+    crate::links::links_leaving(conn, &ids)
 }
 
 /// Single-task read: the full task object plus its list name and board id, so
@@ -1021,7 +1033,10 @@ async fn save_reflections(headers: HeaderMap, State(state): State<ApiState>, Pat
         let mut todo_task_ids: Vec<i64> = vec![];
         if let Some(todos) = filled.iter().find(|(title, _)| *title == "Todos").map(|(_, text)| (*text).to_string()) {
             for title in taskitty_model::parse_todo_lines(&todos) {
-                todo_task_ids.push(mutate::add_task_with_author(conn, follow_up_list, &title, req.author_id)?);
+                let new_id = mutate::add_task_with_author(conn, follow_up_list, &title, req.author_id)?;
+                // Every task a reflection creates remembers where it came from (Connections view).
+                crate::links::add_task_link(conn, new_id, id, taskitty_model::TaskLinkKind::FollowUp).map_err(ApiError::bad)?;
+                todo_task_ids.push(new_id);
             }
         }
         // Optional follow-up card in the same list; its description carries Todos (or Other).
@@ -1029,6 +1044,7 @@ async fn save_reflections(headers: HeaderMap, State(state): State<ApiState>, Pat
         if req.create_follow_up_task.unwrap_or(false) {
             let name = format!("Follow-up: {}", task.name);
             let new_id = mutate::add_task_with_author(conn, follow_up_list, &name, req.author_id)?;
+            crate::links::add_task_link(conn, new_id, id, taskitty_model::TaskLinkKind::FollowUp).map_err(ApiError::bad)?;
             let description = filled.iter().find(|(title, _)| *title == "Todos")
                 .or_else(|| filled.iter().find(|(title, _)| *title == "Other"))
                 .map(|(_, text)| (*text).to_string());
@@ -3257,6 +3273,9 @@ mod tests {
         assert_eq!(follow_ups.len(), 3);
         for id in follow_ups {
             assert_eq!(card(id), (list["Normal Priority"], false, false, false), "follow-up {id} must not land in Doing");
+            let links = db.with_conn(|c| crate::links::list_task_links(c, id)).unwrap();
+            assert!(links.iter().any(|l| l.kind == taskitty_model::TaskLinkKind::FollowUp && l.outgoing && l.to_card_id == task),
+                "follow-up {id} must link back to {task}: {links:?}");
         }
         let (s, d) = call(&client, &token, &base, patch.clone(), &format!("/v1/tasks/{task}"), json!({ "done": true })).await;
         assert_eq!(s, 200);

@@ -15,6 +15,7 @@ pub mod pg_workspace;
 pub mod sql;
 pub mod exports;
 pub mod mutate;
+pub mod links;
 pub mod llm;
 pub mod online_workspace;
 pub mod query;

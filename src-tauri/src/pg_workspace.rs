@@ -20,7 +20,7 @@ const KEYRING_SERVICE: &str = "Taskitty PostgreSQL";
 const COPY_ORDER: &[&str] = &[
     "board", "list", "member", "milestonecategory", "milestone", "attachment", "card", "card_attachment",
     "card_milestone", "card_member", "board_member", "importedtask", "tag", "card_tag", "checklist", "todo",
-    "comment", "comment_attachment", "note", "note_attachment", "mindmap_thought", "flow_chart", "workspace_setting",
+    "comment", "comment_attachment", "note", "note_attachment", "mindmap_thought", "flow_chart", "card_link", "workspace_setting",
 ];
 
 /// What a copy moved, for the user and the workspace log.
