@@ -22,6 +22,20 @@ fn source_file(key: &str) -> String {
     format!("taskitty://{}", key.replacen(':', "/", 1))
 }
 
+/// Which relation names a merged link: explicit links before references,
+/// task-to-task before hub membership.
+const RELATION_PRIORITY: [EdgeKind; 9] = [
+    EdgeKind::Blocks,
+    EdgeKind::Parent,
+    EdgeKind::FollowUp,
+    EdgeKind::Related,
+    EdgeKind::Ref,
+    EdgeKind::Milestone,
+    EdgeKind::Tag,
+    EdgeKind::Member,
+    EdgeKind::Board,
+];
+
 /// Graphify relation name of an edge kind.
 pub fn relation(kind: EdgeKind) -> &'static str {
     match kind {
@@ -58,17 +72,29 @@ pub fn to_graphify(graph: &ConnectionGraph, version: &str) -> Value {
             })
         })
         .collect();
-    let links: Vec<Value> = graph
-        .edges
-        .iter()
-        .map(|e| {
+    // Graphify loads a DiGraph, which keeps one edge per (source, target):
+    // merge same-pair edges, strongest relation first, all of them in `relations`.
+    let mut grouped: Vec<((&str, &str), Vec<EdgeKind>)> = Vec::new();
+    for e in &graph.edges {
+        let pair = (e.from.as_str(), e.to.as_str());
+        match grouped.iter_mut().find(|(p, _)| *p == pair) {
+            Some((_, kinds)) => kinds.push(e.kind),
+            None => grouped.push((pair, vec![e.kind])),
+        }
+    }
+    let links: Vec<Value> = grouped
+        .into_iter()
+        .map(|((from, to), mut kinds)| {
+            kinds.sort_by_key(|k| RELATION_PRIORITY.iter().position(|p| p == k));
+            kinds.dedup();
             json!({
-                "source": e.from,
-                "target": e.to,
-                "relation": relation(e.kind),
+                "source": from,
+                "target": to,
+                "relation": relation(kinds[0]),
+                "relations": kinds.iter().map(|k| relation(*k)).collect::<Vec<_>>(),
                 "confidence": CONFIDENCE,
                 "confidence_score": CONFIDENCE_SCORE,
-                "source_file": source_file(&e.from),
+                "source_file": source_file(from),
             })
         })
         .collect();
@@ -196,14 +222,32 @@ mod tests {
         assert_eq!(doc["nodes"][3]["community"], Value::Null);
     }
 
+    /// A DiGraph keeps one edge per (source, target): same-pair edges must be
+    /// merged into one link, or NetworkX/Graphify silently drops all but one.
+    #[test]
+    fn graphify_merges_same_pair_edges_without_losing_relations() {
+        let mut g = sample();
+        g.edges = vec![edge("task:1", "task:2", EdgeKind::Ref), edge("task:1", "task:2", EdgeKind::Blocks), edge("task:2", "task:1", EdgeKind::FollowUp)];
+        let doc = to_graphify(&g, "0.1.0");
+        let links = doc["links"].as_array().unwrap();
+        assert_eq!(links.len(), 2, "one link per direction: {links:?}");
+        let forward = links.iter().find(|l| l["source"] == "task:1").unwrap();
+        assert_eq!(forward["relation"], "blocks", "the strongest relation leads");
+        assert_eq!(forward["relations"], serde_json::json!(["blocks", "references"]));
+        let back = links.iter().find(|l| l["source"] == "task:2").unwrap();
+        assert_eq!(back["relations"], serde_json::json!(["follow_up_of"]));
+        let pairs: HashSet<(String, String)> = links.iter().map(|l| (l["source"].as_str().unwrap().to_string(), l["target"].as_str().unwrap().to_string())).collect();
+        assert_eq!(pairs.len(), links.len(), "no duplicate (source, target) pairs");
+    }
+
     #[test]
     fn graphify_relation_names() {
         let doc = to_graphify(&sample(), "0.1.0");
-        let relations: Vec<&str> = doc["links"].as_array().unwrap().iter().map(|l| l["relation"].as_str().unwrap()).collect();
-        assert_eq!(
-            relations,
-            vec!["references", "blocks", "related_to", "parent_of", "follow_up_of", "tagged", "in_milestone", "assigned_to", "on_board"]
-        );
+        let mut relations: Vec<&str> = doc["links"].as_array().unwrap().iter().flat_map(|l| l["relations"].as_array().unwrap().iter().map(|r| r.as_str().unwrap())).collect();
+        relations.sort();
+        let mut expected = vec!["references", "blocks", "related_to", "parent_of", "follow_up_of", "tagged", "in_milestone", "assigned_to", "on_board"];
+        expected.sort();
+        assert_eq!(relations, expected);
         let first = &doc["links"][0];
         assert_eq!(first["confidence"], "EXTRACTED");
         assert_eq!(first["confidence_score"], 1.0);

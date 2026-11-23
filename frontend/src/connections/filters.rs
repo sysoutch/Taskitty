@@ -44,6 +44,15 @@ pub fn toggle_kind(filter: &mut GraphFilter, kind: NodeKind) {
     }
 }
 
+/// Tags offered in the sidebar: every live tag of the shown boards (all
+/// boards when none is picked), by name. Read from the tag table, not the
+/// capped graph, so tags on less-connected tasks stay selectable.
+pub fn tag_options(tags: &[taskitty_model::Tag], board_ids: &[i64]) -> Vec<taskitty_model::Tag> {
+    let mut out: Vec<taskitty_model::Tag> = tags.iter().filter(|t| board_ids.is_empty() || board_ids.contains(&t.board_id)).cloned().collect();
+    out.sort_by_key(|t| (t.name.to_lowercase(), t.id));
+    out
+}
+
 pub fn toggle_id(ids: &mut Vec<i64>, id: i64) {
     if let Some(i) = ids.iter().position(|x| *x == id) {
         ids.remove(i);
@@ -100,14 +109,14 @@ pub fn sidebar(m: AppModel) -> impl IntoView {
                         return view! { <p class="muted cx-side-empty">"No tags on these boards."</p> }.into_any();
                     }
                     tags.into_iter().map(|t| {
-                        let id = t.ref_id;
+                        let id = t.id;
                         let color = t.color.clone().unwrap_or_else(|| "var(--muted)".into());
                         view! {
                             <button type="button" class="chip" style=format!("--chip-color:{color}")
                                 class:active=move || m.connections_filter.with(|f| f.tag_ids.contains(&id))
                                 aria-pressed=move || m.connections_filter.with(|f| f.tag_ids.contains(&id)).to_string()
                                 on:click=move |_| m.connections_filter.update(|f| toggle_id(&mut f.tag_ids, id))>
-                                <span class="chip-dot"></span>{t.label.clone()}
+                                <span class="chip-dot"></span>{t.name.clone()}
                             </button>
                         }
                     }).collect_view().into_any()
@@ -180,6 +189,18 @@ mod tests {
         assert!(f.includes(NodeKind::Member));
         toggle_kind(&mut f, NodeKind::Task);
         assert!(f.includes(NodeKind::Task), "tasks cannot be hidden");
+    }
+
+    fn tag(id: i64, board: i64, name: &str) -> taskitty_model::Tag {
+        taskitty_model::Tag { id, board_id: board, name: name.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn tag_options_cover_every_tag_of_the_shown_boards_sorted() {
+        let tags = vec![tag(1, 1, "ui"), tag(2, 2, "Web"), tag(3, 1, "Bug"), tag(4, 3, "Other")];
+        let names = |o: Vec<taskitty_model::Tag>| o.into_iter().map(|t| t.name).collect::<Vec<_>>();
+        assert_eq!(names(tag_options(&tags, &[1, 2])), vec!["Bug", "ui", "Web"]);
+        assert_eq!(names(tag_options(&tags, &[])), vec!["Bug", "Other", "ui", "Web"], "no board filter = all boards");
     }
 
     #[test]

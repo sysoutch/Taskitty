@@ -95,8 +95,7 @@ async fn load(cx: Cx, filter: GraphFilter) {
     cx.generation.set_value(generation);
     cx.loading.set(true);
     let graph = crate::ipc::load_connection_graph(&filter).await;
-    let tag_filter = GraphFilter { board_ids: filter.board_ids.clone(), node_kinds: vec![NodeKind::Task, NodeKind::Tag], ..Default::default() };
-    let tags = crate::ipc::load_connection_graph(&tag_filter).await;
+    let tags = crate::ipc::list_all_tags().await;
     if cx.generation.get_value() != generation {
         return;
     }
@@ -123,9 +122,7 @@ async fn load(cx: Cx, filter: GraphFilter) {
         }
     }
     if let Ok(tags) = tags {
-        let mut options: Vec<GraphNode> = tags.nodes.into_iter().filter(|n| n.kind == NodeKind::Tag).collect();
-        options.sort_by_key(|n| n.label.to_lowercase());
-        cx.m.connections_tags.set(options);
+        cx.m.connections_tags.set(filters::tag_options(&tags, &filter.board_ids));
     }
 }
 

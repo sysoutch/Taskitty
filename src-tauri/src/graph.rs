@@ -278,37 +278,72 @@ pub fn build_graph(conn: &Connection, filter: &GraphFilter) -> Result<Connection
     Ok(ConnectionGraph { nodes, edges, truncated, total_tasks: total_tasks as u32 })
 }
 
+/// One live card's `(name, done)`; `None` when it is missing, soft-deleted, or
+/// its list or board is.
+fn live_card(conn: &Connection, id: i64) -> Result<Option<(String, bool)>, rusqlite::Error> {
+    let mut st = conn.prepare(
+        "SELECT c.name, c.done FROM card c JOIN list l ON l.id = c.list_id JOIN board b ON b.id = l.board_id          WHERE c.id = ? AND c.deleted = 0 AND l.deleted = 0 AND b.deleted = 0",
+    )?;
+    let mut rows = st.query_map([id], |r| Ok((r.get::<_, Option<String>>(0)?.unwrap_or_default(), r.get::<_, Option<bool>>(1)?.unwrap_or(false))))?;
+    rows.next().transpose()
+}
+
 /// Which live tasks `card_id` references and which reference it (descriptions
-/// and comments), for the task editor's Links card.
+/// and comments), for the task editor's Links card. Runs on every editor open,
+/// so it reads only this task's own texts plus rows whose text contains
+/// `#tk:task:<id>` (an SQL pre-filter, any letter case); the shared parser
+/// then confirms each hit, so `#tk:task:<id>0` or `<id>x` never count.
 pub fn task_mentions(conn: &Connection, card_id: i64) -> Result<TaskMentions, rusqlite::Error> {
-    let cards = load_cards(conn)?;
-    let by_id: HashMap<i64, &CardRow> = cards.iter().map(|c| (c.id, c)).collect();
-    let mut texts: Vec<(i64, String)> = cards.iter().filter_map(|c| c.description.clone().map(|d| (c.id, d))).collect();
-    let mut st = conn.prepare("SELECT card_id, message FROM comment ORDER BY id")?;
-    for row in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))? {
-        if let (card, Some(message)) = row? {
-            texts.push((card, message));
+    let mut out = TaskMentions::default();
+    let as_ref = |id: i64, (name, done): (String, bool)| MentionRef { id, name, done };
+
+    // Mentions: references written in this task's description and comments.
+    let mut own: Vec<String> = Vec::new();
+    {
+        let mut st = conn.prepare("SELECT description FROM card WHERE id = ?")?;
+        for row in st.query_map([card_id], |r| r.get::<_, Option<String>>(0))? {
+            own.extend(row?);
+        }
+        let mut st = conn.prepare("SELECT message FROM comment WHERE card_id = ? ORDER BY id")?;
+        for row in st.query_map([card_id], |r| r.get::<_, Option<String>>(0))? {
+            own.extend(row?);
         }
     }
-    let as_ref = |c: &CardRow| MentionRef { id: c.id, name: c.name.clone(), done: c.state == TaskState::Done };
-    let mut out = TaskMentions::default();
-    for (writer, text) in texts {
-        for target in task_refs(&text) {
-            if writer == card_id && target != card_id {
-                if let Some(c) = by_id.get(&target) {
-                    if !out.mentions.iter().any(|m| m.id == target) {
-                        out.mentions.push(as_ref(c));
-                    }
-                }
-            } else if target == card_id && writer != card_id {
-                if let Some(c) = by_id.get(&writer) {
-                    if !out.mentioned_in.iter().any(|m| m.id == writer) {
-                        out.mentioned_in.push(as_ref(c));
-                    }
+    for text in &own {
+        for target in task_refs(text) {
+            if target != card_id && !out.mentions.iter().any(|m| m.id == target) {
+                if let Some(card) = live_card(conn, target)? {
+                    out.mentions.push(as_ref(target, card));
                 }
             }
         }
     }
+
+    // Mentioned in: other tasks whose description or comments reference this one.
+    let pattern = format!("%#tk:task:{card_id}%");
+    let mut writers: Vec<(i64, String)> = Vec::new();
+    {
+        let mut st = conn.prepare("SELECT id, description FROM card WHERE lower(description) LIKE ? ORDER BY id")?;
+        for row in st.query_map(crate::sql::params![pattern.clone()], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))? {
+            if let (id, Some(text)) = row? {
+                writers.push((id, text));
+            }
+        }
+        let mut st = conn.prepare("SELECT card_id, message FROM comment WHERE lower(message) LIKE ? ORDER BY id")?;
+        for row in st.query_map(crate::sql::params![pattern], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))? {
+            if let (id, Some(text)) = row? {
+                writers.push((id, text));
+            }
+        }
+    }
+    for (writer, text) in writers {
+        if writer != card_id && !out.mentioned_in.iter().any(|m| m.id == writer) && task_refs(&text).contains(&card_id) {
+            if let Some(card) = live_card(conn, writer)? {
+                out.mentioned_in.push(as_ref(writer, card));
+            }
+        }
+    }
+    out.mentioned_in.sort_by_key(|m| m.id);
     Ok(out)
 }
 
@@ -573,5 +608,22 @@ mod tests {
         assert_eq!(ids, vec![t[0], t[1], t[2]], "the unlinked task is left out");
         assert!(g.nodes.iter().any(|n| n.kind == NodeKind::Board), "hubs of kept tasks stay");
         assert_eq!(g.total_tasks, 3);
+    }
+
+    /// Pins what the SQL pre-filter in `task_mentions` must keep: any letter
+    /// case, comments as well as descriptions, and no prefix matches.
+    #[test]
+    fn task_mentions_case_insensitive_and_exact_ids() {
+        let db = open();
+        let s = seed(&db, 4);
+        let (a, b, c, d) = (s.tasks[0], s.tasks[1], s.tasks[2], s.tasks[3]);
+        db.with_conn(|conn| {
+            mutate::add_comment(conn, b, &format!("see #TK:Task:{a}")).unwrap();
+            conn.execute("UPDATE card SET description = ? WHERE id = ?", crate::sql::params![format!("#tk:task:{a}0 and #tk:task:{a}x"), c]).unwrap();
+            mutate::add_comment(conn, a, &format!("depends on #tk:TASK:{d}")).unwrap();
+        });
+        let m = db.with_conn(|conn| task_mentions(conn, a)).unwrap();
+        assert_eq!(m.mentioned_in.iter().map(|r| r.id).collect::<Vec<_>>(), vec![b]);
+        assert_eq!(m.mentions.iter().map(|r| r.id).collect::<Vec<_>>(), vec![d]);
     }
 }

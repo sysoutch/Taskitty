@@ -139,11 +139,32 @@ pub fn add_task_link(conn: &Connection, from: i64, to: i64, kind: TaskLinkKind) 
     if matches!(kind, TaskLinkKind::Parent | TaskLinkKind::Blocks) && reaches(conn, to, from, kind)? {
         return Err("that link would create a loop".into());
     }
-    conn.execute(
+    let inserted = conn.execute(
         "INSERT INTO card_link (from_card_id, to_card_id, kind, added_datetime) VALUES (?, ?, ?, ?)",
         params![from, to, kind.as_str(), now_utc()],
-    )
-    .map_err(|e| e.to_string())?;
+    );
+    if let Err(error) = inserted {
+        // Another writer got there first (unique constraints): report it like the checks above.
+        if kind == TaskLinkKind::Parent {
+            if let Ok(parent) = conn.query_row(
+                "SELECT from_card_id FROM card_link WHERE to_card_id = ? AND kind = 'parent'",
+                params![to],
+                |r| r.get::<_, i64>(0),
+            ) {
+                if parent != from {
+                    return Err(format!("task #{to} already has a parent (#{parent})"));
+                }
+            }
+        }
+        let exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM card_link WHERE from_card_id = ? AND to_card_id = ? AND kind = ?",
+                params![from, to, kind.as_str()],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        return Err(if exists > 0 { "that link already exists".into() } else { error.to_string() });
+    }
     Ok(conn.last_insert_rowid())
 }
 
@@ -152,6 +173,20 @@ pub fn remove_task_link(conn: &Connection, link_id: i64) -> Result<(), String> {
     if removed == 0 {
         return Err(format!("link {link_id} does not exist"));
     }
+    Ok(())
+}
+
+/// Makes the database itself enforce "one parent per task": the rule check in
+/// [`add_task_link`] and the insert are separate statements, and the desktop
+/// app and the local API may write the same workspace at once. Extra parent
+/// rows from before the index (keeping the oldest) are removed first so opening
+/// a workspace never fails on it. Same SQL on SQLite and PostgreSQL.
+pub fn ensure_link_indexes(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "DELETE FROM card_link WHERE kind = 'parent' AND id NOT IN          (SELECT MIN(id) FROM card_link WHERE kind = 'parent' GROUP BY to_card_id)",
+        [],
+    )?;
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS card_link_one_parent ON card_link (to_card_id) WHERE kind = 'parent'", [])?;
     Ok(())
 }
 
@@ -239,6 +274,18 @@ mod tests {
         db.with_conn(|c| add_task_link(c, t[0], t[2], TaskLinkKind::Parent)).unwrap();
         let err = db.with_conn(|c| add_task_link(c, t[1], t[2], TaskLinkKind::Parent)).unwrap_err();
         assert_eq!(err, format!("task #{} already has a parent (#{})", t[2], t[0]));
+    }
+
+    /// Two writers (desktop + an agent through the API) can both pass the
+    /// "already has a parent" check; the database must still refuse the second row.
+    #[test]
+    fn database_refuses_a_second_parent_even_without_the_check() {
+        let (db, t) = seeded(3);
+        db.with_conn(|c| add_task_link(c, t[0], t[2], TaskLinkKind::Parent)).unwrap();
+        let raced = db.with_conn(|c| c.execute("INSERT INTO card_link (from_card_id, to_card_id, kind) VALUES (?, ?, 'parent')", crate::sql::params![t[1], t[2]]));
+        assert!(raced.is_err(), "unique parent index must reject the row");
+        let parents: i64 = db.with_conn(|c| c.query_row("SELECT COUNT(*) FROM card_link WHERE kind = 'parent' AND to_card_id = ?", [t[2]], |r| r.get(0))).unwrap();
+        assert_eq!(parents, 1);
     }
 
     #[test]

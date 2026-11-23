@@ -261,7 +261,7 @@ pub struct AppModel {
     /// What the Connections view shows; edited from the view and its sidebar (task #341).
     pub connections_filter: RwSignal<taskitty_model::GraphFilter>,
     /// Tags available to the Connections filter (from the boards it shows).
-    pub connections_tags: RwSignal<Vec<taskitty_model::GraphNode>>,
+    pub connections_tags: RwSignal<Vec<taskitty_model::Tag>>,
     /// Currently selected board id (0 = none).
     pub selected: RwSignal<i64>,
     /// Sidebar "Search boards…" query; non-empty hides non-matching board rows.

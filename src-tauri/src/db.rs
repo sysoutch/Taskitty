@@ -45,6 +45,7 @@ impl AppDb {
         crate::mutate::repair_cross_board_tags(&conn)?;
         // Links whose cards vanished without a cascade (snapshot edits by taskitty-server).
         crate::links::remove_orphan_links(&conn)?;
+        crate::links::ensure_link_indexes(&conn)?;
         // Existing workspaces keep their saved value; new ones start at 0.1.0.
         conn.execute("INSERT INTO workspace_setting (key, value) VALUES ('version', '0.1.0') ON CONFLICT DO NOTHING", [])?;
         // The workspace description (task 283) lives in the same workspace-owned
@@ -75,6 +76,7 @@ impl AppDb {
                     .map_err(|e| format!("cannot add task links to the PostgreSQL workspace: {e}"))?;
             }
         }
+        crate::links::ensure_link_indexes(&conn).map_err(|e| format!("cannot index task links: {e}"))?;
         for setting in ["INSERT INTO workspace_setting (key, value) VALUES ('version', '0.1.0') ON CONFLICT DO NOTHING",
             "INSERT INTO workspace_setting (key, value) VALUES ('description', '') ON CONFLICT DO NOTHING"] {
             conn.execute(setting, []).map_err(|e| e.to_string())?;
