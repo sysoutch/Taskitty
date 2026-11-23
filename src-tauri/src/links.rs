@@ -8,6 +8,10 @@ use crate::db::now_utc;
 use crate::sql::{params, Connection};
 pub use taskitty_model::{TaskLink, TaskLinkKind};
 
+/// Ids of live cards (see [`LIVE_CARD`]), for `IN (...)` filters.
+const LIVE_IDS: &str = "SELECT c.id FROM card c JOIN list l ON l.id = c.list_id JOIN board b ON b.id = l.board_id \
+     WHERE c.deleted = 0 AND l.deleted = 0 AND b.deleted = 0";
+
 /// The card is live: not soft-deleted, and neither is its list or board.
 const LIVE_CARD: &str = "SELECT c.id FROM card c JOIN list l ON l.id = c.list_id JOIN board b ON b.id = l.board_id \
      WHERE c.id = ? AND c.deleted = 0 AND l.deleted = 0 AND b.deleted = 0";
@@ -21,11 +25,10 @@ fn card_is_live(conn: &Connection, card_id: i64) -> Result<bool, String> {
 /// Every link between live cards, as `(from, to, kind)`. Rows with an unknown
 /// kind (written by a newer app) are skipped rather than failing the graph.
 pub fn all_links(conn: &Connection) -> Result<Vec<(i64, i64, TaskLinkKind)>, rusqlite::Error> {
-    let mut st = conn.prepare(
+    let mut st = conn.prepare(&format!(
         "SELECT k.from_card_id, k.to_card_id, k.kind FROM card_link k \
-         JOIN card a ON a.id = k.from_card_id JOIN card b ON b.id = k.to_card_id \
-         WHERE a.deleted = 0 AND b.deleted = 0 ORDER BY k.id",
-    )?;
+         WHERE k.from_card_id IN ({LIVE_IDS}) AND k.to_card_id IN ({LIVE_IDS}) ORDER BY k.id"
+    ))?;
     let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))?;
     let mut out = Vec::new();
     for row in rows {
@@ -41,10 +44,12 @@ pub fn all_links(conn: &Connection) -> Result<Vec<(i64, i64, TaskLinkKind)>, rus
 pub fn list_task_links(conn: &Connection, card_id: i64) -> Result<Vec<TaskLink>, String> {
     let mut st = conn
         .prepare(
-            "SELECT k.id, k.from_card_id, k.to_card_id, k.kind, k.added_datetime, o.id, o.name, o.done \
+            "SELECT k.id, k.from_card_id, k.to_card_id, k.kind, k.added_datetime, o.id, o.name, o.done, \
+                    CASE WHEN o.deleted = 0 AND COALESCE(l.deleted, 0) = 0 AND COALESCE(b.deleted, 0) = 0 THEN 0 ELSE 1 END \
              FROM card_link k JOIN card o ON o.id = CASE WHEN k.from_card_id = ? THEN k.to_card_id ELSE k.from_card_id END \
+             LEFT JOIN list l ON l.id = o.list_id LEFT JOIN board b ON b.id = l.board_id \
              JOIN card s ON s.id = ? \
-             WHERE (k.from_card_id = ? OR k.to_card_id = ?) AND o.deleted = 0 AND s.deleted = 0 ORDER BY k.id",
+             WHERE (k.from_card_id = ? OR k.to_card_id = ?) AND s.deleted = 0 ORDER BY k.id",
         )
         .map_err(|e| e.to_string())?;
     let rows = st
@@ -58,12 +63,13 @@ pub fn list_task_links(conn: &Connection, card_id: i64) -> Result<Vec<TaskLink>,
                 r.get::<_, i64>(5)?,
                 r.get::<_, Option<String>>(6)?,
                 r.get::<_, Option<bool>>(7)?,
+                r.get::<_, i64>(8)? != 0,
             ))
         })
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for row in rows {
-        let (id, from, to, kind, added, other_id, other_name, other_done) = row.map_err(|e| e.to_string())?;
+        let (id, from, to, kind, added, other_id, other_name, other_done, other_trashed) = row.map_err(|e| e.to_string())?;
         let Some(kind) = TaskLinkKind::parse(&kind) else { continue };
         out.push(TaskLink {
             id,
@@ -74,6 +80,7 @@ pub fn list_task_links(conn: &Connection, card_id: i64) -> Result<Vec<TaskLink>,
             other_id,
             other_name: other_name.unwrap_or_default(),
             other_done: other_done.unwrap_or(false),
+            other_trashed,
             outgoing: from == card_id,
         });
     }
@@ -101,6 +108,16 @@ fn reaches(conn: &Connection, start: i64, goal: i64, kind: TaskLinkKind) -> Resu
         }
     }
     Ok(false)
+}
+
+/// The "one parent" refusal; says so when the parent sits in the trash (its
+/// link then only shows, removable, in the Links card).
+fn parent_taken(conn: &Connection, child: i64, parent: i64) -> Result<String, String> {
+    Ok(if card_is_live(conn, parent)? {
+        format!("task #{child} already has a parent (#{parent})")
+    } else {
+        format!("task #{child} already has a parent (#{parent}, in the trash)")
+    })
 }
 
 /// Adds a link after checking every rule; returns the new link id. Errors are
@@ -133,7 +150,7 @@ pub fn add_task_link(conn: &Connection, from: i64, to: i64, kind: TaskLinkKind) 
         let parent = st.query_map(params![to], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())?.next();
         if let Some(parent) = parent {
             let parent = parent.map_err(|e| e.to_string())?;
-            return Err(format!("task #{to} already has a parent (#{parent})"));
+            return Err(parent_taken(conn, to, parent)?);
         }
     }
     if matches!(kind, TaskLinkKind::Parent | TaskLinkKind::Blocks) && reaches(conn, to, from, kind)? {
@@ -152,7 +169,7 @@ pub fn add_task_link(conn: &Connection, from: i64, to: i64, kind: TaskLinkKind) 
                 |r| r.get::<_, i64>(0),
             ) {
                 if parent != from {
-                    return Err(format!("task #{to} already has a parent (#{parent})"));
+                    return Err(parent_taken(conn, to, parent)?);
                 }
             }
         }
@@ -192,6 +209,14 @@ pub fn ensure_link_indexes(conn: &Connection) -> Result<(), rusqlite::Error> {
 
 /// Deletes links whose cards no longer exist. Cascades handle normal deletes;
 /// this catches snapshots edited without foreign keys (e.g. by taskitty-server).
+///
+/// Known limit: `card.id` is a plain `INTEGER PRIMARY KEY` (Unity-compatible
+/// schema, no AUTOINCREMENT), so SQLite may hand a deleted card's id to the
+/// next new card. If something deletes a card without the cascade *and*
+/// creates another one before this cleanup runs, the orphan link would attach
+/// to the new card. Desktop, API and browser deletes all cascade, so only
+/// external snapshot editors can trigger it; they should delete `card_link`
+/// rows together with the card.
 pub fn remove_orphan_links(conn: &Connection) -> Result<usize, rusqlite::Error> {
     conn.execute(
         "DELETE FROM card_link WHERE from_card_id NOT IN (SELECT id FROM card) OR to_card_id NOT IN (SELECT id FROM card)",
@@ -365,14 +390,39 @@ mod tests {
     }
 
     #[test]
-    fn soft_deleted_cards_hidden_from_links() {
+    fn soft_deleted_cards_leave_the_graph_and_show_as_trashed() {
         let (db, t) = seeded(2);
         db.with_conn(|c| add_task_link(c, t[0], t[1], TaskLinkKind::Related)).unwrap();
         db.with_conn(|c| c.execute("UPDATE card SET deleted = 1 WHERE id = ?", [t[1]])).unwrap();
-        assert!(db.with_conn(|c| list_task_links(c, t[0])).unwrap().is_empty());
+        let links = db.with_conn(|c| list_task_links(c, t[0])).unwrap();
+        assert_eq!(links.len(), 1, "still listed so it can be removed");
+        assert!(links[0].other_trashed);
         assert!(db.with_conn(|c| all_links(c)).unwrap().is_empty());
         let err = db.with_conn(|c| add_task_link(c, t[0], t[1], TaskLinkKind::Blocks)).unwrap_err();
         assert_eq!(err, format!("task #{} does not exist", t[1]));
+    }
+
+    /// A task on a trashed board (or in a trashed list) is gone from the graph,
+    /// but its links stay visible in the Links card, marked, so they can be removed.
+    #[test]
+    fn trashed_board_links_leave_the_graph_but_stay_removable() {
+        let db = AppDb::open(&temp_path()).unwrap();
+        let (live, trashed) = db.with_conn(|c| {
+            let b1 = mutate::create_board(c, "Live", None).unwrap();
+            let l1 = mutate::add_list(c, b1, "L").unwrap();
+            let b2 = mutate::create_board(c, "Old", None).unwrap();
+            let l2 = mutate::add_list(c, b2, "L").unwrap();
+            (mutate::add_task(c, l1, "Child").unwrap(), mutate::add_task(c, l2, "Old parent").unwrap())
+        });
+        db.with_conn(|c| add_task_link(c, trashed, live, TaskLinkKind::Parent)).unwrap();
+        db.with_conn(|c| c.execute("UPDATE board SET deleted = 1 WHERE id = (SELECT board_id FROM list WHERE id = (SELECT list_id FROM card WHERE id = ?))", [trashed])).unwrap();
+        assert!(db.with_conn(|c| all_links(c)).unwrap().is_empty(), "graph ignores trashed ends");
+        let links = db.with_conn(|c| list_task_links(c, live)).unwrap();
+        assert_eq!(links.len(), 1);
+        assert!(links[0].other_trashed);
+        let other = db.with_conn(|c| mutate::add_task(c, c.query_row("SELECT list_id FROM card WHERE id = ?", [live], |r| r.get::<_, i64>(0)).unwrap(), "New parent")).unwrap();
+        let err = db.with_conn(|c| add_task_link(c, other, live, TaskLinkKind::Parent)).unwrap_err();
+        assert_eq!(err, format!("task #{live} already has a parent (#{trashed}, in the trash)"));
     }
 
     #[test]

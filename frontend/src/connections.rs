@@ -74,16 +74,26 @@ fn task_link_count(graph: &ConnectionGraph) -> usize {
     graph.edges.iter().filter(|e| e.kind.is_task_link()).count()
 }
 
+/// localStorage key for the active workspace's filter; `None` until the
+/// workspace list has loaded.
+fn filter_key(m: AppModel) -> Option<String> {
+    let identity = m.workspaces.with_untracked(|list| {
+        filters::workspace_identity(list.iter().find(|w| w.active).map(|w| (w.alias.as_str(), w.path.as_str())))
+    })?;
+    Some(filters::storage_key(&identity))
+}
+
 fn load_saved_filter(m: AppModel) -> GraphFilter {
-    let saved = web_sys::window()
-        .and_then(|w| w.local_storage().ok().flatten())
-        .and_then(|s| s.get_item(&filters::storage_key(&m.active_workspace_name.get_untracked())).ok().flatten());
+    let saved = filter_key(m).and_then(|key| {
+        web_sys::window().and_then(|w| w.local_storage().ok().flatten()).and_then(|s| s.get_item(&key).ok().flatten())
+    });
     filters::restore_filter(saved.as_deref(), m.selected.get_untracked())
 }
 
 fn save_filter(m: AppModel, filter: &GraphFilter) {
+    let Some(key) = filter_key(m) else { return };
     if let (Some(storage), Ok(raw)) = (web_sys::window().and_then(|w| w.local_storage().ok().flatten()), serde_json::to_string(filter)) {
-        let _ = storage.set_item(&filters::storage_key(&m.active_workspace_name.get_untracked()), &raw);
+        let _ = storage.set_item(&key, &raw);
     }
 }
 
@@ -148,12 +158,14 @@ pub fn ConnectionsArea(m: AppModel) -> impl IntoView {
     // Each workspace remembers its own filter: restore it now, and again when
     // the user switches workspace while this view stays open.
     m.connections_filter.set(load_saved_filter(m));
-    Effect::new(move |previous: Option<String>| {
-        let name = m.active_workspace_name.get();
-        if previous.is_some_and(|p| p != name) {
+    // Keyed by the active workspace's alias/path, which is only known once the
+    // workspace list has loaded (and changes when the user switches workspace).
+    Effect::new(move |previous: Option<Option<String>>| {
+        let key = m.workspaces.with(|_| filter_key(m));
+        if previous.is_some_and(|p| p != key) {
             m.connections_filter.set(load_saved_filter(m));
         }
-        name
+        key
     });
     // Reload when the filter changes, on Refresh, and when the task editor
     // closes (links or references may have changed there).
@@ -161,6 +173,12 @@ pub fn ConnectionsArea(m: AppModel) -> impl IntoView {
         let filter = m.connections_filter.get();
         cx.reload.track();
         if m.editing.with(Option::is_some) {
+            return;
+        }
+        // A saved filter may name boards deleted since: drop them (this re-runs the effect).
+        let known: Vec<i64> = m.boards.with(|b| b.iter().map(|b| b.id).collect());
+        if let Some(pruned) = filters::prune_boards(&filter, &known) {
+            m.connections_filter.set(pruned);
             return;
         }
         save_filter(m, &filter);

@@ -59,17 +59,21 @@ pub fn to_graphify(graph: &ConnectionGraph, version: &str) -> Value {
         .iter()
         .map(|n| {
             let label = if n.kind == NodeKind::Task { format!("#{} {}", n.ref_id, n.label) } else { n.label.clone() };
-            json!({
+            let mut node = json!({
                 "id": n.key,
                 "label": label,
                 "file_type": FILE_TYPE,
                 "source_file": source_file(&n.key),
-                "community": n.board_id,
                 "taskitty_kind": n.kind.key_prefix(),
                 "state": n.state,
                 "due": n.due,
                 "color": n.color,
-            })
+            });
+            // Graphify reads `community` as an int: leave it out rather than null.
+            if let Some(board) = n.board_id {
+                node["community"] = json!(board);
+            }
+            node
         })
         .collect();
     // Graphify loads a DiGraph, which keeps one edge per (source, target):
@@ -219,7 +223,7 @@ mod tests {
         let tag = &doc["nodes"][2];
         assert_eq!(tag["label"], "UI");
         assert_eq!(tag["taskitty_kind"], "tag");
-        assert_eq!(doc["nodes"][3]["community"], Value::Null);
+        assert!(doc["nodes"][3].get("community").is_none(), "no board: no community key (Graphify expects an int when present)");
     }
 
     /// A DiGraph keeps one edge per (source, target): same-pair edges must be
@@ -238,6 +242,18 @@ mod tests {
         assert_eq!(back["relations"], serde_json::json!(["follow_up_of"]));
         let pairs: HashSet<(String, String)> = links.iter().map(|l| (l["source"].as_str().unwrap().to_string(), l["target"].as_str().unwrap().to_string())).collect();
         assert_eq!(pairs.len(), links.len(), "no duplicate (source, target) pairs");
+    }
+
+    /// The view draws every edge; the export merges same-pair edges. Both must
+    /// cover the same connections: one link per distinct (source, target).
+    #[test]
+    fn graphify_link_count_matches_distinct_view_pairs() {
+        let g = sample();
+        let pairs: HashSet<(&str, &str)> = g.edges.iter().map(|e| (e.from.as_str(), e.to.as_str())).collect();
+        let doc = to_graphify(&g, "0.1.0");
+        assert_eq!(doc["links"].as_array().unwrap().len(), pairs.len());
+        let relations: usize = doc["links"].as_array().unwrap().iter().map(|l| l["relations"].as_array().unwrap().len()).sum();
+        assert_eq!(relations, g.edges.len(), "every view edge appears as a relation");
     }
 
     #[test]

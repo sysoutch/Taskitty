@@ -6,8 +6,10 @@
 //   node scripts/e2e-connections.js [pass-name]
 //
 // Prerequisites:
-//   - `npm run serve:browser` running on http://127.0.0.1:3000 (override with TASKITTY_BROWSER_URL).
-//     Point it at a throwaway workspace (TASKITTY_DATA_DIR) when you can: the test writes data.
+//   - `npm run serve:browser` running on http://127.0.0.1:3000 (override with TASKITTY_BROWSER_URL),
+//     started with TASKITTY_DATA_DIR pointing at a throwaway data folder: the test writes data.
+//   - Because the script cannot see which workspace the server opened, it refuses to run unless
+//     you confirm with --allow-writes (or TASKITTY_E2E_ALLOW_WRITES=1).
 //   - A Chromium-based browser (Chrome/Edge auto-detected; override with TASKITTY_BROWSER_PATH).
 //
 // What it does (all writes go through /browser-api from inside the page, so the
@@ -32,6 +34,7 @@ const path = require("path");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let passName = "run";
 for (const arg of process.argv.slice(2)) if (!arg.startsWith("--")) passName = arg;
+const ALLOW_WRITES = process.argv.includes("--allow-writes") || process.env.TASKITTY_E2E_ALLOW_WRITES === "1";
 
 const BASE_URL = (process.env.TASKITTY_BROWSER_URL || "http://127.0.0.1:3000").replace(/\/$/, "");
 const OUT_DIR = path.join(__dirname, "..", "test-results", "connections-e2e", passName);
@@ -70,6 +73,11 @@ async function api(page, method, url, body) {
 }
 
 async function main() {
+    if (!ALLOW_WRITES) {
+        console.error("e2e-connections writes test tasks into whatever workspace the browser server opened.\n"
+            + "Start the server with TASKITTY_DATA_DIR set to a throwaway folder, then rerun with --allow-writes.");
+        process.exit(2);
+    }
     fs.mkdirSync(OUT_DIR, { recursive: true });
     const report = { pass: passName, base: BASE_URL, checks: [], errors: [] };
     const check = (name, ok, detail) => {

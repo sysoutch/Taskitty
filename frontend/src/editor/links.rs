@@ -3,7 +3,7 @@
 //! this one mentions or is mentioned in through `#tk:task` references.
 
 use leptos::prelude::*;
-use lucide_leptos::{ArrowRightLeft, AtSign, Ban, CornerDownRight, Link2, Plus, Unlink, Waypoints};
+use lucide_leptos::{ArrowRightLeft, AtSign, Ban, CornerDownRight, Link2, Plus, Trash2, Unlink, Waypoints};
 use taskitty_model::{TaskLink, TaskLinkKind, TaskMentions};
 use wasm_bindgen_futures::spawn_local;
 
@@ -161,8 +161,11 @@ pub fn links_card(m: AppModel, card_id: i64) -> impl IntoView {
                     view! {
                         <li class=format!("ed-link {}", kind_class(link.kind))>
                             <span class="ed-link-kind">{kind_icon(link.kind)}{relation(link.kind, link.outgoing)}</span>
-                            <button type="button" class="ed-link-task" class:done=link.other_done title="Open this task" on:click=move |_| open_task(m, other)>
+                            <button type="button" class="ed-link-task" class:done=link.other_done class:trashed=link.other_trashed
+                                title=if link.other_trashed { "This task is in the trash" } else { "Open this task" }
+                                disabled=link.other_trashed on:click=move |_| open_task(m, other)>
                                 <span class="ed-link-id">{format!("#{other}")}</span><span>{link.other_name.clone()}</span>
+                                {link.other_trashed.then(|| view! { <span class="ed-link-trash"><Trash2 size=12 />"in trash"</span> })}
                             </button>
                             <button type="button" class="icon-btn danger" title="Remove link" aria-label="Remove link" on:click=move |_| remove(link_id)><Unlink size=14 /></button>
                         </li>

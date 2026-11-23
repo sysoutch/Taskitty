@@ -1006,10 +1006,18 @@ async fn graph_api(headers: HeaderMap, State(state): State<ApiState>, Json(req):
     }
 }
 
+/// 404 for a task id with no row, so an agent can tell a typo from "no links".
+/// Trashed tasks still answer: their links stay listed until removed.
+fn require_task_row(conn: &crate::sql::Connection, id: i64) -> Result<(), ApiError> {
+    let found: i64 = conn.query_row("SELECT COUNT(*) FROM card WHERE id = ?", [id], |r| r.get(0))?;
+    if found == 0 { Err(ApiError::not_found(format!("task {id} not found"))) } else { Ok(()) }
+}
+
 /// A task's links, seen from that task.
 async fn task_links_api(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?;
     let db = db_for(req.workspace.as_deref())?;
+    db.with_conn(|conn| require_task_row(conn, id))?;
     let links = db.with_conn(|conn| crate::links::list_task_links(conn, id)).map_err(ApiError::bad)?;
     Ok(Json(json!({ "task_id": id, "links": links })))
 }
@@ -1018,6 +1026,7 @@ async fn task_links_api(headers: HeaderMap, State(state): State<ApiState>, Path(
 async fn task_mentions_api(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?;
     let db = db_for(req.workspace.as_deref())?;
+    db.with_conn(|conn| require_task_row(conn, id))?;
     let mentions = db.with_conn(|conn| crate::graph::task_mentions(conn, id))?;
     Ok(Json(serde_json::to_value(mentions).map_err(|e| ApiError::bad(e.to_string()))?))
 }
@@ -1106,7 +1115,9 @@ async fn save_reflections(headers: HeaderMap, State(state): State<ApiState>, Pat
             for title in taskitty_model::parse_todo_lines(&todos) {
                 let new_id = mutate::add_task_with_author(conn, follow_up_list, &title, req.author_id)?;
                 // Every task a reflection creates remembers where it came from (Connections view).
-                crate::links::add_task_link(conn, new_id, id, taskitty_model::TaskLinkKind::FollowUp).map_err(ApiError::bad)?;
+                // Best-effort like the desktop path: the tasks are already created, so a
+                // failed link must not turn the whole reflection into an error.
+                let _ = crate::links::add_task_link(conn, new_id, id, taskitty_model::TaskLinkKind::FollowUp);
                 todo_task_ids.push(new_id);
             }
         }
@@ -1115,7 +1126,7 @@ async fn save_reflections(headers: HeaderMap, State(state): State<ApiState>, Pat
         if req.create_follow_up_task.unwrap_or(false) {
             let name = format!("Follow-up: {}", task.name);
             let new_id = mutate::add_task_with_author(conn, follow_up_list, &name, req.author_id)?;
-            crate::links::add_task_link(conn, new_id, id, taskitty_model::TaskLinkKind::FollowUp).map_err(ApiError::bad)?;
+            let _ = crate::links::add_task_link(conn, new_id, id, taskitty_model::TaskLinkKind::FollowUp);
             let description = filled.iter().find(|(title, _)| *title == "Todos")
                 .or_else(|| filled.iter().find(|(title, _)| *title == "Other"))
                 .map(|(_, text)| (*text).to_string());
@@ -3453,6 +3464,11 @@ mod tests {
 
         let (s, _) = call(&client, &token, &base, delete.clone(), &format!("/v1/links/{link}"), json!({})).await;
         assert_eq!(s, 200);
+        let (s, _) = call(&client, &token, &base, post.clone(), "/v1/tasks/99999/links", json!({})).await;
+        assert_eq!(s, 404, "a missing task is not 'no links'");
+        let (s, _) = call(&client, &token, &base, post.clone(), "/v1/tasks/99999/mentions", json!({})).await;
+        assert_eq!(s, 404);
+
         let (s, _) = call(&client, &token, &base, delete, &format!("/v1/links/{link}"), json!({})).await;
         assert_eq!(s, 404);
         server.abort();

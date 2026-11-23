@@ -51,6 +51,10 @@ pub struct TaskLink {
     pub other_id: i64,
     pub other_name: String,
     pub other_done: bool,
+    /// The other task, its list or its board is in the trash: the link is
+    /// left out of the graph but shown (and removable) in the Links card.
+    #[serde(default)]
+    pub other_trashed: bool,
     pub outgoing: bool,
 }
 

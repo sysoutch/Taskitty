@@ -7,9 +7,32 @@ use taskitty_model::{GraphFilter, NodeKind};
 
 use crate::app::AppModel;
 
-/// localStorage key of the saved filter for one workspace.
+/// localStorage key of the saved filter for one workspace (see [`workspace_identity`]).
 pub fn storage_key(workspace: &str) -> String {
     format!("taskitty.connections.filter.{workspace}")
+}
+
+/// Which workspace a saved filter belongs to: the stable alias (survives
+/// renames), else the database path. Display names are not unique, so they are
+/// never used; with no active workspace known yet (the list is still loading)
+/// there is no identity and nothing is read or saved.
+pub fn workspace_identity(active: Option<(&str, &str)>) -> Option<String> {
+    match active {
+        Some((alias, _)) if !alias.is_empty() => Some(alias.to_string()),
+        Some((_, path)) if !path.is_empty() => Some(path.to_string()),
+        _ => None,
+    }
+}
+
+/// The filter without boards that no longer exist, or `None` when nothing
+/// changes. With `known` empty (boards not loaded yet) nothing is pruned.
+pub fn prune_boards(filter: &GraphFilter, known: &[i64]) -> Option<GraphFilter> {
+    if known.is_empty() || filter.board_ids.iter().all(|id| known.contains(id)) {
+        return None;
+    }
+    let mut pruned = filter.clone();
+    pruned.board_ids.retain(|id| known.contains(id));
+    Some(pruned)
 }
 
 /// The saved filter, or the default: the current board (`current_board`, 0 =
@@ -201,6 +224,26 @@ mod tests {
         let names = |o: Vec<taskitty_model::Tag>| o.into_iter().map(|t| t.name).collect::<Vec<_>>();
         assert_eq!(names(tag_options(&tags, &[1, 2])), vec!["Bug", "ui", "Web"]);
         assert_eq!(names(tag_options(&tags, &[])), vec!["Bug", "Other", "ui", "Web"], "no board filter = all boards");
+    }
+
+    #[test]
+    fn workspace_identity_prefers_alias_then_path_and_waits_for_the_list() {
+        assert_eq!(workspace_identity(Some(("ab12", "C:/w.sqlite"))).as_deref(), Some("ab12"));
+        assert_eq!(workspace_identity(Some(("", "C:/w.sqlite"))).as_deref(), Some("C:/w.sqlite"));
+        // Before the workspace list has loaded there is no identity: nothing is read or saved,
+        // so a filter never lands under the placeholder name.
+        assert_eq!(workspace_identity(None), None);
+        assert_eq!(workspace_identity(Some(("", ""))), None);
+    }
+
+    #[test]
+    fn deleted_boards_are_pruned_from_a_saved_filter() {
+        let f = GraphFilter { board_ids: vec![1, 9], ..Default::default() };
+        assert_eq!(prune_boards(&f, &[1, 2]).map(|f| f.board_ids), Some(vec![1]));
+        assert_eq!(prune_boards(&f, &[1, 9]), None, "nothing to prune");
+        assert_eq!(prune_boards(&f, &[]), None, "boards not loaded yet: keep");
+        let gone = GraphFilter { board_ids: vec![9], ..Default::default() };
+        assert_eq!(prune_boards(&gone, &[1]).map(|f| f.board_ids), Some(vec![]), "all gone: show all boards");
     }
 
     #[test]
