@@ -20,25 +20,15 @@ use wasm_bindgen::{closure::Closure, JsCast};
 use wasm_bindgen_futures::spawn_local;
 
 use crate::app::{confirm, event_target_value, set_status, AppModel};
+use crate::canvas_math::{clamp_zoom, next_zoom, pan_for_zoom, wheel_unit, wheel_zoom_factor};
 use taskitty_model::MindMapThought;
 
 /// Demo content seeded into an empty map on first load (card 61).
 const DEMO_TITLE: &str = "Central idea";
 const DEMO_BODY: &str = "Start collecting thoughts here.";
 const NEW_TITLE: &str = "New idea";
-const MIN_ZOOM: f64 = 0.3;
-const MAX_ZOOM: f64 = 2.0;
-const ZOOM_STEP: f64 = 0.1;
 /// Pointer travel (px) before a press on a node becomes a drag.
 const DRAG_THRESHOLD: f64 = 4.0;
-
-fn next_zoom(current: f64, direction: f64) -> f64 {
-    ((current + direction * ZOOM_STEP) * 10.0).round() / 10.0
-}
-
-fn clamp_zoom(zoom: f64) -> f64 {
-    zoom.clamp(MIN_ZOOM, MAX_ZOOM)
-}
 
 #[derive(Clone)]
 enum Drag {
@@ -102,13 +92,6 @@ fn world_point(c: Canvas, client_x: f64, client_y: f64) -> (f64, f64) {
     let (px, py) = c.pan.get_untracked();
     let z = c.zoom.get_untracked();
     ((client_x - left - px) / z, (client_y - top - py) / z)
-}
-
-/// New pan offset that keeps the map point under `point` (viewport-local
-/// pixels) fixed while the zoom changes from `zoom` to `next`.
-fn pan_for_zoom(pan: (f64, f64), zoom: f64, next: f64, point: (f64, f64)) -> (f64, f64) {
-    let world = ((point.0 - pan.0) / zoom, (point.1 - pan.1) / zoom);
-    (point.0 - world.0 * next, point.1 - world.1 * next)
 }
 
 fn set_zoom_at(c: Canvas, zoom: f64, client_x: f64, client_y: f64) {
@@ -714,15 +697,14 @@ fn on_pointerup(c: Canvas, ev: web_sys::PointerEvent) {
 /// trackpad zooms smoothly and a wheel notch steps about 10%. Shift+wheel pans.
 fn on_wheel(c: Canvas, ev: web_sys::WheelEvent) {
     ev.prevent_default();
-    // deltaMode 1 = lines, 2 = pages; normalise to pixels.
-    let unit = match ev.delta_mode() { 1 => 16.0, 2 => 400.0, _ => 1.0 };
+    let unit = wheel_unit(ev.delta_mode());
     if ev.shift_key() {
         let (x, y) = c.pan.get_untracked();
         let delta = if ev.delta_x() != 0.0 { ev.delta_x() } else { ev.delta_y() };
         c.pan.set((x - delta * unit, y));
         return;
     }
-    let factor = (-ev.delta_y() * unit * 0.001).exp();
+    let factor = wheel_zoom_factor(ev.delta_y(), ev.delta_mode());
     set_zoom_at(c, c.zoom.get_untracked() * factor, f64::from(ev.client_x()), f64::from(ev.client_y()));
 }
 
@@ -829,24 +811,6 @@ fn shortcuts_help() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn zoom_steps_in_tenths_and_clamps() {
-        assert_eq!(next_zoom(1.0, 1.0), 1.1);
-        assert_eq!(next_zoom(1.0, -1.0), 0.9);
-        assert_eq!(clamp_zoom(next_zoom(MIN_ZOOM, -1.0)), MIN_ZOOM);
-        assert_eq!(clamp_zoom(next_zoom(MAX_ZOOM, 1.0)), MAX_ZOOM);
-    }
-
-    #[test]
-    fn zooming_keeps_the_point_under_the_cursor_fixed() {
-        let (pan, zoom, point) = ((40.0, -20.0), 0.8, (300.0, 200.0));
-        let world = ((point.0 - pan.0) / zoom, (point.1 - pan.1) / zoom);
-        let next = 1.6;
-        let moved = pan_for_zoom(pan, zoom, next, point);
-        assert!((moved.0 + world.0 * next - point.0).abs() < 1e-9);
-        assert!((moved.1 + world.1 * next - point.1).abs() < 1e-9);
-    }
 
     #[test]
     fn search_matches_title_and_notes_case_insensitively() {

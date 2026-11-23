@@ -305,6 +305,7 @@ pub(super) fn main_view_from_key(key: &str) -> Option<MainView> {
         "milestones" => MainView::Milestones,
         "mindmap" => MainView::MindMap,
         "flowchart" => MainView::Flowchart,
+        "connections" => MainView::Connections,
         "report" => MainView::Report,
         "outlook" => MainView::Outlook,
         "notes" => MainView::Notes,

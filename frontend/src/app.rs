@@ -56,6 +56,8 @@ pub enum MainView {
     Milestones,
     MindMap,
     Flowchart,
+    /// Auto-built graph of how tasks connect (task #341).
+    Connections,
     Report,
     Outlook,
     Notes,
@@ -256,6 +258,10 @@ pub struct AppModel {
     pub selected_note: RwSignal<Option<i64>>,
     /// Commands for the mounted Flow Chart editor from the contextual sidebar.
     pub flow_palette_action: RwSignal<Option<crate::flowchart::FlowPaletteAction>>,
+    /// What the Connections view shows; edited from the view and its sidebar (task #341).
+    pub connections_filter: RwSignal<taskitty_model::GraphFilter>,
+    /// Tags available to the Connections filter (from the boards it shows).
+    pub connections_tags: RwSignal<Vec<taskitty_model::GraphNode>>,
     /// Currently selected board id (0 = none).
     pub selected: RwSignal<i64>,
     /// Sidebar "Search boards…" query; non-empty hides non-matching board rows.
@@ -607,6 +613,8 @@ pub fn App() -> impl IntoView {
         notes: RwSignal::new(Vec::new()),
         selected_note: RwSignal::new(None),
         flow_palette_action: RwSignal::new(None),
+        connections_filter: RwSignal::new(taskitty_model::GraphFilter::default()),
+        connections_tags: RwSignal::new(Vec::new()),
         selected: RwSignal::new(0),
         board: RwSignal::new(None),
         drafts: RwSignal::new(HashMap::new()),
@@ -1151,6 +1159,7 @@ pub fn App() -> impl IntoView {
                         MainView::Milestones => crate::milestones::MilestonesArea(m.clone()).into_any(),
                         MainView::MindMap => crate::mindmap::MindMapArea(m.clone()).into_any(),
                         MainView::Flowchart => crate::flowchart::FlowchartArea(m.clone()).into_any(),
+                        MainView::Connections => crate::connections::ConnectionsArea(m.clone()).into_any(),
                         MainView::Report => crate::report::ReportArea(m.clone()).into_any(),
                         MainView::Outlook => crate::outlook::OutlookArea(m.clone()).into_any(),
                         MainView::Notes => crate::notes::NotesArea(m.clone()).into_any(),
@@ -1205,6 +1214,16 @@ pub fn App() -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
+    /// Every key `#tk:view:` parsing can produce opens a real view (Connections included).
+    #[test]
+    fn every_view_key_maps_to_a_main_view() {
+        for name in ["boards", "calendar", "milestones", "mindmap", "flowchart", "connections", "graph", "report", "outlook", "notes", "blog", "workspaces"] {
+            let (key, _) = crate::markdown::resolve_view(name).unwrap_or_else(|| panic!("{name} must resolve"));
+            assert!(dom::main_view_from_key(key).is_some(), "{key} has no view");
+        }
+        assert!(dom::main_view_from_key("connections") == Some(MainView::Connections));
+    }
+
     use super::*;
 
     #[test]

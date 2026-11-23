@@ -183,6 +183,7 @@ fn reference_match(text: &str, cursor: usize, names: &TkNames) -> Option<Match> 
                         ("milestones", "Milestones", "Project milestones"),
                         ("mindmap", "Mind map", "Connected ideas"),
                         ("flowchart", "Flow Chart", "Visual system diagrams"),
+                        ("connections", "Connections", "How tasks connect"),
                         ("report", "Progress report", "Progress and roadmap"),
                         ("outlook", "Project Outlook", "Project estimates"),
                         ("notes", "Notes", "Workspace notebook"),

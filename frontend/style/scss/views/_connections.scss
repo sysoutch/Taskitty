@@ -1,0 +1,630 @@
+/* Connections view (task #341): auto-built graph of tasks and their hubs.
+   Layout mirrors the Mind map (stage + right panel); canvas controls reuse
+   the .mind-search / .mind-zoom floating bar. Colours come from theme
+   tokens, so light, dark and every theme follow automatically. */
+
+.connections-view {
+    --cx-ref: color-mix(in srgb, var(--text) 45%, transparent);
+    --cx-blocks: #ef4444;
+    --cx-parent: #8b5cf6;
+    --cx-follow-up: #f59e0b;
+    --cx-related: #14b8a6;
+    --cx-hub: color-mix(in srgb, var(--text) 16%, transparent);
+    --cx-todo: color-mix(in srgb, var(--text) 40%, transparent);
+    --cx-doing: #3b82f6;
+    --cx-on-hold: #f59e0b;
+    --cx-done: #22c55e;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--shell);
+}
+
+.cx-head {
+    flex: 0 0 auto;
+    min-width: 0;
+    margin: 0;
+}
+
+.cx-dates {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    color: var(--muted);
+    background: var(--surface);
+}
+
+.cx-dates:focus-within {
+    border-color: var(--accent);
+}
+
+.cx-date {
+    width: 128px;
+    height: 28px;
+    padding: 0 4px;
+    border: 0;
+    background: transparent;
+    font-size: 12.5px;
+}
+
+.cx-spin {
+    display: inline-grid;
+    animation: cx-spin 0.9s linear infinite;
+}
+
+@keyframes cx-spin {
+    to { transform: rotate(360deg); }
+}
+
+.cx-workspace {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+}
+
+.cx-stage {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    border-right: 1px solid var(--line);
+    background:
+        radial-gradient(circle, color-mix(in srgb, var(--text) 13%, transparent) 1px, transparent 1.4px) 0 0 / 24px 24px,
+        radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 55%),
+        var(--shell);
+}
+
+.cx-banner {
+    position: absolute;
+    z-index: 6;
+    left: 50%;
+    bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: calc(100% - 32px);
+    padding: 8px 14px;
+    transform: translateX(-50%);
+    border: 1px solid color-mix(in srgb, var(--cx-on-hold) 55%, var(--line));
+    border-radius: 999px;
+    color: var(--text);
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, .14);
+    font-size: 12.5px;
+}
+
+.cx-empty {
+    position: absolute;
+    z-index: 4;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 6px;
+    padding: 32px;
+    text-align: center;
+    pointer-events: none;
+}
+
+.cx-empty h3 {
+    margin: 6px 0 0;
+}
+
+.cx-empty p {
+    max-width: 380px;
+    margin: 0;
+}
+
+.cx-empty-icon {
+    display: grid;
+    place-items: center;
+    width: 68px;
+    height: 68px;
+    border-radius: 22px;
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+
+/* Canvas ------------------------------------------------------------------ */
+.cx-viewport {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    outline: none;
+    cursor: grab;
+    touch-action: none;
+}
+
+.cx-viewport:active {
+    cursor: grabbing;
+}
+
+.cx-surface {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    transform-origin: 0 0;
+    will-change: transform;
+}
+
+.cx-edges {
+    position: absolute;
+    top: 0;
+    left: 0;
+    overflow: visible;
+    pointer-events: none;
+}
+
+.cx-edge {
+    fill: none;
+    stroke: var(--cx-ref);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    transition: opacity .15s ease, stroke-width .15s ease;
+}
+
+.cx-edge.blocks { stroke: var(--cx-blocks); stroke-width: 2.4; }
+.cx-edge.parent { stroke: var(--cx-parent); stroke-width: 3; }
+.cx-edge.follow-up { stroke: var(--cx-follow-up); stroke-width: 2; stroke-dasharray: 6 5; }
+.cx-edge.related { stroke: var(--cx-related); stroke-width: 2; }
+.cx-edge.hub { stroke: var(--cx-hub); stroke-width: 1.2; }
+.cx-edge.dim { opacity: .12; }
+.cx-edge.lit { stroke-width: 3; }
+.cx-edge.hub.lit { stroke: color-mix(in srgb, var(--text) 40%, transparent); stroke-width: 1.8; }
+
+.cx-arrow path { fill: var(--cx-ref); }
+.cx-arrow.blocks path { fill: var(--cx-blocks); }
+.cx-arrow.parent path { fill: var(--cx-parent); }
+.cx-arrow.follow-up path { fill: var(--cx-follow-up); }
+
+/* Nodes: x/y is the centre point. */
+.cx-node {
+    --state: var(--cx-todo);
+    --chip-color: var(--muted);
+    position: absolute;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 184px;
+    height: 34px;
+    padding: 0 11px 0 9px;
+    box-sizing: border-box;
+    transform: translate(-50%, -50%);
+    border: 1px solid var(--line);
+    border-left: 4px solid var(--state);
+    border-radius: 10px;
+    color: var(--text);
+    background: var(--surface);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, .1);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    transition: box-shadow .15s ease, opacity .15s ease, border-color .15s ease;
+}
+
+.cx-node:hover {
+    box-shadow: 0 10px 24px rgba(0, 0, 0, .18);
+}
+
+.cx-node .cx-ico {
+    display: inline-grid;
+    flex: 0 0 auto;
+    color: var(--state);
+}
+
+.cx-node .cx-id {
+    flex: 0 0 auto;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.cx-node .cx-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cx-node.cx-s-doing { --state: var(--cx-doing); }
+.cx-node.cx-s-on-hold { --state: var(--cx-on-hold); }
+.cx-node.cx-s-done { --state: var(--cx-done); }
+.cx-node.cx-s-done .cx-label { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
+
+/* Hubs: compact pills, each kind with its own shape. */
+.cx-node.cx-k-tag,
+.cx-node.cx-k-milestone,
+.cx-node.cx-k-member,
+.cx-node.cx-k-board {
+    max-width: 128px;
+    height: 28px;
+    padding: 0 11px;
+    border: 1px solid color-mix(in srgb, var(--chip-color) 55%, var(--line));
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--chip-color) 14%, var(--surface));
+    font-size: 11.5px;
+}
+
+.cx-node.cx-k-tag .cx-ico,
+.cx-node.cx-k-milestone .cx-ico,
+.cx-node.cx-k-member .cx-ico,
+.cx-node.cx-k-board .cx-ico { color: var(--chip-color); }
+
+.cx-node.cx-k-milestone { --chip-color: #a855f7; border-radius: 7px; }
+.cx-node.cx-k-member { --chip-color: var(--cx-doing); }
+.cx-node.cx-k-board {
+    --chip-color: var(--accent);
+    height: 30px;
+    border-radius: 8px;
+    font-weight: 800;
+}
+
+.cx-node.selected {
+    z-index: 2;
+    box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--accent), 0 12px 28px rgba(0, 0, 0, .22);
+}
+
+.cx-node.match {
+    box-shadow: 0 0 0 3px #facc15, 0 10px 24px rgba(0, 0, 0, .18);
+}
+
+.cx-node.dim {
+    opacity: .28;
+}
+
+/* Right panel -------------------------------------------------------------- */
+.cx-panel {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    overflow-y: auto;
+    padding: 18px 16px;
+    background: var(--surface);
+}
+
+.cx-hint,
+.cx-details-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+}
+
+.cx-hint p {
+    margin: 0;
+    color: var(--text-soft);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.cx-details-icon {
+    display: grid;
+    flex: 0 0 auto;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+
+.cx-details-head h3 {
+    margin: 2px 0 2px;
+    font-size: 15px;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+.cx-details-head p {
+    margin: 0;
+    font-size: 12px;
+}
+
+.cx-details {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.cx-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.cx-actions .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.cx-group h4,
+.cx-legend h4 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 6px;
+    color: var(--muted);
+    font-size: 11px;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+}
+
+.cx-group h4 span {
+    margin-left: auto;
+    padding: 0 7px;
+    border-radius: 99px;
+    color: var(--text-soft);
+    background: color-mix(in srgb, var(--text) 8%, transparent);
+    font-size: 10.5px;
+    letter-spacing: 0;
+}
+
+.cx-group ul,
+.cx-legend ul {
+    display: grid;
+    gap: 3px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.cx-neighbour {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    color: var(--text);
+    background: transparent;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.cx-neighbour:hover {
+    border-color: var(--line);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.cx-neighbour span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cx-neighbour .cx-ico {
+    display: inline-grid;
+    color: var(--muted);
+}
+
+.cx-none {
+    margin: 0;
+    font-size: 12.5px;
+}
+
+.cx-legend {
+    margin-top: auto;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+}
+
+.cx-legend li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-soft);
+    font-size: 12px;
+}
+
+.cx-swatch {
+    flex: 0 0 auto;
+    overflow: visible;
+}
+
+.cx-legend ul.cx-legend-states {
+    grid-template-columns: 1fr 1fr;
+    margin-top: 8px;
+}
+
+.cx-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    background: var(--cx-todo);
+}
+
+.cx-dot.cx-s-doing { background: var(--cx-doing); }
+.cx-dot.cx-s-on-hold { background: var(--cx-on-hold); }
+.cx-dot.cx-s-done { background: var(--cx-done); }
+
+/* Sidebar filter ------------------------------------------------------------ */
+/* The filter scrolls inside the sidebar (like the flow chart palette) so a
+   long board or tag list never makes the whole window scroll. */
+.connections-only:not([hidden]) {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    margin: 0 -6px;
+    padding: 0 6px;
+}
+
+.cx-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    --cx-doing: #3b82f6;
+}
+
+.cx-board-list {
+    display: grid;
+    gap: 2px;
+    max-height: 260px;
+    overflow-y: auto;
+}
+
+.cx-board-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 9px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    color: var(--text-soft);
+    background: transparent;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.cx-board-row:hover {
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.cx-board-row.active {
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+    color: var(--text);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    font-weight: 600;
+}
+
+.cx-board-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cx-check {
+    display: grid;
+    flex: 0 0 auto;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border: 1.5px solid var(--line-strong);
+    border-radius: 5px;
+    color: var(--on-accent);
+}
+
+.cx-board-row.active .cx-check {
+    border-color: var(--accent);
+    background: var(--accent);
+}
+
+.cx-tag-chips {
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.cx-tag-chips .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.cx-side-empty {
+    margin: 0;
+    font-size: 12px;
+}
+
+.cx-toggles {
+    display: grid;
+    gap: 2px;
+}
+
+.cx-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 9px;
+    border: 0;
+    border-radius: 9px;
+    color: var(--text-soft);
+    background: transparent;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.cx-toggle:hover {
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.cx-toggle-icon {
+    display: inline-grid;
+    color: var(--muted);
+}
+
+.cx-toggle.on .cx-toggle-icon {
+    color: var(--accent);
+}
+
+.cx-switch {
+    position: relative;
+    flex: 0 0 auto;
+    width: 30px;
+    height: 17px;
+    margin-left: auto;
+    border-radius: 99px;
+    background: color-mix(in srgb, var(--text) 20%, transparent);
+    transition: background .15s ease;
+}
+
+.cx-switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--surface);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .25);
+    transition: transform .15s ease;
+}
+
+.cx-toggle.on .cx-switch {
+    background: var(--accent);
+}
+
+.cx-toggle.on .cx-switch::after {
+    transform: translateX(13px);
+}
+
+.cx-reset {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 4px;
+}
+
+@media (max-width: 900px) {
+    .cx-workspace {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) auto;
+    }
+
+    .cx-panel {
+        max-height: 40vh;
+        border-top: 1px solid var(--line);
+    }
+
+    .cx-dates {
+        display: none;
+    }
+}

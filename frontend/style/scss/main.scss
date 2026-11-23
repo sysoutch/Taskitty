@@ -8,12 +8,14 @@
 @use "board/kanban";
 @use "views/reports";
 @use "components/editor";
+@use "components/editor-links";
 @use "views/workspace";
 @use "views/blog";
 @use "views/settings";
 @use "views/mindmap";
 @use "views/visual-polish";
 @use "views/flowchart";
+@use "views/connections";
 @use "base/paper-surfaces";
 @use "base/taskitty-surfaces";
 @use "base/dark-mode";

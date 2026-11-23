@@ -61,6 +61,7 @@ pub(super) fn AppRail(m: AppModel) -> impl IntoView {
                 { rail_button(m, "Milestones", view! { <Flag size=20 /> }.into_any(), MainView::Milestones) }
                 { rail_button(m, "Mind map", view! { <Network size=20 /> }.into_any(), MainView::MindMap) }
                 { rail_button(m, "Flow Chart", view! { <GitBranch size=20 /> }.into_any(), MainView::Flowchart) }
+                { rail_button(m, "Connections", view! { <lucide_leptos::Waypoints size=20 /> }.into_any(), MainView::Connections) }
                 { rail_button(m, "Progress report", view! { <FileText size=20 /> }.into_any(), MainView::Report) }
                 { rail_button(m, "Project Outlook", view! { <TrendingUp size=20 /> }.into_any(), MainView::Outlook) }
                 { rail_button(m, "Notes", view! { <StickyNote size=20 /> }.into_any(), MainView::Notes) }
@@ -149,6 +150,9 @@ pub(super) fn Sidebar(m: AppModel) -> impl IntoView {
                         view! { <button class="note-item" class:active=move || m.selected_note.get() == Some(id) on:click=move |_| m.selected_note.set(Some(id))><strong>{title}</strong><span>{if snippet.is_empty() { "Empty note".to_string() } else { snippet }}</span><small>"Workspace note"</small></button> }.into_any()
                     }).collect::<Vec<_>>().into_any() }
                 }}</div>
+            </div>
+            <div class="connections-only" hidden=move || m.active_view.get() != MainView::Connections>
+                {crate::connections::filters::sidebar(m)}
             </div>
             <div class="flowchart-only" hidden=move || m.active_view.get() != MainView::Flowchart>
                 <header class="flow-sidebar-head"><span class="eyebrow">"COMPONENTS"</span><h3>"Add to canvas"</h3></header>

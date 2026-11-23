@@ -63,7 +63,11 @@ pub(super) async fn save_reflections(
             let mut created = 0usize;
             for title in &titles {
                 match crate::ipc::add_task(source_list_id, title.clone()).await {
-                    Ok(_) => created += 1,
+                    Ok(new_id) => {
+                        created += 1;
+                        // Remember where it came from (Connections view, task #341).
+                        let _ = crate::ipc::add_task_link(new_id, task_id, taskitty_model::TaskLinkKind::FollowUp).await;
+                    }
                     Err(e) => set_status(m.clone(), format!("could not create todo task: {e}")),
                 }
             }
@@ -85,6 +89,7 @@ pub(super) async fn save_reflections(
         let name = format!("Follow-up: {}", source.name);
         match crate::ipc::add_task(source.list_id, name).await {
             Ok(new_id) => {
+                let _ = crate::ipc::add_task_link(new_id, source.id, taskitty_model::TaskLinkKind::FollowUp).await;
                 if let Some(description) = &follow_up_description {
                     if let Ok(mut follow_up) = crate::ipc::task_detail(new_id).await {
                         follow_up.description = Some(description.clone());

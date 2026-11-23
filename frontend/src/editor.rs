@@ -22,6 +22,7 @@ mod checklists;
 mod attachments;
 mod flows;
 mod scripts;
+mod links;
 pub use sections::*;
 use checklists::*;
 pub(crate) use attachments::*;
@@ -351,6 +352,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                             } else { view! {}.into_any() }}
                             <button class="btn ed-btn-wide" type="button" on:click=move |_| { let m2=m; leptos::task::spawn_local(async move { crate::app::ensure_detail(m2, id).await; }); m.comments_task_id.set(Some(id)); m.comments_pinned.set(false); }>{if t.comments.is_empty() { "Start discussion" } else { "Open comments" }}</button>
                         </section>
+                        {links::links_card(m, id)}
                     </div>
 
                     <div class="ed-col ed-col-right">
