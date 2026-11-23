@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use crate::sql::Connection;
 use taskitty_model::tk_ref::task_refs;
 use taskitty_model::{
-    day_prefix, ConnectionGraph, EdgeKind, GraphEdge, GraphFilter, GraphNode, NodeKind, TaskLinkKind, TaskState,
+    day_prefix, ConnectionGraph, EdgeKind, GraphEdge, GraphFilter, GraphNode, MentionRef, NodeKind, TaskLinkKind, TaskMentions, TaskState,
     DEFAULT_MAX_NODES,
 };
 
@@ -271,6 +271,40 @@ pub fn build_graph(conn: &Connection, filter: &GraphFilter) -> Result<Connection
     Ok(ConnectionGraph { nodes, edges, truncated, total_tasks: total_tasks as u32 })
 }
 
+/// Which live tasks `card_id` references and which reference it (descriptions
+/// and comments), for the task editor's Links card.
+pub fn task_mentions(conn: &Connection, card_id: i64) -> Result<TaskMentions, rusqlite::Error> {
+    let cards = load_cards(conn)?;
+    let by_id: HashMap<i64, &CardRow> = cards.iter().map(|c| (c.id, c)).collect();
+    let mut texts: Vec<(i64, String)> = cards.iter().filter_map(|c| c.description.clone().map(|d| (c.id, d))).collect();
+    let mut st = conn.prepare("SELECT card_id, message FROM comment ORDER BY id")?;
+    for row in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))? {
+        if let (card, Some(message)) = row? {
+            texts.push((card, message));
+        }
+    }
+    let as_ref = |c: &CardRow| MentionRef { id: c.id, name: c.name.clone(), done: c.state == TaskState::Done };
+    let mut out = TaskMentions::default();
+    for (writer, text) in texts {
+        for target in task_refs(&text) {
+            if writer == card_id && target != card_id {
+                if let Some(c) = by_id.get(&target) {
+                    if !out.mentions.iter().any(|m| m.id == target) {
+                        out.mentions.push(as_ref(c));
+                    }
+                }
+            } else if target == card_id && writer != card_id {
+                if let Some(c) = by_id.get(&writer) {
+                    if !out.mentioned_in.iter().any(|m| m.id == writer) {
+                        out.mentioned_in.push(as_ref(c));
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -501,5 +535,19 @@ mod tests {
         assert_eq!(n.state, Some(taskitty_model::TaskState::Doing));
         assert_eq!(n.label, "Task 1");
         assert_eq!(n.board_id, Some(s.board));
+    }
+
+    #[test]
+    fn task_mentions_both_directions() {
+        let db = open();
+        let s = seed(&db, 3);
+        let (a, b, c) = (s.tasks[0], s.tasks[1], s.tasks[2]);
+        db.with_conn(|conn| {
+            conn.execute("UPDATE card SET description = ? WHERE id = ?", crate::sql::params![format!("#tk:task:{b} #tk:task:{a} #tk:task:777"), a]).unwrap();
+            mutate::add_comment(conn, c, &format!("blocked by #tk:task:{a}")).unwrap();
+        });
+        let m = db.with_conn(|conn| task_mentions(conn, a)).unwrap();
+        assert_eq!(m.mentions.iter().map(|r| (r.id, r.name.as_str())).collect::<Vec<_>>(), vec![(b, "Task 1")]);
+        assert_eq!(m.mentioned_in.iter().map(|r| r.id).collect::<Vec<_>>(), vec![c]);
     }
 }

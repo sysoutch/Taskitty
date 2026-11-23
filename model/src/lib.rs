@@ -47,7 +47,7 @@ pub use comment::Comment;
 pub use filter::{day_prefix, CardFilter, DueMode, FilterSection, GroupField, GroupPeriod, GroupPreset, SearchFields};
 pub use flowchart::FlowChart;
 pub use graph::{ConnectionGraph, EdgeKind, GraphEdge, GraphFilter, GraphNode, NodeKind, TaskState, DEFAULT_MAX_NODES};
-pub use link::{TaskLink, TaskLinkKind};
+pub use link::{MentionRef, TaskLink, TaskLinkKind, TaskMentions};
 pub use list::List;
 pub use markdown::{render_board, render_board_lists, render_changelog, render_list, render_scope, render_task, ExportFormat, ExportScope};
 pub use media::MediaItem;

@@ -325,6 +325,35 @@ fn list_mindmap_thoughts(state: State<'_, AppState>) -> Result<Vec<MindMapThough
     with_db(&state, |conn| query::list_mindmap_thoughts(conn)).map_err(|e| e.to_string())
 }
 
+// ---------------------------------------------------------------------------
+// Connections graph and task links (task #341)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn load_connection_graph(filter: taskitty_model::GraphFilter, state: State<'_, AppState>) -> Result<taskitty_model::ConnectionGraph, String> {
+    with_db(&state, |conn| graph::build_graph(conn, &filter))
+}
+
+#[tauri::command]
+fn list_task_links(card_id: i64, state: State<'_, AppState>) -> Result<Vec<taskitty_model::TaskLink>, String> {
+    with_db_str(&state, |conn| links::list_task_links(conn, card_id))
+}
+
+#[tauri::command]
+fn add_task_link(from_id: i64, to_id: i64, kind: taskitty_model::TaskLinkKind, state: State<'_, AppState>) -> Result<i64, String> {
+    with_db_str(&state, |conn| links::add_task_link(conn, from_id, to_id, kind))
+}
+
+#[tauri::command]
+fn remove_task_link(link_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    with_db_str(&state, |conn| links::remove_task_link(conn, link_id))
+}
+
+#[tauri::command]
+fn task_mentions(card_id: i64, state: State<'_, AppState>) -> Result<taskitty_model::TaskMentions, String> {
+    with_db(&state, |conn| graph::task_mentions(conn, card_id))
+}
+
 #[tauri::command]
 fn create_mindmap_thought(title: String, body: Option<String>, x: f64, y: f64, state: State<'_, AppState>) -> Result<i64, String> {
     with_db(&state, |conn| mutate::create_mindmap_thought(conn, &title, body.as_deref(), x, y)).map_err(|e| e.to_string())
@@ -2550,6 +2579,7 @@ pub fn run() {
             list_boards, workspace_activity_stamp, take_launch_task_id, open_board, board_lists, list_page, task_detail, task_for_comment, export_markdown, create_board, rename_board, save_board_description, save_board_workflow_rules, save_board_auto_assign_tags, save_board_color_cards_by_first_tag, remove_board,
             list_notes, create_note, save_note, remove_note,
             list_mindmap_thoughts, create_mindmap_thought, save_mindmap_thought, remove_mindmap_thought,
+            load_connection_graph, list_task_links, add_task_link, remove_task_link, task_mentions,
             load_flow_chart, save_flow_chart, workspace_version, bump_workspace_version, workspace_description, save_workspace_description,
             transcribe_audio, scan_comfyui_instances,
             voice::native_voice_status, voice::install_native_voice_models,

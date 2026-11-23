@@ -971,6 +971,77 @@ fn links_leaving_scope(conn: &crate::sql::Connection, cards_sql: &str, scope_id:
     crate::links::links_leaving(conn, &ids)
 }
 
+// --- Connections graph and task links (task #341) ---------------------------------
+
+#[derive(Deserialize)]
+struct GraphRequest {
+    workspace: Option<String>,
+    #[serde(default)]
+    filter: taskitty_model::GraphFilter,
+    /// `taskitty` (default) or `graphify` (Graphify node-link `graph.json`).
+    format: Option<String>,
+}
+
+/// The workspace's Connections graph. With `format: "graphify"` the answer is a
+/// Graphify `graph.json` document, capped to Graphify's viewer limit unless the
+/// filter asks for fewer nodes.
+async fn graph_api(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<GraphRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    let db = db_for(req.workspace.as_deref())?;
+    let mut filter = req.filter;
+    match req.format.as_deref().unwrap_or("taskitty") {
+        "taskitty" => {
+            let graph = db.with_conn(|conn| crate::graph::build_graph(conn, &filter))?;
+            Ok(Json(serde_json::to_value(graph).map_err(|e| ApiError::bad(e.to_string()))?))
+        }
+        "graphify" => {
+            let cap = crate::graph::graphify::GRAPHIFY_MAX_NODES;
+            filter.max_nodes = Some(filter.max_nodes.unwrap_or(cap).min(cap));
+            let (graph, version) = db.with_conn(|conn| -> Result<_, rusqlite::Error> {
+                Ok((crate::graph::build_graph(conn, &filter)?, crate::query::workspace_version(conn)?))
+            })?;
+            Ok(Json(crate::graph::graphify::to_graphify(&graph, &version)))
+        }
+        other => Err(ApiError::bad(format!("unknown format {other:?}: use taskitty or graphify"))),
+    }
+}
+
+/// A task's links, seen from that task.
+async fn task_links_api(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    let db = db_for(req.workspace.as_deref())?;
+    let links = db.with_conn(|conn| crate::links::list_task_links(conn, id)).map_err(ApiError::bad)?;
+    Ok(Json(json!({ "task_id": id, "links": links })))
+}
+
+/// Tasks this task references and tasks referencing it (`#tk:task` in text).
+async fn task_mentions_api(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    let db = db_for(req.workspace.as_deref())?;
+    let mentions = db.with_conn(|conn| crate::graph::task_mentions(conn, id))?;
+    Ok(Json(serde_json::to_value(mentions).map_err(|e| ApiError::bad(e.to_string()))?))
+}
+
+#[derive(Deserialize)]
+struct AddLinkRequest { workspace: Option<String>, from: i64, to: i64, kind: String }
+
+/// Adds a task link; a link the rules refuse is a 400 carrying the rule's sentence.
+async fn add_link_api(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<AddLinkRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    let kind = taskitty_model::TaskLinkKind::parse(&req.kind)
+        .ok_or_else(|| ApiError::bad(format!("unknown link kind {:?}: use blocks, related, parent or follow_up", req.kind)))?;
+    let db = db_for(req.workspace.as_deref())?;
+    let id = db.with_conn(|conn| crate::links::add_task_link(conn, req.from, req.to, kind)).map_err(ApiError::bad)?;
+    Ok(Json(json!({ "id": id, "from": req.from, "to": req.to, "kind": kind })))
+}
+
+async fn remove_link_api(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
+    authorize(&headers, &state)?;
+    let db = db_for(req.workspace.as_deref())?;
+    db.with_conn(|conn| crate::links::remove_task_link(conn, id)).map_err(ApiError::not_found)?;
+    Ok(Json(json!({ "id": id })))
+}
+
 /// Single-task read: the full task object plus its list name and board id, so
 /// API clients can discover comment ids without pulling a whole board.
 async fn task_detail(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<WorkspaceRequest>) -> Result<Json<Value>, ApiError> {
@@ -2288,6 +2359,11 @@ fn task_router() -> Router<ApiState> {
         .route("/v1/tasks", post(create_task))
         .route("/v1/tasks/{id}", post(task_detail).patch(edit_task).delete(delete_task))
         .route("/v1/tasks/{id}/comments", post(create_comment))
+        .route("/v1/tasks/{id}/links", post(task_links_api))
+        .route("/v1/tasks/{id}/mentions", post(task_mentions_api))
+        .route("/v1/links", post(add_link_api))
+        .route("/v1/links/{id}", axum::routing::delete(remove_link_api))
+        .route("/v1/graph", post(graph_api))
         .route("/v1/tasks/{id}/reflections", post(save_reflections))
         .route("/v1/tasks/{id}/attachments", post(attach_task))
         .route("/v1/tasks/{id}/move", post(move_task_api))
@@ -3314,6 +3390,71 @@ mod tests {
         let (_, r) = call(&client, &token, &base, post.clone(), &format!("/v1/tasks/{unrouted}/reflections"), json!({ "todos": "same list" })).await;
         assert_eq!(card(r["todo_task_ids"][0].as_i64().unwrap()).0, list["Doing"]);
 
+        server.abort();
+    }
+
+    /// Graph export (Taskitty and Graphify formats), link CRUD with rule errors as
+    /// 400s, and mentions, the routes the CLI and MCP use (task #341).
+    #[tokio::test]
+    async fn graph_and_link_routes() {
+        let dir = temp_dir();
+        let _env = with_data_dir(&dir);
+        let ws = dir.join("ws.sqlite");
+        let mut reg = workspace::Registry { workspaces: vec![ws.to_string_lossy().into_owned()], active: Some(ws.to_string_lossy().into_owned()), ..Default::default() };
+        reg.save(&workspace::registry_file()).unwrap();
+        let port = free_port().await;
+        let server = tokio::spawn(async move { serve_with_companion(port, None).await });
+        install_crypto_provider();
+        let client = reqwest::Client::new();
+        let base = format!("http://127.0.0.1:{port}");
+        for _ in 0..100 {
+            if client.get(format!("{base}/v1/health")).send().await.is_ok() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let token = std::fs::read_to_string(workspace::api_token_file()).unwrap().trim().to_string();
+        async fn call(client: &reqwest::Client, token: &str, base: &str, method: reqwest::Method, path: &str, body: Value) -> (u16, Value) {
+            let resp = client.request(method, format!("{base}{path}")).bearer_auth(token).json(&body).send().await.unwrap();
+            let status = resp.status().as_u16();
+            (status, resp.json().await.unwrap_or(Value::Null))
+        }
+        let post = reqwest::Method::POST;
+        let delete = reqwest::Method::DELETE;
+        let (_, b) = call(&client, &token, &base, post.clone(), "/v1/boards/create", json!({ "name": "Graph" })).await;
+        let board = b["id"].as_i64().unwrap();
+        let db = AppDb::open(&ws).unwrap();
+        let list = db.with_conn(|c| mutate::add_list(c, board, "Todo")).unwrap();
+        let a = db.with_conn(|c| mutate::add_task(c, list, "A")).unwrap();
+        let t = db.with_conn(|c| mutate::add_task(c, list, "B")).unwrap();
+        db.with_conn(|c| mutate::add_comment(c, t, &format!("see #tk:task:{a}"))).unwrap();
+
+        let (s, r) = call(&client, &token, &base, post.clone(), "/v1/links", json!({ "from": a, "to": t, "kind": "blocks" })).await;
+        assert_eq!(s, 200, "{r}");
+        let link = r["id"].as_i64().unwrap();
+        let (s, r) = call(&client, &token, &base, post.clone(), "/v1/links", json!({ "from": t, "to": a, "kind": "blocks" })).await;
+        assert_eq!((s, r["error"].as_str()), (400, Some("that link would create a loop")), "{r}");
+        let (s, r) = call(&client, &token, &base, post.clone(), "/v1/links", json!({ "from": t, "to": a, "kind": "depends" })).await;
+        assert_eq!(s, 400, "{r}");
+
+        let (s, r) = call(&client, &token, &base, post.clone(), &format!("/v1/tasks/{t}/links"), json!({})).await;
+        assert_eq!(s, 200);
+        assert_eq!(r["links"][0]["other_id"], a);
+        let (_, r) = call(&client, &token, &base, post.clone(), &format!("/v1/tasks/{a}/mentions"), json!({})).await;
+        assert_eq!(r["mentioned_in"][0]["id"], t);
+
+        let (s, g) = call(&client, &token, &base, post.clone(), "/v1/graph", json!({ "filter": { "node_kinds": ["task"] } })).await;
+        assert_eq!(s, 200, "{g}");
+        assert_eq!(g["nodes"].as_array().unwrap().len(), 2);
+        assert_eq!(g["edges"].as_array().unwrap().len(), 2);
+        let (_, g) = call(&client, &token, &base, post.clone(), "/v1/graph", json!({ "format": "graphify" })).await;
+        assert_eq!(g["graph"]["generator"], "taskitty");
+        assert!(g["links"].as_array().unwrap().iter().any(|l| l["relation"] == "blocks"));
+        let (s, _) = call(&client, &token, &base, post.clone(), "/v1/graph", json!({ "format": "dot" })).await;
+        assert_eq!(s, 400);
+
+        let (s, _) = call(&client, &token, &base, delete.clone(), &format!("/v1/links/{link}"), json!({})).await;
+        assert_eq!(s, 200);
+        let (s, _) = call(&client, &token, &base, delete, &format!("/v1/links/{link}"), json!({})).await;
+        assert_eq!(s, 404);
         server.abort();
     }
 }

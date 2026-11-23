@@ -10,7 +10,7 @@ use std::{sync::Arc};
 
 use axum::{extract::{Path, Query, State}, http::{header::ORIGIN, HeaderMap, StatusCode}, routing::{delete, get, post, put}, Json, Router};
 use serde_json::{json, Value};
-use taskitty_lib::{db::AppDb, mutate, query, workspace};
+use taskitty_lib::{db::AppDb, graph, links, mutate, query, workspace};
 use taskitty_model::Note;
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -348,6 +348,37 @@ async fn browser_remove_thought(headers: HeaderMap, State(state): State<BrowserS
     state.db.with_conn(|conn| mutate::remove_mindmap_thought(conn, id)).map(|_| Json(json!(null))).map_err(db_error)
 }
 
+// --- Connections graph and task links (task #341) ---------------------------------
+
+/// POST /browser-api/graph — mirrors the desktop `load_connection_graph` command (read-only).
+async fn browser_graph(State(state): State<BrowserState>, Json(filter): Json<taskitty_model::GraphFilter>) -> Result<Json<taskitty_model::ConnectionGraph>, (StatusCode, String)> {
+    state.db.with_conn(|conn| graph::build_graph(conn, &filter)).map(Json).map_err(db_error)
+}
+
+/// GET /browser-api/tasks/{id}/links — mirrors `list_task_links`.
+async fn browser_task_links(State(state): State<BrowserState>, Path(id): Path<i64>) -> Result<Json<Vec<taskitty_model::TaskLink>>, (StatusCode, String)> {
+    state.db.with_conn(|conn| links::list_task_links(conn, id)).map(Json).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+/// GET /browser-api/tasks/{id}/mentions — mirrors `task_mentions`.
+async fn browser_task_mentions(State(state): State<BrowserState>, Path(id): Path<i64>) -> Result<Json<taskitty_model::TaskMentions>, (StatusCode, String)> {
+    state.db.with_conn(|conn| graph::task_mentions(conn, id)).map(Json).map_err(db_error)
+}
+
+#[derive(serde::Deserialize)] struct AddLinkBody { from_id: i64, to_id: i64, kind: taskitty_model::TaskLinkKind }
+
+/// POST /browser-api/links — mirrors `add_task_link`; a refused link is a 400 with the rule's message.
+async fn browser_add_link(headers: HeaderMap, State(state): State<BrowserState>, Json(b): Json<AddLinkBody>) -> Result<Json<i64>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| links::add_task_link(conn, b.from_id, b.to_id, b.kind)).map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+/// DELETE /browser-api/links/{id} — mirrors `remove_task_link`.
+async fn browser_remove_link(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| links::remove_task_link(conn, id)).map(|_| Json(json!(null))).map_err(|e| (StatusCode::NOT_FOUND, e))
+}
+
 /// GET /browser-api/workspaces — mirrors the desktop `list_workspaces` command so
 /// browser mode can resolve #tk:workspace: refs and show the known-workspaces list.
 /// Read-only against the global registry (workspaces.json); no origin check needed.
@@ -514,6 +545,11 @@ async fn main() {
         .route("/browser-api/mindmap", post(browser_create_thought))
         .route("/browser-api/mindmap/{id}", put(browser_save_thought))
         .route("/browser-api/mindmap/{id}", delete(browser_remove_thought))
+        .route("/browser-api/graph", post(browser_graph))
+        .route("/browser-api/tasks/{id}/links", get(browser_task_links))
+        .route("/browser-api/tasks/{id}/mentions", get(browser_task_mentions))
+        .route("/browser-api/links", post(browser_add_link))
+        .route("/browser-api/links/{id}", delete(browser_remove_link))
         .with_state(BrowserState { db })
         // Browser deep links such as `/task=262` are client-side routes. Serve
         // the SPA entry point when no static asset matched so Leptos can resolve
@@ -582,5 +618,42 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn browser_link_and_graph_endpoints() {
+        let db = Arc::new(test_db());
+        let board_id = db.with_conn(|conn| mutate::create_board(conn, "Graph", None)).unwrap();
+        let list_id = db.with_conn(|conn| mutate::add_list(conn, board_id, "Todo")).unwrap();
+        let a = db.with_conn(|conn| mutate::add_task(conn, list_id, "A")).unwrap();
+        let b = db.with_conn(|conn| mutate::add_task(conn, list_id, "B")).unwrap();
+        db.with_conn(|conn| mutate::add_comment(conn, b, &format!("see #tk:task:{a}"))).unwrap();
+        let state = BrowserState { db: db.clone() };
+
+        let Json(link_id) = browser_add_link(local_headers(), State(state.clone()), Json(AddLinkBody { from_id: a, to_id: b, kind: taskitty_model::TaskLinkKind::Blocks }))
+            .await
+            .unwrap();
+        let refused = browser_add_link(local_headers(), State(state.clone()), Json(AddLinkBody { from_id: b, to_id: a, kind: taskitty_model::TaskLinkKind::Blocks }))
+            .await
+            .unwrap_err();
+        assert_eq!(refused, (StatusCode::BAD_REQUEST, "that link would create a loop".to_string()));
+        let no_origin = browser_add_link(HeaderMap::new(), State(state.clone()), Json(AddLinkBody { from_id: a, to_id: b, kind: taskitty_model::TaskLinkKind::Related }))
+            .await
+            .unwrap_err();
+        assert_eq!(no_origin.0, StatusCode::FORBIDDEN);
+
+        let Json(links) = browser_task_links(State(state.clone()), Path(b)).await.unwrap();
+        assert_eq!(links.len(), 1);
+        assert!(!links[0].outgoing);
+        let Json(mentions) = browser_task_mentions(State(state.clone()), Path(a)).await.unwrap();
+        assert_eq!(mentions.mentioned_in[0].id, b);
+
+        let Json(graph) = browser_graph(State(state.clone()), Json(taskitty_model::GraphFilter::default())).await.unwrap();
+        assert!(graph.edges.iter().any(|e| e.kind == taskitty_model::EdgeKind::Blocks));
+        assert!(graph.edges.iter().any(|e| e.kind == taskitty_model::EdgeKind::Ref));
+
+        let _ = browser_remove_link(local_headers(), State(state.clone()), Path(link_id)).await.unwrap();
+        let Json(links) = browser_task_links(State(state), Path(b)).await.unwrap();
+        assert!(links.is_empty());
     }
 }

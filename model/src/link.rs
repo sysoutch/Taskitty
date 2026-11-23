@@ -54,6 +54,22 @@ pub struct TaskLink {
     pub outgoing: bool,
 }
 
+/// A task named in a `#tk:task` reference (see [`TaskMentions`]).
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct MentionRef {
+    pub id: i64,
+    pub name: String,
+    pub done: bool,
+}
+
+/// Implicit links of one task: tasks its description/comments reference, and
+/// tasks whose description/comments reference it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct TaskMentions {
+    pub mentions: Vec<MentionRef>,
+    pub mentioned_in: Vec<MentionRef>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
