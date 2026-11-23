@@ -113,8 +113,8 @@ pub fn build_graph(conn: &Connection, filter: &GraphFilter) -> Result<Connection
     )? {
         card_tags.entry(card).or_default().push(tag);
     }
-    let visible: Vec<&CardRow> = cards.iter().filter(|c| matches_filter(c, &card_tags, filter)).collect();
-    let in_set: HashSet<i64> = visible.iter().map(|c| c.id).collect();
+    let mut visible: Vec<&CardRow> = cards.iter().filter(|c| matches_filter(c, &card_tags, filter)).collect();
+    let mut in_set: HashSet<i64> = visible.iter().map(|c| c.id).collect();
 
     let mut edges: Vec<GraphEdge> = Vec::new();
     let mut seen: HashSet<GraphEdge> = HashSet::new();
@@ -156,6 +156,13 @@ pub fn build_graph(conn: &Connection, filter: &GraphFilter) -> Result<Connection
             };
             push(&mut edges, key(NodeKind::Task, from), key(NodeKind::Task, to), kind);
         }
+    }
+
+    // "Only linked tasks": drop tasks without a task-to-task edge (their edges are all hub edges).
+    if filter.linked_only {
+        let linked: HashSet<String> = edges.iter().flat_map(|e| [e.from.clone(), e.to.clone()]).collect();
+        visible.retain(|c| linked.contains(&key(NodeKind::Task, c.id)));
+        in_set = visible.iter().map(|c| c.id).collect();
     }
 
     // Hubs: task → tag / milestone / member / board.
@@ -549,5 +556,22 @@ mod tests {
         let m = db.with_conn(|conn| task_mentions(conn, a)).unwrap();
         assert_eq!(m.mentions.iter().map(|r| (r.id, r.name.as_str())).collect::<Vec<_>>(), vec![(b, "Task 1")]);
         assert_eq!(m.mentioned_in.iter().map(|r| r.id).collect::<Vec<_>>(), vec![c]);
+    }
+
+    #[test]
+    fn graph_linked_only_keeps_tasks_with_task_edges() {
+        let db = open();
+        let s = seed(&db, 4);
+        let t = &s.tasks;
+        db.with_conn(|c| {
+            add_task_link(c, t[0], t[1], TaskLinkKind::Blocks).unwrap();
+            c.execute("UPDATE card SET description = ? WHERE id = ?", crate::sql::params![format!("#tk:task:{}", t[0]), t[2]]).unwrap();
+        });
+        let g = build(&db, &GraphFilter { linked_only: true, ..Default::default() });
+        let mut ids: Vec<i64> = g.nodes.iter().filter(|n| n.kind == NodeKind::Task).map(|n| n.ref_id).collect();
+        ids.sort();
+        assert_eq!(ids, vec![t[0], t[1], t[2]], "the unlinked task is left out");
+        assert!(g.nodes.iter().any(|n| n.kind == NodeKind::Board), "hubs of kept tasks stay");
+        assert_eq!(g.total_tasks, 3);
     }
 }

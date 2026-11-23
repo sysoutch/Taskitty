@@ -117,6 +117,8 @@ pub struct GraphFilter {
     pub to: Option<String>,
     pub node_kinds: Vec<NodeKind>,
     pub hide_done: bool,
+    /// Only tasks with at least one task-to-task edge (a reference or link).
+    pub linked_only: bool,
     pub max_nodes: Option<u32>,
 }
 
