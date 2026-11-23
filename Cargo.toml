@@ -26,6 +26,11 @@ codegen-units = 1
 lto = false
 opt-level = "z"
 
+# The Connections graph layout (model crate) is a tight numeric loop: at "z" it ran
+# ~7x slower in the browser than native. Optimise that one small crate for speed.
+[profile.wasm.package.taskitty-model]
+opt-level = 3
+
 [workspace.dependencies]
 leptos = { version = "0.8.5" }
 either_of = "0.1.9"

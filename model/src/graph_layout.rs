@@ -1,5 +1,8 @@
 //! Deterministic force-directed layout for the Connections graph. Pure, so
 //! it runs (and is tested) on the host; the view calls it once per load.
+//! It lives in the model crate so the wasm build can optimise this crate for
+//! speed (`[profile.wasm.package.taskitty-model]`) while the UI stays
+//! size-optimised.
 //!
 //! Nodes start clustered by board around a circle, then a bounded number of
 //! Fruchterman–Reingold steps pull linked nodes together and push the rest
@@ -7,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use taskitty_model::ConnectionGraph;
+use crate::ConnectionGraph;
 
 /// Footprint of a node chip plus breathing room (world px): no two chip
 /// centres end closer than this on both axes.
@@ -26,7 +29,8 @@ const GRAVITY: f64 = 0.07;
 const START_TEMPERATURE: f64 = 220.0;
 const FINAL_TEMPERATURE: f64 = 2.0;
 /// Repulsion is ignored beyond this distance (far nodes barely interact).
-const REPULSION_CUTOFF: f64 = IDEAL_EDGE * 6.0;
+/// It is also the grid cell size, so each node only meets its neighbours.
+const REPULSION_CUTOFF: f64 = IDEAL_EDGE * 3.0;
 /// Overlap-removal passes; each pass fixes every overlap it finds.
 const MAX_OVERLAP_PASSES: usize = 400;
 /// Distance between board clusters on the starting ring (per board, with a floor).
@@ -36,6 +40,13 @@ const MIN_CLUSTER_RING: f64 = 300.0;
 const GOLDEN_ANGLE: f64 = 2.399_963_229_728_653;
 /// Radius growth of the initial spiral per node.
 const SPIRAL_STEP: f64 = 55.0;
+
+/// Euclidean length. `f64::hypot` guards against overflow we never hit here and
+/// compiles to a slow software routine in wasm, inside the layout's hottest loop.
+#[inline]
+fn dist_of(dx: f64, dy: f64) -> f64 {
+    (dx * dx + dy * dy).sqrt()
+}
 
 /// Tiny deterministic generator (LCG) for the initial jitter.
 struct Seeded(u64);
@@ -112,24 +123,22 @@ pub fn layout(graph: &ConnectionGraph, seed: u64) -> HashMap<String, (f64, f64)>
     for step in 0..iterations {
         let temperature = START_TEMPERATURE + (FINAL_TEMPERATURE - START_TEMPERATURE) * step as f64 / iterations as f64;
         disp.iter_mut().for_each(|d| *d = (0.0, 0.0));
-        for a in 0..n {
-            for b in a + 1..n {
-                let (dx, dy) = (pos[a].0 - pos[b].0, pos[a].1 - pos[b].1);
-                let dist = dx.hypot(dy).max(1.0);
-                if dist > REPULSION_CUTOFF {
-                    continue;
-                }
-                let force = k * k / dist;
-                let (fx, fy) = (dx / dist * force, dy / dist * force);
-                disp[a].0 += fx;
-                disp[a].1 += fy;
-                disp[b].0 -= fx;
-                disp[b].1 -= fy;
+        for (a, b) in close_pairs(&pos, REPULSION_CUTOFF) {
+            let (dx, dy) = (pos[a].0 - pos[b].0, pos[a].1 - pos[b].1);
+            let dist = dist_of(dx, dy).max(1.0);
+            if dist > REPULSION_CUTOFF {
+                continue;
             }
+            let force = k * k / dist;
+            let (fx, fy) = (dx / dist * force, dy / dist * force);
+            disp[a].0 += fx;
+            disp[a].1 += fy;
+            disp[b].0 -= fx;
+            disp[b].1 -= fy;
         }
         for &(a, b) in &edges {
             let (dx, dy) = (pos[a].0 - pos[b].0, pos[a].1 - pos[b].1);
-            let dist = dx.hypot(dy).max(1.0);
+            let dist = dist_of(dx, dy).max(1.0);
             let force = dist * dist / k;
             let (fx, fy) = (dx / dist * force, dy / dist * force);
             disp[a].0 -= fx;
@@ -141,7 +150,7 @@ pub fn layout(graph: &ConnectionGraph, seed: u64) -> HashMap<String, (f64, f64)>
             let c = centers[group_of[i]];
             disp[i].0 -= (pos[i].0 - c.0) * GRAVITY * k / 10.0;
             disp[i].1 -= (pos[i].1 - c.1) * GRAVITY * k / 10.0;
-            let len = disp[i].0.hypot(disp[i].1);
+            let len = dist_of(disp[i].0, disp[i].1);
             if len > 0.0 && len.is_finite() {
                 let stepped = len.min(temperature);
                 pos[i].0 += disp[i].0 / len * stepped;
@@ -156,33 +165,64 @@ pub fn layout(graph: &ConnectionGraph, seed: u64) -> HashMap<String, (f64, f64)>
 
 /// Pushes overlapping chips apart along the axis that needs the smaller move.
 fn remove_overlaps(pos: &mut [(f64, f64)]) {
-    let n = pos.len();
     for _ in 0..MAX_OVERLAP_PASSES {
         let mut moved = false;
-        for a in 0..n {
-            for b in a + 1..n {
-                let (dx, dy) = (pos[b].0 - pos[a].0, pos[b].1 - pos[a].1);
-                let (over_x, over_y) = (NODE_W - dx.abs(), NODE_H - dy.abs());
-                if over_x <= 0.0 || over_y <= 0.0 {
-                    continue;
-                }
-                moved = true;
-                // Identical positions: separate by index so the result stays deterministic.
-                if over_x / NODE_W < over_y / NODE_H {
-                    let sign = if dx == 0.0 { 1.0 } else { dx.signum() };
-                    pos[a].0 -= sign * (over_x / 2.0 + 0.5);
-                    pos[b].0 += sign * (over_x / 2.0 + 0.5);
-                } else {
-                    let sign = if dy == 0.0 { 1.0 } else { dy.signum() };
-                    pos[a].1 -= sign * (over_y / 2.0 + 0.5);
-                    pos[b].1 += sign * (over_y / 2.0 + 0.5);
-                }
+        // Overlapping chips are closer than NODE_W on both axes, so NODE_W cells find them all.
+        for (a, b) in close_pairs(pos, NODE_W) {
+            let (dx, dy) = (pos[b].0 - pos[a].0, pos[b].1 - pos[a].1);
+            let (over_x, over_y) = (NODE_W - dx.abs(), NODE_H - dy.abs());
+            if over_x <= 0.0 || over_y <= 0.0 {
+                continue;
+            }
+            moved = true;
+            // Identical positions: separate by index so the result stays deterministic.
+            if over_x / NODE_W < over_y / NODE_H {
+                let sign = if dx == 0.0 { 1.0 } else { dx.signum() };
+                pos[a].0 -= sign * (over_x / 2.0 + 0.5);
+                pos[b].0 += sign * (over_x / 2.0 + 0.5);
+            } else {
+                let sign = if dy == 0.0 { 1.0 } else { dy.signum() };
+                pos[a].1 -= sign * (over_y / 2.0 + 0.5);
+                pos[b].1 += sign * (over_y / 2.0 + 0.5);
             }
         }
         if !moved {
             break;
         }
     }
+}
+
+/// Index pairs `(a, b)`, `a < b`, of points whose grid cells (size `cell`)
+/// touch: a superset of every pair closer than `cell` on both axes, found
+/// without comparing all pairs. Deterministic (cells visited in order).
+fn close_pairs(pos: &[(f64, f64)], cell: f64) -> Vec<(usize, usize)> {
+    let cell_of = |p: (f64, f64)| ((p.0 / cell).floor() as i64, (p.1 / cell).floor() as i64);
+    let mut grid: std::collections::BTreeMap<(i64, i64), Vec<usize>> = std::collections::BTreeMap::new();
+    for (i, p) in pos.iter().enumerate() {
+        if p.0.is_finite() && p.1.is_finite() {
+            grid.entry(cell_of(*p)).or_default().push(i);
+        }
+    }
+    let mut pairs = Vec::new();
+    // Half of the 3x3 neighbourhood, so each pair of cells is visited once.
+    const FORWARD: [(i64, i64); 4] = [(1, 0), (-1, 1), (0, 1), (1, 1)];
+    for (&(cx, cy), members) in &grid {
+        for (i, &a) in members.iter().enumerate() {
+            for &b in &members[i + 1..] {
+                pairs.push((a.min(b), a.max(b)));
+            }
+        }
+        for (dx, dy) in FORWARD {
+            if let Some(others) = grid.get(&(cx + dx, cy + dy)) {
+                for &a in members {
+                    for &b in others {
+                        pairs.push((a.min(b), a.max(b)));
+                    }
+                }
+            }
+        }
+    }
+    pairs
 }
 
 /// Where a line from `from` to the centre `to` meets the border of the box
@@ -231,7 +271,7 @@ pub fn parallel_offsets<S: AsRef<str>>(edges: &[(S, S)]) -> Vec<f64> {
 pub fn control_point(a: (f64, f64), b: (f64, f64), offset: f64) -> (f64, f64) {
     let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let len = dx.hypot(dy);
+    let len = dist_of(dx, dy);
     if len == 0.0 || offset == 0.0 {
         return mid;
     }
@@ -241,7 +281,7 @@ pub fn control_point(a: (f64, f64), b: (f64, f64), offset: f64) -> (f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use taskitty_model::{ConnectionGraph, EdgeKind, GraphEdge, GraphNode, NodeKind};
+    use crate::{ConnectionGraph, EdgeKind, GraphEdge, GraphNode, NodeKind};
 
     fn task(id: i64, board: i64) -> GraphNode {
         GraphNode {
@@ -343,5 +383,24 @@ mod tests {
         assert_eq!(c.0, 50.0);
         assert!((c.1 - BEND_SPACING).abs() < 1e-9 || (c.1 + BEND_SPACING).abs() < 1e-9);
         assert_eq!(control_point((0.0, 0.0), (100.0, 0.0), 0.0), (50.0, 0.0));
+    }
+
+    #[test]
+    fn grid_pairs_include_every_close_pair_once() {
+        let mut rng = Seeded(42);
+        let pos: Vec<(f64, f64)> = (0..300).map(|_| (rng.next_unit() * 3000.0 - 1500.0, rng.next_unit() * 2000.0 - 1000.0)).collect();
+        let cell = 250.0;
+        let pairs = close_pairs(&pos, cell);
+        let set: std::collections::HashSet<(usize, usize)> = pairs.iter().copied().collect();
+        assert_eq!(set.len(), pairs.len(), "no duplicates");
+        for a in 0..pos.len() {
+            for b in a + 1..pos.len() {
+                let close = (pos[a].0 - pos[b].0).abs() < cell && (pos[a].1 - pos[b].1).abs() < cell;
+                if close {
+                    assert!(set.contains(&(a, b)), "missing close pair {a},{b}");
+                }
+            }
+        }
+        assert!(pairs.iter().all(|(a, b)| a < b));
     }
 }

@@ -3,7 +3,7 @@
 //! and node dragging. Shares its zoom maths with the Mind map
 //! ([`crate::canvas_math`]).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use leptos::prelude::*;
 use lucide_leptos::{
@@ -13,7 +13,7 @@ use lucide_leptos::{
 use taskitty_model::{EdgeKind, GraphNode, NodeKind, TaskState};
 use wasm_bindgen::{closure::Closure, JsCast};
 
-use super::layout::{clip_to_box, control_point, parallel_offsets};
+use taskitty_model::graph_layout::{clip_to_box, control_point, parallel_offsets};
 use super::{Cx, Drag};
 use crate::app::event_target_value;
 use crate::canvas_math::{next_zoom, pan_for_zoom, wheel_unit, wheel_zoom_factor, MAX_ZOOM};
@@ -179,6 +179,33 @@ fn edge_path(a: (f64, f64), b: (f64, f64), offset: f64, from_half: (f64, f64), t
     format!("M{:.1},{:.1} Q{:.1},{:.1} {:.1},{:.1}", start.0, start.1, c.0, c.1, end.0, end.1)
 }
 
+/// Hub edges (task → tag / milestone / person / board) drawn as three merged
+/// paths instead of one element each: they are most of a large graph's
+/// edges, carry no arrowheads, and per-edge elements made re-rendering a
+/// 400-task graph take most of a second.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct HubPaths {
+    pub normal: String,
+    pub lit: String,
+    pub dim: String,
+}
+
+pub fn hub_paths(edges: &[(String, String)], pos: &HashMap<String, (f64, f64)>, focus: Option<&HashSet<String>>) -> HubPaths {
+    let mut out = HubPaths::default();
+    for (from, to) in edges {
+        let (Some(&a), Some(&b)) = (pos.get(from), pos.get(to)) else { continue };
+        let start = clip_to_box(b, a, TASK_HALF.0, TASK_HALF.1);
+        let end = clip_to_box(a, b, HUB_HALF.0, HUB_HALF.1);
+        let target = match focus {
+            None => &mut out.normal,
+            Some(set) if set.contains(from) && set.contains(to) => &mut out.lit,
+            Some(_) => &mut out.dim,
+        };
+        target.push_str(&format!("M{:.1},{:.1}L{:.1},{:.1}", start.0, start.1, end.0, end.1));
+    }
+    out
+}
+
 fn edge_view(cx: Cx, from: String, to: String, kind: EdgeKind, offset: f64, focus: Memo<Option<HashSet<String>>>) -> impl IntoView {
     let (f2, t2) = (from.clone(), to.clone());
     let geometry = Memo::new(move |_| {
@@ -285,21 +312,22 @@ fn node_view(cx: Cx, node: GraphNode, focus: Memo<Option<HashSet<String>>>, hits
 }
 
 pub fn viewport(cx: Cx, focus: Memo<Option<HashSet<String>>>, hits: Memo<Vec<String>>) -> impl IntoView {
-    // (key, from, to, kind, bend); hub edges first so task links draw on top of them.
+    // Task-to-task edges, one element each: (key, from, to, kind, bend).
     let ordered_edges = Memo::new(move |_| {
         cx.graph.with(|g| {
-            let pairs: Vec<(&str, &str)> = g.edges.iter().map(|e| (e.from.as_str(), e.to.as_str())).collect();
-            let offsets = parallel_offsets(&pairs);
-            let mut list: Vec<(String, String, String, EdgeKind, f64)> = g
-                .edges
-                .iter()
-                .zip(offsets)
-                .map(|(e, offset)| (edge_key(&e.from, &e.to, e.kind), e.from.clone(), e.to.clone(), e.kind, offset))
-                .collect();
-            list.sort_by_key(|(_, _, _, kind, _)| kind.is_task_link());
-            list
+            let links: Vec<_> = g.edges.iter().filter(|e| e.kind.is_task_link()).collect();
+            let pairs: Vec<(&str, &str)> = links.iter().map(|e| (e.from.as_str(), e.to.as_str())).collect();
+            parallel_offsets(&pairs)
+                .into_iter()
+                .zip(links)
+                .map(|(offset, e)| (edge_key(&e.from, &e.to, e.kind), e.from.clone(), e.to.clone(), e.kind, offset))
+                .collect::<Vec<_>>()
         })
     });
+    let hub_edges = Memo::new(move |_| {
+        cx.graph.with(|g| g.edges.iter().filter(|e| !e.kind.is_task_link()).map(|e| (e.from.clone(), e.to.clone())).collect::<Vec<_>>())
+    });
+    let hubs = Memo::new(move |_| hub_edges.with(|edges| cx.pos.with(|p| focus.with(|f| hub_paths(edges, p, f.as_ref())))));
     let nodes = Memo::new(move |_| cx.graph.with(|g| g.nodes.clone()));
     view! {
         <div class="cx-viewport" tabindex="0" aria-label="Connections graph. Drag to pan, wheel to zoom, click a node to see its connections, double-click a task to open it."
@@ -316,6 +344,9 @@ pub fn viewport(cx: Cx, focus: Memo<Option<HashSet<String>>>, hits: Memo<Vec<Str
             <div class="cx-surface" style=move || { let (x, y) = cx.pan.get(); format!("transform: translate({x}px, {y}px) scale({})", cx.zoom.get()) }>
                 <svg class="cx-edges" width="1" height="1" aria-hidden="true">
                     <defs>{markers()}</defs>
+                    <path class="cx-edge hub dim" d=move || hubs.with(|h| h.dim.clone()) />
+                    <path class="cx-edge hub" d=move || hubs.with(|h| h.normal.clone()) />
+                    <path class="cx-edge hub lit" d=move || hubs.with(|h| h.lit.clone()) />
                     <For each=move || ordered_edges.get() key=|(k, _, _, _, offset)| format!("{k}@{offset}")
                         children=move |(_, from, to, kind, offset)| edge_view(cx, from, to, kind, offset, focus) />
                 </svg>
@@ -440,6 +471,22 @@ mod tests {
         assert!(!is_double_click(&prev, "task:2", 1_300.0));
         assert!(!is_double_click(&prev, "task:1", 1_000.0 + DOUBLE_CLICK_MS + 1.0));
         assert!(!is_double_click(&None, "task:1", 1_300.0));
+    }
+
+    #[test]
+    fn hub_edges_merge_into_three_paths_by_focus() {
+        let pos: HashMap<String, (f64, f64)> = [("task:1", (0.0, 0.0)), ("tag:1", (400.0, 0.0)), ("task:2", (0.0, 300.0)), ("tag:2", (400.0, 300.0))]
+            .into_iter().map(|(k, p)| (k.to_string(), p)).collect();
+        let edges = vec![("task:1".to_string(), "tag:1".to_string()), ("task:2".to_string(), "tag:2".to_string())];
+        let none = hub_paths(&edges, &pos, None);
+        assert_eq!(none.normal.matches('M').count(), 2);
+        assert!(none.lit.is_empty() && none.dim.is_empty());
+        let focus: HashSet<String> = ["task:1".to_string(), "tag:1".to_string()].into_iter().collect();
+        let lit = hub_paths(&edges, &pos, Some(&focus));
+        assert_eq!((lit.lit.matches('M').count(), lit.dim.matches('M').count()), (1, 1));
+        assert!(lit.normal.is_empty());
+        let missing = vec![("task:9".to_string(), "tag:1".to_string())];
+        assert!(hub_paths(&missing, &pos, None).normal.is_empty(), "edges to unplaced nodes are skipped");
     }
 
     #[test]

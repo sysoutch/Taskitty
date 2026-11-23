@@ -1,13 +1,12 @@
 //! Connections: an auto-built graph of how the workspace's tasks hang
 //! together (task #341). The backend graph builder supplies tasks, tag /
 //! milestone / member / board hubs and every edge between them; this view
-//! lays them out ([`layout`]), draws them ([`canvas`]) and explains the
+//! lays them out ([`taskitty_model::graph_layout`]), draws them ([`canvas`]) and explains the
 //! selected node ([`panel`]). The filter lives on [`AppModel`] so the
 //! sidebar ([`filters::sidebar`]) and this view edit the same state.
 
 pub mod canvas;
 pub mod filters;
-pub mod layout;
 pub mod panel;
 
 use std::collections::{HashMap, HashSet};
@@ -108,7 +107,7 @@ async fn load(cx: Cx, filter: GraphFilter) {
             let same_nodes = cx.pos.with_untracked(|p| p.len() == graph.nodes.len() && graph.nodes.iter().all(|n| p.contains_key(&n.key)));
             let relayout = !same_nodes;
             if relayout {
-                cx.pos.set(layout::layout(&graph, LAYOUT_SEED));
+                cx.pos.set(taskitty_model::graph_layout::layout(&graph, LAYOUT_SEED));
             }
             if cx.selected.with_untracked(|s| s.as_ref().is_some_and(|k| !graph.nodes.iter().any(|n| &n.key == k))) {
                 cx.selected.set(None);

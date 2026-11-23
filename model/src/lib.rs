@@ -25,6 +25,7 @@ pub mod comment;
 pub mod filter;
 pub mod flowchart;
 pub mod graph;
+pub mod graph_layout;
 pub mod link;
 pub mod list;
 pub mod markdown;
