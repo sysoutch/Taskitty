@@ -97,10 +97,18 @@ pub async fn remove_mindmap_thought(thought_id: i64) -> Result<(), String> {
 
 /// The flow chart document lives in the workspace database (`flow_chart` table),
 /// so it travels with the workspace across machines and profiles (card 64).
+/// Browser preview reads and writes the same row through the preview server,
+/// so a document an agent drew over the API shows there too.
 pub async fn load_flow_chart() -> Result<Option<FlowChart>, String> {
+    if !is_tauri() {
+        return browser_get("/browser-api/flowchart").await;
+    }
     invoke("load_flow_chart", Map::new()).await
 }
 pub async fn save_flow_chart(title: String, document: Option<String>) -> Result<i64, String> {
+    if !is_tauri() {
+        return browser_put::<i64>("/browser-api/flowchart", serde_json::json!({ "title": title, "document": document })).await;
+    }
     let mut args = one("title", Value::String(title));
     args.insert(
         "document".into(),

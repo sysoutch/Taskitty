@@ -348,6 +348,22 @@ async fn browser_remove_thought(headers: HeaderMap, State(state): State<BrowserS
     state.db.with_conn(|conn| mutate::remove_mindmap_thought(conn, id)).map(|_| Json(json!(null))).map_err(db_error)
 }
 
+// --- Flow chart ------------------------------------------------------------------
+
+/// GET /browser-api/flowchart — mirrors the desktop `load_flow_chart` command, so
+/// browser preview shows the workspace's document instead of the demo.
+async fn browser_load_flow_chart(State(state): State<BrowserState>) -> Result<Json<Option<taskitty_model::FlowChart>>, (StatusCode, String)> {
+    state.db.with_conn(|conn| query::load_flow_chart(conn)).map(Json).map_err(db_error)
+}
+
+#[derive(serde::Deserialize)] struct SaveFlowChartBody { title: String, document: Option<String> }
+
+/// PUT /browser-api/flowchart — mirrors the desktop `save_flow_chart` command.
+async fn browser_save_flow_chart(headers: HeaderMap, State(state): State<BrowserState>, Json(b): Json<SaveFlowChartBody>) -> Result<Json<i64>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::save_flow_chart(conn, &b.title, b.document.as_deref())).map(Json).map_err(db_error)
+}
+
 // --- Connections graph and task links (task #341) ---------------------------------
 
 /// POST /browser-api/graph — mirrors the desktop `load_connection_graph` command (read-only).
@@ -545,6 +561,7 @@ async fn main() {
         .route("/browser-api/mindmap", post(browser_create_thought))
         .route("/browser-api/mindmap/{id}", put(browser_save_thought))
         .route("/browser-api/mindmap/{id}", delete(browser_remove_thought))
+        .route("/browser-api/flowchart", get(browser_load_flow_chart).put(browser_save_flow_chart))
         .route("/browser-api/graph", post(browser_graph))
         .route("/browser-api/tasks/{id}/links", get(browser_task_links))
         .route("/browser-api/tasks/{id}/mentions", get(browser_task_mentions))

@@ -27,6 +27,9 @@ use taskitty_model::{Board, CardFilter, ExportFormat, ExportScope, List, MediaIt
 
 use crate::{automation_worker, blog_credentials, db::AppDb, mutate, query, workspace, xworkspace};
 
+/// Mind map and Flow chart routes (the two free-form canvases of a workspace).
+mod canvas;
+
 const DEFAULT_PORT: u16 = 38_473;
 
 /// Shared state for the API routes: the desktop master token plus the opt-in
@@ -2415,6 +2418,12 @@ fn task_router() -> Router<ApiState> {
         .route("/v1/export/markdown/save", post(export_markdown_save))
         .route("/v1/report/text", post(report_text))
         .route("/v1/notes/create", post(create_note_api))
+        .route("/v1/mindmap", post(canvas::mindmap_list))
+        .route("/v1/mindmap/thoughts", post(canvas::mindmap_add))
+        .route("/v1/mindmap/thoughts/{id}", patch(canvas::mindmap_update).delete(canvas::mindmap_remove))
+        .route("/v1/mindmap/tidy", post(canvas::mindmap_tidy))
+        .route("/v1/flowchart", post(canvas::flowchart_get))
+        .route("/v1/flowchart/save", post(canvas::flowchart_save))
         .route("/v1/changes", post(changes))
 }
 
@@ -3472,5 +3481,95 @@ mod tests {
         let (s, _) = call(&client, &token, &base, delete, &format!("/v1/links/{link}"), json!({})).await;
         assert_eq!(s, 404);
         server.abort();
+    }
+
+    /// The Mind map and Flow chart routes over HTTP, against a registered temp
+    /// workspace: a tree added in one call (laid out tidy), edits, removal that
+    /// moves children up, and a flow chart saved from a minimal document and
+    /// read back complete enough for the view to parse.
+    #[tokio::test]
+    async fn mindmap_and_flowchart_routes_round_trip() {
+        let dir = temp_dir();
+        let _env = with_data_dir(&dir);
+        let workspace_path = dir.join("canvas.sqlite").to_string_lossy().into_owned();
+        workspace::Registry { workspaces: vec![workspace_path.clone()], ..Default::default() }.save(&workspace::registry_file()).unwrap();
+        let state = ApiState {
+            token: Arc::new("desktop-token".into()),
+            devices: Arc::new(store_in(&dir)),
+            mutations: Arc::new(MutationStore::new(dir.join("mutations.json"))),
+            revisions: Arc::new(RevisionLog::new(dir.join("revisions.json"))),
+            companion_only: false,
+            secure_transport: true,
+        };
+        let app = build_loopback_router(state);
+        let call = |method: &'static str, uri: String, mut body: Value| {
+            body["workspace"] = json!(workspace_path.clone());
+            let app = app.clone();
+            async move {
+                let response = app.oneshot(Request::builder().method(method).uri(uri)
+                    .header(AUTHORIZATION, "Bearer desktop-token").header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+                let status = response.status();
+                let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+                (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+            }
+        };
+
+        let (status, added) = call("POST", "/v1/mindmap/thoughts".into(), json!({ "thoughts": [
+            { "title": "Unlocks", "children": [{ "title": "Level 5", "body": "first gun" }, { "title": "Level 10", "children": [{ "title": "Skins" }] }] }
+        ] })).await;
+        assert_eq!(status, StatusCode::OK, "{added}");
+        assert_eq!(added["count"], 4);
+        let root = added["tree"][0]["id"].as_i64().unwrap();
+        let level5 = added["tree"][0]["children"][0]["id"].as_i64().unwrap();
+        let level10 = added["tree"][0]["children"][1]["id"].as_i64().unwrap();
+        let (_, list) = call("POST", "/v1/mindmap".into(), json!({})).await;
+        let at = |id: i64| list.as_array().unwrap().iter().find(|t| t["id"] == id).cloned().unwrap();
+        assert_eq!((at(root)["x"].as_f64(), at(root)["y"].as_f64()), (Some(400.0), Some(300.0)));
+        assert_eq!(at(level10)["parent_id"], root);
+        assert!(at(level5)["x"].as_f64().unwrap() != at(level10)["x"].as_f64().unwrap(), "branches balance left and right");
+
+        // Under an existing thought, refused typos and cycles.
+        let (status, _) = call("POST", "/v1/mindmap/thoughts".into(), json!({ "parent_id": level5, "thoughts": [{ "title": "Scope" }] })).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = call("POST", "/v1/mindmap/thoughts".into(), json!({ "thoughts": [{ "title": "x", "note": "typo" }] })).await;
+        assert!(status.is_client_error());
+        let (status, _) = call("PATCH", format!("/v1/mindmap/thoughts/{root}"), json!({ "parent_id": level10 })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, edited) = call("PATCH", format!("/v1/mindmap/thoughts/{level5}"), json!({ "title": "Level 5: Pistol", "body": null })).await;
+        assert_eq!(status, StatusCode::OK, "{edited}");
+        assert_eq!(edited["title"], "Level 5: Pistol");
+        assert!(edited.get("body").is_none());
+
+        // Removing Level 10 moves Skins up to the topic; recursive removes the rest.
+        let (_, removed) = call("DELETE", format!("/v1/mindmap/thoughts/{level10}"), json!({})).await;
+        assert_eq!(removed["removed"], json!([level10]));
+        let skins = removed["movedUp"][0].as_i64().unwrap();
+        let (_, list) = call("POST", "/v1/mindmap".into(), json!({})).await;
+        assert_eq!(list.as_array().unwrap().iter().find(|t| t["id"] == skins).unwrap()["parent_id"], root);
+        let (_, tidy) = call("POST", "/v1/mindmap/tidy".into(), json!({})).await;
+        assert!(tidy["moved"].as_u64().is_some());
+        call("DELETE", format!("/v1/mindmap/thoughts/{root}"), json!({ "recursive": true })).await;
+        let (_, list) = call("POST", "/v1/mindmap".into(), json!({})).await;
+        assert_eq!(list, json!([]));
+
+        // Flow chart: missing until saved, then complete and laid out.
+        let (_, empty) = call("POST", "/v1/flowchart".into(), json!({})).await;
+        assert_eq!(empty["exists"], false);
+        let (status, saved) = call("POST", "/v1/flowchart/save".into(), json!({ "title": "Unlock flow", "document": {
+            "nodes": [{ "id": 1, "title": "Play" }, { "id": 2, "title": "Rank up", "kind": "Worker" }],
+            "edges": [{ "from": 1, "to": 2, "label": "XP" }],
+            "groups": [{ "title": "PROGRESSION", "nodeIds": [1, 2] }]
+        } })).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!((saved["nodes"].as_u64(), saved["autoPlaced"].as_u64()), (Some(2), Some(2)));
+        let (_, chart) = call("POST", "/v1/flowchart".into(), json!({})).await;
+        assert_eq!(chart["title"], "Unlock flow");
+        let payload: taskitty_model::flowchart_doc::FlowPayload = serde_json::from_value(chart["document"].clone()).expect("the view's strict payload parses");
+        assert_eq!(payload.nodes[1].icon, "⚙");
+        assert_eq!(payload.edges[0].route, "curve");
+        let (status, refused) = call("POST", "/v1/flowchart/save".into(), json!({ "title": "Bad", "document": { "nodes": [{ "id": 1, "title": "a" }], "edges": [{ "from": 1, "to": 9 }] } })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(refused.to_string().contains("edges[0].to 9"), "{refused}");
     }
 }

@@ -4080,6 +4080,21 @@ mod compatibility_tests {
         assert_eq!(doc.title, "Renamed diagram");
         assert_eq!(doc.document, None);
     }
+
+    #[test]
+    fn flow_chart_document_from_a_draft_loads_back_as_the_views_payload() {
+        // What the automation API stores (model crate FlowDraft::finish) must
+        // come back through load_flow_chart in the exact shape the view parses.
+        let dbh = open_test_db();
+        let draft: taskitty_model::flowchart_doc::FlowDraft = serde_json::from_str(r#"{"nodes":[{"id":1,"title":"Play"},{"id":2,"title":"Unlock"}],"edges":[{"from":1,"to":2}]}"#).unwrap();
+        let finished = draft.finish().unwrap();
+        let raw = serde_json::to_string(&finished.payload).unwrap();
+        dbh.with_conn(|c| mutate::save_flow_chart(c, "Unlocks", Some(&raw))).unwrap();
+        let doc = dbh.with_conn(|c| query::load_flow_chart(c)).unwrap().expect("saved document must load");
+        let payload: taskitty_model::flowchart_doc::FlowPayload = serde_json::from_str(doc.document.as_deref().unwrap()).unwrap();
+        assert_eq!(payload, finished.payload);
+        assert!(payload.nodes[1].x > payload.nodes[0].x, "the edge target is laid out to the right of its source");
+    }
 }
 
 #[cfg(test)]

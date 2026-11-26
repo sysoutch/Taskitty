@@ -12,46 +12,13 @@ use crate::app::{event_target_value, set_status};
 /// Legacy storage key from before card 64 — read once for migration, then cleared.
 const LEGACY_STORAGE_KEY: &str = "taskitty.flow-chart.v1";
 
-#[derive(Clone, Serialize, Deserialize)]
-struct FlowNode {
-    id: u32,
-    x: f64,
-    y: f64,
-    title: String,
-    subtitle: String,
-    details: String,
-    kind: String,
-    color: String,
-    icon: String,
-}
-#[derive(Clone, Serialize, Deserialize)]
-struct FlowEdge {
-    id: u32,
-    from: u32,
-    to: u32,
-    label: String,
-    route: String,
-}
-#[derive(Clone, Serialize, Deserialize)]
-struct FlowGroup {
-    id: u32,
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-    title: String,
-    color: String,
-}
+/// The stored `{nodes, edges, groups}` payload types are shared with the
+/// automation API (model crate), so documents agents write always parse here.
+use taskitty_model::flowchart_doc::{FlowEdge, FlowGroup, FlowNode, FlowPayload, NODE_HEIGHT, NODE_WIDTH};
+
 #[derive(Clone, Serialize, Deserialize)]
 struct FlowDocument {
     title: String,
-    nodes: Vec<FlowNode>,
-    edges: Vec<FlowEdge>,
-    groups: Vec<FlowGroup>,
-}
-/// The `{nodes, edges, groups}` payload stored in the `flow_chart.document` column.
-#[derive(Serialize, Deserialize)]
-struct FlowPayload {
     nodes: Vec<FlowNode>,
     edges: Vec<FlowEdge>,
     groups: Vec<FlowGroup>,
@@ -268,8 +235,9 @@ fn apply_document(
     next_group.set(doc.groups.iter().map(|g| g.id).max().unwrap_or(0) + 1);
 }
 
-/// Persists the current document in the workspace database (card 64). Outside the
-/// Tauri shell it falls back to legacy localStorage so browser preview keeps working.
+/// Persists the current document in the workspace database (card 64). Browser
+/// preview saves through the preview server too; only when that server is too
+/// old to know the flow chart route does it fall back to legacy localStorage.
 fn persist_document(
     m: crate::app::AppModel,
     title: &RwSignal<String>,
@@ -284,31 +252,18 @@ fn persist_document(
         edges: edges.get(),
         groups: groups.get(),
     };
-    if !crate::ipc::is_tauri() {
-        saved.set(save_legacy(&document));
-        return;
-    }
-    let FlowDocument {
-        title,
-        nodes,
-        edges,
-        groups,
-    } = document;
-    let Ok(raw) = serde_json::to_string(&FlowPayload {
-        nodes,
-        edges,
-        groups,
-    }) else {
+    let Some(raw) = payload_json(&document) else {
         set_status(m, "could not serialize the flow chart");
         return;
     };
     let saved_signal = *saved; // RwSignal is Copy — the async block needs an owned handle
     spawn_local(async move {
-        match crate::ipc::save_flow_chart(title, Some(raw)).await {
+        match crate::ipc::save_flow_chart(document.title.clone(), Some(raw)).await {
             Ok(_) => {
                 saved_signal.set(true);
                 set_status(m, "Flow chart saved")
             }
+            Err(_) if !crate::ipc::is_tauri() => saved_signal.set(save_legacy(&document)),
             Err(e) => set_status(m, format!("could not save the flow chart: {e}")),
         }
     });
@@ -316,8 +271,8 @@ fn persist_document(
 fn edge_geometry(edge: &FlowEdge, nodes: &[FlowNode]) -> Option<(String, f64, f64)> {
     let from = nodes.iter().find(|n| n.id == edge.from)?;
     let to = nodes.iter().find(|n| n.id == edge.to)?;
-    let (x1, y1) = (from.x + 210., from.y + 54.);
-    let (x2, y2) = (to.x, to.y + 54.);
+    let (x1, y1) = (from.x + NODE_WIDTH, from.y + NODE_HEIGHT / 2.);
+    let (x2, y2) = (to.x, to.y + NODE_HEIGHT / 2.);
     let d = if edge.route == "orthogonal" {
         let mid = (x1 + x2) / 2.;
         format!("M {x1} {y1} L {mid} {y1} L {mid} {y2} L {x2} {y2}")

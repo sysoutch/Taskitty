@@ -1,10 +1,13 @@
 //! Pure mind map structure helpers: parent/child relations, branch colours,
 //! collapsed-branch visibility, the tidy left/right tree layout and the
 //! Markdown outline export. No DOM or signals, so it is unit-tested natively.
+//! Shared by the Mind map view (frontend) and the automation API, which lays
+//! out thoughts that agents add without a position the same way the view's
+//! Tidy button would.
 
 use std::collections::{HashMap, HashSet};
 
-use taskitty_model::MindMapThought;
+use crate::MindMapThought;
 
 /// Branch colours for the root's direct children (cycled), readable on light
 /// and dark themes.
@@ -139,8 +142,11 @@ pub fn tidy_layout(items: &[MindMapThought]) -> HashMap<i64, (f64, f64)> {
 }
 
 /// Places `id` at column `x`, centred on its leaves, advancing `cursor` (the
-/// next free leaf row) as leaves are assigned.
-fn place(items: &[MindMapThought], id: i64, x: f64, side: f64, cursor: &mut f64, out: &mut HashMap<i64, (f64, f64)>) -> f64 {
+/// next free leaf row) as leaves are assigned. `side` is 1.0 for a branch
+/// growing right of its root and -1.0 for one growing left. Public so callers
+/// can lay out a single new branch beside existing ones (`cursor` = its first
+/// free row) without moving anything else.
+pub fn place(items: &[MindMapThought], id: i64, x: f64, side: f64, cursor: &mut f64, out: &mut HashMap<i64, (f64, f64)>) -> f64 {
     let kids = children_of(items, Some(id));
     let y = if kids.is_empty() {
         let y = *cursor;

@@ -10,7 +10,9 @@
 //! dragging the background (or Shift+wheel) and the wheel zooms around the
 //! pointer.
 //! Collapsed branches are a per-workspace view preference in localStorage.
-mod tree;
+// The pure tree helpers live in the model crate so the automation API lays out
+// thoughts added by agents exactly like this view's Tidy button.
+use taskitty_model::mindmap_tree as tree;
 
 use std::collections::HashSet;
 
