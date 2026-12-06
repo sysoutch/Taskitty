@@ -4,8 +4,14 @@
 //
 // Usage:
 //   node scripts/e2e-board-search.js [pass-name] --allow-writes
+//   TASKITTY_CDP_URL=http://127.0.0.1:9222 node scripts/e2e-board-search.js desktop --allow-writes
 //
-// Prerequisites:
+// Desktop mode (TASKITTY_CDP_URL set): attaches to the running release exe's WebView2 window
+// (start it with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222 and
+// TASKITTY_DATA_DIR on a throwaway folder) and creates the fixture through the app's own Tauri
+// commands, so the filter travels the real IPC path.
+//
+// Prerequisites (browser mode):
 //   - `npm run serve:browser` running on http://127.0.0.1:3000 (override with TASKITTY_BROWSER_URL),
 //     started with TASKITTY_DATA_DIR pointing at a throwaway data folder: the test writes data.
 //   - A Chromium-based browser (Chrome/Edge auto-detected; override with TASKITTY_BROWSER_PATH).
@@ -35,6 +41,8 @@ for (const arg of process.argv.slice(2)) if (!arg.startsWith("--")) passName = a
 const ALLOW_WRITES = process.argv.includes("--allow-writes") || process.env.TASKITTY_E2E_ALLOW_WRITES === "1";
 
 const BASE_URL = (process.env.TASKITTY_BROWSER_URL || "http://127.0.0.1:3000").replace(/\/$/, "");
+const CDP_URL = process.env.TASKITTY_CDP_URL || "";
+const DESKTOP = Boolean(CDP_URL);
 const OUT_DIR = path.join(__dirname, "..", "test-results", "board-search-e2e", passName);
 const PANIC_RE = /panicked at|RefCell already borrowed|unreachable!|wasm_bindgen::/;
 const VIEWPORT = { width: 1440, height: 900 };
@@ -67,8 +75,23 @@ async function waitFor(page, fn, label, timeoutMs = 15000, arg) {
     throw new Error(`timeout waiting for: ${label}`);
 }
 
+/// Desktop mode: the same fixture calls mapped onto the app's Tauri commands.
+async function desktopApi(page, method, url, body) {
+    const call = (cmd, args) => page.evaluate(({ cmd, args }) => window.__TAURI__.core.invoke(cmd, args), { cmd, args });
+    let m;
+    if (method === "POST" && url === "/browser-api/boards") return call("create_board", { name: body.name, description: null });
+    if (method === "GET" && (m = url.match(/^\/browser-api\/boards\/(\d+)\/lists$/))) return call("board_lists", { boardId: Number(m[1]) });
+    if (method === "DELETE" && (m = url.match(/^\/browser-api\/lists\/(\d+)$/))) return call("remove_list", { listId: Number(m[1]) });
+    if (method === "POST" && url === "/browser-api/lists") return call("add_list", { boardId: body.board_id, name: body.name });
+    if (method === "POST" && url === "/browser-api/tasks") return call("add_task", { listId: body.list_id, name: body.name });
+    if (method === "GET" && (m = url.match(/^\/browser-api\/tasks\/(\d+)$/))) return call("task_detail", { taskId: Number(m[1]) });
+    if (method === "PUT" && (m = url.match(/^\/browser-api\/tasks\/(\d+)$/))) return call("save_task", { task: body });
+    throw new Error(`no desktop mapping for ${method} ${url}`);
+}
+
 /// Same-origin JSON call from inside the page.
 async function api(page, method, url, body) {
+    if (DESKTOP) return desktopApi(page, method, url, body);
     return page.evaluate(async ({ method, url, body }) => {
         const r = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
         const text = await r.text();
@@ -101,25 +124,39 @@ async function main() {
         console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
     };
 
-    const browser = await chromium.launch({ executablePath: findBrowserExecutable(), headless: true });
-    const page = await browser.newPage({ viewport: VIEWPORT });
+    const browser = DESKTOP
+        ? await chromium.connectOverCDP(CDP_URL)
+        : await chromium.launch({ executablePath: findBrowserExecutable(), headless: true });
+    const page = DESKTOP ? browser.contexts()[0].pages()[0] : await browser.newPage({ viewport: VIEWPORT });
+    report.mode = DESKTOP ? "desktop" : "browser";
     page.on("console", (m) => { if (PANIC_RE.test(m.text())) report.errors.push(`console: ${m.text()}`); });
     page.on("pageerror", (e) => report.errors.push(`pageerror: ${e.message}`));
     // Every card row the page fetches, per list (memory proxy: rows that reach the client).
     const rowsFetched = {};
     let statusLog = [];
     page.on("response", async (res) => {
-        const m = res.url().match(/\/browser-api\/lists\/(\d+)\/page/);
-        if (!m) return;
+        // Browser: GET /browser-api/lists/<id>/page; desktop: Tauri IPC POST .../list_page with {listId}.
+        let listId = (res.url().match(/\/browser-api\/lists\/(\d+)\/page/) || [])[1];
+        if (!listId && /list_page/.test(res.url())) {
+            try { listId = String(JSON.parse(res.request().postData() || "{}").listId); } catch (_) { /* no body */ }
+        }
+        if (!listId) return;
         try {
             const body = await res.json();
-            rowsFetched[m[1]] = (rowsFetched[m[1]] || 0) + (body.tasks ? body.tasks.length : 0);
+            rowsFetched[listId] = (rowsFetched[listId] || 0) + (body.tasks ? body.tasks.length : 0);
         } catch (_) { /* aborted */ }
     });
 
     try {
-        await page.goto(BASE_URL);
+        if (!DESKTOP) await page.goto(BASE_URL);
         await waitFor(page, () => document.querySelector(".app-rail"), "app rail");
+
+        // A fresh desktop data folder opens the first-start agent-context interview; skip it.
+        await page.evaluate(() => {
+            const skip = [...document.querySelectorAll(".agent-ctx-overlay button")].find((b) => b.innerText.trim() === "Skip for now");
+            if (skip) skip.click();
+        });
+        await sleep(300);
 
         // 1. Fixture: a fresh board with exactly two lists.
         const boardName = `Search E2E ${Date.now()}`;
@@ -147,6 +184,10 @@ async function main() {
         await page.evaluate(() => { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && /filter/i.test(k)) localStorage.removeItem(k); } });
         await page.reload();
         await waitFor(page, () => document.querySelector(".app-rail"), "app rail after reload");
+        await page.evaluate(() => {
+            const skip = [...document.querySelectorAll(".agent-ctx-overlay button")].find((b) => b.innerText.trim() === "Skip for now");
+            if (skip) skip.click();
+        });
         await waitFor(page, (name) => [...document.querySelectorAll(".board-row .row-name")].some((e) => e.textContent.trim() === name), "fixture board in the sidebar", 15000, boardName);
         await page.evaluate((name) => {
             // The deepest element carrying exactly the board name is its sidebar row label.
@@ -231,8 +272,13 @@ async function main() {
         await sleep(600);
         c = await column(page, big);
         check("a loose search scrolls to its last match", c.names.includes("card 399"), c.names.slice(-4).join(", "));
-        const rows = rowsFetched[String(big)] || 0;
-        check("the loose search fetches far fewer rows than the list holds", rows <= MAX_ROWS_FOR_LOOSE_SEARCH, `${rows} rows fetched for ${BIG_CARDS} cards`);
+        const rows = rowsFetched[String(big)];
+        if (rows === undefined) {
+            report.notMeasured = "page responses were not visible over this transport";
+            console.log("SKIP  rows fetched (IPC responses not visible)");
+        } else {
+            check("the loose search fetches far fewer rows than the list holds", rows <= MAX_ROWS_FOR_LOOSE_SEARCH, `${rows} rows fetched for ${BIG_CARDS} cards`);
+        }
         statusLog = await page.evaluate(() => (document.querySelector(".status") || {}).innerText || "");
         check("no memory cap message", !/memory cap/i.test(statusLog), statusLog || "status empty");
         await page.screenshot({ path: path.join(OUT_DIR, "03-loose-search-bottom.png") });
