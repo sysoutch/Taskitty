@@ -247,10 +247,13 @@ fn board_lists(board_id: i64, state: State<'_, AppState>) -> Result<Board, Strin
 }
 
 /// One page of a list's tasks (dense positions `offset..offset+limit`), fully
-/// detailed. The returned list carries the authoritative `task_total`.
+/// detailed. The returned list carries the authoritative `task_total`. With a
+/// `filter` (board filter / column search) the page holds only matching cards,
+/// offsets index the matches and `match_total` counts them.
 #[tauri::command]
-fn list_page(list_id: i64, offset: i64, limit: i64, state: State<'_, AppState>) -> Result<List, String> {
-    with_db(&state, |conn| query::list_page(conn, list_id, offset, limit)).map_err(|e| e.to_string())
+fn list_page(list_id: i64, offset: i64, limit: i64, filter: Option<taskitty_model::PageFilter>, state: State<'_, AppState>) -> Result<List, String> {
+    let now_iso = db::now_utc();
+    with_db(&state, |conn| query::list_page_filtered(conn, list_id, offset, limit, filter.as_ref(), &now_iso)).map_err(|e| e.to_string())
 }
 
 /// A single card with all nested data attached (shared detail path for paged
@@ -2913,6 +2916,48 @@ mod compatibility_tests {
         assert!(target_list.hidden);
         assert!(target_list.tasks.iter().find(|task| task.id == first).unwrap().hidden);
         assert!(!target_list.tasks.iter().find(|task| task.id == second).unwrap().hidden);
+    }
+
+    #[test]
+    fn filtered_list_page_counts_and_pages_only_matching_cards() {
+        let dbh = open_test_db();
+        let (_bid, l1) = create_board_with_list(&dbh, "Search");
+        // 450 cards (more than two scan batches); every 10th is a "login" card,
+        // and one deep card only mentions the word in its checklist.
+        let mut ids = Vec::new();
+        for n in 0..450 {
+            let name = if n % 10 == 0 { format!("login bug {n}") } else { format!("card {n}") };
+            ids.push(dbh.with_conn(|c| mutate::add_task(c, l1, &name)).unwrap());
+        }
+        dbh.with_conn(|c| mutate::add_checklist(c, ids[447], "Login checks")).unwrap();
+        let now = db::now_utc();
+        let filter = taskitty_model::PageFilter::for_list(
+            &taskitty_model::CardFilter { search_query: "LOGIN".into(), ..Default::default() },
+            None,
+        );
+
+        let first = dbh.with_conn(|c| query::list_page_filtered(c, l1, 0, 32, filter.as_ref(), &now)).unwrap();
+        assert_eq!(first.task_total, 450, "task_total stays the unfiltered count");
+        assert_eq!(first.match_total, Some(46), "45 named matches + the checklist match");
+        assert_eq!(first.tasks.len(), 32);
+        assert!(first.tasks.iter().all(|t| t.name.starts_with("login bug")));
+
+        // Offsets index the matches: the tail page ends with the deep checklist card.
+        let tail = dbh.with_conn(|c| query::list_page_filtered(c, l1, 32, 32, filter.as_ref(), &now)).unwrap();
+        assert_eq!(tail.tasks.len(), 14);
+        assert_eq!(tail.tasks.last().map(|t| t.id), Some(ids[447]));
+
+        // Every word has to match; a column search narrows the board filter further.
+        let none = taskitty_model::PageFilter::for_list(&taskitty_model::CardFilter { search_query: "login crash".into(), ..Default::default() }, None);
+        let empty = dbh.with_conn(|c| query::list_page_filtered(c, l1, 0, 32, none.as_ref(), &now)).unwrap();
+        assert_eq!((empty.match_total, empty.tasks.len()), (Some(0), 0));
+        let narrowed = taskitty_model::PageFilter::for_list(&taskitty_model::CardFilter { search_query: "login".into(), ..Default::default() }, Some("440"));
+        let one = dbh.with_conn(|c| query::list_page_filtered(c, l1, 0, 32, narrowed.as_ref(), &now)).unwrap();
+        assert_eq!(one.tasks.iter().map(|t| t.name.clone()).collect::<Vec<_>>(), vec!["login bug 440"]);
+
+        // Without a filter it is the plain page (no match_total).
+        let plain = dbh.with_conn(|c| query::list_page_filtered(c, l1, 0, 3, None, &now)).unwrap();
+        assert_eq!((plain.match_total, plain.tasks.len()), (None, 3));
     }
 
     #[test]

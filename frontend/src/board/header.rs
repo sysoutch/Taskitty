@@ -24,7 +24,7 @@ pub(super) fn board_header(m: AppModel, b: Board) -> impl IntoView {
             <div class="board-title-block">
                 <span class="eyebrow">"PROJECT BOARD"</span>
                 <div class="board-title-row"><h2 title=b.name.clone()>{b.name.clone()}</h2><button class="star-btn" title="Favourite board" aria-label="Favourite board"><Star size=18 /></button>
-                    <div class="board-summary vh-meta"><span>{format!("{} lists", b.lists.len())}</span><span>{format!("{task_total} tasks")}</span></div></div>
+                    <div class="board-summary vh-meta"><span>{format!("{} lists", b.lists.len())}</span><span>{move || board_task_summary(m, task_total)}</span></div></div>
                 <p>{description}</p>
             </div>
             // One toolbar row that never wraps: labels collapse to icons, then Select,
@@ -51,7 +51,10 @@ pub(super) fn board_header(m: AppModel, b: Board) -> impl IntoView {
                     // the editor overlay).
                     {move || {
                         if m.filter_panel_open.get() {
-                            let panel = FilterPanel(m, panel_board.clone());
+                            // Options (members, milestones, versions) come from the cards,
+                            // which the header snapshot leaves out: read the live board.
+                            let live = m.board.get_untracked().unwrap_or_else(|| panel_board.clone());
+                            let panel = FilterPanel(m, live);
                             view! {
                                 <div class="filter-backdrop" on:click=move |_| m.filter_panel_open.set(false) />
                                 {panel}
@@ -290,5 +293,32 @@ pub(super) fn BulkOperations(m: AppModel, b: Board) -> impl IntoView {
                 <div class="row"><button class="btn quiet" type="button" on:click=move |_| { if !confirm("Move every task from the selected list to the destination?") { return; } let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::move_all_tasks(source.get(), destination.get()).await { Ok(count) => { set_status(m2.clone(), format!("Moved {count} tasks")); refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not move tasks: {e}")) } }); }>"Move all tasks"</button><button class="btn quiet" type="button" on:click=move |_| { let m2 = m.clone(); let source_id = source.get(); let currently_hidden = b.lists.iter().find(|list| list.id == source_id).is_some_and(|list| list.hidden); leptos::task::spawn_local(async move { match crate::ipc::set_list_hidden(source_id, !currently_hidden).await { Ok(()) => { set_status(m2.clone(), if currently_hidden { "List shown" } else { "List hidden" }); refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not update list visibility: {e}")) } }); }>"Show / hide selected"</button></div>
             </div>
         </details>
+    }
+}
+
+/// "N tasks", or "M of N tasks" while a filter or list search hides cards. M
+/// sums the backend match counts of every column, so it covers cards that are
+/// not loaded yet; it shows only once every column has been counted.
+fn board_task_summary(m: AppModel, task_total: i64) -> String {
+    let Some(board) = m.board.get() else {
+        return format!("{task_total} tasks");
+    };
+    let mut filtered = false;
+    let mut matches: i64 = 0;
+    for list in &board.lists {
+        if crate::app::current_page_filter_tracked(m, list.id).is_none() {
+            matches += list.task_total;
+            continue;
+        }
+        filtered = true;
+        match crate::app::column_match_count_tracked(m, list.id) {
+            Some(count) => matches += count,
+            None => return format!("… of {task_total} tasks"),
+        }
+    }
+    if filtered {
+        format!("{matches} of {task_total} tasks")
+    } else {
+        format!("{task_total} tasks")
     }
 }

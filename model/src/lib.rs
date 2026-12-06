@@ -47,7 +47,7 @@ pub use board::Board;
 pub use calendar::CalendarTask;
 pub use checklist::{Checklist, Todo};
 pub use comment::Comment;
-pub use filter::{day_prefix, CardFilter, DueMode, FilterSection, GroupField, GroupPeriod, GroupPreset, SearchFields};
+pub use filter::{day_prefix, search_words, CardFilter, DueMode, FilterSection, GroupField, GroupPeriod, GroupPreset, PageFilter, SearchFields};
 pub use flowchart::FlowChart;
 pub use graph::{ConnectionGraph, EdgeKind, GraphEdge, GraphFilter, GraphNode, NodeKind, TaskState, DEFAULT_MAX_NODES};
 pub use link::{MentionRef, TaskLink, TaskLinkKind, TaskMentions};

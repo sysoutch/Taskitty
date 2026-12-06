@@ -723,7 +723,66 @@ pub fn list_page(conn: &Connection, list_id: i64, offset: i64, limit: i64) -> Re
     }
     attach_task_details(conn, &mut tasks)?;
 
-    Ok(List { id: list_row.id, trello_list_id: list_row.trello_list_id.clone(), board_id: list_row.board_id, position: list_row.position, name: list_row.name.clone(), has_color: list_row.has_color, color: list_row.color.clone(), hidden: list_row.hidden, tasks, task_total: total })
+    Ok(List { id: list_row.id, trello_list_id: list_row.trello_list_id.clone(), board_id: list_row.board_id, position: list_row.position, name: list_row.name.clone(), has_color: list_row.has_color, color: list_row.color.clone(), hidden: list_row.hidden, tasks, task_total: total, match_total: None })
+}
+
+/// Cards read per batch while a filtered page scans its list. Bounds the
+/// memory of one filtered page request no matter how long the list is.
+const FILTER_SCAN_BATCH: i64 = 200;
+
+/// [`list_page`] with an optional row filter (board filter + column search).
+/// Without an active filter it is exactly [`list_page`]. With one, the list is
+/// scanned in batches of [`FILTER_SCAN_BATCH`] cards in display order; only
+/// matching cards count, so `offset`/`limit` index the *matching* cards and
+/// `match_total` says how many there are. Only the requested page is kept,
+/// so a search over thousands of cards never holds more than one batch plus
+/// one page in memory, and matches deep in a list are found without the
+/// frontend paging through everything before them.
+pub fn list_page_filtered(
+    conn: &Connection,
+    list_id: i64,
+    offset: i64,
+    limit: i64,
+    filter: Option<&PageFilter>,
+    now_iso: &str,
+) -> Result<List, Error> {
+    let Some(filter) = filter.filter(|f| f.is_active()) else {
+        return list_page(conn, list_id, offset, limit);
+    };
+    // Metadata only: list row + authoritative unfiltered total.
+    let mut page = list_page(conn, list_id, 0, 0)?;
+    let offset = offset.max(0) as usize;
+    let limit = limit.max(0) as usize;
+    let mut matched: usize = 0;
+    let mut tasks: Vec<Task> = Vec::with_capacity(limit.min(FILTER_SCAN_BATCH as usize));
+    let mut st = conn.prepare(&format!(
+        "SELECT {} FROM card c WHERE c.list_id = ? AND c.deleted = 0 ORDER BY c.position, c.rowid LIMIT ? OFFSET ?",
+        CARD_COLS
+    ))?;
+    let mut scanned: i64 = 0;
+    while scanned < page.task_total {
+        let mut batch: Vec<Task> = st
+            .query_map(params![list_id, FILTER_SCAN_BATCH, scanned], map_task_row)?
+            .collect::<Result<_, _>>()?;
+        if batch.is_empty() {
+            break;
+        }
+        scanned += batch.len() as i64;
+        // Search reaches checklists, comments and tags, so matching needs details.
+        attach_task_details(conn, &mut batch)?;
+        for task in batch {
+            if !filter.matches(&task, now_iso) {
+                continue;
+            }
+            if matched >= offset && tasks.len() < limit {
+                tasks.push(task);
+            }
+            matched += 1;
+        }
+    }
+    page.tasks = tasks;
+    page.match_total = Some(matched as i64);
+    Ok(page)
 }
 
 /// A single non-deleted card with all nested data attached — the shared

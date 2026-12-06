@@ -41,12 +41,24 @@ pub async fn board_lists(board_id: i64) -> Result<Board, String> {
     invoke("board_lists", one("boardId", serde_json::json!(board_id))).await
 }
 
-/// `list_page(listId, offset, limit)` → one dense-position page of a list's
-/// tasks (fully detailed). The returned list carries the authoritative total.
-pub async fn list_page(list_id: i64, offset: i64, limit: i64) -> Result<List, String> {
+/// `list_page(listId, offset, limit, filter)` → one page of a list's tasks
+/// (fully detailed). The returned list carries the authoritative total. With a
+/// `filter` the backend pages only the matching cards: offsets index the
+/// matches and `match_total` counts them, so a search never has to page the
+/// whole list into memory to find what it is looking for.
+pub async fn list_page(
+    list_id: i64,
+    offset: i64,
+    limit: i64,
+    filter: Option<&taskitty_model::PageFilter>,
+) -> Result<List, String> {
     if !is_tauri() {
+        let filter_param = filter
+            .and_then(|f| serde_json::to_string(f).ok())
+            .map(|json| format!("&filter={}", String::from(js_sys::encode_uri_component(&json))))
+            .unwrap_or_default();
         return browser_get(&format!(
-            "/browser-api/lists/{list_id}/page?offset={offset}&limit={limit}"
+            "/browser-api/lists/{list_id}/page?offset={offset}&limit={limit}{filter_param}"
         ))
         .await;
     }
@@ -54,6 +66,9 @@ pub async fn list_page(list_id: i64, offset: i64, limit: i64) -> Result<List, St
     args.insert("listId".into(), serde_json::json!(list_id));
     args.insert("offset".into(), serde_json::json!(offset));
     args.insert("limit".into(), serde_json::json!(limit));
+    if let Some(filter) = filter {
+        args.insert("filter".into(), serde_json::to_value(filter).unwrap_or_default());
+    }
     invoke("list_page", args).await
 }
 

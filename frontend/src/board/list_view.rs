@@ -1047,23 +1047,18 @@ pub(super) fn group_head_now(m: &AppModel, lid: i64, task_id: i64) -> String {
         .unwrap_or_default()
 }
 
-/// The list currently in per-list search mode (list-header Search button), if its
-/// column still exists in the row space — a stale target never reopens the field.
-pub(super) fn list_search_active(m: &AppModel) -> Option<i64> {
-    let lid = m.list_search_target.get()?;
-    if m.column_space.get().iter().any(|(id, _)| *id == lid) {
-        Some(lid)
-    } else {
-        None
-    }
-}
-
-/// The badge count: the authoritative total without an active filter or per-list search (resident cards may be a prefix only), matched resident rows with one.
+/// The badge count: the authoritative total without a filter or list search;
+/// with one, the backend's match count for the whole column (not only the
+/// resident page), falling back to the matched resident rows until it arrives.
 pub(super) fn column_badge_now(m: &AppModel, lid: i64) -> String {
-    let f = m.card_filter.get();
-    let searching = list_search_active(m) == Some(lid);
+    let filtered = crate::app::current_page_filter_tracked(*m, lid).is_some();
+    if filtered {
+        if let Some(count) = crate::app::column_match_count_tracked(*m, lid) {
+            return count.to_string();
+        }
+    }
     match m.column_space.get().iter().find(|(id, _)| *id == lid) {
-        Some((_, cs)) if !searching && f.active_count() == 0 => cs.task_total.to_string(),
+        Some((_, cs)) if !filtered => cs.task_total.to_string(),
         Some((_, cs)) => cs.rows.len().to_string(),
         None => String::new(),
     }

@@ -35,4 +35,9 @@ pub struct List {
     /// empty (board metadata loads). Populated by the board/list queries.
     #[serde(default)]
     pub task_total: i64,
+    /// How many of those tasks pass the card filter a page was requested with
+    /// (board filter / list search). `None` for unfiltered loads; when set, page
+    /// offsets index the *matching* tasks, not raw list positions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_total: Option<i64>,
 }

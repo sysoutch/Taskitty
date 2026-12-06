@@ -379,7 +379,7 @@ pub(super) fn learned_card_estimate(measured: &[f32]) -> Option<f32> {
 
 /// The live `.cards` scroller of list `list_id`, if one is rendered right now (re-resolved
 /// against the document — a lazy-load rebuild can replace it between scheduling and run).
-pub(super) fn current_cards_scroller(list_id: i64) -> Option<web_sys::HtmlElement> {
+pub fn current_cards_scroller(list_id: i64) -> Option<web_sys::HtmlElement> {
     web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| {
@@ -573,7 +573,7 @@ pub(super) fn logical_progress_from_actual(
     actual_y: f32,
 ) -> f32 {
     let actual_max = (scroller.scroll_height() - scroller.client_height()).max(0) as f32;
-    if m.card_filter.get_untracked().active_count() != 0 {
+    if !crate::app::rows_positional(m, list_id) {
         return (actual_y / actual_max.max(1.0)).clamp(0.0, 1.0);
     }
     if !m.list_state.with_untracked(|states| states.contains_key(&list_id)) {
@@ -650,7 +650,7 @@ pub(super) fn set_list_scroll_from_progress(m: AppModel, list_id: i64, progress:
     let progress = if pinned { 1.0 } else { progress };
     let next = if pinned {
         actual_max
-    } else if m.card_filter.get_untracked().active_count() == 0 {
+    } else if crate::app::rows_positional(m, list_id) {
         m.list_state
             .get_untracked()
             .get(&list_id)
@@ -838,7 +838,7 @@ pub(super) fn list_scrollbar_thumb_style(m: AppModel, list_id: i64) -> String {
     };
     let viewport = scroller.client_height().max(1) as f32;
     let actual_content = scroller.scroll_height().max(1) as f32;
-    let content = if m.card_filter.get_untracked().active_count() == 0 {
+    let content = if crate::app::rows_positional(m, list_id) {
         m.list_state
             .get_untracked()
             .get(&list_id)
@@ -1006,7 +1006,6 @@ pub(super) fn recompute_card_windows(m: AppModel) {
     if visible.is_empty() {
         return;
     } // nothing to window yet (open_board_lazy seeds this).
-    let filter = m.card_filter.get_untracked();
     let now_iso = crate::app::now_utc();
     let heights_map = m.card_heights.get_untracked();
     let list_states = m.list_state.get_untracked();
@@ -1021,9 +1020,13 @@ pub(super) fn recompute_card_windows(m: AppModel) {
         let scroll_top = scroller.scroll_top() as f32;
         let view_h = scroller.client_height().max(1) as f32;
         let list_id = list.id;
+        // Backend-filtered rows are positional; only right after a filter edit
+        // (before its refetch) are resident rows a client-side subset.
+        let positional = crate::app::rows_positional(m, list_id);
+        let page_filter = crate::app::current_page_filter(m, list_id);
         if list.tasks.is_empty() {
             if let Some(state) = list_states.get(&list_id) {
-                if !state.loading && state.total > 0 && filter.active_count() == 0 {
+                if !state.loading && state.total > 0 && positional {
                     // The unloaded tail reserves `est` px per task in the current layout (grid-aware).
                     let slot = card_est_height(&m, list_id);
                     let target = (actual_to_logical_scroll(scroll_top, &full_list_heights(m, list_id), slot) / slot)
@@ -1047,7 +1050,7 @@ pub(super) fn recompute_card_windows(m: AppModel) {
         // window and spacers index into (filtered-out rows occupy no space at all).
         let mut heights: Vec<f32> = Vec::with_capacity(list.tasks.len());
         for t in &list.tasks {
-            if filter.matches(t, &now_iso) {
+            if page_filter.as_ref().map_or(true, |pf| pf.matches(t, &now_iso)) {
                 heights.push(*heights_map.get(&t.id).unwrap_or(&est) / cols);
             }
         }
@@ -1076,7 +1079,7 @@ pub(super) fn recompute_card_windows(m: AppModel) {
             // moved beyond this resident page, fetch the page around the actual visible index
             // rather than sequentially loading everything before it.
             if !st.loading
-                && filter.active_count() == 0
+                && positional
                 && (scroll_top + view_h < resident_start || scroll_top > resident_end)
             {
                 let logical_scroll = actual_to_logical_scroll(scroll_top, &full, est_h);
@@ -1086,15 +1089,15 @@ pub(super) fn recompute_card_windows(m: AppModel) {
                 continue;
             }
 
-            // Fetch well before the resident page ends. Under an active filter we only keep
-            // auto-loading while some visible row exists, so a strict filter does not chew
-            // through every page hunting for matches the user cannot see.
-            let worth_loading = content_h > 0.0 || filter.active_count() == 0;
+            // Fetch well before the resident page ends. Pages come back filtered by the
+            // backend, so loading the next one never chews through non-matching cards;
+            // only between a filter edit and its refetch is appending held back.
+            let worth_loading = positional;
             // The same look-ahead upwards: a deep page fills in its predecessor
             // before the reader reaches the reserved (skeleton) prefix.
             if st.start > 0
                 && !st.loading
-                && filter.active_count() == 0
+                && positional
                 && should_prefetch_prev_page(scroll_top, resident_start)
             {
                 schedule_list_load_after_scroll(m, list_id, DeferredListLoad::Prev);
@@ -1165,7 +1168,6 @@ pub(super) fn measure_card_heights(m: AppModel) -> bool {
     let mut changed_lists = Vec::new();
     // Geometry before this pass, per list: (full-list heights, slot, pinned to bottom).
     // Used to keep the card under the viewport top in place when heights change.
-    let unfiltered = m.card_filter.with_untracked(|f| f.active_count() == 0);
     let mut before: HashMap<i64, (Vec<f32>, f32, bool)> = HashMap::new();
     for list in &board.lists {
         if list.tasks.is_empty() || !visible.contains(&list.id) {
@@ -1174,7 +1176,7 @@ pub(super) fn measure_card_heights(m: AppModel) -> bool {
         let Some(scroller) = current_cards_scroller(list.id).filter(|s| s.is_connected()) else {
             continue;
         };
-        if unfiltered {
+        if crate::app::rows_positional(m, list.id) {
             let at_bottom = scroller.scroll_top() >= scroller.scroll_height() - scroller.client_height() - 1;
             before.insert(list.id, (full_list_heights(m, list.id), card_est_height(&m, list.id), at_bottom));
         }
@@ -1417,7 +1419,7 @@ pub(super) fn card_window_top_spacer(m: AppModel, lid: i64) -> AnyView {
         let spacer = |h: f32| (h > 1.5).then(|| view! { <div class="card-spacer" style=format!("height:{h:.2}px;") /> });
         // The unloaded prefix shows card-shaped previews where the viewport is,
         // like the unloaded tail does, instead of blank space while scrolling up.
-        if prefix_h > 1.5 && m.card_filter.get().active_count() == 0 {
+        if prefix_h > 1.5 && crate::app::rows_positional_tracked(m, lid) {
             let scroll_top = m
                 .list_scroll_positions
                 .get()
@@ -1479,13 +1481,16 @@ pub(super) fn card_window_bottom(m: AppModel, lid: i64) -> Vec<AnyView> {
     } // parked column — the note below its scroller explains why it's empty.
     let rows = column_rows(&m, lid);
     // Reactive to page loads/evictions: `loaded` bounds what this snapshot may show, `loading` drives skeletons.
-    let list_total = m
-        .column_space
-        .get()
-        .iter()
-        .find(|(id, _)| *id == lid)
-        .map(|(_, cs)| cs.task_total)
-        .unwrap_or_default();
+    // The paging total: matching cards under a filter (rows are fetched
+    // filtered), every card otherwise.
+    let list_total = m.list_state.with(|s| s.get(&lid).map(|st| st.total)).unwrap_or_else(|| {
+        m.column_space
+            .get()
+            .iter()
+            .find(|(id, _)| *id == lid)
+            .map(|(_, cs)| cs.task_total)
+            .unwrap_or_default()
+    });
     let (start, loaded, loading) = m
         .list_state
         .get()
@@ -1561,7 +1566,7 @@ pub(super) fn card_window_bottom(m: AppModel, lid: i64) -> Vec<AnyView> {
     }
 
     let tail_from = (start + loaded).max(0) as usize;
-    let tail_est = if m.card_filter.get().active_count() == 0 && list_total > start + loaded {
+    let tail_est = if crate::app::rows_positional_tracked(m, lid) && list_total > start + loaded {
         range_height_tracked(&m, lid, tail_from, list_total as usize, est) / cols
     } else {
         0.0

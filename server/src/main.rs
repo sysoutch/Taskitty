@@ -41,10 +41,21 @@ async fn browser_board_lists(State(state): State<BrowserState>, Path(id): Path<i
 }
 
 #[derive(serde::Deserialize)]
-struct PageQuery { offset: i64, limit: i64 }
+struct PageQuery {
+    offset: i64,
+    limit: i64,
+    /// Optional JSON-encoded `PageFilter` (board filter / column search).
+    #[serde(default)]
+    filter: Option<String>,
+}
 
 async fn browser_list_page(State(state): State<BrowserState>, Path(id): Path<i64>, Query(page): Query<PageQuery>) -> Result<Json<taskitty_model::List>, (StatusCode, String)> {
-    state.db.with_conn(|conn| query::list_page(conn, id, page.offset, page.limit)).map(Json).map_err(db_error)
+    let filter: Option<taskitty_model::PageFilter> = match page.filter.as_deref().filter(|raw| !raw.is_empty()) {
+        Some(raw) => Some(serde_json::from_str(raw).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad filter: {e}")))?),
+        None => None,
+    };
+    let now_iso = taskitty_lib::db::now_utc();
+    state.db.with_conn(|conn| query::list_page_filtered(conn, id, page.offset, page.limit, filter.as_ref(), &now_iso)).map(Json).map_err(db_error)
 }
 
 async fn browser_task(State(state): State<BrowserState>, Path(id): Path<i64>) -> Result<Json<taskitty_model::Task>, (StatusCode, String)> {

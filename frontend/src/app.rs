@@ -21,6 +21,7 @@ mod status;
 mod files;
 mod workspaces;
 mod board_data;
+mod board_filter;
 mod dom;
 mod go_to;
 mod dates;
@@ -33,6 +34,7 @@ pub use status::*;
 pub use files::*;
 pub use workspaces::*;
 pub use board_data::*;
+pub use board_filter::*;
 pub use dom::*;
 pub use dom::event_target_value;
 use dom::event_target_checked;
@@ -200,6 +202,12 @@ pub struct ListLoadState {
     pub pending_start: Option<usize>,
     /// LRU tick of the last load/refresh; evicted first when memory pressure hits.
     pub last_used: u32,
+    /// [`filter_key`] of the filter the resident rows and `total` were fetched
+    /// under (`0` = unfiltered). Under a filter `total` counts matches and row
+    /// offsets index matching cards only.
+    pub filter_key: u64,
+    /// `total` came from the backend under `filter_key` (not an estimate).
+    pub counted: bool,
 }
 
 /// One cached card cover (data URL); `""` = fetched but no usable image bytes.
@@ -731,35 +739,22 @@ pub fn App() -> impl IntoView {
             Some(board) => {
                 let f = m.card_filter.get();
                 let now_iso = now_utc();
-                // Per-list search (list-header Search button): one list can be in
-                // text-search mode; its query reuses the shared filter's field
-                // matching and applies to that list's rows only.
+                // Board filter + per-list search (list-header Search button) as one
+                // predicate per column — the same one the backend pages with, so the
+                // resident rows it returned pass it unchanged. Between a filter edit
+                // and its debounced refetch it narrows the rows already resident,
+                // which keeps typing instant.
                 let ls_target = m.list_search_target.get();
                 let ls_queries = m.list_search_query.get();
                 board
                     .lists
                     .iter()
                     .map(|l| {
-                        let list_text_filter = (ls_target == Some(l.id))
-                            .then(|| {
-                                ls_queries
-                                    .get(&l.id)
-                                    .filter(|q| !q.trim().is_empty())
-                                    .cloned()
-                            })
-                            .flatten()
-                            .map(|query| crate::board::CardFilter {
-                                search_query: query,
-                                ..Default::default()
-                            });
+                        let page_filter = crate::app::page_filter_for(&f, ls_target, &ls_queries, l.id);
                         let mut rows: Vec<(i64, i64, u32, std::sync::Arc<taskitty_model::Task>)> = l
                             .tasks
                             .iter()
-                            .filter(|t| f.matches(t, &now_iso))
-                            .filter(|t| match &list_text_filter {
-                                Some(tf) => tf.matches(t, &now_iso),
-                                None => true,
-                            })
+                            .filter(|t| page_filter.as_ref().map_or(true, |pf| pf.matches(t, &now_iso)))
                             .map(|t| {
                                 (
                                     t.id,
@@ -799,6 +794,8 @@ pub fn App() -> impl IntoView {
         };
         m.column_space.set(space);
     });
+    // Filter / list-search edits refetch the affected columns (debounced).
+    crate::app::watch_filter_changes(m);
 
     Effect::new(move |_| {
         let theme = m.theme.get();

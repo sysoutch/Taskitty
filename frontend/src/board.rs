@@ -52,6 +52,21 @@ pub use card::*;
 /// Main area to the right of the sidebar.
 pub fn BoardArea(m: AppModel) -> impl IntoView {
     let board_open = Memo::new(move |_| m.board.with(|board| board.is_some()));
+    // The header only shows board layout (name, lists, counts, tags), never card
+    // rows. Keying it on this card-free copy keeps page loads, evictions and the
+    // refetch after each search edit from rebuilding it — a rebuild would remount
+    // the open filter panel and steal focus from its search field mid-typing.
+    let header_board = Memo::new(move |_| {
+        m.board.with(|board| {
+            board.as_ref().map(|b| {
+                let mut layout = b.clone();
+                for list in &mut layout.lists {
+                    list.tasks.clear();
+                }
+                layout
+            })
+        })
+    });
     view! {
         <main class="board">
             // Header slot. The parity wrapper (div/section flip per `board_gen`) forces a fresh header DOM on
@@ -59,7 +74,7 @@ pub fn BoardArea(m: AppModel) -> impl IntoView {
             // rebuilt with the same erased type. Only the *header* lives here: it contains no scroller, so tearing
             // it down never interrupts an active drag/scroll gesture or steals the webview's focus target.
             {move || {
-                let board = m.board.get();
+                let board = header_board.get();
                 let generation = m.board_gen.get();
                 // One frame after any render/rebuild: restore offsets (a list add/remove replaces column
                 // scrollers) and re-run the parked-column visibility check. No-op while no board is open.

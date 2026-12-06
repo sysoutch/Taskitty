@@ -79,7 +79,7 @@ impl SearchFields {
 ///
 /// Every field deserializes with a default so API/CLI clients may send partial
 /// filter objects (e.g. `{"due":"overdue"}`).
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CardFilter {
     /// Tag ids the card must carry at least one of (empty = off).
     #[serde(default)]
@@ -863,43 +863,117 @@ pub fn iso_week(date: &str) -> String {
 
 
 
-/// Case-insensitive substring search over the enabled [`SearchFields`] (card
-/// 124). A card matches when the query appears in *any* enabled field. An empty
-/// `search_fields` selection means every field is searched.
+/// Case-insensitive word search over the enabled [`SearchFields`] (card 124).
+/// The query is split on whitespace and a card matches when *every* word
+/// appears in at least one enabled field — so "login bug" finds a card named
+/// "Login" tagged "Bug", and word order never matters. A phrase in double
+/// quotes (`"api key"`) stays one word. An empty `search_fields` selection
+/// means every field is searched.
 fn search_matches(filter: &CardFilter, t: &Task) -> bool {
-    let needle = filter.search_query.trim().to_lowercase();
-    if needle.is_empty() {
+    let words = search_words(&filter.search_query);
+    if words.is_empty() {
         return true;
     }
     let fields = &filter.search_fields;
-    if SearchFields::Name.enabled(fields) && t.name.to_lowercase().contains(&needle) {
-        return true;
+    // Lower-case each enabled field once per card, not once per word.
+    let mut haystacks: Vec<String> = Vec::new();
+    if SearchFields::Name.enabled(fields) {
+        haystacks.push(t.name.to_lowercase());
     }
-    if SearchFields::Description.enabled(fields)
-        && t.description.as_deref().map(|d| d.to_lowercase()).unwrap_or_default().contains(&needle)
-    {
-        return true;
+    if SearchFields::Description.enabled(fields) {
+        if let Some(d) = t.description.as_deref() {
+            haystacks.push(d.to_lowercase());
+        }
     }
-    if SearchFields::Checklists.enabled(fields)
-        && t.checklists.iter().any(|c| {
-            c.name.to_lowercase().contains(&needle)
-                || c.todos.iter().any(|todo| todo.name.to_lowercase().contains(&needle))
-        })
-    {
-        return true;
+    if SearchFields::Checklists.enabled(fields) {
+        for c in &t.checklists {
+            haystacks.push(c.name.to_lowercase());
+            haystacks.extend(c.todos.iter().map(|todo| todo.name.to_lowercase()));
+        }
     }
-    if SearchFields::Comments.enabled(fields)
-        && t.comments.iter().any(|c| c.message.to_lowercase().contains(&needle))
-    {
-        return true;
+    if SearchFields::Comments.enabled(fields) {
+        haystacks.extend(t.comments.iter().map(|c| c.message.to_lowercase()));
     }
-    if SearchFields::Tags.enabled(fields)
-        && t.tags.iter().any(|tag| tag.name.to_lowercase().contains(&needle))
-    {
-        return true;
+    if SearchFields::Tags.enabled(fields) {
+        haystacks.extend(t.tags.iter().map(|tag| tag.name.to_lowercase()));
     }
-    false
+    words.iter().all(|w| haystacks.iter().any(|h| h.contains(w.as_str())))
 }
+
+/// Splits a search query into lower-case words. Whitespace separates words;
+/// text inside double quotes is kept together as one phrase. Empty pieces
+/// (stray quotes, extra spaces) are dropped.
+pub fn search_words(query: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    for (i, part) in query.split('"').enumerate() {
+        // Odd pieces sit between a pair of quotes: one phrase.
+        if i % 2 == 1 {
+            let phrase = part.trim().to_lowercase();
+            if !phrase.is_empty() {
+                words.push(phrase);
+            }
+        } else {
+            words.extend(part.split_whitespace().map(str::to_lowercase));
+        }
+    }
+    words
+}
+
+/// The row filter a paged list load is requested with: the board's card
+/// filter plus the list-header search of that one column. The backend applies
+/// it before paging, so page offsets and totals count only matching cards and
+/// matches deep in a long list are found without loading the cards before them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PageFilter {
+    /// The board filter. Only its row-matching sections are used; grouping
+    /// and export-only fields are ignored here.
+    #[serde(default)]
+    pub filter: CardFilter,
+    /// The column's own search (list-header Search button); empty = none.
+    #[serde(default)]
+    pub list_query: String,
+}
+
+impl PageFilter {
+    /// Builds the page filter for one column, keeping only the sections that
+    /// decide whether a card is shown. Returns `None` when nothing filters
+    /// rows, so callers keep the plain (cheaper) unfiltered page path.
+    pub fn for_list(filter: &CardFilter, list_query: Option<&str>) -> Option<PageFilter> {
+        let rows = CardFilter {
+            tags: filter.tags.clone(),
+            members: filter.members.clone(),
+            milestones: filter.milestones.clone(),
+            versions: filter.versions.clone(),
+            due: filter.due,
+            hide_hidden: filter.hide_hidden,
+            search_query: filter.search_query.trim().to_string(),
+            search_fields: if filter.search_query.trim().is_empty() { Vec::new() } else { filter.search_fields.clone() },
+            max_age_days: filter.max_age_days,
+            ..Default::default()
+        };
+        let list_query = list_query.map(str::trim).unwrap_or_default().to_string();
+        let page = PageFilter { filter: rows, list_query };
+        page.is_active().then_some(page)
+    }
+
+    /// Whether this filter hides any card at all.
+    pub fn is_active(&self) -> bool {
+        self.filter.active_count() > 0 || !search_words(&self.list_query).is_empty()
+    }
+
+    /// Whether card `t` passes both the board filter and the column search.
+    pub fn matches(&self, t: &Task, now_iso: &str) -> bool {
+        if !self.filter.matches(t, now_iso) {
+            return false;
+        }
+        if search_words(&self.list_query).is_empty() {
+            return true;
+        }
+        let list_search = CardFilter { search_query: self.list_query.clone(), ..Default::default() };
+        search_matches(&list_search, t)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1115,6 +1189,64 @@ mod tests {
         // Restrict to name only -> none of the above match.
         let only_name = CardFilter { search_query: "router".into(), search_fields: vec![SearchFields::Name], ..Default::default() };
         assert!(!only_name.matches(&t, NOW));
+    }
+
+    #[test]
+    fn search_words_must_all_match_in_any_field() {
+        let mut t = base_task();
+        t.name = "Login screen".into();
+        t.tags = vec![Tag { name: "Bug".into(), ..tag_with(1) }];
+        let hit = |q: &str| CardFilter { search_query: q.into(), ..Default::default() }.matches(&t, NOW);
+        assert!(hit("login bug"), "words may sit in different fields");
+        assert!(hit("BUG   login"), "order and case never matter");
+        assert!(!hit("login crash"), "every word has to match");
+        assert!(hit("\"login screen\""), "a quoted phrase stays one word");
+        assert!(!hit("\"screen login\""), "a quoted phrase keeps its order");
+    }
+
+    #[test]
+    fn search_words_split_on_spaces_and_quotes() {
+        assert_eq!(search_words("  Api  \"Key Store\" x "), vec!["api", "key store", "x"]);
+        assert!(search_words("  \"\"  ").is_empty());
+    }
+
+    #[test]
+    fn page_filter_is_none_without_row_filters() {
+        assert!(PageFilter::for_list(&CardFilter::default(), None).is_none());
+        assert!(PageFilter::for_list(&CardFilter::default(), Some("   ")).is_none());
+        // Grouping orders rows but hides none, so it is not a page filter.
+        let grouped = CardFilter { group_field: GroupField::Added, ..Default::default() };
+        assert!(PageFilter::for_list(&grouped, None).is_none());
+    }
+
+    #[test]
+    fn page_filter_combines_board_filter_and_list_search() {
+        let mut t = base_task();
+        t.name = "Fix login".into();
+        t.tags = vec![tag_with(7)];
+        let board = CardFilter { tags: vec![7], ..Default::default() };
+        let page = PageFilter::for_list(&board, Some("login")).unwrap();
+        assert!(page.matches(&t, NOW));
+        let miss = PageFilter::for_list(&board, Some("export")).unwrap();
+        assert!(!miss.matches(&t, NOW));
+        let wrong_tag = PageFilter::for_list(&CardFilter { tags: vec![8], ..Default::default() }, Some("login")).unwrap();
+        assert!(!wrong_tag.matches(&t, NOW));
+    }
+
+    #[test]
+    fn page_filter_drops_grouping_and_export_only_fields() {
+        let f = CardFilter {
+            search_query: " bug ".into(),
+            group_field: GroupField::Done,
+            limit: 5,
+            state_filter: vec!["done".into()],
+            ..Default::default()
+        };
+        let page = PageFilter::for_list(&f, None).unwrap();
+        assert_eq!(page.filter.search_query, "bug");
+        assert_eq!(page.filter.group_field, GroupField::Off);
+        assert_eq!(page.filter.limit, 0);
+        assert!(page.filter.state_filter.is_empty());
     }
 
     #[test]

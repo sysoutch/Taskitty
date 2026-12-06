@@ -411,7 +411,7 @@ async fn list_content(m: AppModel, id: i64) -> PreviewContent {
                 .collect();
             if items.is_empty() && list.task_total > 0 {
                 // Metadata-only load (no resident page yet) — fetch a small page.
-                if let Ok(page) = ipc::list_page(id, 0, MAX_ITEMS as i64).await {
+                if let Ok(page) = ipc::list_page(id, 0, MAX_ITEMS as i64, None).await {
                     items = page
                         .tasks
                         .iter()
@@ -449,7 +449,7 @@ async fn list_content(m: AppModel, id: i64) -> PreviewContent {
             more_count,
         };
     }
-    match ipc::list_page(id, 0, MAX_ITEMS as i64).await {
+    match ipc::list_page(id, 0, MAX_ITEMS as i64, None).await {
         Ok(page) => {
             let items: Vec<String> = page
                 .tasks

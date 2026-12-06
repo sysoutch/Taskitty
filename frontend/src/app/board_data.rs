@@ -31,8 +31,12 @@ pub(super) fn board_metadata_changed(old: &Board, new: &Board) -> bool {
 /// Replace list `list_id`'s resident page window with a fetched range and
 /// record its offset, authoritative count, and loading state. Page data updates
 /// the stable column row-space directly; it must not bump `board_gen`, because
-/// that header-generation path also schedules scroll restoration.
-pub(super) fn apply_list_window(m: AppModel, list_id: i64, start: usize, tasks: Vec<Task>, total: i64) {
+/// that header-generation path also schedules scroll restoration. `filter_key`
+/// names the filter the page was fetched under (see [`fetch_list_page`]): the
+/// paging total then counts matches, while the list keeps its real card count.
+pub(super) fn apply_list_window(m: AppModel, list_id: i64, start: usize, page: taskitty_model::List, filter_key: u64) {
+    let paging_total = page_total(&page);
+    let (tasks, total) = (page.tasks, page.task_total);
     let loaded = tasks.len();
     let tick = m.card_window_scroll_gen.get_untracked();
     let changed = m.board.get_untracked().map_or(true, |b| {
@@ -57,10 +61,12 @@ pub(super) fn apply_list_window(m: AppModel, list_id: i64, start: usize, tasks: 
         if let Some(st) = s.get_mut(&list_id) {
             st.loaded = loaded;
             st.start = start;
-            st.total = total;
+            st.total = paging_total;
             st.loading = false;
             st.pending_start = None;
             st.last_used = tick;
+            st.filter_key = filter_key;
+            st.counted = true;
         }
     });
     crate::board::schedule_list_scroll_restore(m, list_id);
@@ -82,14 +88,15 @@ pub async fn refresh_one_list(m: AppModel, list_id: i64) {
             st.loading = true;
         }
     });
-    match crate::ipc::list_page(list_id, start as i64, loaded as i64).await {
-        Ok(page) => {
+    // A refetch replaces the whole window, so it may switch to the current filter.
+    match fetch_list_page(m, list_id, start as i64, loaded as i64).await {
+        (key, Ok(page)) => {
             let current_board = m.board.get_untracked().map(|b| b.id).unwrap_or(0);
             if current_board != 0
                 && m.selected.get_untracked() == current_board
                 && m.lazy_gen.get_untracked() == gen
             {
-                apply_list_window(m, list_id, start, page.tasks, page.task_total);
+                apply_list_window(m, list_id, start, page, key);
             } else {
                 m.list_state.update(|s| {
                     if let Some(st) = s.get_mut(&list_id) {
@@ -98,7 +105,7 @@ pub async fn refresh_one_list(m: AppModel, list_id: i64) {
                 });
             }
         }
-        Err(e) => {
+        (_, Err(e)) => {
             set_status(m, format!("could not refresh list: {e}"));
             m.list_state.update(|s| {
                 if let Some(st) = s.get_mut(&list_id) {
@@ -136,6 +143,9 @@ pub async fn open_board_lazy(m: AppModel, board_id: i64) {
     m.board.set(Some(meta.clone()));
     let mut state: HashMap<i64, ListLoadState> = HashMap::new();
     for l in &meta.lists {
+        // Pages are fetched under the current filter from the start; until a
+        // column's first page arrives its total is the unfiltered upper bound.
+        let key = filter_key(current_page_filter(m, l.id).as_ref());
         state.insert(
             l.id,
             ListLoadState {
@@ -145,6 +155,8 @@ pub async fn open_board_lazy(m: AppModel, board_id: i64) {
                 loading: false,
                 pending_start: None,
                 last_used: gen,
+                filter_key: key,
+                counted: key == 0,
             },
         );
     }
@@ -186,15 +198,15 @@ pub async fn open_board_lazy(m: AppModel, board_id: i64) {
             return; // superseded mid-fill.
         }
         let want = LAZY_PAGE_SIZE.min(total).min(budget);
-        match crate::ipc::list_page(lid, 0, want).await {
-            Ok(page)
+        match fetch_list_page(m, lid, 0, want).await {
+            (key, Ok(page))
                 if m.selected.get_untracked() == board_id && m.lazy_gen.get_untracked() == gen =>
             {
                 budget -= page.tasks.len() as i64;
-                apply_list_window(m, lid, 0, page.tasks, page.task_total);
+                apply_list_window(m, lid, 0, page, key);
             }
-            Ok(_) => return, // superseded mid-fill.
-            Err(e) => {
+            (_, Ok(_)) => return, // superseded mid-fill.
+            (_, Err(e)) => {
                 set_status(m, format!("could not load board: {e}"));
                 return;
             }
@@ -249,12 +261,17 @@ pub async fn refresh_board(m: AppModel) {
                     state.insert(
                         l.id,
                         ListLoadState {
-                            total: l.task_total,
+                            // Under a filter the old total counts matches; keep it
+                            // (the prefix refetch below corrects it) unless it was
+                            // unfiltered, then the fresh metadata count is exact.
+                            total: if st.filter_key == 0 { l.task_total } else { st.total.min(l.task_total) },
                             loaded: (st.loaded as i64).min(l.task_total) as usize,
                             start: st.start.min(l.task_total as usize),
                             loading: false,
                             pending_start: None,
                             last_used: st.last_used.max(gen),
+                            filter_key: st.filter_key,
+                            counted: st.counted,
                         },
                     );
                 } else {
@@ -267,6 +284,8 @@ pub async fn refresh_board(m: AppModel) {
                             loading: false,
                             pending_start: None,
                             last_used: gen,
+                            filter_key: filter_key(current_page_filter(m, l.id).as_ref()),
+                            counted: false,
                         },
                     );
                 }
@@ -601,6 +620,12 @@ pub async fn load_more(m: AppModel, list_id: i64) {
         limit = limit.min(room);
     }
 
+    // Appending must stay under the filter the resident rows were fetched with.
+    // Right after a filter edit they differ until the debounced refetch
+    // ([`refilter_board`]) replaces the column, so nothing is appended meanwhile.
+    if expected_loaded > 0 && filter_key(current_page_filter(m, list_id).as_ref()) != st.filter_key {
+        return;
+    }
     let tick = m.card_window_scroll_gen.get_untracked();
     let scroll_gen = m.list_scroll_gen.get_untracked();
     // A page fetched for an empty column restores its first cards (fixed target at the head).
@@ -612,8 +637,8 @@ pub async fn load_more(m: AppModel, list_id: i64) {
             st.last_used = tick;
         }
     });
-    match crate::ipc::list_page(list_id, expected_offset as i64, limit).await {
-        Ok(page) => {
+    match fetch_list_page(m, list_id, expected_offset as i64, limit).await {
+        (key, Ok(page)) => {
             let apply = page_apply_allowed(
                 m.lazy_gen.get_untracked() == gen,
                 m.list_scroll_gen.get_untracked() == scroll_gen,
@@ -636,12 +661,14 @@ pub async fn load_more(m: AppModel, list_id: i64) {
                 crate::board::schedule_card_window_update(m);
                 return; // a concurrent mutation touched this list's prefix; drop the stale page.
             }
-            let (n, total) = (page.tasks.len(), page.task_total);
+            let (n, total, task_total) = (page.tasks.len(), page_total(&page), page.task_total);
             m.board.update(move |b| {
                 if let Some(b) = b {
                     for l in &mut b.lists {
                         if l.id == list_id {
-                            l.tasks.extend(page.tasks.iter().cloned());
+                            l.tasks.extend(page.tasks);
+                            l.task_total = task_total;
+                            break;
                         }
                     }
                 }
@@ -652,11 +679,13 @@ pub async fn load_more(m: AppModel, list_id: i64) {
                     st.total = total;
                     st.loading = false;
                     st.last_used = tick;
+                    st.filter_key = key;
+                    st.counted = true;
                 }
             });
             crate::board::schedule_list_scroll_restore(m, list_id);
         }
-        Err(e) => {
+        (_, Err(e)) => {
             set_status(m, format!("could not load more cards: {e}"));
             m.list_state.update(|s| {
                 if let Some(st) = s.get_mut(&list_id) {
@@ -694,6 +723,9 @@ pub async fn load_prev(m: AppModel, list_id: i64) {
         limit = limit.min(room);
     }
     let offset = st.start - limit;
+    if filter_key(current_page_filter(m, list_id).as_ref()) != st.filter_key {
+        return; // the filter changed; the debounced refetch replaces this column.
+    }
     let gen = m.lazy_gen.get_untracked();
     let scroll_gen = m.list_scroll_gen.get_untracked();
     let tick = m.card_window_scroll_gen.get_untracked();
@@ -709,9 +741,10 @@ pub async fn load_prev(m: AppModel, list_id: i64) {
             && m.selected.get_untracked() == board_id
             && m.list_state.get_untracked().get(&list_id).is_some_and(|now| now.start == st.start && now.loaded == st.loaded)
     };
-    match crate::ipc::list_page(list_id, offset as i64, limit as i64).await {
-        Ok(page) if unchanged(m) && page.tasks.len() == limit => {
+    match fetch_list_page(m, list_id, offset as i64, limit as i64).await {
+        (key, Ok(page)) if unchanged(m) && key == st.filter_key && page.tasks.len() == limit => {
             let n = page.tasks.len();
+            let paging_total = page_total(&page);
             m.board.update(move |b| {
                 if let Some(b) = b {
                     if let Some(l) = b.lists.iter_mut().find(|l| l.id == list_id) {
@@ -719,10 +752,11 @@ pub async fn load_prev(m: AppModel, list_id: i64) {
                     }
                 }
             });
-            // Window ranges index resident rows; keep them on the same cards. Filtered
-            // or grouped rows are not 1:1 with positions, so those just recompute.
-            let filter = m.card_filter.get_untracked();
-            if filter.active_count() == 0 && filter.group_field == taskitty_model::GroupField::Off {
+            // Window ranges index resident rows; keep them on the same cards. Grouped
+            // rows (or rows from before a filter edit) are not 1:1 with positions, so
+            // those just recompute. Backend-filtered rows are positional.
+            let grouped = m.card_filter.with_untracked(|f| f.group_field != taskitty_model::GroupField::Off);
+            if !grouped && rows_positional(m, list_id) {
                 m.card_windows.update(|w| {
                     if let Some(r) = w.get_mut(&list_id) {
                         *r = (r.start + n)..(r.end + n);
@@ -733,14 +767,14 @@ pub async fn load_prev(m: AppModel, list_id: i64) {
                 if let Some(st) = s.get_mut(&list_id) {
                     st.start = offset;
                     st.loaded += n;
-                    st.total = page.task_total;
+                    st.total = paging_total;
                     st.loading = false;
                     st.last_used = tick;
                 }
             });
             crate::board::schedule_card_window_update(m);
         }
-        Ok(_) => {
+        (_, Ok(_)) => {
             m.list_state.update(|s| {
                 if let Some(st) = s.get_mut(&list_id) {
                     st.loading = false;
@@ -748,7 +782,7 @@ pub async fn load_prev(m: AppModel, list_id: i64) {
             });
             crate::board::schedule_card_window_update(m);
         }
-        Err(e) => {
+        (_, Err(e)) => {
             set_status(m, format!("could not load earlier cards: {e}"));
             m.list_state.update(|s| {
                 if let Some(st) = s.get_mut(&list_id) {
@@ -789,15 +823,15 @@ pub async fn jump_to_list_window(m: AppModel, list_id: i64, start: usize) {
     });
     crate::board::schedule_list_scroll_restore(m, list_id);
     let scroll_gen = m.list_scroll_gen.get_untracked();
-    match crate::ipc::list_page(list_id, start as i64, limit).await {
-        Ok(page)
+    match fetch_list_page(m, list_id, start as i64, limit).await {
+        (key, Ok(page))
             if m.lazy_gen.get_untracked() == gen
                 && m.selected.get_untracked() == board_id
                 && m.list_scroll_gen.get_untracked() == scroll_gen =>
         {
-            apply_list_window(m, list_id, start, page.tasks, page.task_total);
+            apply_list_window(m, list_id, start, page, key);
         }
-        Ok(_) => {
+        (_, Ok(_)) => {
             m.list_state.update(|states| {
                 if let Some(state) = states.get_mut(&list_id) {
                     state.loading = false;
@@ -806,7 +840,7 @@ pub async fn jump_to_list_window(m: AppModel, list_id: i64, start: usize) {
             });
             crate::board::schedule_card_window_update(m);
         }
-        Err(error) => {
+        (_, Err(error)) => {
             set_status(m, format!("could not jump to visible cards: {error}"));
             m.list_state.update(|states| {
                 if let Some(state) = states.get_mut(&list_id) {
