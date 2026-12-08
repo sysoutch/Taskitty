@@ -123,11 +123,12 @@ pub fn save_flow_chart(conn: &Connection, title: &str, document: Option<&str>) -
     Ok(1)
 }
 
-/// Bumps the workspace's stable MAJOR.MINOR.PATCH release version.
+/// Bumps the workspace's stable MAJOR.MINOR.PATCH release version. A build stamp on it (0.11.0.20261208013000) is
+/// dropped: the next build stamps its own.
 pub fn bump_workspace_version(conn: &Connection, kind: &str) -> Result<String, Error> {
     let current: String = conn.query_row("SELECT value FROM workspace_setting WHERE key = 'version'", [], |row| row.get(0))?;
-    let parts: Vec<u64> = current.split('.').map(str::parse).collect::<Result<_, _>>().map_err(|_| Error::InvalidQuery)?;
-    if parts.len() != 3 { return Err(Error::InvalidQuery); }
+    if !is_release_version(&current) { return Err(Error::InvalidQuery); }
+    let parts: Vec<u64> = current.split('.').take(3).map(str::parse).collect::<Result<_, _>>().map_err(|_| Error::InvalidQuery)?;
     let next = match kind {
         "major" => format!("{}.0.0", parts[0].checked_add(1).ok_or(Error::InvalidQuery)?),
         "feature" => format!("{}.{}.0", parts[0], parts[1].checked_add(1).ok_or(Error::InvalidQuery)?),
@@ -138,10 +139,14 @@ pub fn bump_workspace_version(conn: &Connection, kind: &str) -> Result<String, E
     Ok(next)
 }
 
-/// Whether `version` is a plain MAJOR.MINOR.PATCH release version ("0.9.0").
+/// Whether `version` is a release version: MAJOR.MINOR.PATCH ("0.9.0"), optionally followed by the build's date and
+/// time as a fourth part, yyyymmddHHMMss ("0.11.0.20261208013000"), as a project that stamps its builds names them.
 pub fn is_release_version(version: &str) -> bool {
     let parts: Vec<&str> = version.split('.').collect();
-    parts.len() == 3 && parts.iter().all(|part| !part.is_empty() && part.len() <= 9 && part.chars().all(|c| c.is_ascii_digit()))
+    let digits = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit());
+    (parts.len() == 3 || parts.len() == 4)
+        && parts[..3].iter().all(|part| digits(part) && part.len() <= 9)
+        && parts.get(3).map_or(true, |stamp| digits(stamp) && stamp.len() == 14)
 }
 
 /// Sets the workspace's release version outright (a project's own version, such as a game's 0.9.0), where

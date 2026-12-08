@@ -4013,7 +4013,13 @@ mod compatibility_tests {
         let elsewhere: i64 = dbh.with_conn(|c| mutate::add_task(c, other_lid, "other board")).unwrap();
         for id in [done_a, done_b, elsewhere] { assert!(dbh.with_conn(|c| mutate::toggle_done(c, id)).unwrap()); }
 
-        // The workspace version can be set outright, and rejects anything but MAJOR.MINOR.PATCH.
+        // The workspace version can be set outright: MAJOR.MINOR.PATCH, optionally with a build stamp
+        // (yyyymmddHHMMss), which a bump drops. Anything else is refused.
+        assert_eq!(dbh.with_conn(|c| mutate::set_workspace_version(c, "0.11.0.20261208013000")).unwrap(), "0.11.0.20261208013000");
+        assert_eq!(dbh.with_conn(|c| mutate::bump_workspace_version(c, "patch")).unwrap(), "0.11.1");
+        for bad in ["v1", "0.9", "0.9.0.123", "0.9.0.2026120801300a", "0.9.0.20261208013000.1", "0..0"] {
+            assert!(dbh.with_conn(|c| mutate::set_workspace_version(c, bad)).is_err(), "{bad} should be refused");
+        }
         assert_eq!(dbh.with_conn(|c| mutate::set_workspace_version(c, "0.9.0")).unwrap(), "0.9.0");
         assert!(dbh.with_conn(|c| mutate::set_workspace_version(c, "v1")).is_err());
         assert_eq!(dbh.with_conn(|c| query::workspace_version(c)).unwrap(), "0.9.0");

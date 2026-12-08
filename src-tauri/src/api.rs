@@ -82,7 +82,8 @@ struct ReleaseRequest {
     workspace: Option<String>, board_id: Option<i64>, task_ids: Option<Vec<i64>>, version: Option<String>,
     released_datetime: Option<String>, dry_run: Option<bool>,
 }
-/// Reads the workspace's release version, or sets it when `version` is given (MAJOR.MINOR.PATCH).
+/// Reads the workspace's release version, or sets it when `version` is given (MAJOR.MINOR.PATCH, optionally with a
+/// build stamp: MAJOR.MINOR.PATCH.yyyymmddHHMMss).
 #[derive(Deserialize)]
 struct WorkspaceVersionRequest { workspace: Option<String>, version: Option<String> }
 #[derive(Deserialize)]
@@ -796,7 +797,7 @@ async fn edit_task(headers: HeaderMap, State(state): State<ApiState>, Path(id): 
 async fn release_tasks(headers: HeaderMap, State(state): State<ApiState>, Json(req): Json<ReleaseRequest>) -> Result<Json<Value>, ApiError> {
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
     if let Some(version) = req.version.as_deref().filter(|v| !v.trim().is_empty()) {
-        if !mutate::is_release_version(version.trim()) { return Err(ApiError::bad("version must be MAJOR.MINOR.PATCH, e.g. 0.9.0")); }
+        if !mutate::is_release_version(version.trim()) { return Err(ApiError::bad("version must be MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH.yyyymmddHHMMss, e.g. 0.9.0 or 0.11.0.20261208013000")); }
     }
     let dry_run = req.dry_run.unwrap_or(false);
     let (version, when, tasks) = db.with_conn(|conn| {
@@ -819,7 +820,7 @@ async fn workspace_version_api(headers: HeaderMap, State(state): State<ApiState>
     authorize(&headers, &state)?; let db = db_for(req.workspace.as_deref())?;
     let version = db.with_conn(|conn| match req.version.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
         Some(version) if mutate::is_release_version(version) => mutate::set_workspace_version(conn, version).map_err(ApiError::from),
-        Some(_) => Err(ApiError::bad("version must be MAJOR.MINOR.PATCH, e.g. 0.9.0")),
+        Some(_) => Err(ApiError::bad("version must be MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH.yyyymmddHHMMss, e.g. 0.9.0 or 0.11.0.20261208013000")),
         None => crate::query::workspace_version(conn).map_err(ApiError::from),
     })?;
     Ok(Json(json!({ "version": version })))
