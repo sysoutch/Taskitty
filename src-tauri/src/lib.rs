@@ -7,6 +7,7 @@
 pub mod agent_context;
 pub mod api;
 pub mod automation_worker;
+pub mod board_preset;
 pub mod task_scripts;
 pub mod attachment_store;
 pub mod blog_credentials;

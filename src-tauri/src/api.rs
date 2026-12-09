@@ -123,7 +123,9 @@ struct WriteProjectConfig {
 }
 
 #[derive(Deserialize)]
-struct CreateBoard { name: String, description: Option<String>, workspace: Option<String> }
+/// `template: "default"` also gives the board the default lists (with Done/Doing/On Hold
+/// routing) and default tags, like the desktop presets; omitted (or "empty") makes an empty board.
+struct CreateBoard { name: String, description: Option<String>, template: Option<String>, workspace: Option<String> }
 #[derive(Deserialize)]
 struct EditBoard { name: Option<String>, description: Option<String>, auto_assign_suggested_tags: Option<bool>, color_cards_by_first_tag: Option<bool>, workspace: Option<String> }
 #[derive(Deserialize)]
@@ -558,8 +560,28 @@ async fn create_board(headers: HeaderMap, State(state): State<ApiState>, Json(re
     authorize(&headers, &state)?;
     if req.name.trim().is_empty() { return Err(ApiError::bad("name is required")); }
     let db = db_for(req.workspace.as_deref())?;
-    let id = db.with_conn(|conn| mutate::create_board(conn, &req.name, req.description.as_deref()))?;
-    Ok(Json(json!({ "id": id })))
+    match req.template.as_deref().map(str::trim) {
+        None | Some("") | Some("empty") => {
+            let id = db.with_conn(|conn| mutate::create_board(conn, &req.name, req.description.as_deref()))?;
+            Ok(Json(json!({ "id": id })))
+        }
+        Some("default") => {
+            let made = db.with_conn(|conn| crate::board_preset::create_default_board(conn, &req.name, req.description.as_deref()))
+                .map_err(|error| match error {
+                    crate::board_preset::PresetError::Template(message) => ApiError(StatusCode::INTERNAL_SERVER_ERROR, message),
+                    crate::board_preset::PresetError::Storage(error) => ApiError::from(error),
+                })?;
+            let named = |items: &[(String, i64)]| items.iter().map(|(name, id)| json!({ "id": id, "name": name })).collect::<Vec<_>>();
+            Ok(Json(json!({
+                "id": made.board_id,
+                "template": "default",
+                "lists": named(&made.lists),
+                "tags": named(&made.tags),
+                "workflow": { "done_list_id": made.workflow.0, "doing_list_id": made.workflow.1, "on_hold_list_id": made.workflow.2 },
+            })))
+        }
+        Some(other) => Err(ApiError::bad(format!("unknown board template {other:?}; use \"default\" or leave it out"))),
+    }
 }
 
 async fn edit_board(headers: HeaderMap, State(state): State<ApiState>, Path(id): Path<i64>, Json(req): Json<EditBoard>) -> Result<Json<Value>, ApiError> {
@@ -3305,6 +3327,78 @@ mod tests {
 
         server.abort();
     }
+
+    /// `template: "default"` (MCP `taskitty_create_board`, a new project's "General" board) gives the
+    /// board the same lists, Done/Doing/On Hold routing and tags (with duration bands) as the desktop
+    /// presets, all from the shared template, and returns every new id; unknown templates are refused.
+    #[tokio::test]
+    async fn create_board_with_default_template_makes_lists_routing_and_tags() {
+        let dir = temp_dir();
+        let _env = with_data_dir(&dir);
+        let ws = dir.join("ws.sqlite");
+        let mut reg = workspace::Registry { workspaces: vec![ws.to_string_lossy().into_owned()], active: Some(ws.to_string_lossy().into_owned()), ..Default::default() };
+        reg.save(&workspace::registry_file()).unwrap();
+        let port = free_port().await;
+        let server = tokio::spawn(async move { serve_with_companion(port, None).await });
+        install_crypto_provider();
+        let client = reqwest::Client::new();
+        let base = format!("http://127.0.0.1:{port}");
+        let mut up = false;
+        for _ in 0..100 {
+            if client.get(format!("{base}/v1/health")).send().await.is_ok() { up = true; break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(up, "loopback API did not come up on port {port}");
+        let token = std::fs::read_to_string(workspace::api_token_file()).unwrap().trim().to_string();
+        async fn call(client: &reqwest::Client, token: &str, base: &str, method: reqwest::Method, path: &str, body: Value) -> (u16, Value) {
+            let resp = client.request(method, format!("{base}{path}")).bearer_auth(token).json(&body).send().await.unwrap();
+            let status = resp.status().as_u16();
+            (status, resp.json().await.unwrap_or(Value::Null))
+        }
+        let post = reqwest::Method::POST;
+
+        let (s, r) = call(&client, &token, &base, post.clone(), "/v1/boards/create", json!({ "name": "General", "template": "default" })).await;
+        assert_eq!(s, 200, "{r}");
+        let board = r["id"].as_i64().unwrap();
+        let names = |key: &str| r[key].as_array().unwrap().iter().map(|v| v["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(names("lists"), taskitty_model::board_template::default_lists().unwrap());
+        let tag_names: Vec<String> = taskitty_model::board_template::default_tags().unwrap().into_iter().map(|t| t.name).collect();
+        assert_eq!(names("tags"), tag_names);
+        let list_id = |name: &str| r["lists"].as_array().unwrap().iter().find(|v| v["name"] == name).unwrap()["id"].as_i64().unwrap();
+
+        let db = AppDb::open(&ws).unwrap();
+        let loaded = db.with_conn(|conn| query::load_board(conn, board)).unwrap();
+        assert_eq!(loaded.lists.len(), names("lists").len());
+        assert!(loaded.move_card_on_mark_done && loaded.move_card_on_mark_doing && loaded.move_card_on_mark_on_hold);
+        assert_eq!(loaded.move_card_on_mark_done_to_list_id, list_id("Done"));
+        assert_eq!(loaded.move_card_on_mark_doing_to_list_id, list_id("Doing"));
+        assert_eq!(loaded.move_card_on_mark_on_hold_to_list_id, list_id("On Hold"));
+        assert_eq!(r["workflow"]["doing_list_id"].as_i64(), Some(list_id("Doing")));
+        let short = loaded.tags.iter().find(|t| t.name == "Short task").unwrap();
+        assert!(short.use_estimated_completion_duration);
+        assert_eq!((short.min_estimated_completion_time, short.max_estimated_completion_time), (0.25, 1.0));
+        assert_eq!(loaded.tags.iter().find(|t| t.name == "Feature").unwrap().color.as_deref(), Some("#ff9933"));
+
+        // The routing works: a task marked doing moves from Normal Priority into Doing.
+        let (_, t) = call(&client, &token, &base, post.clone(), "/v1/tasks", json!({ "list_id": list_id("Normal Priority"), "name": "first" })).await;
+        let task = t["id"].as_i64().unwrap();
+        let (s, _) = call(&client, &token, &base, reqwest::Method::PATCH, &format!("/v1/tasks/{task}"), json!({ "doing": true })).await;
+        assert_eq!(s, 200);
+        let in_list: i64 = db.with_conn(|conn| conn.query_row("SELECT list_id FROM card WHERE id = ?", [task], |row| row.get(0))).unwrap();
+        assert_eq!(in_list, list_id("Doing"));
+
+        // Without a template the board stays empty; an unknown template is refused and stores nothing.
+        let (s, r) = call(&client, &token, &base, post.clone(), "/v1/boards/create", json!({ "name": "Empty" })).await;
+        assert_eq!(s, 200);
+        assert!(r.get("lists").is_none());
+        let before: i64 = db.with_conn(|conn| conn.query_row("SELECT COUNT(*) FROM board", [], |row| row.get(0))).unwrap();
+        let (s, _) = call(&client, &token, &base, post.clone(), "/v1/boards/create", json!({ "name": "Odd", "template": "scrum" })).await;
+        assert_eq!(s, 400);
+        let after: i64 = db.with_conn(|conn| conn.query_row("SELECT COUNT(*) FROM board", [], |row| row.get(0))).unwrap();
+        assert_eq!(before, after);
+        server.abort();
+    }
+
     /// MCP state changes (PATCH done/doing/on_hold, what `taskitty_set_task_state`,
     /// `taskitty_start_work` and `taskitty_finish_work` send) follow the board's
     /// Workflow routing like the desktop toggles; with routing off nothing moves; and

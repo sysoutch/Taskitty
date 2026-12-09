@@ -19,6 +19,7 @@
 
 pub mod attachment;
 pub mod board;
+pub mod board_template;
 pub mod calendar;
 pub mod checklist;
 pub mod comment;

@@ -8,7 +8,7 @@ edition = "2021"
 # both native targets and wasm32-unknown-unknown.
 [dependencies]
 serde = { workspace = true }
+# Parses the embedded default board template (board_template.rs); wasm-safe.
+serde_json = { workspace = true }
 chrono = { workspace = true, features = ["serde"] }
 
-[dev-dependencies]
-serde_json = { workspace = true }

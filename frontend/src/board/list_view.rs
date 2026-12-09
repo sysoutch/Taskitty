@@ -875,47 +875,22 @@ pub(super) fn TagPreset(m: AppModel, board_id: i64) -> impl IntoView {
 }
 
 pub(super) async fn import_default_tags(m: AppModel, board_id: i64) {
-    // tag-template names, colours and duration bands (hours).
-    const TAGS: &[(&str, &str, Option<(f64, f64)>)] = &[
-        (
-            "Ultra short task",
-            "#98fb98",
-            Some((0.008333334, 0.08333334)),
-        ),
-        ("Very short task", "#bdfcc9", Some((0.08333334, 0.25))),
-        ("Short task", "#99ff99", Some((0.25, 1.0))),
-        ("Medium task", "#ffff66", Some((1.0, 4.0))),
-        ("Long task", "#ff9933", Some((4.0, 8.0))),
-        ("Very long task", "#ff4500", Some((8.0, 16.0))),
-        ("Ultra long task", "#8b0000", Some((16.0, 32.0))),
-        ("Feature", "#ff9933", None),
-        ("Improvement", "#66ff66", None),
-        ("Bug", "#c0c0c0", None),
-        ("Serious Bug", "#ff0000", None),
-        ("Visual", "#cc99ff", None),
-        ("Animation", "#cc66ff", None),
-        ("Post-Processing", "#99ccff", None),
-        ("Sound FX", "#ffcc99", None),
-        ("Music", "#ccffcc", None),
-        ("Camera", "#ffccff", None),
-        ("Player", "#99ccff", None),
-        ("Unspecified", "#cccccc", None),
-        ("Optimization", "#ffff66", None),
-        ("Testing", "#66ccff", None),
-        ("Localization", "#ff9999", None),
-        ("Refactor", "#9966ff", None),
-        ("Level Design", "#66ffcc", None),
-        ("UI", "#ffcc33", None),
-        ("UX", "#ff9933", None),
-        ("Networking", "#99ffff", None),
-        ("Documentation", "#ffcccc", None),
-    ];
+    // Names, colours and duration bands come from the shared default template, the same one the
+    // local API's `"template": "default"` board creation uses (MCP `taskitty_create_board`).
+    let tags = match taskitty_model::board_template::default_tags() {
+        Ok(tags) => tags,
+        Err(e) => {
+            set_status(m, e);
+            return;
+        }
+    };
     if !crate::ipc::is_tauri() {
         set_status(m, "Default tags are currently a desktop-only board preset");
         return;
     }
-    for (name, color, estimate) in TAGS {
-        let id = match crate::ipc::create_tag(board_id, (*name).into(), Some((*color).into())).await
+    for template in &tags {
+        let color = template.hex_color();
+        let id = match crate::ipc::create_tag(board_id, template.name.clone(), Some(color.clone())).await
         {
             Ok(id) => id,
             Err(e) => {
@@ -924,18 +899,18 @@ pub(super) async fn import_default_tags(m: AppModel, board_id: i64) {
                 return;
             }
         };
-        if let Some((min, max)) = estimate {
+        if template.use_estimated_completion_duration {
             let tag = Tag {
                 id,
                 board_id,
-                name: (*name).into(),
-                color: Some((*color).into()),
+                name: template.name.clone(),
+                color: Some(color),
                 has_color: true,
                 use_estimated_completion_duration: true,
-                min_estimated_completion_time_unit: Some("hour".into()),
-                min_estimated_completion_time: *min,
-                max_estimated_completion_time_unit: Some("hour".into()),
-                max_estimated_completion_time: *max,
+                min_estimated_completion_time_unit: template.min_estimated_completion_time_unit.clone(),
+                min_estimated_completion_time: template.min_estimated_completion_time,
+                max_estimated_completion_time_unit: template.max_estimated_completion_time_unit.clone(),
+                max_estimated_completion_time: template.max_estimated_completion_time,
                 ..Default::default()
             };
             if let Err(e) = crate::ipc::save_tag(&tag).await {
@@ -1101,27 +1076,17 @@ pub(super) fn EmptyBoardPreset(m: AppModel, board_id: i64) -> impl IntoView {
     }
 }
 
-/// Default list template shared by the desktop and browser imports (card 157):
-/// a JSON array of column names, embedded at compile time so neither mode
-/// needs a network round trip.
-pub(super) const DEFAULT_LIST_TEMPLATE: &str = include_str!("../../res/templates/lists.json");
-
+/// Default list template shared by the desktop and browser imports (card 157) and the local
+/// API's `"template": "default"` board creation: one embedded JSON array of column names.
 pub(super) fn default_list_template() -> Result<Vec<String>, String> {
-    serde_json::from_str(DEFAULT_LIST_TEMPLATE)
-        .map_err(|e| format!("default list template is invalid: {e}"))
+    taskitty_model::board_template::default_lists()
 }
 
 /// Resolves the three workflow routing targets by list name so reordering or
 /// extending the template can never silently rebind a state to the wrong lane
 /// (card 157: positional indices once pointed "doing" at Under Review).
 pub(super) fn preset_workflow_targets(created: &[(String, i64)]) -> Option<(i64, i64, i64)> {
-    let id_of = |name: &str| {
-        created
-            .iter()
-            .find(|(list_name, _)| list_name == name)
-            .map(|(_, id)| *id)
-    };
-    Some((id_of("Done")?, id_of("Doing")?, id_of("On Hold")?))
+    taskitty_model::board_template::workflow_targets(created)
 }
 
 pub(super) async fn import_default_list_preset(m: AppModel, board_id: i64) {
