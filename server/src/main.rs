@@ -194,6 +194,52 @@ async fn browser_board_color_cards_by_first_tag(headers: HeaderMap, State(state)
 
 /// Body of POST /browser-api/tasks/{id}/tags - assigns a tag to a card (card 121 auto-
 /// assignment needs this in browser mode, where quick add works but Tauri IPC does not).
+// --- Milestones (browser mode; mirrors the desktop milestone commands) ---------------
+
+/// Every milestone category with its milestones and linked-task counts.
+async fn browser_milestones(State(state): State<BrowserState>) -> Result<Json<Vec<taskitty_model::MilestoneCategory>>, (StatusCode, String)> {
+    state.db.with_conn(|conn| query::load_milestones(conn)).map(Json).map_err(db_error)
+}
+
+/// Flips a milestone's done flag; returns the new state.
+async fn browser_toggle_milestone_done(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::toggle_milestone_done(conn, id)).map(|done| Json(json!(done))).map_err(db_error)
+}
+
+#[derive(serde::Deserialize)] struct MilestoneCategoryBody { name: String }
+#[derive(serde::Deserialize)] struct NewMilestoneBody { category_id: i64, name: String }
+
+/// Creates a milestone category; returns its id.
+async fn browser_add_milestone_category(headers: HeaderMap, State(state): State<BrowserState>, Json(body): Json<MilestoneCategoryBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    let name = body.name.trim();
+    if name.is_empty() { return Err((StatusCode::BAD_REQUEST, "name is required".into())); }
+    state.db.with_conn(|conn| mutate::add_milestone_category(conn, name)).map(|id| Json(json!(id))).map_err(db_error)
+}
+
+/// Creates a milestone in a category; returns its id.
+async fn browser_add_milestone(headers: HeaderMap, State(state): State<BrowserState>, Json(body): Json<NewMilestoneBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    let name = body.name.trim();
+    if name.is_empty() { return Err((StatusCode::BAD_REQUEST, "name is required".into())); }
+    state.db.with_conn(|conn| mutate::add_milestone(conn, body.category_id, name)).map(|id| Json(json!(id))).map_err(db_error)
+}
+
+#[derive(serde::Deserialize)] struct TaskMilestoneBody { milestone_id: i64 }
+
+/// Links a task to a milestone (the task editor's milestone picker).
+async fn browser_link_task_milestone(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>, Json(body): Json<TaskMilestoneBody>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::link_card_to_milestone(conn, id, body.milestone_id)).map(|_| Json(json!(null))).map_err(db_error)
+}
+
+/// Unlinks a task from a milestone.
+async fn browser_unlink_task_milestone(headers: HeaderMap, State(state): State<BrowserState>, Path((id, milestone_id)): Path<(i64, i64)>) -> Result<Json<Value>, (StatusCode, String)> {
+    browser_write_origin(&headers)?;
+    state.db.with_conn(|conn| mutate::unlink_card_from_milestone(conn, id, milestone_id)).map(|_| Json(json!(null))).map_err(db_error)
+}
+
 #[derive(serde::Deserialize)] struct TagTaskBody { tag_id: i64 }
 
 async fn browser_tag_task(headers: HeaderMap, State(state): State<BrowserState>, Path(id): Path<i64>, Json(body): Json<TagTaskBody>) -> Result<Json<Value>, (StatusCode, String)> {
@@ -554,6 +600,11 @@ async fn main() {
         .route("/browser-api/boards/{id}/auto-assign-tags", post(browser_board_auto_assign_tags))
 .route("/browser-api/boards/{id}/color-cards-by-first-tag", post(browser_board_color_cards_by_first_tag))
         .route("/browser-api/tasks/{id}/tags", post(browser_tag_task))
+        .route("/browser-api/milestones", get(browser_milestones).post(browser_add_milestone))
+        .route("/browser-api/milestone-categories", post(browser_add_milestone_category))
+        .route("/browser-api/milestones/{id}/toggle-done", post(browser_toggle_milestone_done))
+        .route("/browser-api/tasks/{id}/milestones", post(browser_link_task_milestone))
+        .route("/browser-api/tasks/{id}/milestones/{milestone_id}", delete(browser_unlink_task_milestone))
         .route("/browser-api/tasks/{id}", delete(browser_delete_task))
         .route("/browser-api/tasks/{id}", put(browser_save_task))
         .route("/browser-api/tasks/{id}/date", post(browser_set_task_date))
@@ -683,5 +734,42 @@ mod tests {
         let _ = browser_remove_link(local_headers(), State(state.clone()), Path(link_id)).await.unwrap();
         let Json(links) = browser_task_links(State(state), Path(b)).await.unwrap();
         assert!(links.is_empty());
+    }
+
+    #[tokio::test]
+    async fn browser_milestone_endpoints_link_tasks_and_follow_done() {
+        let db = Arc::new(test_db());
+        let board_id = db.with_conn(|conn| mutate::create_board(conn, "Milestones", None)).unwrap();
+        let list_id = db.with_conn(|conn| mutate::add_list(conn, board_id, "Todo")).unwrap();
+        let task = db.with_conn(|conn| mutate::add_task(conn, list_id, "Ship")).unwrap();
+        let state = BrowserState { db: db.clone() };
+
+        let Json(category) = browser_add_milestone_category(local_headers(), State(state.clone()), Json(MilestoneCategoryBody { name: "Release".into() })).await.unwrap();
+        let category = category.as_i64().unwrap();
+        let blank = browser_add_milestone(local_headers(), State(state.clone()), Json(NewMilestoneBody { category_id: category, name: "  ".into() })).await.unwrap_err();
+        assert_eq!(blank.0, StatusCode::BAD_REQUEST);
+        let Json(milestone) = browser_add_milestone(local_headers(), State(state.clone()), Json(NewMilestoneBody { category_id: category, name: "GA".into() })).await.unwrap();
+        let milestone = milestone.as_i64().unwrap();
+
+        let no_origin = browser_link_task_milestone(HeaderMap::new(), State(state.clone()), Path(task), Json(TaskMilestoneBody { milestone_id: milestone })).await.unwrap_err();
+        assert_eq!(no_origin.0, StatusCode::FORBIDDEN);
+        let _ = browser_link_task_milestone(local_headers(), State(state.clone()), Path(task), Json(TaskMilestoneBody { milestone_id: milestone })).await.unwrap();
+        let detail = db.with_conn(|conn| query::task_detail(conn, task)).unwrap();
+        assert_eq!(detail.milestones.iter().map(|m| m.id).collect::<Vec<_>>(), vec![milestone]);
+
+        // The only linked task done -> the milestone reads as done.
+        let mut done = detail.clone();
+        done.done = true;
+        let _ = browser_save_task(local_headers(), State(state.clone()), Path(task), Json(done)).await.unwrap();
+        let Json(cats) = browser_milestones(State(state.clone())).await.unwrap();
+        let ms = cats.iter().flat_map(|c| c.milestones.iter()).find(|m| m.id == milestone).unwrap();
+        assert!(ms.done);
+        assert_eq!((ms.task_count, ms.done_task_count), (1, 1));
+
+        let Json(toggled) = browser_toggle_milestone_done(local_headers(), State(state.clone()), Path(milestone)).await.unwrap();
+        assert_eq!(toggled, json!(false));
+        let _ = browser_unlink_task_milestone(local_headers(), State(state), Path((task, milestone))).await.unwrap();
+        let detail = db.with_conn(|conn| query::task_detail(conn, task)).unwrap();
+        assert!(detail.milestones.is_empty());
     }
 }

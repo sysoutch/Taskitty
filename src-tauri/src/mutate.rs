@@ -441,7 +441,13 @@ pub fn add_task_stamped(
 
 /// Deletes the task and (via FK cascade) its checklists/comments/links.
 pub fn delete_task(conn: &Connection, task_id: i64) -> Result<(), Error> {
-    conn.execute("DELETE FROM card WHERE id = ?", params![task_id]).map(|_| ())
+    // The cascade drops its milestone links; the rest of a milestone may now be all done.
+    let milestones = crate::milestone_sync::card_milestone_ids(conn, task_id)?;
+    conn.execute("DELETE FROM card WHERE id = ?", params![task_id])?;
+    for milestone_id in milestones {
+        crate::milestone_sync::sync_milestone(conn, milestone_id, false)?;
+    }
+    Ok(())
 }
 
 /// Unity's Copy Task action: duplicates scalar card fields into the same list.
@@ -508,6 +514,8 @@ pub fn toggle_card_flag(conn: &mut Connection, task_id: i64, flag: CardFlag) -> 
     if new_value {
         route_to_flag_target(&tx, task_id, flag)?;
     }
+    // Done changed (directly or through Done-list routing): milestones follow.
+    crate::milestone_sync::sync_card_milestones(&tx, task_id)?;
     tx.commit()?;
     Ok(new_value)
 }
@@ -564,6 +572,7 @@ pub fn set_card_flag(conn: &mut Connection, task_id: i64, flag: CardFlag, on: bo
                     "UPDATE card SET done = 0, done_datetime = NULL, last_activity_datetime = ? WHERE id = ?",
                     params![now, task_id],
                 )?;
+                crate::milestone_sync::sync_card_milestones(conn, task_id)?;
             } else {
                 conn.execute(
                     &format!("UPDATE card SET {col} = 0, last_activity_datetime = ? WHERE id = ?"),
@@ -738,6 +747,7 @@ pub fn check_task_state_on_moving_to_list(conn: &Connection, task_id: i64, from_
                 "UPDATE card SET done = 1, done_datetime = ?, doing = 0, onhold = 0, last_activity_datetime = ? WHERE id = ?",
                 params![now.clone(), now, task_id],
             )?;
+            crate::milestone_sync::sync_card_milestones(conn, task_id)?;
         } else if is_doing || is_hold {
             conn.execute("UPDATE card SET doing = 0, onhold = 0 WHERE id = ?", params![task_id])?;
         }
@@ -787,6 +797,11 @@ pub fn save_task_if_current(
     expected_edited_datetime: Option<&str>,
 ) -> Result<bool, Error> {
     let now = now_utc();
+    // Milestones follow a done change made through a full save (editor checkbox, API edit).
+    let was_done: Option<bool> = conn
+        .query_row("SELECT done FROM card WHERE id = ?", params![t.id], |r| r.get::<_, i64>(0))
+        .map(|v| v != 0)
+        .ok();
     let changed = conn.execute(
         "UPDATE card SET \
             name = ?, description = ?, hasColor = ?, color = ?, \
@@ -813,6 +828,9 @@ pub fn save_task_if_current(
             now, now, t.id, expected_edited_datetime, expected_edited_datetime,
         ],
     )?;
+    if changed == 1 && was_done.is_some_and(|before| before != t.done) {
+        crate::milestone_sync::sync_card_milestones(conn, t.id)?;
+    }
     Ok(changed == 1)
 }
 
@@ -1270,6 +1288,12 @@ pub fn link_card_to_milestone(conn: &Connection, card_id: i64, milestone_id: i64
             "INSERT INTO card_milestone (card_id, milestone_id) VALUES (?, ?)",
             params![card_id, milestone_id],
         )?;
+        // An open task reopens a done milestone; a done one may complete it.
+        let card_open = conn
+            .query_row("SELECT done FROM card WHERE id = ?", params![card_id], |r| r.get::<_, i64>(0))
+            .map(|v| v == 0)
+            .unwrap_or(false);
+        crate::milestone_sync::sync_milestone(conn, milestone_id, card_open)?;
     }
     Ok(())
 }
@@ -1279,6 +1303,8 @@ pub fn unlink_card_from_milestone(conn: &Connection, card_id: i64, milestone_id:
         "DELETE FROM card_milestone WHERE card_id = ? AND milestone_id = ?",
         params![card_id, milestone_id],
     )?;
+    // Removing the last open task may leave only done ones.
+    crate::milestone_sync::sync_milestone(conn, milestone_id, false)?;
     Ok(())
 }
 

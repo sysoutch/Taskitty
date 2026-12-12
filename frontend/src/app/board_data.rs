@@ -1098,6 +1098,7 @@ pub fn open_editor(m: AppModel, t: Task) {
         m.edit_dismissed_tag_ids.set(Vec::new());
         m.edit_tags_open.set(false);
         m.edit_members_open.set(false);
+        m.edit_milestones_open.set(false);
         m.edit_estimate_open.set(false);
     }
     let names = tk_names(&m);

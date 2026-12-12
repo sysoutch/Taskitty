@@ -23,6 +23,7 @@ mod attachments;
 mod flows;
 mod scripts;
 mod links;
+mod milestones;
 pub use sections::*;
 use checklists::*;
 pub(crate) use attachments::*;
@@ -183,6 +184,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
     // so each gets its own clone (a `move` closure would otherwise consume `t`).
     let t_members = t.clone();
     let t_tags = t.clone();
+    let t_milestones = t.clone();
     let est_tags = t.tags.clone();
     // Where this card lives; a card opened from another view may be on an unopened board.
     let location = m.board.get_untracked()
@@ -378,6 +380,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                             </button>
                             {move || if estimate_open.get() { view! { <div class="ed-estimate-body">{est_tags.iter().map(|tag| tag_row(m, id, tag.clone())).collect::<Vec<_>>()}</div> }.into_any() } else { view! {}.into_any() }}
                         </section>
+                        {milestones::milestones_card(m, &t_milestones)}
 
                         <section class="ed-card">
                             <header class="ed-card-head">

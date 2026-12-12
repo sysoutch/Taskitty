@@ -335,6 +335,19 @@ leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some
             } else {
                 view! {}.into_any()
             }}
+            { if !t.milestones.is_empty() {
+                view! {
+                    <div class="card-milestones" aria-label="Milestones">
+                        {t.milestones.iter().take(2).map(|ms| {
+                            let cls = if ms.done { "card-milestone done" } else { "card-milestone" };
+                            view! { <span class=cls title=format!("Milestone: {}", ms.name)><lucide_leptos::Flag size=11 /><span>{ms.name.clone()}</span></span> }
+                        }).collect::<Vec<_>>()}
+                        {if t.milestones.len() > 2 { view! { <span class="card-milestone">{format!("+{}", t.milestones.len() - 2)}</span> }.into_any() } else { view! {}.into_any() }}
+                    </div>
+                }.into_any()
+            } else {
+                view! {}.into_any()
+            }}
             {if let Some(note_text) = &done_note_text {
                 view! { <div class="card-done-note" title=note_text.clone()><span class="done-note-badge">{"Completion note"}</span><span>{note_text.clone()}</span></div> }.into_any()
             } else {

@@ -2295,3 +2295,21 @@
   object-fit: cover;
   background: #0e1318;
 }
+
+/* Done milestones (task #355): green accent, badge and full progress bar. */
+.ms-row.done { border-color: rgba(78, 201, 140, .38); background: color-mix(in srgb, #4ec98c 7%, var(--surface-raised)); box-shadow: inset 3px 0 0 #4ec98c; }
+.ms-row.done .ms-progress i { background: #4ec98c; }
+.ms-row.done .count { color: #4ec98c; }
+.ms-done-badge,
+.ms-ready-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.ms-done-badge { color: #4ec98c; background: rgba(78, 201, 140, .13); border: 1px solid rgba(78, 201, 140, .34); }
+.ms-ready-badge { color: #f5b84a; background: rgba(245, 184, 74, .12); border: 1px solid rgba(245, 184, 74, .32); }

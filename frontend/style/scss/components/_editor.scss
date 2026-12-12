@@ -1924,3 +1924,63 @@ select.sr-only {
 .scr-check input:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 2px; }
 .scr-note { margin: 0; line-height: 1.45; }
 .scr-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Milestones card (task #354) ------------------------------------------------ */
+.ico-amber { color: #f5b84a; background: rgba(245, 184, 74, .13); border: 1px solid rgba(245, 184, 74, .3); }
+.ed-ms-row { align-items: flex-start; }
+.ms-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.ms-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    max-width: 100%; padding: 3px 4px 3px 9px;
+    border-radius: 999px; font-size: 12px; font-weight: 600;
+    color: #f5b84a; background: rgba(245, 184, 74, .12); border: 1px solid rgba(245, 184, 74, .32);
+}
+.ms-chip.done { color: #4ec98c; background: rgba(78, 201, 140, .12); border-color: rgba(78, 201, 140, .34); }
+.ms-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.ms-chip-remove {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%;
+    color: var(--muted); background: transparent; cursor: pointer;
+}
+.ms-chip-remove:hover { color: var(--text); background: color-mix(in srgb, var(--text) 12%, transparent); }
+.chip.ed-add-ms { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 3px 10px; font-size: 12px; border-style: dashed; }
+.ms-missing {
+    display: flex; align-items: center; gap: 7px; margin: 2px 9px 6px; padding: 7px 10px;
+    border-radius: 8px; font-size: 12.5px;
+    color: #f5b84a; background: rgba(245, 184, 74, .09); border: 1px solid rgba(245, 184, 74, .26);
+}
+.ms-picker {
+    display: flex; flex-direction: column; gap: 8px; margin: 4px 9px 8px; padding: 10px;
+    border-radius: 10px; border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+.ms-picker-empty { align-items: flex-start; }
+.ms-picker-empty .btn { display: inline-flex; align-items: center; gap: 6px; }
+.ms-search { display: flex; align-items: center; gap: 7px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel, transparent); color: var(--muted); }
+.ms-search:focus-within { border-color: var(--accent); }
+.ms-search input.text { flex: 1; min-width: 0; border: 0; background: transparent; box-shadow: none; padding: 7px 0; outline: none; }
+.ms-picker-groups { display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow: auto; }
+.ms-picker-group { display: flex; flex-direction: column; gap: 3px; }
+.ms-picker-cat { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 0 4px; }
+.ms-option {
+    display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px;
+    border: 1px solid transparent; border-radius: 8px; background: transparent;
+    color: var(--text); font-size: 13px; text-align: left; cursor: pointer;
+}
+.ms-option svg:first-child { color: #f5b84a; flex: none; }
+.ms-option.done svg:first-child { color: #4ec98c; }
+.ms-option:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.ms-option-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-option.done .ms-option-name { color: var(--muted); }
+.ms-option-due, .ms-option-count { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 11.5px; color: var(--muted); }
+.ms-picker-none { margin: 2px 4px; }
+
+/* Board card milestone badge */
+.card-milestone {
+    display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+    padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    color: #f5b84a; background: rgba(245, 184, 74, .12); border: 1px solid rgba(245, 184, 74, .28);
+}
+.card-milestone.done { color: #4ec98c; background: rgba(78, 201, 140, .12); border-color: rgba(78, 201, 140, .3); }
+.card-milestone span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-milestones { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }

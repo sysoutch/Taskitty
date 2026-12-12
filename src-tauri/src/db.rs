@@ -46,6 +46,8 @@ impl AppDb {
         // Links whose cards vanished without a cascade (snapshot edits by taskitty-server).
         crate::links::remove_orphan_links(&conn)?;
         crate::links::ensure_link_indexes(&conn)?;
+        // Milestones whose tasks were all done before auto-completion existed (task #355).
+        crate::milestone_sync::complete_delivered_once(&conn)?;
         // Existing workspaces keep their saved value; new ones start at 0.1.0.
         conn.execute("INSERT INTO workspace_setting (key, value) VALUES ('version', '0.1.0') ON CONFLICT DO NOTHING", [])?;
         // The workspace description (task 283) lives in the same workspace-owned

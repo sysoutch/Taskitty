@@ -17,6 +17,7 @@ pub mod sql;
 pub mod exports;
 pub mod graph;
 pub mod mutate;
+pub mod milestone_sync;
 pub mod links;
 pub mod llm;
 pub mod online_workspace;
@@ -3445,6 +3446,53 @@ mod compatibility_tests {
     }
 
     #[test]
+    fn milestone_follows_its_tasks_done_state() {
+        let dbh = open_test_db();
+        let (_bid, lid) = create_board_with_list(&dbh, "Sync");
+        let a: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "a")).unwrap();
+        let b: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "b")).unwrap();
+        let cat: i64 = dbh.with_conn(|c| mutate::add_milestone_category(c, "Release")).unwrap();
+        let ms: i64 = dbh.with_conn(|c| mutate::add_milestone(c, cat, "GA")).unwrap();
+        let is_done = |dbh: &db::AppDb| -> bool {
+            dbh.with_conn(|c| c.query_row("SELECT done FROM milestone WHERE id = ?", [ms], |r| r.get::<_, i64>(0))).unwrap() != 0
+        };
+        dbh.with_conn(|c| mutate::link_card_to_milestone(c, a, ms)).unwrap();
+        dbh.with_conn(|c| mutate::link_card_to_milestone(c, b, ms)).unwrap();
+        assert!(!is_done(&dbh));
+
+        // One of two done: still open. Both done (toggle and API-style set): done.
+        dbh.with_conn(|c| mutate::toggle_done(c, a)).unwrap();
+        assert!(!is_done(&dbh));
+        dbh.with_conn(|c| mutate::set_card_flag(c, b, mutate::CardFlag::Done, true)).unwrap();
+        assert!(is_done(&dbh), "the last linked task done completes the milestone");
+
+        // Reopening a task reopens the milestone; a full save does the same.
+        dbh.with_conn(|c| mutate::toggle_done(c, b)).unwrap();
+        assert!(!is_done(&dbh));
+        let mut tb = dbh.with_conn(|c| query::task_detail(c, b)).unwrap();
+        tb.done = true;
+        dbh.with_conn(|c| mutate::save_task(c, &tb)).unwrap();
+        assert!(is_done(&dbh), "an editor save that marks the task done completes it");
+
+        // Linking an open task reopens it; unlinking or deleting that task completes it again.
+        let c3: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "late")).unwrap();
+        dbh.with_conn(|c| mutate::link_card_to_milestone(c, c3, ms)).unwrap();
+        assert!(!is_done(&dbh));
+        dbh.with_conn(|c| mutate::unlink_card_from_milestone(c, c3, ms)).unwrap();
+        assert!(is_done(&dbh));
+        dbh.with_conn(|c| mutate::link_card_to_milestone(c, c3, ms)).unwrap();
+        dbh.with_conn(|c| mutate::delete_task(c, c3)).unwrap();
+        assert!(is_done(&dbh));
+
+        // A milestone the user reopens by hand stays open until a task changes.
+        dbh.with_conn(|c| mutate::toggle_milestone_done(c, ms)).unwrap();
+        assert!(!is_done(&dbh));
+        let reopened = dbh.with_conn(|c| crate::milestone_sync::complete_delivered_once(c)).unwrap();
+        assert_eq!(reopened, 0, "the one-time reconcile already ran when the workspace opened");
+        assert!(!is_done(&dbh));
+    }
+
+    #[test]
     fn milestones_crud_counts_and_card_links_cascade() {
         let dbh = open_test_db();
         let (_bid, lid) = create_board_with_list(&dbh, "Mile");
@@ -3467,9 +3515,12 @@ mod compatibility_tests {
         assert_eq!(cats[0].color.as_deref(), Some("#ff8000"));
         let ms_alpha = cats[0].milestones.iter().find(|m| m.id == ms1).unwrap();
         assert_eq!((ms_alpha.task_count, ms_alpha.done_task_count), (1, 1));
+        assert!(ms_alpha.done, "linking only done tasks completes the milestone (task #355)");
         assert!(cats[0].milestones.iter().any(|m| m.id == ms2 && !m.done));
 
         // Toggle + save round-trip (reload first: save writes every column).
+        let done = dbh.with_conn(|c| mutate::toggle_milestone_done(c, ms1)).unwrap();
+        assert_eq!(done, false);
         let done = dbh.with_conn(|c| mutate::toggle_milestone_done(c, ms1)).unwrap();
         assert_eq!(done, true);
         let reloaded = dbh.with_conn(|c| query::load_milestones(c)).unwrap();

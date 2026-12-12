@@ -843,6 +843,10 @@ pub fn card_fingerprint(t: &Task, position: i64) -> u32 {
     for tag in t.tags.iter().take(3) {
         (tag.id, &tag.name, &tag.color).hash(&mut h);
     }
+    for ms in t.milestones.iter().take(3) {
+        (ms.id, &ms.name, ms.done).hash(&mut h);
+    }
+    t.milestones.len().hash(&mut h);
     t.cover_attachment_id.hash(&mut h);
     position.hash(&mut h);
     h.finish() as u32

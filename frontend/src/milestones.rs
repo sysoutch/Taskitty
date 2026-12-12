@@ -9,7 +9,7 @@
 //! one-click "mark done" affordance (delivery health).
 
 use leptos::prelude::*;
-use lucide_leptos::{Download, Plus};
+use lucide_leptos::{CircleCheck, Download, Plus};
 use serde::Deserialize;
 use taskitty_model::{Milestone, MilestoneCategory, TemplateCategory};
 
@@ -84,6 +84,9 @@ fn is_overdue(due_iso: Option<&str>) -> bool {
 pub fn MilestonesArea(m: AppModel) -> impl IntoView {
     let new_cat = RwSignal::<String>::new(String::new());
     let dialog = RwSignal::<Option<MsDialog>>::new(None);
+    // Tasks completed elsewhere (board, API, MCP) may have completed a milestone
+    // since the last load: show the current state whenever the view opens.
+    leptos::task::spawn_local(async move { refresh(m).await });
 
     view! {
         <main class="board ms">
@@ -309,6 +312,11 @@ fn MilestoneRow(m: AppModel, ms: &Milestone, dialog: RwSignal<Option<MsDialog>>)
                 }
             />
             <span class="ms-name">{name_display}</span>
+            {if done {
+                view! { <span class="ms-done-badge" title="Every linked task is done or the milestone was marked done"><CircleCheck size=12 />"Done"</span> }.into_any()
+            } else if all_done {
+                view! { <span class="ms-ready-badge" title="All linked tasks are done"><CircleCheck size=12 />"All tasks done"</span> }.into_any()
+            } else { view! {}.into_any() }}
             { if ms.has_due_date && ms.due_datetime.is_some() {
                 let label = due_short(ms.due_datetime.as_deref().unwrap_or_default());
                 view! { <span class=due_badge_cls>{label}</span> }.into_any()

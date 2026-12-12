@@ -371,6 +371,8 @@ pub struct AppModel {
     /// modal; keeping these here stops each change collapsing the panel.
     pub edit_tags_open: RwSignal<bool>,
     pub edit_members_open: RwSignal<bool>,
+    /// Task editor: the milestone picker is open (task #354).
+    pub edit_milestones_open: RwSignal<bool>,
     pub edit_estimate_open: RwSignal<bool>,
     pub new_checklist_text: RwSignal<String>,
     /// Draft text for the "add item" input inside each checklist.
@@ -729,6 +731,7 @@ pub fn App() -> impl IntoView {
         edit_dismissed_tag_ids: RwSignal::new(Vec::new()),
         edit_tags_open: RwSignal::new(false),
         edit_members_open: RwSignal::new(false),
+        edit_milestones_open: RwSignal::new(false),
         edit_estimate_open: RwSignal::new(false),
         column_space: RwSignal::new(Vec::new()),
     };
@@ -1090,14 +1093,15 @@ pub fn App() -> impl IntoView {
         }
     }
 
+    // Workspace-wide data (Unity loads milestones/members for the whole app). Milestones
+    // also load in the browser preview (served by /browser-api/milestones).
+    leptos::task::spawn_local(async move {
+        match crate::ipc::list_milestones().await {
+            Ok(v) => m.milestones.set(v),
+            Err(e) => set_status(m, format!("failed to load milestones: {e}")),
+        }
+    });
     if crate::ipc::is_tauri() {
-        // Workspace-wide data (Unity loads milestones/members for the whole app).
-        leptos::task::spawn_local(async move {
-            match crate::ipc::list_milestones().await {
-                Ok(v) => m.milestones.set(v),
-                Err(e) => set_status(m, format!("failed to load milestones: {e}")),
-            }
-        });
         leptos::task::spawn_local(async move {
             match crate::ipc::list_members().await {
                 Ok(v) => m.members.set(v),
