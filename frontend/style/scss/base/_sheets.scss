@@ -3393,3 +3393,178 @@ html .app.app {
         background: var(--surface);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Workspace switcher in the rail
+// ---------------------------------------------------------------------------
+// The switcher is the rail's first control: the workspace's coloured mark
+// with its name under it, like the view buttons below. Its menu opens beside
+// the rail. The menu is fixed to the window because the rail scrolls and
+// would clip it.
+html .app.app {
+    .rail-workspace {
+        flex: none;
+        width: 100%;
+        padding: 0 9px;
+        margin: 10px 0 4px;
+    }
+
+    .rail-workspace .ws-switcher {
+        position: static;
+        width: 100%;
+    }
+
+    .rail-workspace .ws-switcher-current {
+        display: grid;
+        justify-items: center;
+        gap: 4px;
+        width: 100%;
+        min-height: 0;
+        padding: 7px 4px 6px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius-sm);
+        background: var(--surface);
+        box-shadow: var(--drop-xs);
+    }
+
+    .rail-workspace .ws-avatar {
+        width: 34px;
+        height: 34px;
+    }
+
+    .rail-workspace .ws-switcher-copy {
+        display: block;
+        width: 100%;
+        min-width: 0;
+        text-align: center;
+    }
+
+    // The group path does not fit a rail-wide control; the menu shows it.
+    .rail-workspace .ws-switcher-copy small,
+    .rail-workspace .ws-switcher-chevron,
+    .rail-workspace .ws-switcher-badge {
+        display: none;
+    }
+
+    .rail-workspace .ws-switcher-copy strong {
+        display: block;
+        overflow: hidden;
+        font-size: 11px;
+        font-weight: var(--fw-bold);
+        line-height: 1.2;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .rail-workspace .ws-switcher-menu {
+        position: fixed;
+        top: 88px;
+        left: 100px;
+        width: 348px;
+        max-height: min(600px, calc(100vh - 110px));
+    }
+
+    // Short windows: the rail is narrower and shows icons only.
+    @media (max-height: 880px) {
+        .rail-workspace {
+            padding: 0 7px;
+            margin-top: 6px;
+        }
+
+        .rail-workspace .ws-switcher-current {
+            padding: 5px 2px;
+        }
+
+        .rail-workspace .ws-switcher-copy {
+            display: none;
+        }
+
+        .rail-workspace .ws-switcher-menu {
+            left: 80px;
+        }
+    }
+}
+
+html .app.app {
+    // With the switcher on top, the named rail needs more height than it
+    // used to. Between the icon-only rail and a tall window it tightens a
+    // little so every destination and the footer stay in view.
+    @media (min-height: 881px) and (max-height: 1010px) {
+        .rail-workspace {
+            margin: 6px 0 0;
+        }
+
+        .rail-workspace .ws-switcher-current {
+            padding: 5px 4px 4px;
+            gap: 2px;
+        }
+
+        .rail-workspace .ws-avatar {
+            width: 28px;
+            height: 28px;
+        }
+
+        .rail-nav {
+            gap: 1px;
+            margin-top: 8px;
+        }
+
+        .rail-btn:not(.user-avatar) {
+            min-height: 41px;
+            padding: 3px 2px 2px;
+            gap: 1px;
+        }
+
+        .rail-sep {
+            margin: 2px 0;
+        }
+
+        .rail-footer {
+            gap: 1px;
+            padding-top: 2px;
+        }
+
+        .rail-btn.user-avatar {
+            margin-top: 4px;
+        }
+    }
+
+    // The sidebar starts with the board search now; its list title needs air.
+    .boards-only > .sidebar-section-title:first-child {
+        margin-top: 16px;
+    }
+}
+
+html .app.app {
+    // The switcher takes a row of the icon-only rail too, so the tightest
+    // spacing (see _sticker.scss, 700px) has to start a little earlier.
+    @media (min-height: 701px) and (max-height: 770px) {
+        .app-rail {
+            padding: 8px 0 6px;
+        }
+
+        .rail-nav {
+            gap: 1px;
+            margin-top: 6px;
+        }
+
+        .rail-footer {
+            gap: 1px;
+            padding-top: 2px;
+        }
+
+        .rail-btn:not(.user-avatar) {
+            min-height: 30px;
+        }
+
+        .rail-sep {
+            display: none;
+        }
+
+        .rail-btn.user-avatar {
+            width: 30px;
+            height: 30px;
+            margin-top: 2px;
+        }
+    }
+}

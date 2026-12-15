@@ -1,5 +1,10 @@
 > **Repository move note (2026-09-30):** The former in-tree `global-data-service/` is now the independent sibling repository `../taskitty-server/` inside `taskitty-suite/`. Older entries below retain the former path as historical context; do not use it for current commands.
 
+## 2026-12-15 — Task #366: workspace switcher in the rail
+
+- `workspace_switcher` is rendered by `AppRail` in `.rail-workspace`, above the view buttons (it was in the sidebar under a "Workspace" label). In the rail it shows the coloured mark and the name; the group path, chevron and online badge are hidden there and shown in the menu. The menu is `position: fixed` beside the rail because the rail scrolls and would clip it.
+- Rail height tiers now: named rail above 1010px; a tighter named rail 881-1010px; icon-only at 880px and below; tightest spacing at 770px and below. Measured to fit at 15 heights from 600 to 1200px. Any new rail item needs these tiers re-measured.
+
 ## 2026-12-15 — Tasks #363/#365: menus check, Workspaces view pages
 
 - Workspaces view is three pages switched from the sidebar (`AppModel::ws_page`, `WorkspacePage::{Browse, Create, Folder}`): registered workspaces by group; new local/PostgreSQL workspace; folder jobs (link project, add database, batch create). Sections carry `hidden=` per page. The sidebar (`chrome.rs::workspace_nav`) also lists top-level groups with counts; a click shows Browse and scrolls to `[data-tk-group-id]` (ungrouped block = `none`).

@@ -52,9 +52,16 @@ pub(super) fn rail_button(m: AppModel, label: &'static str, short: &'static str,
 /// between the workspace areas (Unity's plan / calendar / milestones /
 /// progress report tabs); board navigation stays in the workspace sidebar.
 pub(super) fn AppRail(m: AppModel) -> impl IntoView {
+    // Group chip picked inside the switcher menu; the menu is the only reader.
+    let ws_group_filter: RwSignal<Option<i64>> = RwSignal::new(None);
     view! {
         <nav class="app-rail" aria-label="Application">
             <div class="brand-mark" aria-label="Taskitty"><img src={cat_logo_src()} alt="" /></div>
+            // The workspace decides what every view below shows, so it sits
+            // first in the rail, above the views, on every screen.
+            <div class="rail-workspace">
+                {crate::workspace_switcher::workspace_switcher(m, ws_group_filter)}
+            </div>
             <div class="rail-nav">
                 { rail_button(m, "Boards", "Boards", view! { <House size=20 /> }.into_any(), MainView::Boards) }
                 { rail_button(m, "Calendar", "Calendar", view! { <CalendarDays size=20 /> }.into_any(), MainView::Calendar) }
@@ -86,7 +93,6 @@ pub(super) fn Sidebar(m: AppModel) -> impl IntoView {
     let new_name = RwSignal::new(String::new());
     let note_filter = RwSignal::new(String::new());
     // Card 171: sidebar workspace-group filter (None = all groups). Session-local UI state.
-    let ws_group_filter: RwSignal<Option<i64>> = RwSignal::new(None);
     view! {
         <aside class="sidebar">
             <div class="sidebar-brand"><img class="brand-wordmark" src=move || taskitty_wordmark_src(&m.theme.get(), &m.wordmark.get()) alt="Taskitty" /></div>
@@ -97,10 +103,6 @@ pub(super) fn Sidebar(m: AppModel) -> impl IntoView {
                     prop:value=move || m.board_search.get()
                     on:input=move |ev| m.board_search.set(event_target_value(&ev)) />
             </label>
-            </div>
-            <div class="workspace-head">
-                <span class="eyebrow">Workspace</span>
-                {crate::workspace_switcher::workspace_switcher(m, ws_group_filter)}
             </div>
             <div class="boards-only" hidden=move || m.active_view.get() != MainView::Boards>
             <div class="sidebar-section-title"><span>Boards</span><span>{move || m.boards.get().len()}</span></div>
