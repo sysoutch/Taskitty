@@ -106,6 +106,65 @@ pub(super) fn recurrence_summary(task: &Task) -> String {
     summary
 }
 
+// Recurrence details. The stored values are the Unity-compatible integers
+// (`repeat_day_of_week`, `repeat_ordinal_in_month`, `repeat_month_of_year`,
+// 0 = not set); the editor shows them as named choices instead of numbers.
+
+/// Weekday values as stored: 1 = Monday … 6 = Saturday, 0 = not set. Sunday
+/// has no value in the stored range (0..=6 with 0 taken), so it is not offered.
+pub(super) const WEEKDAY_CHOICES: [(i64, &str); 7] = [
+    (0, "Any day"), (1, "Monday"), (2, "Tuesday"), (3, "Wednesday"), (4, "Thursday"), (5, "Friday"), (6, "Saturday"),
+];
+
+pub(super) const WEEK_OF_MONTH_CHOICES: [(i64, &str); 6] = [
+    (0, "Any week"), (1, "First"), (2, "Second"), (3, "Third"), (4, "Fourth"), (5, "Fifth"),
+];
+
+pub(super) const MONTH_CHOICES: [(i64, &str); 13] = [
+    (0, "Any month"), (1, "January"), (2, "February"), (3, "March"), (4, "April"), (5, "May"), (6, "June"),
+    (7, "July"), (8, "August"), (9, "September"), (10, "October"), (11, "November"), (12, "December"),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RepeatField {
+    Weekday,
+    WeekOfMonth,
+    Month,
+}
+
+/// Whether a recurrence detail belongs on screen: a weekday for weekly and
+/// longer schedules, a week of the month for monthly and yearly ones, a month
+/// for yearly ones. A field that already holds a value always shows, so
+/// nothing saved earlier becomes unreachable when the unit changes.
+pub(super) fn repeat_field_shown(field: RepeatField, unit: &str, stored: &str) -> bool {
+    let has_value = stored.trim().parse::<i64>().is_ok_and(|value| value != 0);
+    let fits_unit = match field {
+        RepeatField::Weekday => matches!(unit, "week" | "month" | "year"),
+        RepeatField::WeekOfMonth => matches!(unit, "month" | "year"),
+        RepeatField::Month => unit == "year",
+    };
+    has_value || fits_unit
+}
+
+/// A labelled dropdown bound to one recurrence value (kept as a numeric
+/// string, like the other editor fields, and parsed on save).
+pub(super) fn repeat_choice(label: &'static str, aria: &'static str, value: RwSignal<String>, choices: &'static [(i64, &'static str)]) -> AnyView {
+    // A stored value outside the named range (possible from other clients)
+    // stays selectable instead of silently becoming "not set".
+    let stored = value.get_untracked().trim().parse::<i64>().unwrap_or(0);
+    let unknown = (!choices.iter().any(|(number, _)| *number == stored)).then(|| view! { <option value=stored.to_string()>{format!("Number {stored}")}</option> });
+    view! {
+        <label class="field">
+            <span>{label}</span>
+            <select aria-label=aria prop:value=move || value.get() on:change=move |ev| value.set(crate::app::event_target_value(&ev))>
+                {choices.iter().map(|(number, name)| view! { <option value=number.to_string()>{*name}</option> }).collect::<Vec<_>>()}
+                {unknown}
+            </select>
+        </label>
+    }
+    .into_any()
+}
+
 /// Compact estimate range from the card's duration-bearing tags (or "None").
 pub(super) fn estimate_summary(tags: &[Tag]) -> String {
     let estimates: Vec<&Tag> = tags
@@ -321,6 +380,19 @@ mod time_tests {
         assert_eq!(timestamp_seconds("2026-12-15T09:30:57.469Z"), Some(1_797_327_057));
         assert_eq!(timestamp_seconds("1797327057"), Some(1_797_327_057));
         assert_eq!(timestamp_seconds("not a date"), None);
+    }
+
+    #[test]
+    fn repeat_details_follow_the_unit_but_never_hide_a_stored_value() {
+        assert!(!repeat_field_shown(RepeatField::Weekday, "day", "0"));
+        assert!(repeat_field_shown(RepeatField::Weekday, "week", "0"));
+        assert!(!repeat_field_shown(RepeatField::WeekOfMonth, "week", "0"));
+        assert!(repeat_field_shown(RepeatField::WeekOfMonth, "month", ""));
+        assert!(!repeat_field_shown(RepeatField::Month, "month", "0"));
+        assert!(repeat_field_shown(RepeatField::Month, "year", "0"));
+        // Saved earlier under another unit: still reachable.
+        assert!(repeat_field_shown(RepeatField::Month, "day", "8"));
+        assert!(repeat_field_shown(RepeatField::WeekOfMonth, "day", "2"));
     }
 
     #[test]

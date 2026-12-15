@@ -9,7 +9,7 @@
 //! one-click "mark done" affordance (delivery health).
 
 use leptos::prelude::*;
-use lucide_leptos::{CircleCheck, Download, Plus};
+use lucide_leptos::{Check, ChevronRight, CircleCheck, Download, Flag, LayoutTemplate, Plus, Trash2, TriangleAlert, X};
 use serde::Deserialize;
 use taskitty_model::{Milestone, MilestoneCategory, TemplateCategory};
 
@@ -421,8 +421,13 @@ fn rename_dialog(
 
     view! {
         <div class="modal-backdrop" on:click=move |_| dialog.set(None)>
-            <section class="ms-dialog" on:click=move |ev| ev.stop_propagation()>
-                <h3>{title.to_string()}</h3>
+            <section class="ms-dialog" role="dialog" aria-label=title.to_string() on:click=move |ev| ev.stop_propagation()>
+                <header class="ms-dialog-head">
+                    <h3><Flag size=17 />{title.to_string()}</h3>
+                    <button class="modal-close" type="button" title="Close" aria-label="Close" on:click=move |_| dialog.set(None)><X size=16 /></button>
+                </header>
+                <label class="ms-dialog-body field">
+                <span>"Name"</span>
                 <input
                     class="text"
                     placeholder="Name…"
@@ -438,15 +443,16 @@ fn rename_dialog(
                         }
                     }
                 />
-                <div class="row">
+                </label>
+                <footer class="ms-dialog-foot">
                     <button class="btn quiet" type="button" on:click=move |_| dialog.set(None)>{"Cancel"}</button>
-                    <button class="btn primary" type="button" on:click=move |_| {
+                    <button class="btn primary" type="button" prop:disabled=move || text.get().trim().is_empty() on:click=move |_| {
                             let name = text.get().trim().to_string();
                             if name.is_empty() { return; }
                             dialog.set(None);
                             if let Some(f) = save_btn.borrow_mut().take() { f(name); }
-                        }>{"Save"}</button>
-                </div>
+                        }><Check size=14 />{"Save"}</button>
+                </footer>
             </section>
         </div>
     }
@@ -464,16 +470,19 @@ fn confirm_dialog(
     let confirm_cell = std::rc::Rc::new(std::cell::RefCell::new(Some(on_confirm)));
     view! {
         <div class="modal-backdrop" on:click=move |_| dialog.set(None)>
-            <section class="ms-dialog" on:click=move |ev| ev.stop_propagation()>
-                <h3>{title.to_string()}</h3>
-                <p class="muted">{message.to_string()}</p>
-                <div class="row">
+            <section class="ms-dialog ms-dialog-confirm" role="alertdialog" aria-label=title.to_string() on:click=move |ev| ev.stop_propagation()>
+                <header class="ms-dialog-head">
+                    <h3><TriangleAlert size=17 />{title.to_string()}</h3>
+                    <button class="modal-close" type="button" title="Close" aria-label="Close" on:click=move |_| dialog.set(None)><X size=16 /></button>
+                </header>
+                <p class="ms-dialog-body">{message.to_string()}</p>
+                <footer class="ms-dialog-foot">
                     <button class="btn quiet" type="button" on:click=move |_| dialog.set(None)>{"Cancel"}</button>
                     <button class="btn danger" type="button" on:click=move |_| {
                             dialog.set(None);
                             if let Some(f) = confirm_cell.borrow_mut().take() { f(); }
-                        }>{"Delete"}</button>
-                </div>
+                        }><Trash2 size=14 />{"Delete"}</button>
+                </footer>
             </section>
         </div>
     }
@@ -485,10 +494,18 @@ fn import_template_dialog(m: AppModel, dialog: RwSignal<Option<MsDialog>>) -> An
     let templates = parsed_templates();
     view! {
         <div class="modal-backdrop" on:click=move |_| dialog.set(None)>
-            <section class="ms-dialog ms-dialog-wide" on:click=move |ev| ev.stop_propagation()>
-                <h3>"Import default milestones"</h3>
-                <p class="muted">"Creates the template's categories and milestones in this workspace."</p>
-                {templates.iter().map(|t| import_template_row(m.clone(), t, dialog)).collect_view()}
+            <section class="ms-dialog ms-dialog-wide" role="dialog" aria-label="Import default milestones" on:click=move |ev| ev.stop_propagation()>
+                <header class="ms-dialog-head">
+                    <div>
+                        <h3><LayoutTemplate size=17 />"Import default milestones"</h3>
+                        <p>"Pick a starter. Its categories and milestones are added to this workspace."</p>
+                    </div>
+                    <button class="modal-close" type="button" title="Close" aria-label="Close" on:click=move |_| dialog.set(None)><X size=16 /></button>
+                </header>
+                // The list scrolls inside the dialog; the head stays put.
+                <div class="ms-dialog-body ms-template-list">
+                    {templates.iter().map(|t| import_template_row(m.clone(), t, dialog)).collect_view()}
+                </div>
             </section>
         </div>
     }
@@ -508,8 +525,12 @@ fn import_template_row(
                 let value = cats.clone();
                 leptos::task::spawn_local(async move { import_template_flow(m2, value).await });
             }>
-            <strong>{t.name.clone()}</strong>
-            <span class="muted">{format!("{} · {} categories", t.description.clone().unwrap_or_default(), cats.len())}</span>
+            <span class="ms-template-copy">
+                <strong>{t.name.clone()}</strong>
+                <span class="muted">{t.description.clone().unwrap_or_default()}</span>
+            </span>
+            <span class="ms-template-count">{format!("{} categories", cats.len())}</span>
+            <ChevronRight size=16 />
         </button>
     }
     .into_any()

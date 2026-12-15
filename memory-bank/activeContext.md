@@ -1,5 +1,12 @@
 > **Repository move note (2026-09-30):** The former in-tree `global-data-service/` is now the independent sibling repository `../taskitty-server/` inside `taskitty-suite/`. Older entries below retain the former path as historical context; do not use it for current commands.
 
+## 2026-12-15 — Tasks #360/#361: repeat choices, remaining dialogs
+
+- Repeat fields (`editor.rs`, helpers in `editor/sections.rs`): weekday, week of the month and month are named dropdowns (`WEEKDAY_CHOICES`, `WEEK_OF_MONTH_CHOICES`, `MONTH_CHOICES`) bound to the same numeric-string signals, so `save_task_flow` is unchanged. `repeat_field_shown` shows a field when it fits the unit (weekday: week/month/year; week of month: month/year; month: year) or already holds a value. Open point: stored weekdays are 0..=6 with 0 = not set, so Sunday has no value and is not offered.
+- Milestone dialogs (name, delete, template import) have head/body/foot; the template list scrolls inside the dialog (it used to run off the top and bottom of the window).
+- Calendar filter, report filter and the "task finished" dialog follow the sheet rules (`_sheets.scss`). Dialogs rendered inside a view sit below the paw layer, so `main:has(.modal-backdrop | .cal-scope-filters[open] | .rep-filter-overlay.open)` lifts the view to z-index 40 while one is open.
+- Checking dialogs that need a change (mark done, script form): run the browser server or the desktop exe with `TASKITTY_DATA_DIR` pointing at a throwaway folder (create the folder first; the browser server cannot toggle done, the desktop exe can). The desktop app starts its own `taskitty-api`, which locks `target/release/taskitty-api.exe`: stop it before the next release build.
+
 ## 2026-12-15 — Task #359: dialog and popover interiors ("sheets")
 
 The user rejected the sticker pass because the *inside* of dialogs was still boxes in boxes. Rules now, in `frontend/style/scss/base/_sheets.scss` (loaded after `_sticker.scss`, same `html .app.app` prefix):
