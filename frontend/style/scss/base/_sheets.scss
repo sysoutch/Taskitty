@@ -3147,3 +3147,249 @@ html .app.app {
         min-height: 28px;
     }
 }
+
+html .app.app {
+    // Report filter: every section is as tall as its content, and the list
+    // of sections scrolls. The rows used to be squeezed to fit the dialog,
+    // so a long tag list spilled over the section below it.
+    .rep-filter-grid {
+        flex: 1 1 auto;
+        grid-auto-rows: max-content;
+    }
+
+    .rep-filter-grid section {
+        display: block;
+        min-height: 0;
+    }
+
+    .rep-filter-grid section > * + * {
+        margin-top: 10px;
+    }
+
+    .rep-filter-grid .rep-toggles {
+        display: grid;
+    }
+
+    .rep-filter-grid .rep-toggles > * + * {
+        margin-top: 0;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Workspaces view: pages and sidebar navigation
+// ---------------------------------------------------------------------------
+html .app.app {
+    // The view's sections belong to pages; only the current page shows.
+    .ws-view > [hidden] {
+        display: none;
+    }
+
+    .ws-nav {
+        display: grid;
+        gap: 6px;
+        margin-bottom: 18px;
+    }
+
+    .ws-nav-btn {
+        display: grid;
+        grid-template-columns: 22px minmax(0, 1fr);
+        align-items: center;
+        gap: 10px;
+        min-height: 52px;
+        padding: 8px 12px;
+        border: var(--ink-w) solid transparent;
+        border-radius: var(--sticker-radius-sm);
+        color: var(--text);
+        background: transparent;
+        text-align: left;
+        cursor: pointer;
+        transition: transform var(--dur-quick) var(--ease-out), box-shadow var(--dur-quick) ease;
+    }
+
+    .ws-nav-btn:hover {
+        border-color: var(--hair-strong);
+        background: color-mix(in srgb, var(--surface) 55%, transparent);
+    }
+
+    .ws-nav-btn.active {
+        border-color: var(--ink);
+        background: var(--surface);
+        box-shadow: var(--drop-sm);
+    }
+
+    .ws-nav-copy {
+        display: grid;
+        gap: 1px;
+        min-width: 0;
+    }
+
+    .ws-nav-copy strong {
+        font-size: var(--fs-md);
+        font-weight: var(--fw-bold);
+    }
+
+    .ws-nav-copy small {
+        overflow: hidden;
+        color: var(--text-soft);
+        font-size: var(--fs-xs);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .ws-nav-groups {
+        display: grid;
+        gap: 2px;
+        min-height: 0;
+        overflow-y: auto;
+    }
+
+    .ws-nav-group {
+        display: grid;
+        grid-template-columns: 16px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 9px;
+        min-height: 34px;
+        padding: 0 10px;
+        border: 0;
+        border-radius: var(--sticker-radius-sm);
+        color: var(--text);
+        background: transparent;
+        font-size: var(--fs-sm);
+        font-weight: var(--fw-semibold);
+        text-align: left;
+        cursor: pointer;
+    }
+
+    .ws-nav-group:hover {
+        background: color-mix(in srgb, var(--surface) 70%, transparent);
+    }
+
+    .ws-nav-group span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .ws-nav-group em {
+        min-width: 24px;
+        padding: 0 7px;
+        border: 1.5px solid var(--ink);
+        border-radius: var(--radius-pill);
+        background: var(--surface);
+        font-size: var(--fs-xs);
+        font-style: normal;
+        font-weight: var(--fw-bold);
+        font-variant-numeric: tabular-nums;
+        text-align: center;
+    }
+
+    // The sidebar is a column; let the group list take the room that is left.
+    .workspaces-only:not([hidden]) {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        min-height: 0;
+    }
+
+    // Report figures at narrow widths: two by two, not 1 + 2 + 1.
+    @media (max-width: 1100px) {
+        .rep-overview {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+}
+
+html .app.app {
+    // The view fills the pane whatever its page holds (a short page used to
+    // shrink the whole view, header included, to its content).
+    .ws-view {
+        flex: 1;
+        width: 100%;
+        min-width: 0;
+    }
+
+    // "New workspace" and "From a folder" pages: each job is one sheet.
+    .ws-section:not(.ws-known-section) {
+        max-width: 860px;
+        margin: 22px 30px 0;
+        padding: 20px 22px 22px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius);
+        background: var(--surface);
+        box-shadow: var(--drop-sm);
+    }
+
+    .ws-section:not(.ws-known-section):last-child {
+        margin-bottom: 30px;
+    }
+
+    .ws-section:not(.ws-known-section) .ws-section-title {
+        margin: 0 0 12px;
+        padding: 0;
+        color: var(--text);
+        background: none;
+        font-size: var(--fs-lg);
+        font-weight: var(--fw-bold);
+        letter-spacing: 0;
+        text-transform: none;
+    }
+
+    .ws-section:not(.ws-known-section) .ws-section-title span {
+        padding: 0;
+        background: none;
+    }
+
+    // Rows inside a sheet are plain rows, not boxes of their own.
+    .ws-section:not(.ws-known-section) :is(.ws-new-row, .ws-batch-bar, .ws-pathbar) {
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: none;
+        box-shadow: none;
+    }
+
+    .ws-section:not(.ws-known-section) .ws-new-row .text {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .ws-batch-bar {
+        margin-top: 12px;
+    }
+
+    .ws-browse-list {
+        margin-top: 12px;
+        border: 1px solid var(--hair);
+        border-radius: var(--sticker-radius-sm);
+        background: none;
+        box-shadow: none;
+    }
+}
+
+html .app.app {
+    // Small windows: the summary stays a plain two-by-two block, and the
+    // mascot steps aside so the sidebar lists keep their room.
+    @media (max-width: 900px) {
+        .ws-overview article {
+            order: 0;
+            grid-column: auto;
+        }
+    }
+
+    @media (max-height: 700px) {
+        .sidekitty-foot {
+            display: none;
+        }
+    }
+}
+
+html .app.app {
+    // The name field keeps its outline now that its row is no longer a box.
+    .ws-section:not(.ws-known-section) .ws-new-row .text {
+        min-height: 40px;
+        padding: 0 12px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius-sm);
+        background: var(--surface);
+    }
+}

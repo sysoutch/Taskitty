@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use leptos::prelude::*;
 use lucide_leptos::{
+    FolderSearch,
     AtSign, CalendarDays, ChartColumn, Check, ChevronRight, CircleAlert, CircleQuestionMark,
     ClipboardCheck, Copy, Ellipsis, FileText, Flag, Folder, FolderKanban, GitBranch, House,
     Lightbulb, ListTodo, Maximize, Mic, Minus, Moon, Network, Palette, Pin, PinOff, Plus, Save, Search, Settings, StickyNote,
@@ -51,6 +52,19 @@ use chrome::*;
 /// milestones panel (`UR_TkMilestonesPanel`), the progress report
 /// (`UR_TkProgressReporterViewPanel`) and a workspaces manager for switching
 /// between database files.
+/// The pages of the Workspaces view. The sidebar's buttons switch between
+/// them, so the manager is three short pages instead of one long scroll.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WorkspacePage {
+    /// Registered workspaces, by group.
+    Browse,
+    /// Create a new local or PostgreSQL workspace.
+    Create,
+    /// Work from a folder on disk: add a database file, create one workspace
+    /// per subfolder, or link the folder's project.
+    Folder,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum MainView {
     Boards,
@@ -358,6 +372,8 @@ pub struct AppModel {
     /// Newly completed task awaiting an optional completion note; carries the
     /// pre-routing source list for finishing-comment Todos (card 129).
     pub done_note_task: RwSignal<Option<DoneNoteTarget>>,
+    /// Page of the Workspaces view picked in the sidebar.
+    pub ws_page: RwSignal<WorkspacePage>,
     /// Doing / on-hold workflow flags of the card being edited.
     pub edit_doing: RwSignal<bool>,
     pub edit_onhold: RwSignal<bool>,
@@ -663,6 +679,7 @@ pub fn App() -> impl IntoView {
         edit_start: RwSignal::new(String::new()),
         edit_done: RwSignal::new(false),
         done_note_task: RwSignal::new(None),
+        ws_page: RwSignal::new(WorkspacePage::Browse),
         edit_doing: RwSignal::new(false),
         edit_onhold: RwSignal::new(false),
         edit_released: RwSignal::new(false),

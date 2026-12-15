@@ -1,5 +1,11 @@
 > **Repository move note (2026-09-30):** The former in-tree `global-data-service/` is now the independent sibling repository `../taskitty-server/` inside `taskitty-suite/`. Older entries below retain the former path as historical context; do not use it for current commands.
 
+## 2026-12-15 — Tasks #363/#365: menus check, Workspaces view pages
+
+- Workspaces view is three pages switched from the sidebar (`AppModel::ws_page`, `WorkspacePage::{Browse, Create, Folder}`): registered workspaces by group; new local/PostgreSQL workspace; folder jobs (link project, add database, batch create). Sections carry `hidden=` per page. The sidebar (`chrome.rs::workspace_nav`) also lists top-level groups with counts; a click shows Browse and scrolls to `[data-tk-group-id]` (ungrouped block = `none`).
+- Report filter: sections are `display: block` with `grid-auto-rows: max-content`; as flex columns in a height-limited grid their rows were squeezed and a long tag list overlapped the next section. Check dialogs with real-sized data, not only the empty sandbox.
+- #363: "more" menus at 900px and the board's right-click menus were opened and need no change.
+
 ## 2026-12-15 — Task #362: header menus, report modes, scrollbars
 
 - Header menus (`.tb-tool` popovers: Export, More actions) are rendered inside their view, below the paw layer: `main:has(.tb-tool[open])` lifts the view while one is open. Menu rows use plain icons.

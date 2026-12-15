@@ -600,7 +600,7 @@ fn ws_ungrouped_block(
     // Card 189: favorited workspaces are pinned at the top of this block.
     let members = app::favorites_first(members);
     view! {
-        <div class="ws-group">
+        <div class="ws-group" data-tk-group-id="none">
             <div class="row ws-group-head">
                 <span class="ws-group-name">"Ungrouped"</span>
                 <span class="muted small">{members.len().to_string()}</span>
@@ -829,7 +829,7 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
                 }.into_any()
             } else { view! {}.into_any()}}
 
-            <section class="ws-overview">
+            <section class="ws-overview" hidden=move || m.ws_page.get() != app::WorkspacePage::Browse>
                 <article><span>"Registered"</span><strong>{move || m.workspaces.get().len()}</strong><small>"workspace databases"</small></article>
                 <article><span>"Groups"</span><strong>{move || m.workspace_groups.get().len()}</strong><small>"workspace groups"</small></article>
                 <article class="active"><span>"Current workspace"</span><strong>{move || m.active_workspace_name.get()}</strong><small>"Boards and reports read from here"</small></article>
@@ -837,7 +837,7 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
             </section>
 
             // --- known workspaces -------------------------------------------------
-            <section class="ws-section ws-known-section">
+            <section class="ws-section ws-known-section" hidden=move || m.ws_page.get() != app::WorkspacePage::Browse>
                 <h4 class="ws-section-title"><span>Known workspaces</span><span>{move || m.workspaces.get().len()}</span></h4>
                 { move || {
                     let list = m.workspaces.get();
@@ -874,7 +874,7 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
             </section>
 
             // --- create new ---------------------------------------------------------
-            <section class="ws-section">
+            <section class="ws-section" hidden=move || m.ws_page.get() != app::WorkspacePage::Create>
                 <h4 class="ws-section-title"><span>New workspace</span></h4>
                 <div class="row ws-new-row">
                     <input class="text" placeholder="Workspace name…"
@@ -896,7 +896,7 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
 
             {move || if ipc::is_tauri() {
                 view! {
-                    <section class="ws-section">
+                    <section class="ws-section" hidden=move || m.ws_page.get() != app::WorkspacePage::Create>
                         <h4 class="ws-section-title"><span>PostgreSQL workspace</span></h4>
                         <p class="muted small">{"Keep a workspace on a PostgreSQL server instead of a local file. Use an empty database. The password is saved in your system's credential vault, not in Taskitty's files. Shared online workspaces and file-based attachments stay on local workspaces."}</p>
                         <div class="ws-pg-grid">
@@ -915,7 +915,7 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
                             }><Copy size=15 />{ "Copy open workspace here" }</button>
                         </div>
                     </section>
-                    <section class="ws-section">
+                    <section class="ws-section" hidden=move || m.ws_page.get() != app::WorkspacePage::Folder>
                         <h4 class="ws-section-title"><span>Link this project</span></h4>
                         <p class="muted small">{"Create taskitty.json in the folder currently shown below. It links that project to the active workspace and optionally records a default author."}</p>
                             <label class="field" title="Recorded as authorId/authorName; scripts attribute tasks and comments they create to this member">
@@ -936,7 +936,7 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
             } else { view! {}.into_any() }}
 
             // --- add existing --------------------------------------------------------
-            <section class="ws-section">
+            <section class="ws-section" hidden=move || m.ws_page.get() != app::WorkspacePage::Folder>
                 <h4 class="ws-section-title"><span>Add an existing database</span></h4>
                 <div class="row ws-pathbar">
                     <button class="btn" type="button" title="Up one folder" on:click=move |_| leptos::task::spawn_local(async move { go_up(m, browse_path, listing, scan_mode, picked).await })>{ "↑" }</button>

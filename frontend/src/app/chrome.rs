@@ -155,6 +155,9 @@ pub(super) fn Sidebar(m: AppModel) -> impl IntoView {
                     }).collect::<Vec<_>>().into_any() }
                 }}</div>
             </div>
+            <div class="workspaces-only" hidden=move || m.active_view.get() != MainView::Workspaces>
+                {workspace_nav(m)}
+            </div>
             <div class="connections-only" hidden=move || m.active_view.get() != MainView::Connections>
                 {crate::connections::filters::sidebar(m)}
             </div>
@@ -178,6 +181,85 @@ pub(super) fn Sidebar(m: AppModel) -> impl IntoView {
 
         </aside>
     }
+}
+
+/// Sidebar of the Workspaces view: its three pages, then a jump list of the
+/// top-level groups (the sidebar used to be empty on this view).
+fn workspace_nav(m: AppModel) -> impl IntoView {
+    let page_button = move |page: WorkspacePage, icon: AnyView, name: &'static str, help: &'static str| {
+        view! {
+            <button class="ws-nav-btn" class:active=move || m.ws_page.get() == page type="button"
+                aria-current=move || if m.ws_page.get() == page { "page" } else { "false" }
+                on:click=move |_| m.ws_page.set(page)>
+                {icon}
+                <span class="ws-nav-copy"><strong>{name}</strong><small>{help}</small></span>
+            </button>
+        }
+    };
+    view! {
+        <div class="sidebar-section-title"><span>"Manage"</span></div>
+        <nav class="ws-nav" aria-label="Workspace pages">
+            {page_button(WorkspacePage::Browse, view! { <FolderKanban size=18 /> }.into_any(), "Your workspaces", "Open, group, star")}
+            {page_button(WorkspacePage::Create, view! { <Plus size=18 /> }.into_any(), "New workspace", "Local file or PostgreSQL")}
+            {page_button(WorkspacePage::Folder, view! { <FolderSearch size=18 /> }.into_any(), "From a folder", "Add, batch-create, link")}
+        </nav>
+        <div class="sidebar-section-title"><span>"Groups"</span><span>{move || m.workspace_groups.get().iter().filter(|group| group.parent_id.is_none()).count()}</span></div>
+        <div class="ws-nav-groups">
+            {move || {
+                let workspaces = m.workspaces.get();
+                let groups = m.workspace_groups.get();
+                let mut rows: Vec<AnyView> = groups.iter().filter(|group| group.parent_id.is_none()).map(|group| {
+                    // Counts every workspace in the group and its subgroups.
+                    let total = workspaces.iter().filter(|w| w.group_id.is_some_and(|gid| group_is_inside(&groups, gid, group.id))).count();
+                    group_jump(m, group.id.to_string(), group.name.clone(), total)
+                }).collect();
+                let ungrouped = workspaces.iter().filter(|w| w.group_id.is_none()).count();
+                if ungrouped > 0 {
+                    rows.push(group_jump(m, "none".to_string(), "Ungrouped".to_string(), ungrouped));
+                }
+                rows
+            }}
+        </div>
+    }
+}
+
+/// True when group `candidate` is `ancestor` or sits anywhere below it.
+fn group_is_inside(groups: &[crate::ipc::WorkspaceGroup], candidate: i64, ancestor: i64) -> bool {
+    let mut current = Some(candidate);
+    // Bounded walk: a broken parent chain must not loop forever.
+    for _ in 0..=groups.len() {
+        let Some(id) = current else { return false };
+        if id == ancestor {
+            return true;
+        }
+        current = groups.iter().find(|group| group.id == id).and_then(|group| group.parent_id);
+    }
+    false
+}
+
+/// One group in the sidebar jump list: shows the workspaces page and scrolls
+/// the group's block into view.
+fn group_jump(m: AppModel, key: String, name: String, total: usize) -> AnyView {
+    view! {
+        <button class="ws-nav-group" type="button" title=format!("Jump to {name}") on:click=move |_| {
+            m.ws_page.set(WorkspacePage::Browse);
+            let selector = format!(".ws-view [data-tk-group-id='{key}']");
+            // Next frame: the page may only just have become visible.
+            if let Some(window) = web_sys::window() {
+                let callback = Closure::once_into_js(move || {
+                    if let Some(target) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.query_selector(&selector).ok().flatten()) {
+                        target.scroll_into_view();
+                    }
+                });
+                let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 30);
+            }
+        }>
+            <Folder size=15 />
+            <span>{name.clone()}</span>
+            <em>{total}</em>
+        </button>
+    }
+    .into_any()
 }
 
 pub(super) fn board_row(m: AppModel, b: Board) -> impl IntoView {
