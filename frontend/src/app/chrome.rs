@@ -36,7 +36,7 @@ pub(super) fn WindowChrome(m: AppModel) -> impl IntoView {
 }
 
 /// One nav button in the rail: active state tracks `m.active_view`.
-pub(super) fn rail_button(m: AppModel, label: &'static str, icon: AnyView, target: MainView) -> impl IntoView {
+pub(super) fn rail_button(m: AppModel, label: &'static str, short: &'static str, icon: AnyView, target: MainView) -> impl IntoView {
     let label_owned = label.to_string();
     view! {
         <button
@@ -44,7 +44,7 @@ pub(super) fn rail_button(m: AppModel, label: &'static str, icon: AnyView, targe
             title=label_owned.clone()
             aria-label=label_owned.clone()
             on:click=move |_| m.active_view.set(target)
-        >{icon}</button>
+        >{icon}<span class="rail-label" aria-hidden="true">{short}</span></button>
     }
 }
 
@@ -56,21 +56,25 @@ pub(super) fn AppRail(m: AppModel) -> impl IntoView {
         <nav class="app-rail" aria-label="Application">
             <div class="brand-mark" aria-label="Taskitty"><img src={cat_logo_src()} alt="" /></div>
             <div class="rail-nav">
-                { rail_button(m, "Boards", view! { <House size=20 /> }.into_any(), MainView::Boards) }
-                { rail_button(m, "Calendar", view! { <CalendarDays size=20 /> }.into_any(), MainView::Calendar) }
-                { rail_button(m, "Milestones", view! { <Flag size=20 /> }.into_any(), MainView::Milestones) }
-                { rail_button(m, "Mind map", view! { <Network size=20 /> }.into_any(), MainView::MindMap) }
-                { rail_button(m, "Flow Chart", view! { <GitBranch size=20 /> }.into_any(), MainView::Flowchart) }
-                { rail_button(m, "Connections", view! { <lucide_leptos::Waypoints size=20 /> }.into_any(), MainView::Connections) }
-                { rail_button(m, "Progress report", view! { <FileText size=20 /> }.into_any(), MainView::Report) }
-                { rail_button(m, "Project Outlook", view! { <TrendingUp size=20 /> }.into_any(), MainView::Outlook) }
-                { rail_button(m, "Notes", view! { <StickyNote size=20 /> }.into_any(), MainView::Notes) }
-                { rail_button(m, "Blog posts", view! { <FileText size=20 /> }.into_any(), MainView::Blog) }
-                { rail_button(m, "Workspaces", view! { <FolderKanban size=20 /> }.into_any(), MainView::Workspaces) }
+                { rail_button(m, "Boards", "Boards", view! { <House size=20 /> }.into_any(), MainView::Boards) }
+                { rail_button(m, "Calendar", "Calendar", view! { <CalendarDays size=20 /> }.into_any(), MainView::Calendar) }
+                { rail_button(m, "Milestones", "Milestones", view! { <Flag size=20 /> }.into_any(), MainView::Milestones) }
+                <span class="rail-sep" aria-hidden="true"></span>
+                { rail_button(m, "Mind map", "Mind map", view! { <Network size=20 /> }.into_any(), MainView::MindMap) }
+                { rail_button(m, "Flow Chart", "Flow chart", view! { <GitBranch size=20 /> }.into_any(), MainView::Flowchart) }
+                { rail_button(m, "Connections", "Links", view! { <lucide_leptos::Waypoints size=20 /> }.into_any(), MainView::Connections) }
+                <span class="rail-sep" aria-hidden="true"></span>
+                { rail_button(m, "Progress report", "Report", view! { <FileText size=20 /> }.into_any(), MainView::Report) }
+                { rail_button(m, "Project Outlook", "Outlook", view! { <TrendingUp size=20 /> }.into_any(), MainView::Outlook) }
+                <span class="rail-sep" aria-hidden="true"></span>
+                { rail_button(m, "Notes", "Notes", view! { <StickyNote size=20 /> }.into_any(), MainView::Notes) }
+                { rail_button(m, "Blog posts", "Blog", view! { <FileText size=20 /> }.into_any(), MainView::Blog) }
+                <span class="rail-sep" aria-hidden="true"></span>
+                { rail_button(m, "Workspaces", "Workspaces", view! { <FolderKanban size=20 /> }.into_any(), MainView::Workspaces) }
             </div>
             <div class="rail-footer">
-                <button class="rail-btn" title="Agent context (USER.md, SOUL.md, project prompt)" aria-label="Agent context" on:click=move |_| { m.agent_interview.set(false); m.agent_context_open.set(true); }><lucide_leptos::Bot size=20 /></button>
-                <button class="rail-btn" title="Settings" aria-label="Settings" on:click=move |_| m.settings_open.set(true)><Settings size=20 /></button>
+                <button class="rail-btn" title="Agent context (USER.md, SOUL.md, project prompt)" aria-label="Agent context" on:click=move |_| { m.agent_interview.set(false); m.agent_context_open.set(true); }><lucide_leptos::Bot size=20 /><span class="rail-label" aria-hidden="true">"Agent"</span></button>
+                <button class="rail-btn" title="Settings" aria-label="Settings" on:click=move |_| m.settings_open.set(true)><Settings size=20 /><span class="rail-label" aria-hidden="true">"Settings"</span></button>
                 <button class="rail-btn user-avatar" title="Profile" aria-label="Open profile" on:click=move |_| m.profile_open.set(true)>{move || { let n = m.my_member_name.get(); if n.is_empty() { "?".to_string() } else { n.chars().next().unwrap_or('?').to_ascii_uppercase().to_string() } }}</button>
             </div>
         </nav>

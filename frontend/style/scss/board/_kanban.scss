@@ -273,7 +273,9 @@
     overflow: hidden;
     background: var(--list-bg);
     border: 1px solid var(--line);
-    border-top: 3px solid #79838e;
+    // The column's own colour; the sticker layer draws it as the top cap.
+    --list-cap: #79838e;
+    border-top: 3px solid var(--list-cap);
     border-radius: var(--radius-md);
 }
 
@@ -396,15 +398,15 @@
 }
 
 .list:nth-child(4n+2) {
-    border-top-color: #f0ba45;
+    --list-cap: #f0ba45;
 }
 
 .list:nth-child(4n+3) {
-    border-top-color: #e4628b;
+    --list-cap: #e4628b;
 }
 
 .list:nth-child(4n+4) {
-    border-top-color: #77c85c;
+    --list-cap: #77c85c;
 }
 
 .list-head {

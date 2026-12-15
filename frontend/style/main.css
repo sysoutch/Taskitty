@@ -2071,7 +2071,8 @@ input.rename {
   overflow: hidden;
   background: var(--list-bg);
   border: 1px solid var(--line);
-  border-top: 3px solid #79838e;
+  --list-cap: #79838e;
+  border-top: 3px solid var(--list-cap);
   border-radius: var(--radius-md);
 }
 
@@ -2200,15 +2201,15 @@ input.rename {
   }
 }
 .list:nth-child(4n+2) {
-  border-top-color: #f0ba45;
+  --list-cap: #f0ba45;
 }
 
 .list:nth-child(4n+3) {
-  border-top-color: #e4628b;
+  --list-cap: #e4628b;
 }
 
 .list:nth-child(4n+4) {
-  border-top-color: #77c85c;
+  --list-cap: #77c85c;
 }
 
 .list-head {
@@ -18659,6 +18660,539 @@ body::after {
   box-shadow: var(--shadow-lg);
 }
 
+:root {
+  --ink: var(--text);
+  --ink-drop: var(--text);
+  --ink-w: 2px;
+  --drop-xs: 1px 2px 0 var(--ink-drop);
+  --drop-sm: 2px 3px 0 var(--ink-drop);
+  --drop-md: 3px 4px 0 var(--ink-drop);
+  --drop-lg: 6px 8px 0 var(--ink-drop);
+  --sticker-radius: 14px;
+  --sticker-radius-sm: 10px;
+  --title-marker: color-mix(in srgb, var(--surface) 78%, transparent);
+}
+
+:root[data-dark] {
+  --ink: color-mix(in srgb, var(--text) 46%, var(--surface));
+  --ink-drop: #000;
+}
+
+html .app.app .window-chrome {
+  border-bottom: var(--ink-w) solid var(--ink);
+}
+html .app.app .window-title {
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.01em;
+}
+html .app.app .app-rail {
+  border-right: var(--ink-w) solid var(--ink);
+}
+html .app.app .sidebar {
+  border-right: var(--ink-w) solid var(--ink);
+}
+html .app.app .rail-btn:not(.user-avatar) {
+  width: 42px;
+  height: 42px;
+  border: var(--ink-w) solid transparent;
+  border-radius: var(--sticker-radius-sm);
+  transition: transform var(--dur-quick) var(--ease-out), box-shadow var(--dur-quick) ease, background-color var(--dur-quick) ease, border-color var(--dur-quick) ease;
+}
+html .app.app .rail-btn:not(.user-avatar):hover {
+  border-color: var(--ink);
+  background: var(--surface);
+  transform: translate(-1px, -2px) rotate(-3deg);
+  box-shadow: var(--drop-sm);
+}
+html .app.app .rail-btn.active:not(.user-avatar) {
+  border-color: var(--ink);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--drop-sm);
+}
+html .app.app .rail-btn.active:not(.user-avatar)::before,
+html .app.app .rail-btn.active:not(.user-avatar)::after {
+  display: none;
+}
+html .app.app .rail-btn.user-avatar {
+  border: var(--ink-w) solid var(--ink);
+  box-shadow: var(--drop-xs);
+}
+html .app.app .brand-mark {
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--sticker-radius);
+  box-shadow: var(--drop-sm);
+  overflow: hidden;
+  transition: transform var(--dur-base) var(--ease-out);
+}
+html .app.app .brand-mark:hover {
+  transform: rotate(-6deg) scale(1.05);
+}
+html .app.app .eyebrow,
+html .app.app .sidebar-section-title {
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  opacity: 0.72;
+}
+html .app.app .board-search,
+html .app.app .sidebar-note-filter,
+html .app.app .ws-switcher-current {
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--sticker-radius-sm);
+  box-shadow: var(--drop-xs);
+}
+html .app.app .board-search:focus-within,
+html .app.app .sidebar-note-filter:focus-within {
+  box-shadow: 2px 3px 0 var(--accent);
+}
+html .app.app .ws-switcher-current {
+  transition: transform var(--dur-quick) var(--ease-out), box-shadow var(--dur-quick) ease;
+}
+html .app.app .ws-switcher-current:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: var(--drop-sm);
+}
+html .app.app .ws-avatar {
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--radius-md);
+}
+html .app.app .board-row {
+  border: var(--ink-w) solid transparent;
+  border-radius: var(--sticker-radius-sm);
+  font-weight: var(--fw-semibold);
+  transition: transform var(--dur-quick) var(--ease-out), background-color var(--dur-quick) ease, border-color var(--dur-quick) ease;
+}
+html .app.app .board-row:hover {
+  border-color: color-mix(in srgb, var(--ink) 40%, transparent);
+}
+html .app.app .board-row.selected {
+  border-color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--drop-sm);
+  font-weight: var(--fw-bold);
+}
+html .app.app .board-row.selected::before {
+  display: none;
+}
+html .app.app .view-header h2 {
+  font-size: 30px;
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+  background: linear-gradient(transparent 50%, var(--title-marker) 50%, var(--title-marker) 88%, transparent 88%);
+  width: fit-content;
+  max-width: 100%;
+  padding: 0 6px;
+  margin-left: -6px;
+  border-radius: var(--radius-xs);
+}
+html .app.app .board-summary span,
+html .app.app .vh-meta > span {
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: var(--fw-bold);
+  box-shadow: var(--drop-xs);
+}
+html .app.app .btn,
+html .app.app .quick-new-list-button,
+html .app.app .flow-palette-grid button,
+html .app.app summary.btn {
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--sticker-radius-sm);
+  font-weight: var(--fw-bold);
+  box-shadow: var(--drop-sm);
+  transition: transform var(--dur-quick) var(--ease-out), box-shadow var(--dur-quick) ease, background-color var(--dur-quick) ease, color var(--dur-quick) ease;
+}
+html .app.app .btn:hover:not(:disabled),
+html .app.app .quick-new-list-button:hover,
+html .app.app .flow-palette-grid button:hover,
+html .app.app summary.btn:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: var(--drop-md);
+}
+html .app.app .btn:active:not(:disabled),
+html .app.app .quick-new-list-button:active,
+html .app.app .flow-palette-grid button:active,
+html .app.app summary.btn:active,
+html .app.app details[open] > summary.btn {
+  transform: translate(2px, 3px);
+  box-shadow: 0 0 0 var(--ink-drop);
+}
+html .app.app .btn:disabled {
+  box-shadow: none;
+  border-color: color-mix(in srgb, var(--ink) 35%, transparent);
+}
+html .app.app .btn.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+html .app.app .btn.danger:hover:not(:disabled) {
+  background: var(--danger, #d64545);
+  color: #fff;
+}
+html .app.app .add-card-btn {
+  border-radius: 50%;
+}
+html .app.app .chip {
+  border: var(--ink-w) solid var(--ink);
+  font-weight: var(--fw-bold);
+}
+html .app.app .chip.active {
+  box-shadow: var(--drop-xs);
+}
+html .app.app input:where(:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file])),
+html .app.app textarea,
+html .app.app select {
+  border-width: var(--ink-w);
+  border-color: var(--ink);
+  border-radius: var(--sticker-radius-sm);
+}
+html .app.app input:where(:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file])):focus,
+html .app.app textarea:focus,
+html .app.app select:focus {
+  border-color: var(--ink);
+  box-shadow: 2px 3px 0 var(--accent);
+}
+html .app.app .board-search input,
+html .app.app .sidebar-note-filter input,
+html .app.app .ws-switcher-search input {
+  border: 0;
+  box-shadow: none;
+}
+html .app.app input[type=checkbox]:where(:not(.filter-switch)),
+html .app.app input[type=radio] {
+  border: var(--ink-w) solid var(--ink);
+}
+html .app.app .lists {
+  gap: 20px;
+  padding-bottom: 14px;
+  padding-right: 14px;
+}
+html .app.app .list {
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--sticker-radius);
+  box-shadow: var(--drop-md);
+}
+html .app.app .list-head {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+  border-top: 7px solid var(--list-cap, var(--accent));
+  border-bottom: var(--ink-w) solid color-mix(in srgb, var(--ink) 16%, transparent);
+}
+html .app.app .list-title-dot {
+  display: none;
+}
+html .app.app .count {
+  min-width: 26px;
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: var(--fw-bold);
+}
+html .app.app .card {
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--sticker-radius-sm);
+  box-shadow: var(--drop-sm);
+  transition: transform var(--dur-quick) var(--ease-out), box-shadow var(--dur-quick) ease;
+}
+html .app.app .card:hover {
+  transform: translate(-1px, -2px) rotate(-0.4deg);
+  box-shadow: var(--drop-md);
+}
+html .app.app .card-title {
+  font-weight: var(--fw-bold);
+}
+html .app.app .card.done {
+  border-style: dashed;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+}
+html .app.app .card.done:hover {
+  transform: none;
+  box-shadow: var(--drop-xs);
+}
+html .app.app .card.card-skeleton {
+  border-style: dashed;
+  box-shadow: none;
+}
+html .app.app .task-tag {
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius-pill);
+  padding-inline: 9px;
+  font-weight: var(--fw-bold);
+}
+html .app.app .card-milestone {
+  border: 1.5px solid var(--ink);
+  font-weight: var(--fw-bold);
+}
+html .app.app .card-quick-actions button {
+  border-radius: var(--radius-md);
+}
+html .app.app .card-quick-actions button:hover {
+  transform: translateY(-1px) rotate(-4deg);
+}
+html .app.app .quick-new-list {
+  border-style: dashed;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
+}
+html .app.app .editor,
+html .app.app .done-note-overlay,
+html .app.app .entity-overlay-content,
+html .app.app .settings-panel,
+html .app.app .comments-overlay:not(.pinned) > .comments-window,
+html .app.app .go-to-dialog,
+html .app.app .ms-dialog,
+html .app.app .llm-dialog,
+html .app.app .filter-panel {
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--drop-lg), var(--shadow-xl);
+}
+html .app.app .cal-month-panel,
+html .app.app .cal-agenda,
+html .app.app .ms-cat,
+html .app.app .ms-overview,
+html .app.app .blog-writing,
+html .app.app .blog-publish-card,
+html .app.app .rep-document,
+html .app.app .rep-panel,
+html .app.app .outlook-panel {
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--sticker-radius);
+  box-shadow: var(--drop-md);
+}
+html .app.app .flow-card,
+html .app.app .ws-row,
+html .app.app .theme-card,
+html .app.app .cx-banner,
+html .app.app .mind-zoom,
+html .app.app .mind-search,
+html .app.app .flow-mode-switch,
+html .app.app .flow-minimap,
+html .app.app .ws-pathbar,
+html .app.app .cx-dates,
+html .app.app .flow-document-stat,
+html .app.app .dark-toggle-row {
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--sticker-radius-sm);
+  box-shadow: var(--drop-xs);
+}
+html .app.app .flow-card.active,
+html .app.app .ws-row.active,
+html .app.app .theme-card.active {
+  box-shadow: 3px 4px 0 var(--accent);
+}
+html .app.app .theme-card,
+html .app.app .ws-row,
+html .app.app .flow-card {
+  transition: transform var(--dur-quick) var(--ease-out), box-shadow var(--dur-quick) ease;
+}
+html .app.app .theme-card:hover,
+html .app.app .ws-row:hover {
+  transform: translate(-1px, -2px);
+}
+html .app.app .cal-agenda-item,
+html .app.app .cal-scope-group,
+html .app.app .ms-row {
+  border: var(--ink-w) solid color-mix(in srgb, var(--ink) 55%, transparent);
+  border-radius: var(--sticker-radius-sm);
+}
+html .app.app .cal-scope-filter-window {
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--drop-lg), var(--shadow-xl);
+}
+html .app.app .settings-live-badge,
+html .app.app .ms-done-badge,
+html .app.app .done-note-badge {
+  border: 1.5px solid var(--ink);
+  font-weight: var(--fw-bold);
+}
+html .app.app .ed-card,
+html .app.app .settings-section {
+  border: var(--ink-w) solid color-mix(in srgb, var(--ink) 55%, transparent);
+  border-radius: var(--sticker-radius);
+}
+html .app.app .ed-card-head h4,
+html .app.app .settings-section h3 {
+  font-weight: var(--fw-bold);
+}
+html .app.app .context-menu[open] .context-popover,
+html .app.app .tb-pop,
+html .app.app .ws-switcher-menu {
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--sticker-radius);
+  box-shadow: var(--drop-md);
+}
+html .app.app .status {
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--sticker-radius);
+  box-shadow: var(--drop-md);
+  font-weight: var(--fw-bold);
+}
+html .app.app .modal-close {
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--sticker-radius-sm);
+  box-shadow: var(--drop-xs);
+}
+html .app.app .modal-close:hover {
+  transform: rotate(8deg);
+}
+
+html .app.app .view-header.view-header {
+  min-height: 78px;
+  padding: 12px 26px;
+  border-bottom: var(--ink-w) solid var(--ink);
+}
+html .app.app .view-header.view-header :is(.eyebrow, [class$=-kicker]) {
+  display: none;
+}
+html .app.app .view-header.view-header > :first-child > p,
+html .app.app .view-header.view-header .board-title-block > p {
+  margin-top: 4px;
+  -webkit-line-clamp: 1;
+}
+
+html .app.app .lists {
+  padding-top: 18px;
+}
+@media (hover: hover) {
+  html .app.app .card {
+    position: relative;
+  }
+  html .app.app .card-quick-actions {
+    position: absolute;
+    right: 8px;
+    bottom: -13px;
+    z-index: 2;
+    margin: 0;
+    padding: 3px;
+    gap: 2px;
+    border: var(--ink-w) solid var(--ink);
+    border-radius: var(--sticker-radius-sm);
+    background: var(--surface);
+    box-shadow: var(--drop-xs);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(4px);
+    transition: opacity var(--dur-quick) ease, transform var(--dur-quick) var(--ease-out);
+  }
+  html .app.app .card:hover .card-quick-actions,
+  html .app.app .card:focus-within .card-quick-actions {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
+  html .app.app .card-quick-actions button:not(.active) {
+    opacity: 1;
+  }
+  html .app.app .card:has(.card-quick-actions button.active:nth-child(5)) {
+    border-left: 7px solid var(--success);
+  }
+  html .app.app .card:has(.card-quick-actions button.active:nth-child(6)) {
+    border-left: 7px solid var(--warning, #e0a020);
+  }
+}
+html .app.app .app-rail {
+  width: 92px;
+  flex-basis: 92px;
+  padding: 14px 0 12px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+html .app.app .rail-nav {
+  gap: 3px;
+  margin-top: 16px;
+  align-items: center;
+}
+html .app.app .rail-footer {
+  gap: 3px;
+  padding-top: 8px;
+}
+html .app.app .rail-btn:not(.user-avatar) {
+  width: 74px;
+  height: auto;
+  min-height: 46px;
+  padding: 5px 2px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+html .app.app .rail-label {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html .app.app .rail-sep {
+  width: 34px;
+  height: var(--ink-w);
+  margin: 5px 0;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+html .app.app .rail-btn.user-avatar {
+  margin-top: 8px;
+}
+@media (max-height: 880px) {
+  html .app.app .app-rail {
+    width: 72px;
+    flex-basis: 72px;
+  }
+  html .app.app .rail-btn:not(.user-avatar) {
+    width: 42px;
+    min-height: 36px;
+    padding: 0;
+  }
+  html .app.app .rail-label {
+    display: none;
+  }
+  html .app.app .rail-sep {
+    margin: 2px 0;
+  }
+}
+html .app.app .brand-mark {
+  flex-shrink: 0;
+}
+@media (max-height: 700px) {
+  html .app.app .app-rail {
+    padding: 8px 0 6px;
+  }
+  html .app.app .rail-nav {
+    gap: 1px;
+    margin-top: 6px;
+  }
+  html .app.app .rail-footer {
+    gap: 1px;
+    padding-top: 2px;
+  }
+  html .app.app .rail-btn:not(.user-avatar) {
+    min-height: 30px;
+  }
+  html .app.app .rail-sep {
+    display: none;
+  }
+  html .app.app .rail-btn.user-avatar {
+    width: 30px;
+    height: 30px;
+    margin-top: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html .app.app :is(.card, .btn, .rail-btn, .brand-mark, .modal-close):hover {
+    transform: none;
+  }
+}
 * {
   user-select: none;
   -webkit-user-select: none;
