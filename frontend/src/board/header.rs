@@ -218,30 +218,52 @@ pub(super) fn WorkflowRules(m: AppModel, b: Board) -> impl IntoView {
     view! {
         <details class="workflow-settings tb-tool tb-ovf tb-workflow" name="vh-tools" on:toggle=crate::header_tools::tool_toggled>
             <summary class="btn quiet tb-btn" title="Workflow routing" aria-label="Workflow routing"><Route size=15 /><span class="tb-label">"Workflow routing"</span></summary>
-            <div class="workflow-popover tb-pop">
-                <p class="muted">"Move a card into a selected list when its state is marked."</p>
-                <div class="workflow-rule"><label><input type="checkbox" prop:checked=move || done_enabled.get() on:change=move |_| done_enabled.update(|value| *value = !*value) />"Done"</label><select prop:value=move || done_target.get().to_string() on:change=move |ev| done_target.set(event_target_value(&ev).parse().unwrap_or(fallback))>{choices.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
-                <div class="workflow-rule"><label><input type="checkbox" prop:checked=move || doing_enabled.get() on:change=move |_| doing_enabled.update(|value| *value = !*value) />"Doing"</label><select prop:value=move || doing_target.get().to_string() on:change=move |ev| doing_target.set(event_target_value(&ev).parse().unwrap_or(fallback))>{choices.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
-                <div class="workflow-rule"><label><input type="checkbox" prop:checked=move || hold_enabled.get() on:change=move |_| hold_enabled.update(|value| *value = !*value) />"On hold"</label><select prop:value=move || hold_target.get().to_string() on:change=move |ev| hold_target.set(event_target_value(&ev).parse().unwrap_or(fallback))>{choices.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
+            <div class="workflow-popover tb-pop pop-sheet">
+                <header class="pop-head">
+                    <h4><Route size=16 />"Workflow routing"</h4>
+                    <p>"When a card is marked, move it to a list."</p>
+                </header>
+                <div class="pop-body">
+                    <label class="pop-rule">
+                        <input class="filter-switch" type="checkbox" role="switch" prop:checked=move || done_enabled.get() on:change=move |_| done_enabled.update(|value| *value = !*value) />
+                        <span class="pop-rule-name"><CircleCheck size=15 />"Done"</span>
+                        <ArrowRight size=14 />
+                        <select aria-label="List for cards marked done" prop:disabled=move || !done_enabled.get() prop:value=move || done_target.get().to_string() on:change=move |ev| done_target.set(event_target_value(&ev).parse().unwrap_or(fallback))>{choices.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select>
+                    </label>
+                    <label class="pop-rule">
+                        <input class="filter-switch" type="checkbox" role="switch" prop:checked=move || doing_enabled.get() on:change=move |_| doing_enabled.update(|value| *value = !*value) />
+                        <span class="pop-rule-name"><CirclePlay size=15 />"Doing"</span>
+                        <ArrowRight size=14 />
+                        <select aria-label="List for cards marked doing" prop:disabled=move || !doing_enabled.get() prop:value=move || doing_target.get().to_string() on:change=move |ev| doing_target.set(event_target_value(&ev).parse().unwrap_or(fallback))>{choices.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select>
+                    </label>
+                    <label class="pop-rule">
+                        <input class="filter-switch" type="checkbox" role="switch" prop:checked=move || hold_enabled.get() on:change=move |_| hold_enabled.update(|value| *value = !*value) />
+                        <span class="pop-rule-name"><CirclePause size=15 />"On hold"</span>
+                        <ArrowRight size=14 />
+                        <select aria-label="List for cards marked on hold" prop:disabled=move || !hold_enabled.get() prop:value=move || hold_target.get().to_string() on:change=move |ev| hold_target.set(event_target_value(&ev).parse().unwrap_or(fallback))>{choices.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select>
+                    </label>
+                </div>
                 // Display-only block (card 102): shows what happens when a card is moved
                 // into a configured target list — the backend applies these statuses on
                 // every cross-list move (mutate::check_task_state_on_moving_to_list), so
-                // each row mirrors its routing rule above.
-                <div class="workflow-move-status">
-                    <p class="muted move-status-title">"Change the status of a task when moved to a list"</p>
+                // each row mirrors its saved routing rule above.
+                <div class="pop-note workflow-move-status">
+                    <p class="move-status-title">"It works the other way round too: moving a card into one of these lists sets its state."</p>
                     {move_status_row(&choices, b.move_card_on_mark_done, b.move_card_on_mark_done_to_list_id, "Done")}
                     {move_status_row(&choices, b.move_card_on_mark_doing, b.move_card_on_mark_doing_to_list_id, "Doing")}
                     {move_status_row(&choices, b.move_card_on_mark_on_hold, b.move_card_on_mark_on_hold_to_list_id, "On hold")}
                 </div>
-                <button class="btn quiet" type="button" on:click=move |_| {
-                    let m2 = m.clone();
-                    leptos::task::spawn_local(async move {
-                        match crate::ipc::save_board_workflow_rules(board_id, done_enabled.get(), done_target.get(), doing_enabled.get(), doing_target.get(), hold_enabled.get(), hold_target.get()).await {
-                            Ok(()) => { set_status(m2.clone(), "Workflow routing saved"); refresh_board(m2).await; }
-                            Err(e) => set_status(m2, format!("could not save workflow routing: {e}")),
-                        }
-                    });
-                }>"Save routing"</button>
+                <footer class="pop-foot">
+                    <button class="btn primary" type="button" on:click=move |_| {
+                        let m2 = m.clone();
+                        leptos::task::spawn_local(async move {
+                            match crate::ipc::save_board_workflow_rules(board_id, done_enabled.get(), done_target.get(), doing_enabled.get(), doing_target.get(), hold_enabled.get(), hold_target.get()).await {
+                                Ok(()) => { set_status(m2.clone(), "Workflow routing saved"); refresh_board(m2).await; }
+                                Err(e) => set_status(m2, format!("could not save workflow routing: {e}")),
+                            }
+                        });
+                    }><Save size=14 />"Save routing"</button>
+                </footer>
             </div>
         </details>
     }
@@ -255,8 +277,8 @@ pub(super) fn move_status_row(
     target_id: i64,
     label: &'static str,
 ) -> impl IntoView {
-    let checked = enabled && target_id > 0;
-    let hint = if !enabled || target_id <= 0 {
+    let active = enabled && target_id > 0;
+    let hint = if !active {
         "rule off".to_string()
     } else {
         lists
@@ -265,11 +287,13 @@ pub(super) fn move_status_row(
             .map(|list| format!("when moved to “{}”", list.name))
             .unwrap_or_else(|| "no target list".to_string())
     };
+    // Read-only, so it is a line of text with a state mark, not a greyed-out checkbox.
     view! {
-        <div class="workflow-rule">
-            <label><input type="checkbox" disabled prop:checked=checked />{label}</label>
-            <span class="muted move-status-hint">{hint}</span>
-        </div>
+        <p class="move-status-row" class:off=!active>
+            {if active { view! { <Check size=14 /> }.into_any() } else { view! { <Minus size=14 /> }.into_any() }}
+            <strong>{label}</strong>
+            <span class="move-status-hint">{hint}</span>
+        </p>
     }
 }
 
@@ -286,11 +310,20 @@ pub(super) fn BulkOperations(m: AppModel, b: Board) -> impl IntoView {
     view! {
         <details class="workflow-settings bulk-operations tb-tool tb-ovf tb-bulk" name="vh-tools" on:toggle=crate::header_tools::tool_toggled>
             <summary class="btn quiet tb-btn" title="Bulk list operations" aria-label="Bulk list operations"><ArrowRightLeft size=15 /><span class="tb-label">"Bulk list operations"</span></summary>
-            <div class="workflow-popover tb-pop">
-                <p class="muted">"Move every task from one list to another, or change a list’s visibility."</p>
-                <div class="workflow-rule"><label>"Source list"</label><select prop:value=move || source.get().to_string() on:change=move |ev| source.set(event_target_value(&ev).parse().unwrap_or_default())>{lists.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
-                <div class="workflow-rule"><label>"Destination"</label><select prop:value=move || destination.get().to_string() on:change=move |ev| destination.set(event_target_value(&ev).parse().unwrap_or_default())>{lists.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></div>
-                <div class="row"><button class="btn quiet" type="button" on:click=move |_| { if !confirm("Move every task from the selected list to the destination?") { return; } let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::move_all_tasks(source.get(), destination.get()).await { Ok(count) => { set_status(m2.clone(), format!("Moved {count} tasks")); refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not move tasks: {e}")) } }); }>"Move all tasks"</button><button class="btn quiet" type="button" on:click=move |_| { let m2 = m.clone(); let source_id = source.get(); let currently_hidden = b.lists.iter().find(|list| list.id == source_id).is_some_and(|list| list.hidden); leptos::task::spawn_local(async move { match crate::ipc::set_list_hidden(source_id, !currently_hidden).await { Ok(()) => { set_status(m2.clone(), if currently_hidden { "List shown" } else { "List hidden" }); refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not update list visibility: {e}")) } }); }>"Show / hide selected"</button></div>
+            <div class="workflow-popover tb-pop pop-sheet">
+                <header class="pop-head">
+                    <h4><ArrowRightLeft size=16 />"Bulk list operations"</h4>
+                    <p>"Move every task of one list into another, or show or hide a list."</p>
+                </header>
+                <div class="pop-body pop-fields">
+                    <label class="pop-field"><span>"From list"</span><select prop:value=move || source.get().to_string() on:change=move |ev| source.set(event_target_value(&ev).parse().unwrap_or_default())>{lists.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></label>
+                    <label class="pop-field"><span>"To list"</span><select prop:value=move || destination.get().to_string() on:change=move |ev| destination.set(event_target_value(&ev).parse().unwrap_or_default())>{lists.iter().map(|list| view! { <option value=list.id.to_string()>{list.name.clone()}</option> }).collect::<Vec<_>>()}</select></label>
+                </div>
+                <footer class="pop-foot">
+                    <button class="btn" type="button" on:click=move |_| { let m2 = m.clone(); let source_id = source.get(); let currently_hidden = b.lists.iter().find(|list| list.id == source_id).is_some_and(|list| list.hidden); leptos::task::spawn_local(async move { match crate::ipc::set_list_hidden(source_id, !currently_hidden).await { Ok(()) => { set_status(m2.clone(), if currently_hidden { "List shown" } else { "List hidden" }); refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not update list visibility: {e}")) } }); }><EyeOff size=14 />"Show or hide “From” list"</button>
+                    <span class="meta-spacer"></span>
+                    <button class="btn primary" type="button" on:click=move |_| { if !confirm("Move every task from the selected list to the destination?") { return; } let m2 = m.clone(); leptos::task::spawn_local(async move { match crate::ipc::move_all_tasks(source.get(), destination.get()).await { Ok(count) => { set_status(m2.clone(), format!("Moved {count} tasks")); refresh_board(m2).await; }, Err(e) => set_status(m2, format!("could not move tasks: {e}")) } }); }><ArrowRight size=14 />"Move all tasks"</button>
+                </footer>
             </div>
         </details>
     }

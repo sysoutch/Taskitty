@@ -1,0 +1,2349 @@
+// The inside of dialogs and popovers ("sheets").
+//
+// The sticker layer gives every dialog its outline and drop. This file lays
+// out what is inside one, by three rules:
+//
+//   1. Only the dialog floats. Nothing inside it is a box with its own
+//      outline and fill; sections are a heading and their content, parted by
+//      space or a hairline.
+//   2. A dialog reads head, body, foot. The head says what it is, the foot
+//      holds what you can do with it and stays in view.
+//   3. One look per kind of control: one toggle pill, one small action, one
+//      field, one row.
+//
+// Scoped like the sticker layer (`html .app.app`) so it beats the per-theme
+// `.app[data-theme] .x` rules without `!important`.
+
+html .app.app {
+    // Hairline between sections, and the soft fill of a side column or bar.
+    --hair: color-mix(in srgb, var(--ink) 18%, transparent);
+    --hair-strong: color-mix(in srgb, var(--ink) 42%, transparent);
+    --sheet-tint: color-mix(in srgb, var(--text) 4%, var(--surface));
+    --sheet-head: color-mix(in srgb, var(--shell) 20%, var(--surface));
+    --sheet-pad: 22px;
+
+    // -----------------------------------------------------------------------
+    // Shared pieces
+    // -----------------------------------------------------------------------
+
+    // Toggle pill: a small on/off or choose-one control.
+    .ed-state-group button,
+    .ed-date-quick button,
+    .ed-mini-btn,
+    .scr-segmented button,
+    .scr-days button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-height: 30px;
+        padding: 0 12px;
+        border: 1.5px solid var(--ink);
+        border-radius: var(--radius-pill);
+        color: var(--text);
+        background: var(--surface);
+        box-shadow: none;
+        font-size: var(--fs-xs);
+        font-weight: var(--fw-bold);
+        white-space: nowrap;
+        cursor: pointer;
+        transition: background-color var(--dur-quick) ease, color var(--dur-quick) ease;
+    }
+
+    .ed-state-group button:hover,
+    .ed-date-quick button:hover,
+    .ed-mini-btn:hover,
+    .scr-segmented button:hover,
+    .scr-days button:hover {
+        background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+    }
+
+    .ed-state-group button.active,
+    .ed-date-quick button.active,
+    .scr-segmented button.active,
+    .scr-days button.active {
+        color: var(--on-accent);
+        background: var(--accent);
+        box-shadow: none;
+    }
+
+    // Buttons from the component library arrive with utility classes only.
+    // They are the same sticker button as `.btn`.
+    button.ring-offset-background {
+        gap: 7px;
+        height: auto;
+        min-height: 36px;
+        padding: 0 14px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius-sm);
+        color: var(--text);
+        background: var(--surface);
+        box-shadow: var(--drop-xs);
+        font-size: var(--fs-sm);
+        font-weight: var(--fw-bold);
+        transition: transform var(--dur-quick) var(--ease-out), box-shadow var(--dur-quick) ease;
+    }
+
+    button.ring-offset-background:hover:not(:disabled) {
+        transform: translate(-1px, -1px);
+        box-shadow: var(--drop-sm);
+    }
+
+    button.ring-offset-background:active:not(:disabled) {
+        transform: translate(1px, 2px);
+        box-shadow: 0 0 0 var(--ink-drop);
+    }
+
+    button.ring-offset-background.bg-destructive:hover:not(:disabled),
+    button.ring-offset-background.ed-split-confirm {
+        color: #fff;
+        background: var(--danger);
+    }
+
+    // A primary button that cannot be pressed yet is an outline, not a
+    // washed-out copy of the live one.
+    .btn.primary:disabled {
+        color: var(--muted);
+        background: transparent;
+        opacity: 1;
+    }
+
+    // -----------------------------------------------------------------------
+    // Task dialog
+    // -----------------------------------------------------------------------
+    // Head (where the task lives, its title), then two columns: the work on
+    // the left, the task's properties on the right. The whole sheet scrolls
+    // as one; the foot stays in view.
+    .editor {
+        width: min(1120px, 95vw);
+        max-height: 92vh;
+        gap: 0;
+        padding: 0;
+        background: var(--surface);
+    }
+
+    .ed-head {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+        padding: 12px var(--sheet-pad) 14px;
+        border-bottom: var(--ink-w) solid var(--ink);
+        background: var(--sheet-head);
+    }
+
+    .ed-head-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 32px;
+    }
+
+    .ed-crumb {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        color: var(--text-soft);
+        font-size: var(--fs-sm);
+        font-weight: var(--fw-bold);
+    }
+
+    .ed-crumb svg {
+        flex: none;
+    }
+
+    .ed-crumb-path {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .ed-crumb-id {
+        flex: none;
+        padding: 1px 9px;
+        border: 1.5px solid var(--ink);
+        border-radius: var(--radius-pill);
+        color: var(--text);
+        background: var(--surface);
+        font-size: var(--fs-xs);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .ed-head .ed-mode-toggle,
+    .ed-desc .ed-mode-toggle {
+        min-height: 30px;
+        padding: 0 11px;
+        border: 1.5px solid var(--hair-strong);
+        border-radius: var(--radius-pill);
+        color: var(--text);
+        background: transparent;
+        font-weight: var(--fw-bold);
+    }
+
+    .ed-head .ed-mode-toggle:hover,
+    .ed-desc .ed-mode-toggle:hover {
+        border-color: var(--ink);
+        background: var(--surface);
+    }
+
+    .ed-close {
+        width: 32px;
+        height: 32px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius-sm);
+        color: var(--text);
+        background: var(--surface);
+        box-shadow: var(--drop-xs);
+    }
+
+    .ed-close:hover {
+        transform: rotate(8deg);
+    }
+
+    // The title is the dialog's headline. It only looks like a field while
+    // it is pointed at or being edited.
+    .ed-title,
+    .ed-title-preview {
+        width: calc(100% + 20px);
+        min-height: 46px;
+        margin: 0 -10px;
+        padding: 6px 10px;
+        border: var(--ink-w) solid transparent;
+        border-radius: var(--sticker-radius-sm);
+        background: transparent;
+        box-shadow: none;
+        font-size: 24px;
+        font-weight: var(--fw-bold);
+        line-height: 1.25;
+        letter-spacing: -.01em;
+    }
+
+    .ed-title:hover {
+        border-color: var(--hair-strong);
+    }
+
+    .ed-title:focus {
+        border-color: var(--ink);
+        background: var(--surface);
+        box-shadow: 2px 3px 0 var(--accent);
+    }
+
+    .ed-head > .tk-picker-wrap {
+        flex: none;
+    }
+
+    .ed-body {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 356px;
+        align-items: stretch;
+    }
+
+    .ed-main {
+        display: flex;
+        flex-direction: column;
+        gap: 28px;
+        min-width: 0;
+        padding: 22px 26px 30px var(--sheet-pad);
+    }
+
+    .ed-side {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        padding: 4px 20px 24px;
+        border-left: var(--ink-w) solid var(--ink);
+        background: var(--sheet-tint);
+    }
+
+    // A section is a heading and its content. No outline, no fill.
+    .ed-card {
+        gap: 10px;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: none;
+    }
+
+    .ed-side .ed-card {
+        padding: 16px 0;
+    }
+
+    .ed-side .ed-card + .ed-card {
+        border-top: 1px solid var(--hair);
+    }
+
+    .ed-card-head {
+        gap: 9px;
+        min-height: 30px;
+    }
+
+    // One-line explanations under every heading said what the heading
+    // already says.
+    .ed-card-head p {
+        display: none;
+    }
+
+    .ed-card-head h4 {
+        font-size: var(--fs-lg);
+        font-weight: var(--fw-bold);
+    }
+
+    .ed-side .ed-card-head h4 {
+        font-size: var(--fs-sm);
+    }
+
+    // Section icons are plain glyphs in the text colour, not tinted tiles.
+    .ed-ico,
+    .ed-ico-sm {
+        width: auto;
+        height: auto;
+        border: 0;
+        border-radius: 0;
+        color: var(--text);
+        background: none;
+    }
+
+    .ed-side .ed-ico,
+    .ed-ico-sm {
+        color: var(--muted);
+    }
+
+    .ed-tally,
+    .ed-count {
+        color: var(--muted);
+        font-size: var(--fs-xs);
+        font-weight: var(--fw-semibold);
+        font-variant-numeric: tabular-nums;
+        opacity: 1;
+    }
+
+    // Description: the text and its formatting bar are one outlined box.
+    // (No overflow clipping: the reference picker pops out of it.)
+    .ed-desc-box {
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius-sm);
+        background: var(--surface);
+        transition: box-shadow var(--dur-quick) ease;
+    }
+
+    .ed-desc-box:focus-within {
+        box-shadow: 2px 3px 0 var(--accent);
+    }
+
+    .ed-desc-area,
+    .ed-desc-area:focus {
+        display: block;
+        min-height: 136px;
+        padding: 12px 14px;
+        border: 0;
+        border-radius: var(--sticker-radius-sm) var(--sticker-radius-sm) 0 0;
+        background: transparent;
+        box-shadow: none;
+        font-size: var(--fs-md);
+        line-height: 1.55;
+    }
+
+    .ed-desc-preview {
+        min-height: 136px;
+        max-height: none;
+        margin: 0;
+        padding: 12px 14px;
+        border: 0;
+        background: transparent;
+        font-size: var(--fs-md);
+    }
+
+    .ed-toolbar {
+        gap: 2px;
+        margin: 0;
+        padding: 5px 8px;
+        border-top: 1px solid var(--hair);
+        border-radius: 0 0 calc(var(--sticker-radius-sm) - 2px) calc(var(--sticker-radius-sm) - 2px);
+        background: var(--sheet-tint);
+    }
+
+    .ed-toolbar .tb-fmt,
+    .ed-toolbar .tb-help {
+        width: 30px;
+        min-height: 30px;
+        padding: 0;
+        border-radius: var(--radius-md);
+        color: var(--text-soft);
+    }
+
+    .ed-toolbar .tb-fmt:hover,
+    .ed-toolbar .tb-help:hover,
+    .ed-toolbar .tb-help.active {
+        border-color: var(--ink);
+        color: var(--text);
+        background: var(--surface);
+    }
+
+    .ed-toolbar .tb-sep {
+        height: 18px;
+        background: var(--hair);
+    }
+
+    .ed-help-note {
+        margin: 0;
+    }
+
+    // Rows in the details column: a name on the left, its value on the right.
+    .ed-row,
+    .ed-row-static {
+        gap: 9px;
+        width: calc(100% + 16px);
+        min-height: 36px;
+        margin: 0 -8px;
+        padding: 6px 8px;
+        border: 0;
+        border-radius: var(--sticker-radius-sm);
+    }
+
+    .ed-row:hover {
+        border: 0;
+        background: color-mix(in srgb, var(--text) 8%, transparent);
+    }
+
+    .ed-row-label {
+        font-weight: var(--fw-semibold);
+    }
+
+    .ed-row-value {
+        color: var(--text);
+        font-weight: var(--fw-bold);
+    }
+
+    .ed-row > svg {
+        flex: none;
+        color: var(--muted);
+    }
+
+    .ed-state-group {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+    }
+
+    .ed-state-group button {
+        min-height: 34px;
+    }
+
+    .ed-date-field {
+        display: grid;
+        grid-template-columns: 44px minmax(0, 1fr);
+        align-items: center;
+        gap: 10px;
+    }
+
+    .ed-date-field > span {
+        color: var(--text-soft);
+        font-size: var(--fs-sm);
+        font-weight: var(--fw-semibold);
+    }
+
+    .ed-date-field input {
+        width: 100%;
+        min-width: 0;
+        min-height: 36px;
+        background: var(--surface);
+    }
+
+    .ed-date-quick {
+        display: flex;
+        gap: 6px;
+        // Lines up under the date fields, past their labels.
+        padding-left: 54px;
+    }
+
+    .ed-date-quick button {
+        min-height: 26px;
+        padding: 0 10px;
+    }
+
+    // Opened sub-editors (repeat, tags, members, estimate, move, milestone
+    // picker) hang off the row that opened them: indented behind an accent
+    // rule, with no box of their own.
+    .ed-recurrence-body,
+    .ed-estimate-body,
+    .ed-move-body,
+    .ed-visibility-body,
+    .tag-editor,
+    .member-editor,
+    .ms-picker,
+    .scr-form {
+        gap: 10px;
+        margin: 0;
+        padding: 2px 0 4px 14px;
+        border: 0;
+        border-left: 3px solid var(--accent);
+        border-radius: 0;
+        background: none;
+    }
+
+    .ed-visibility-body {
+        justify-content: flex-start;
+    }
+
+    .ed-side .recurrence-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        margin-top: 0;
+    }
+
+    .ed-repeat-toggle {
+        justify-content: space-between;
+        padding: 0;
+        border: 0;
+        color: var(--text);
+        font-weight: var(--fw-semibold);
+    }
+
+    .tag-editor-row,
+    .member-editor-row {
+        padding: 8px 0;
+        border: 0;
+        border-bottom: 1px solid var(--hair);
+        border-radius: 0;
+        background: none;
+    }
+
+    .tag-editor-rows > :last-child,
+    .member-editor-rows > :last-child {
+        border-bottom: 0;
+    }
+
+    .ed-side .tag-estimate-fields {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .ed-side .tag-estimate-fields .btn {
+        grid-column: 1 / -1;
+    }
+
+    .ed-side .member-manage-row {
+        grid-template-columns: 34px minmax(0, 1fr) auto;
+    }
+
+    .ed-side .member-manage-row input {
+        grid-column: 1 / -1;
+    }
+
+    // People and tags.
+    .ed-members-strip {
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 0;
+    }
+
+    .ed-avatar {
+        width: 30px;
+        height: 30px;
+        border: 1.5px solid var(--ink);
+        color: var(--text);
+        background: color-mix(in srgb, var(--accent) 22%, var(--surface));
+    }
+
+    .ed-tag-strip {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .ed-chips {
+        display: contents;
+    }
+
+    .ed-tag-chip,
+    .ms-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 28px;
+        padding: 0 6px 0 10px;
+        border: 1.5px solid var(--ink);
+        border-radius: var(--radius-pill);
+        color: var(--text);
+        background: var(--surface);
+        font-size: var(--fs-xs);
+        font-weight: var(--fw-bold);
+    }
+
+    .ed-tag-chip .chip-x {
+        display: inline-grid;
+        place-items: center;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        color: var(--muted);
+        font-size: var(--fs-md);
+        line-height: 1;
+    }
+
+    .ed-tag-chip:hover {
+        border-color: var(--danger);
+        background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+    }
+
+    .ed-tag-chip:hover .chip-x {
+        color: var(--danger);
+    }
+
+    .ed-mini-btn {
+        min-height: 28px;
+        padding: 0 11px 0 8px;
+        border-style: dashed;
+    }
+
+    .ed-mini-btn[aria-expanded="true"] {
+        border-style: solid;
+        color: var(--on-accent);
+        background: var(--accent);
+    }
+
+    // Milestones (its own module, same chips).
+    .ed-ms-row {
+        align-items: center;
+        width: 100%;
+        margin: 0;
+        padding: 0;
+    }
+
+    .ms-chip {
+        padding-right: 4px;
+        background: color-mix(in srgb, #f5b84a 22%, var(--surface));
+    }
+
+    .ms-chip > svg {
+        color: var(--text);
+    }
+
+    .ms-chip.done {
+        background: color-mix(in srgb, var(--success) 22%, var(--surface));
+    }
+
+    .chip.ed-add-ms {
+        min-height: 28px;
+        border: 1.5px dashed var(--ink);
+        border-radius: var(--radius-pill);
+        color: var(--text);
+        background: var(--surface);
+        font-weight: var(--fw-bold);
+    }
+
+    .ms-missing {
+        margin: 0;
+        border: 0;
+        border-radius: var(--sticker-radius-sm);
+        color: var(--text);
+        background: color-mix(in srgb, #f5b84a 24%, var(--surface));
+        font-size: var(--fs-xs);
+        font-weight: var(--fw-semibold);
+    }
+
+    .ms-search {
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius-sm);
+        background: var(--surface);
+    }
+
+    .ms-search input.text,
+    .ms-search input.text:focus {
+        border: 0;
+        box-shadow: none;
+    }
+
+    // Checklists: a progress line, then each list as plain rows.
+    .ed-checklist {
+        gap: 6px;
+        padding: 0;
+        border: 0;
+        background: none;
+    }
+
+    .ed-progress {
+        height: 10px;
+        border: 1.5px solid var(--ink);
+        background: var(--surface);
+    }
+
+    .ed-progress i {
+        border-radius: 0;
+    }
+
+    .ed-main .check {
+        gap: 2px;
+        padding: 0 0 0 12px;
+        border-left: 3px solid var(--accent);
+    }
+
+    .ed-main .todo {
+        min-height: 34px;
+        padding: 2px 6px;
+        border-radius: var(--radius-md);
+    }
+
+    .ed-main .todo:hover {
+        background: color-mix(in srgb, var(--text) 6%, transparent);
+    }
+
+    .ed-checklist-add {
+        flex-wrap: nowrap;
+    }
+
+    .ed-checklist-add > :first-child {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .ed-split-row {
+        padding: 8px 0;
+        border: 0;
+        border-bottom: 1px solid var(--hair);
+        border-radius: 0;
+    }
+
+    .ed-split-row:last-child {
+        border-bottom: 0;
+    }
+
+    // Activity.
+    .ed-card .done-note-preview {
+        padding: 8px 10px;
+        border-radius: var(--sticker-radius-sm);
+        background: color-mix(in srgb, var(--success) 16%, var(--surface));
+    }
+
+    .ed-comment-preview {
+        padding: 0;
+    }
+
+    .ed-main .ed-btn-wide {
+        align-self: flex-start;
+        width: auto;
+    }
+
+    // Files.
+    .att-row {
+        padding: 8px 0;
+        border: 0;
+        border-bottom: 1px solid var(--hair);
+        border-radius: 0;
+        background: none;
+    }
+
+    .att-add,
+    .scr-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        min-height: 34px;
+        padding: 0 13px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius-sm);
+        color: var(--text);
+        background: var(--surface);
+        box-shadow: var(--drop-xs);
+        font-size: var(--fs-sm);
+        font-weight: var(--fw-bold);
+        cursor: pointer;
+        transition: transform var(--dur-quick) var(--ease-out), box-shadow var(--dur-quick) ease;
+    }
+
+    .att-add:hover,
+    .scr-btn:hover {
+        transform: translate(-1px, -1px);
+        box-shadow: var(--drop-sm);
+        background: var(--surface);
+        filter: none;
+    }
+
+    .att-add:active,
+    .scr-btn:active {
+        transform: translate(1px, 2px);
+        box-shadow: 0 0 0 var(--ink-drop);
+    }
+
+    .scr-btn-accent,
+    .scr-btn-accent:hover {
+        color: var(--on-accent);
+        background: var(--accent);
+    }
+
+    // Links: relation, task and add button on one line.
+    .ed-link {
+        padding: 4px 0 4px 10px;
+        border: 0;
+        border-left: 4px solid var(--kind);
+        border-radius: 0;
+        background: none;
+    }
+
+    .ed-link-add {
+        grid-template-columns: 170px minmax(0, 1fr) 38px;
+        gap: 8px;
+        margin-top: 4px;
+    }
+
+    .ed-link-kind-select {
+        grid-column: auto;
+        height: 38px;
+    }
+
+    .ed-link-search input {
+        height: 38px;
+    }
+
+    .ed-link-add .btn {
+        width: 38px;
+        height: 38px;
+    }
+
+    // Scripts.
+    .scr-job {
+        padding: 8px 0;
+        border: 0;
+        border-bottom: 1px solid var(--hair);
+        border-radius: 0;
+        background: none;
+    }
+
+    .scr-segmented {
+        gap: 6px;
+        padding: 0;
+        border: 0;
+        background: none;
+    }
+
+    .scr-days button {
+        min-height: 28px;
+        padding: 0 9px;
+    }
+
+    // Foot: destructive and side actions on the left, the decision on the right.
+    .ed-footer {
+        position: sticky;
+        bottom: 0;
+        z-index: 3;
+        gap: 8px;
+        padding: 12px var(--sheet-pad);
+        border-top: var(--ink-w) solid var(--ink);
+        background: var(--surface);
+    }
+
+    .ed-btn-primary,
+    .ed-btn-primary:hover {
+        color: var(--on-accent);
+        background: var(--accent);
+    }
+
+    .ed-btn-ghost,
+    .ed-btn-danger {
+        border-color: transparent;
+        background: transparent;
+        box-shadow: none;
+    }
+
+    .ed-btn-ghost {
+        color: var(--text-soft);
+    }
+
+    .ed-btn-ghost:hover:not(:disabled) {
+        border-color: var(--ink);
+        color: var(--text);
+        background: var(--surface);
+    }
+
+    .ed-btn-danger:hover:not(:disabled) {
+        border-color: var(--ink);
+        color: #fff;
+        background: var(--danger);
+    }
+
+    .ed-btn-llm,
+    .ed-btn-llm:hover {
+        color: var(--text);
+        background: var(--surface);
+    }
+
+    // Narrow windows: the details column drops under the work.
+    @media (max-width: 920px) {
+        .ed-body {
+            grid-template-columns: minmax(0, 1fr);
+        }
+
+        .ed-side {
+            padding-top: 4px;
+            border-top: var(--ink-w) solid var(--ink);
+            border-left: 0;
+        }
+
+        .ed-main {
+            padding: 18px 18px 24px;
+        }
+
+        .ed-link-add {
+            grid-template-columns: minmax(0, 1fr) 38px;
+        }
+
+        .ed-link-kind-select {
+            grid-column: 1 / -1;
+        }
+
+        // The side actions keep their icon and tooltip; their words make
+        // room so the foot stays one line.
+        .ed-footer .ed-btn-label {
+            display: none;
+        }
+
+        .ed-footer {
+            flex-wrap: nowrap;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Choice chips, dropdowns and scrollbars (every dialog and popover)
+// ---------------------------------------------------------------------------
+html .app.app {
+    // A chip is a light pill. A wall of thirty of them has to stay readable,
+    // so the outline is thinner than a button's and there is no drop.
+    .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 28px;
+        padding: 0 11px;
+        border: 1.5px solid var(--hair-strong);
+        border-radius: var(--radius-pill);
+        color: var(--text);
+        background: var(--surface);
+        box-shadow: none;
+        font-size: var(--fs-xs);
+        font-weight: var(--fw-semibold);
+        transition: background-color var(--dur-quick) ease, border-color var(--dur-quick) ease;
+    }
+
+    .chip:hover {
+        border-color: var(--ink);
+        background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+    }
+
+    .chip.active,
+    .chip.active:hover {
+        border-color: var(--ink);
+        color: var(--on-accent);
+        background: var(--accent);
+        box-shadow: none;
+        font-weight: var(--fw-bold);
+    }
+
+    .chip-dot {
+        width: 10px;
+        height: 10px;
+        box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 55%, transparent);
+    }
+
+    // Thin scrollbars without arrow buttons, everywhere.
+    * {
+        scrollbar-width: thin;
+    }
+}
+
+// Dropdown lists drawn by the app instead of the system's grey list, where
+// the browser supports it (Chromium 135+, which covers the desktop WebView).
+@supports (appearance: base-select) {
+    html .app.app select:not([multiple], [size]) {
+        appearance: base-select;
+    }
+
+    // The fields already draw their own arrow.
+    html .app.app select::picker-icon {
+        display: none;
+    }
+
+    html .app.app select::picker(select) {
+        appearance: base-select;
+        margin-top: 5px;
+        padding: 5px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius-sm);
+        color: var(--text);
+        background: var(--surface);
+        box-shadow: var(--drop-md);
+        scrollbar-width: thin;
+    }
+
+    html .app.app select option {
+        min-height: 32px;
+        padding: 0 10px;
+        border-radius: var(--radius-md);
+        color: var(--text);
+        background: transparent;
+        font-size: var(--fs-sm);
+        font-weight: var(--fw-semibold);
+    }
+
+    html .app.app select option:hover,
+    html .app.app select option:focus-visible {
+        background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+        outline: none;
+    }
+
+    html .app.app select option:checked {
+        color: var(--on-accent);
+        background: var(--accent);
+    }
+
+    html .app.app select option::checkmark {
+        display: none;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Board filter dialog
+// ---------------------------------------------------------------------------
+html .app.app {
+    // One fixed size, so switching tabs changes the content and not the
+    // dialog's place on screen.
+    .filter-panel {
+        width: min(680px, calc(100vw - 28px));
+        height: min(680px, calc(100vh - 28px));
+        background: var(--surface);
+    }
+
+    .filter-panel-head {
+        align-items: center;
+        padding: 14px var(--sheet-pad);
+        border-bottom: var(--ink-w) solid var(--ink);
+        background: var(--sheet-head);
+    }
+
+    .filter-panel-head .eyebrow {
+        display: none;
+    }
+
+    .filter-panel-head h3 {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        margin: 0 0 2px;
+        font-size: var(--fs-2xl);
+        font-weight: var(--fw-bold);
+    }
+
+    .filter-panel-head p {
+        color: var(--text-soft);
+        font-size: var(--fs-sm);
+    }
+
+    .filter-panel-head .icon-btn {
+        width: 32px;
+        height: 32px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius-sm);
+        color: var(--text);
+        background: var(--surface);
+        box-shadow: var(--drop-xs);
+    }
+
+    // Four equal tabs. `overflow: visible` because the active underline hangs
+    // one pixel below the row, which used to summon a scrollbar.
+    .filter-section-tabs {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0;
+        overflow: visible;
+        padding: 0 var(--sheet-pad);
+        border-bottom: 1px solid var(--hair);
+    }
+
+    .filter-section-tabs button {
+        justify-content: center;
+        min-height: 46px;
+        border-radius: 0;
+        font-size: var(--fs-sm);
+    }
+
+    .filter-section-tabs button::after {
+        right: 14px;
+        left: 14px;
+        height: 4px;
+        border-radius: 4px 4px 0 0;
+    }
+
+    .filter-tab-count {
+        border: 1.5px solid var(--ink);
+    }
+
+    // `flex: none` and `height: auto`: the shared `.empty` helper sets
+    // `height: 100%`, which would swallow the whole fixed-size dialog.
+    .filter-summary {
+        flex: none;
+        height: auto;
+        min-height: 44px;
+        padding: 8px var(--sheet-pad);
+        border-bottom: 1px solid var(--hair);
+        background: var(--sheet-tint);
+    }
+
+    .filter-summary .hint {
+        color: var(--text-soft);
+        font-size: var(--fs-sm);
+        opacity: 1;
+    }
+
+    .filter-pill {
+        min-height: 28px;
+        border: 1.5px solid var(--ink);
+        font-weight: var(--fw-bold);
+    }
+
+    .filter-panel-body {
+        flex: 1;
+        align-content: start;
+        gap: 26px;
+        padding: 20px var(--sheet-pad) 24px;
+    }
+
+    // Sections are a heading and their chips, parted by space.
+    .filter-section {
+        gap: 12px;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: none;
+    }
+
+    .group-direction {
+        justify-self: start;
+    }
+
+    .filter-section h4 {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--text);
+        font-size: var(--fs-md);
+        letter-spacing: 0;
+        text-transform: none;
+    }
+
+    .filter-section h4 svg {
+        color: var(--muted);
+    }
+
+    .filter-panel .chips {
+        gap: 7px;
+    }
+
+    .filter-panel .chip {
+        min-height: 30px;
+        border-radius: var(--radius-pill);
+    }
+
+    .filter-subrow {
+        grid-template-columns: 76px minmax(0, 1fr);
+        gap: 12px;
+    }
+
+    .filter-sublabel {
+        padding-top: 6px;
+        color: var(--text-soft);
+        font-size: var(--fs-sm);
+        font-weight: var(--fw-semibold);
+    }
+
+    .filter-search-box .search-input {
+        min-height: 42px;
+        background: var(--surface);
+    }
+
+    .filter-panel .filter-hidden {
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: none;
+    }
+
+    .filter-panel-foot {
+        padding: 12px var(--sheet-pad);
+        border-top: var(--ink-w) solid var(--ink);
+        background: var(--surface);
+    }
+
+    .filter-panel-foot .btn.quiet {
+        background: var(--surface);
+    }
+
+    .filter-panel-foot .filter-clear {
+        border-color: transparent;
+        background: transparent;
+        box-shadow: none;
+    }
+
+    .filter-panel-foot .filter-clear:hover:not(:disabled) {
+        border-color: var(--ink);
+        background: var(--surface);
+    }
+
+    // The on/off switch, shared by the filter dialog and the popovers.
+    input.filter-switch {
+        appearance: none;
+        position: relative;
+        flex: none;
+        width: 40px;
+        height: 24px;
+        margin: 0;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--radius-pill);
+        background: var(--surface);
+        cursor: pointer;
+        transition: background-color var(--dur-quick) ease;
+    }
+
+    input.filter-switch::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: var(--ink);
+        box-shadow: none;
+        transition: transform var(--dur-quick) var(--ease-out), background-color var(--dur-quick) ease;
+    }
+
+    input.filter-switch:checked {
+        border-color: var(--ink);
+        background: var(--accent);
+    }
+
+    input.filter-switch:checked::after {
+        background: var(--on-accent);
+        transform: translateX(16px);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Toolbar popovers (workflow routing, bulk list operations)
+// ---------------------------------------------------------------------------
+// Same anatomy as a dialog, smaller: a head that names it, rows, a foot.
+html .app.app {
+    .tb-pop.pop-sheet {
+        width: min(460px, calc(100vw - 24px));
+        padding: 0;
+        overflow: visible;
+    }
+
+    .pop-head {
+        padding: 14px 18px 12px;
+        border-bottom: 1px solid var(--hair);
+    }
+
+    .pop-head h4 {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0;
+        font-size: var(--fs-lg);
+        font-weight: var(--fw-bold);
+    }
+
+    .pop-head p {
+        margin: 3px 0 0;
+        color: var(--text-soft);
+        font-size: var(--fs-sm);
+        line-height: 1.4;
+    }
+
+    .pop-body {
+        display: grid;
+        gap: 4px;
+        padding: 12px 18px;
+    }
+
+    // switch | state name | arrow | target list
+    .pop-rule {
+        display: grid;
+        grid-template-columns: auto 104px 16px minmax(0, 1fr);
+        align-items: center;
+        gap: 10px;
+        min-height: 46px;
+        cursor: pointer;
+    }
+
+    .pop-rule-name {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        font-size: var(--fs-sm);
+        font-weight: var(--fw-bold);
+    }
+
+    .pop-rule > svg {
+        color: var(--muted);
+    }
+
+    .pop-rule select,
+    .pop-field select {
+        width: 100%;
+        min-width: 0;
+        min-height: 38px;
+    }
+
+    .pop-rule select:disabled {
+        opacity: .45;
+    }
+
+    .pop-fields {
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+    }
+
+    .pop-field {
+        display: grid;
+        gap: 5px;
+        min-width: 0;
+    }
+
+    .pop-field > span {
+        color: var(--text-soft);
+        font-size: var(--fs-xs);
+        font-weight: var(--fw-bold);
+    }
+
+    .pop-note {
+        display: grid;
+        gap: 5px;
+        margin: 0;
+        padding: 12px 18px;
+        border-top: 1px solid var(--hair);
+        background: var(--sheet-tint);
+    }
+
+    .pop-note .move-status-title {
+        margin: 0 0 3px;
+        color: var(--text-soft);
+        font-size: var(--fs-xs);
+        font-weight: var(--fw-semibold);
+        line-height: 1.4;
+    }
+
+    .move-status-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        margin: 0;
+        font-size: var(--fs-xs);
+    }
+
+    .move-status-row svg {
+        flex: none;
+        color: var(--success);
+    }
+
+    .move-status-row.off,
+    .move-status-row.off svg {
+        color: var(--muted);
+    }
+
+    .move-status-row .move-status-hint {
+        color: var(--text-soft);
+    }
+
+    .pop-foot {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 12px 18px;
+        border-top: 1px solid var(--hair);
+    }
+
+    .pop-foot .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Comments window
+// ---------------------------------------------------------------------------
+// A feed: who, when, what. Actions for a comment appear when it is pointed
+// at or focused, so the text is what you read.
+html .app.app {
+    .comments-window,
+    .comments-overlay > .comments-window {
+        gap: 0;
+        width: min(680px, 94vw);
+        padding: 0;
+        overflow: hidden;
+    }
+
+    .comments-overlay.pinned > .comments-window {
+        width: 100%;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius);
+        box-shadow: var(--drop-md);
+    }
+
+    .comments-head {
+        align-items: center;
+        padding: 12px var(--sheet-pad);
+        border-bottom: var(--ink-w) solid var(--ink);
+        background: var(--sheet-head);
+    }
+
+    .comments-kicker {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--text-soft);
+        font-size: var(--fs-xs);
+        font-weight: var(--fw-bold);
+    }
+
+    .comments-head h3 {
+        display: -webkit-box;
+        margin: 2px 0 0;
+        overflow: hidden;
+        font-size: var(--fs-lg);
+        font-weight: var(--fw-bold);
+        line-height: 1.3;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+    }
+
+    .comments-head-tools {
+        flex: none;
+        flex-wrap: nowrap;
+        gap: 6px;
+    }
+
+    .comments-head-tools .icon-btn,
+    .comments-head-tools .modal-close {
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius-sm);
+        color: var(--text);
+        background: var(--surface);
+        box-shadow: var(--drop-xs);
+        opacity: 1;
+    }
+
+    .comments-list {
+        flex: 1;
+        gap: 0;
+        max-height: 52vh;
+        padding: 4px var(--sheet-pad);
+    }
+
+    .comments-empty {
+        display: grid;
+        justify-items: center;
+        gap: 8px;
+        margin: 0;
+        padding: 34px 0;
+        color: var(--text-soft);
+        font-size: var(--fs-sm);
+    }
+
+    .comment,
+    .comment.done-note {
+        padding: 14px 0;
+        border: 0;
+        border-bottom: 1px solid var(--hair);
+        border-radius: 0;
+        background: none;
+    }
+
+    .comment:last-child {
+        border-bottom: 0;
+    }
+
+    .comment-meta {
+        gap: 8px;
+        min-height: 30px;
+    }
+
+    .comment-avatar {
+        display: grid;
+        flex: none;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        border: 1.5px solid var(--ink);
+        border-radius: 50%;
+        color: var(--text);
+        background: color-mix(in srgb, var(--accent) 22%, var(--surface));
+        font-size: var(--fs-xs);
+        font-weight: var(--fw-bold);
+    }
+
+    .comment-meta strong {
+        color: var(--text);
+        font-size: var(--fs-sm);
+    }
+
+    .comment-meta time {
+        color: var(--muted);
+        font-size: var(--fs-xs);
+    }
+
+    .comment-meta .icon-btn {
+        display: grid;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        margin: 0;
+        border-radius: var(--radius-md);
+        cursor: pointer;
+        opacity: 0;
+        transition: opacity var(--dur-quick) ease;
+    }
+
+    .comment:hover .comment-meta .icon-btn,
+    .comment:focus-within .comment-meta .icon-btn {
+        opacity: 1;
+    }
+
+    // Touch screens have no hover: keep the actions in view.
+    @media (hover: none) {
+        .comment-meta .icon-btn {
+            opacity: 1;
+        }
+    }
+
+    // Text lines up under the name, past the avatar.
+    .comment-body,
+    .comment-attachments {
+        margin: 4px 0 0 36px;
+    }
+
+    .comment-body {
+        color: var(--text);
+        font-size: var(--fs-sm);
+        line-height: 1.55;
+    }
+
+    .comments-compose {
+        padding: 12px var(--sheet-pad);
+        border-top: var(--ink-w) solid var(--ink);
+        background: var(--surface);
+    }
+
+    .comments-compose .att-clip {
+        width: 38px;
+        min-height: 38px;
+        padding: 0;
+        justify-content: center;
+    }
+
+    .detached-comments .comments-list {
+        max-height: none;
+    }
+
+    // -----------------------------------------------------------------------
+    // "Tell the LLM" dialog
+    // -----------------------------------------------------------------------
+    .llm-dialog-head {
+        border-bottom: var(--ink-w) solid var(--ink);
+        background: var(--sheet-head);
+    }
+
+    .llm-dialog-icon {
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius-sm);
+        color: var(--on-accent);
+        background: var(--accent);
+        box-shadow: var(--drop-xs);
+    }
+
+    .llm-prompt-label {
+        color: var(--text);
+        font-size: var(--fs-sm);
+        letter-spacing: 0;
+        text-transform: none;
+    }
+
+    .llm-prompt {
+        background: var(--surface);
+    }
+
+    .llm-dialog-note {
+        border: 0;
+        border-radius: var(--sticker-radius-sm);
+        background: var(--sheet-tint);
+    }
+
+    .llm-dialog-actions {
+        border-top: var(--ink-w) solid var(--ink);
+    }
+
+    // -----------------------------------------------------------------------
+    // Title bar
+    // -----------------------------------------------------------------------
+    // The theme picker is a quiet control in the window frame: wide enough
+    // for the longest theme name, without the weight of a form field.
+    .theme-select {
+        width: auto;
+        min-width: 148px;
+        height: 24px;
+        padding: 0 26px 0 10px;
+        border: 1.5px solid var(--hair-strong);
+        border-radius: var(--radius-pill);
+        color: var(--text);
+        background-color: transparent;
+        box-shadow: none;
+        font-size: var(--fs-xs);
+        font-weight: var(--fw-semibold);
+    }
+
+    .theme-select:hover,
+    .theme-select:focus {
+        border-color: var(--ink);
+        background-color: var(--surface);
+        box-shadow: none;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Workspace switcher
+// ---------------------------------------------------------------------------
+html .app.app {
+    .ws-switcher-menu {
+        width: max(100%, 348px);
+        max-height: min(560px, calc(100vh - 150px));
+    }
+
+    .ws-switcher-search {
+        height: 40px;
+        margin: 12px 12px 8px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius-sm);
+        color: var(--text-soft);
+        background: var(--surface);
+    }
+
+    .ws-switcher-search:focus-within {
+        border-color: var(--ink);
+        box-shadow: 2px 3px 0 var(--accent);
+    }
+
+    // Group chips wrap so none is cut off at the edge; many groups scroll
+    // inside three rows.
+    .ws-switcher-groups {
+        flex-wrap: wrap;
+        gap: 6px;
+        max-height: 104px;
+        padding: 2px 12px 10px;
+        overflow: hidden auto;
+        scrollbar-width: thin;
+    }
+
+    .ws-switcher-list {
+        padding: 0 8px 8px;
+        border-top: 1px solid var(--hair);
+    }
+
+    .ws-switcher-foot {
+        padding: 10px 12px;
+        border-top: var(--ink-w) solid var(--ink);
+        background: var(--surface);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Generic dialogs (profile, agent context, board settings, workspace settings)
+// ---------------------------------------------------------------------------
+// Same anatomy as the task dialog: a tinted head band that names the dialog
+// and holds its window buttons, then the content.
+html .app.app {
+    .entity-overlay-content {
+        max-height: calc(100vh - 32px);
+        padding: 0 var(--sheet-pad) var(--sheet-pad);
+        overflow: hidden auto;
+        background: var(--surface);
+    }
+
+    .entity-overlay-content > header {
+        align-items: center;
+        margin: 0 calc(-1 * var(--sheet-pad)) 18px;
+        padding: 12px var(--sheet-pad);
+        border-bottom: var(--ink-w) solid var(--ink);
+        background: var(--sheet-head);
+    }
+
+    .entity-overlay-content > header .eyebrow {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin: 0;
+        color: var(--text-soft);
+        font-size: var(--fs-xs);
+        font-weight: var(--fw-bold);
+        letter-spacing: 0;
+        text-transform: none;
+    }
+
+    .entity-overlay-content > header h3 {
+        margin: 1px 0 0;
+        font-size: var(--fs-xl);
+        font-weight: var(--fw-bold);
+        line-height: 1.25;
+    }
+
+    .entity-overlay-content > header .row {
+        flex: none;
+        flex-wrap: nowrap;
+        gap: 6px;
+    }
+
+    .entity-overlay-content > header .icon-btn,
+    .entity-overlay-content > header .modal-close {
+        display: grid;
+        flex: none;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius-sm);
+        color: var(--text);
+        background: var(--surface);
+        box-shadow: var(--drop-xs);
+        opacity: 1;
+    }
+
+    .profile-avatar {
+        display: grid;
+        place-items: center;
+        width: 64px;
+        height: 64px;
+        margin: 0 0 14px;
+        overflow: hidden;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: 50%;
+        color: var(--text);
+        background: color-mix(in srgb, var(--accent) 22%, var(--surface));
+        box-shadow: var(--drop-xs);
+        font-size: var(--fs-2xl);
+        font-weight: var(--fw-bold);
+    }
+
+    .profile-avatar img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+    }
+
+    .mention-row {
+        padding: 10px 0;
+        border: 0;
+        border-bottom: 1px solid var(--hair);
+        border-radius: 0;
+    }
+
+    // Theme picker text sits on the control's centre line.
+    .theme-select {
+        line-height: 20px;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Board: selecting several cards, dragging
+// ---------------------------------------------------------------------------
+html .app.app {
+    .card.selected {
+        border-color: var(--ink);
+        box-shadow: 4px 5px 0 var(--accent);
+    }
+
+    // The mark sits beside the card's menu button. It stays inside the card
+    // because the column's scroll area clips anything that pokes out.
+    .card-select-badge {
+        top: 8px;
+        right: 34px;
+        width: 24px;
+        height: 24px;
+        border: var(--ink-w) solid var(--ink);
+        color: var(--on-accent);
+        background: var(--accent);
+    }
+
+    .combine-bar {
+        gap: 10px;
+        padding: 10px 12px 10px 16px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius);
+        background: var(--surface);
+        box-shadow: var(--drop-md);
+    }
+
+    .combine-bar .combine-count {
+        color: var(--text);
+        font-weight: var(--fw-bold);
+    }
+
+    .combine-bar button,
+    .combine-bar button.quiet {
+        min-height: 34px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius-sm);
+        box-shadow: var(--drop-xs);
+        font-weight: var(--fw-bold);
+    }
+
+    .combine-bar button {
+        color: var(--on-accent);
+    }
+
+    .combine-bar button.quiet {
+        color: var(--text);
+        background: var(--surface);
+    }
+
+    .drag-ghost {
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius-sm);
+        background: var(--surface);
+        box-shadow: var(--drop-md);
+        font-weight: var(--fw-bold);
+        opacity: 1;
+    }
+
+    // Task dialog: move targets are small choices under their own label.
+    .ed-move-body {
+        gap: 6px;
+    }
+
+    .ed-move-body > .muted {
+        flex-basis: 100%;
+    }
+
+    .ed-move-body button.ring-offset-background {
+        min-height: 30px;
+        padding: 0 11px;
+        border-width: 1.5px;
+        border-radius: var(--radius-pill);
+        box-shadow: none;
+        font-size: var(--fs-xs);
+    }
+
+    .ed-move-body button.ring-offset-background:hover:not(:disabled) {
+        background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+        box-shadow: none;
+        transform: none;
+    }
+
+    .ms-picker-cat {
+        color: var(--text-soft);
+        letter-spacing: 0;
+        text-transform: none;
+    }
+
+    .ms-option {
+        border: 0;
+    }
+}
+
+@supports (appearance: base-select) {
+    // The app-drawn dropdown is a flex row: keep its value on the centre line.
+    html .app.app select:not([multiple], [size]) {
+        align-items: center;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+// A navigation column and one page of sections. Sections are headings with
+// their controls, parted by a hairline; only real choices (theme tiles,
+// wordmarks, notification styles) keep an outline, because they are things
+// you pick.
+html .app.app {
+    .settings-nav {
+        border-right: var(--ink-w) solid var(--ink);
+        background: var(--sheet-head);
+    }
+
+    .settings-tabs button {
+        border: var(--ink-w) solid transparent;
+        border-radius: var(--sticker-radius-sm);
+        color: var(--text);
+        background: transparent;
+        box-shadow: none;
+        font-weight: var(--fw-semibold);
+    }
+
+    .settings-tabs button:hover {
+        border-color: var(--hair-strong);
+        background: color-mix(in srgb, var(--surface) 60%, transparent);
+    }
+
+    .settings-tabs button.active {
+        border-color: var(--ink);
+        background: var(--surface);
+        box-shadow: var(--drop-xs);
+        font-weight: var(--fw-bold);
+    }
+
+    .settings-tabs button.active::before {
+        display: none;
+    }
+
+    .settings-tab-icon,
+    .settings-card-icon,
+    .settings-context-icon {
+        border: 0;
+        color: var(--text);
+        background: none;
+        box-shadow: none;
+    }
+
+    .settings-content {
+        background: var(--surface);
+    }
+
+    .settings-section {
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: none;
+        box-shadow: none;
+    }
+
+    .settings-section + .settings-section {
+        margin-top: 26px;
+        padding-top: 26px;
+        border-top: 1px solid var(--hair);
+    }
+
+    .settings-section > header {
+        margin-bottom: 16px;
+        padding-bottom: 0;
+        border-bottom: 0;
+    }
+
+    .settings-section h3 {
+        font-size: var(--fs-lg);
+        font-weight: var(--fw-bold);
+    }
+
+    // Switch rows: a line with its switch at the end.
+    .dark-toggle-row {
+        padding: 10px 12px;
+        margin: 0 -12px;
+        width: calc(100% + 24px);
+        border: 0;
+        border-radius: var(--sticker-radius-sm);
+        background: none;
+        box-shadow: none;
+    }
+
+    .dark-toggle-row:hover {
+        background: color-mix(in srgb, var(--text) 6%, transparent);
+    }
+
+    // Explanations and status blocks: a quiet tint, no outline.
+    .settings-integration-hero,
+    .settings-online-mode,
+    .settings-server-detail,
+    .companion-mode,
+    .online-workspace-explainer,
+    .online-workspace-control-card,
+    .api-status {
+        border: 0;
+        border-radius: var(--sticker-radius-sm);
+        background: var(--sheet-tint);
+        box-shadow: none;
+    }
+
+    .api-status {
+        padding: 10px 12px;
+    }
+
+    .settings-footer {
+        border-top: var(--ink-w) solid var(--ink);
+        background: var(--surface);
+    }
+}
+
+html .app.app {
+    // Sections that sit side by side in a grid are parted by the gap, not
+    // by a rule that only some of them would get.
+    :is(.settings-integration-grid, .settings-online-grid, .settings-automation-grid, .settings-voice-grid,
+        .settings-api-grid, .settings-tasks-grid) {
+        gap: 34px 40px;
+    }
+
+    :is(.settings-integration-grid, .settings-online-grid, .settings-automation-grid, .settings-voice-grid,
+        .settings-api-grid, .settings-tasks-grid) > .settings-section {
+        margin-top: 0;
+        padding-top: 0;
+        border-top: 0;
+    }
+
+    .settings-subtabs {
+        border-bottom: 1px solid var(--hair);
+        background: var(--surface);
+    }
+
+    .settings-tab-icon {
+        font-size: 13px;
+    }
+
+    .settings-close {
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius-sm);
+        color: var(--text);
+        background: var(--surface);
+        box-shadow: var(--drop-xs);
+    }
+
+    .settings-integration-hero-icon,
+    .dark-toggle-icon {
+        border: 1.5px solid var(--ink);
+        color: var(--text);
+        background: var(--surface);
+    }
+
+    // The same switch as in the filter dialog and the popovers.
+    .dark-switch {
+        position: relative;
+        flex: none;
+        width: 40px;
+        height: 24px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--radius-pill);
+        background: var(--surface);
+        box-shadow: none;
+    }
+
+    .dark-switch::after {
+        top: 2px;
+        left: 2px;
+        width: 16px;
+        height: 16px;
+        background: var(--ink);
+        box-shadow: none;
+    }
+
+    .dark-toggle-row[aria-pressed="true"] .dark-switch {
+        background: var(--accent);
+    }
+
+    .dark-toggle-row[aria-pressed="true"] .dark-switch::after {
+        background: var(--on-accent);
+        transform: translateX(16px);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Views: panels hold rows, not more panels
+// ---------------------------------------------------------------------------
+html .app.app {
+    // Side panels are one flat surface. They used to fade into the shell
+    // colour, which read as a rendering fault on the bright themes.
+    .cal-agenda,
+    .cal-month-panel,
+    .ms-overview,
+    .mind-inspector,
+    .note-inspector,
+    .flow-inspector,
+    .blog-preview,
+    .blog-preview-pane {
+        background: var(--surface);
+    }
+
+    .note-inspector,
+    .mind-inspector,
+    .flow-inspector {
+        border-left: var(--ink-w) solid var(--ink);
+    }
+
+    // Calendar schedule: a list of rows.
+    .cal-agenda-item {
+        padding: 10px 4px;
+        border: 0;
+        border-bottom: 1px solid var(--hair);
+        border-radius: 0;
+        background: none;
+        box-shadow: none;
+    }
+
+    .cal-agenda-item:last-child {
+        border-bottom: 0;
+    }
+
+    .cal-agenda-item:hover {
+        background: color-mix(in srgb, var(--text) 5%, transparent);
+    }
+
+    .cal-scope-group {
+        padding: 14px 0;
+        border: 0;
+        border-bottom: 1px solid var(--hair);
+        border-radius: 0;
+        background: none;
+    }
+
+    // Milestones: rows inside their category panel.
+    .ms-row,
+    .ms-row.done {
+        margin: 0;
+        border: 0;
+        border-bottom: 1px solid var(--hair);
+        border-radius: 0;
+        background: none;
+        box-shadow: none;
+    }
+
+    .ms-row:hover {
+        border-color: var(--hair);
+        background: color-mix(in srgb, var(--text) 5%, transparent);
+        box-shadow: none;
+    }
+
+    // Overview figures: one strip of numbers.
+    .ms-overview-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0;
+        border-top: 1px solid var(--hair);
+        border-bottom: 1px solid var(--hair);
+    }
+
+    .ms-overview-grid article {
+        padding: 12px 10px;
+        border: 0;
+        border-left: 1px solid var(--hair);
+        border-radius: 0;
+        background: none;
+        box-shadow: none;
+    }
+
+    .ms-overview-grid article:first-child {
+        border-left: 0;
+        padding-left: 0;
+    }
+
+    .ms-overview-note {
+        border: 0;
+        border-left: 4px solid var(--accent);
+        border-radius: 0;
+        background: var(--sheet-tint);
+    }
+
+    // Mind map: sub-idea chips wrap inside the inspector.
+    // The grid track may shrink, and a long chip ends in an ellipsis.
+    .mind-children {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .mind-children .chip {
+        display: inline-block;
+        max-width: 100%;
+        overflow: hidden;
+        line-height: 26px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .mind-children .chip svg {
+        margin-right: 5px;
+        vertical-align: -2px;
+    }
+
+    .ms-overview-grid span {
+        font-size: var(--fs-2xs);
+        letter-spacing: 0;
+        white-space: nowrap;
+    }
+
+    // Notes: the writing area is one plain surface next to its info column.
+    .note-editor {
+        background: var(--surface);
+    }
+
+    // Workspaces: four figures in one band, and each workspace's actions on
+    // one line with its name.
+    .ws-overview {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0;
+        margin: 18px 30px 6px;
+        padding: 0;
+        overflow: hidden;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius);
+        background: var(--surface);
+        box-shadow: var(--drop-sm);
+    }
+
+    .ws-overview article {
+        min-height: 0;
+        padding: 14px 18px;
+        border: 0;
+        border-left: 1px solid var(--hair);
+        border-radius: 0;
+        background: none;
+        box-shadow: none;
+    }
+
+    .ws-overview article:first-child {
+        border-left: 0;
+    }
+
+    .ws-overview article::after {
+        display: none;
+    }
+
+    .ws-overview article.active {
+        background: var(--sheet-head);
+    }
+
+    .ws-overview span {
+        color: var(--text-soft);
+        font-size: var(--fs-xs);
+        font-weight: var(--fw-bold);
+        letter-spacing: 0;
+        text-transform: none;
+    }
+
+    .ws-row {
+        grid-template-columns: 42px minmax(0, 1fr) repeat(5, auto);
+        align-items: center;
+        gap: 6px 8px;
+        min-height: 0;
+        background: var(--surface);
+    }
+
+    .ws-row::after {
+        display: none;
+    }
+
+    .ws-row.active {
+        box-shadow: 3px 4px 0 var(--accent);
+    }
+
+    @media (max-width: 900px) {
+        .ws-overview {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .ws-overview article:nth-child(3) {
+            border-left: 0;
+        }
+
+        .ws-overview article:nth-child(n + 3) {
+            border-top: 1px solid var(--hair);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Progress report and Project Outlook
+// ---------------------------------------------------------------------------
+html .app.app {
+    // While the report is read: a sheet where the document will be, with a
+    // spinner, a sentence, and grey lines standing in for the text.
+    .rep-loading {
+        display: grid;
+        justify-items: start;
+        gap: 8px;
+        margin: 22px 30px;
+        padding: 26px 28px 30px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius);
+        background: var(--surface);
+        box-shadow: var(--drop-md);
+    }
+
+    .rep-loading-mark {
+        display: grid;
+        place-items: center;
+        width: 44px;
+        height: 44px;
+        border: var(--ink-w) solid var(--ink);
+        border-radius: 50%;
+        color: var(--on-accent);
+        background: var(--accent);
+        box-shadow: var(--drop-xs);
+    }
+
+    .rep-loading-mark svg {
+        animation: tk-spin 1s linear infinite;
+    }
+
+    .rep-loading strong {
+        margin-top: 6px;
+        font-size: var(--fs-xl);
+    }
+
+    .rep-loading p {
+        margin: 0;
+        color: var(--text-soft);
+        font-size: var(--fs-sm);
+    }
+
+    .rep-loading-lines {
+        display: grid;
+        gap: 12px;
+        width: 100%;
+        margin-top: 18px;
+    }
+
+    .rep-loading-lines i {
+        height: 14px;
+        border-radius: var(--radius-pill);
+        background: color-mix(in srgb, var(--text) 10%, transparent);
+        animation: tk-pulse 1.4s ease-in-out infinite;
+    }
+
+    .rep-loading-lines i:nth-child(1) { width: 38%; height: 20px; }
+    .rep-loading-lines i:nth-child(2) { width: 92%; animation-delay: .1s; }
+    .rep-loading-lines i:nth-child(3) { width: 84%; animation-delay: .2s; }
+    .rep-loading-lines i:nth-child(4) { width: 88%; animation-delay: .3s; }
+    .rep-loading-lines i:nth-child(5) { width: 61%; animation-delay: .4s; }
+
+    // Figures and panels of both views are the same outlined sheet. Some had
+    // an outline, some a soft shadow, some faded into the shell colour.
+    .rep-overall,
+    .rep-metric-card,
+    .outlook-stat,
+    .outlook-brief,
+    .outlook-workload,
+    .outlook-capacity,
+    .outlook-health {
+        border: var(--ink-w) solid var(--ink);
+        border-radius: var(--sticker-radius);
+        background: var(--surface);
+        box-shadow: var(--drop-sm);
+        opacity: 1;
+    }
+
+    // Kicker and title of the workload panel sit on separate lines.
+    .outlook-workload header > div {
+        display: grid;
+        gap: 2px;
+    }
+}
+
+@keyframes tk-spin {
+    to { transform: rotate(360deg); }
+}
+
+@keyframes tk-pulse {
+    50% { opacity: .45; }
+}

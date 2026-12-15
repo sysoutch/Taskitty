@@ -115,7 +115,7 @@ pub(super) fn FilterPanel(m: AppModel, b: Board) -> AnyView {
     view! {
         <div class="filter-panel" tabindex="-1" data-filter-section=move || active_section.get() role="dialog" aria-label="Board filters"
             on:keydown=move |ev| if ev.key() == "Escape" { ev.prevent_default(); m.filter_panel_open.set(false); }>
-            <header class="filter-panel-head"><div><span class="eyebrow">"BOARD FILTERS"</span><h3>"Find the right cards"</h3><p>"Narrow this board without changing its cards."</p></div><button class="icon-btn" type="button" aria-label="Close board filters" on:click=move |_| m.filter_panel_open.set(false)><X size=17 /></button></header>
+            <header class="filter-panel-head"><div><h3><SlidersHorizontal size=20 />"Filter cards"</h3><p>"Narrow what this board shows. The cards themselves stay as they are."</p></div><button class="icon-btn" type="button" title="Close" aria-label="Close board filters" on:click=move |_| m.filter_panel_open.set(false)><X size=17 /></button></header>
             <nav class="filter-section-tabs" role="tablist" aria-label="Card filter categories">
                 {filter_tab(m, "search", view! { <Search size=15 /> }.into_any(), "Search")}
                 {filter_tab(m, "dates", view! { <CalendarDays size=15 /> }.into_any(), "Dates")}
@@ -125,7 +125,7 @@ pub(super) fn FilterPanel(m: AppModel, b: Board) -> AnyView {
             {move || active_filter_pills(m, names)}
             <div class="filter-panel-body">
             <section class="filter-section filter-search filter-group-search">
-                <h4>{"Text search".to_string()}</h4>
+                <h4><Search size=15 />"Text search"</h4>
                 <div class="filter-search-box">
                     <Search size=16 />
                     <input
@@ -149,7 +149,7 @@ pub(super) fn FilterPanel(m: AppModel, b: Board) -> AnyView {
                 </div>
             </section>
             <section class="filter-section filter-group-dates">
-                <h4>{"Due date".to_string()}</h4>
+                <h4><CalendarDays size=15 />"Due date"</h4>
                 <div class="chips">
                     {due_chip(m, DueMode::Any, "All")}
                     {due_chip(m, DueMode::Overdue, "Overdue")}
@@ -157,23 +157,23 @@ pub(super) fn FilterPanel(m: AppModel, b: Board) -> AnyView {
                 </div>
             </section>
             <section class="filter-section filter-group-organize">
-                <h4>{"Tags".to_string()}</h4>
+                <h4><Tags size=15 />"Tags"</h4>
                 {id_chips(m, FilterSection::Tag, tag_opts)}
             </section>
             <section class="filter-section filter-group-people">
-                <h4>{"Members".to_string()}</h4>
+                <h4><Users size=15 />"Members"</h4>
                 {id_chips(m, FilterSection::Member, member_opts)}
             </section>
             <section class="filter-section filter-group-organize">
-                <h4>{"Milestones".to_string()}</h4>
+                <h4><Milestone size=15 />"Milestones"</h4>
                 {id_chips(m, FilterSection::Milestone, milestone_opts)}
             </section>
             <section class="filter-section filter-group-organize">
-                <h4>{"Versions".to_string()}</h4>
+                <h4><Package size=15 />"Versions"</h4>
                 {version_chips(m, version_opts)}
             </section>
             <section class="filter-section filter-grouping filter-group-dates">
-                <h4>{"Group by date".to_string()}</h4>
+                <h4><ArrowDownWideNarrow size=15 />"Group by date"</h4>
                 <div class="filter-subrow">
                     <span class="filter-sublabel">"Presets"</span>
                     <div class="chips group-preset-chips">

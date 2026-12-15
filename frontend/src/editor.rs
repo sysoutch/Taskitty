@@ -5,9 +5,9 @@
 use leptos::prelude::*;
 use leptos_shadcn_ui::{Button, ButtonSize, ButtonVariant, Checkbox, Input};
 use lucide_leptos::{
-    Bold, Calendar, CalendarDays, ChartColumn, Check, ChevronRight, Code, Eye, EyeOff,
-    FileText, Italic, LayoutGrid, Link, List, ListOrdered, MessageSquare, Paperclip, Pencil, Plus, Repeat,
-    Save, Scissors, Send, Tag as TagIcon, Tags, Trash2, Underline, Users, X,
+    ArrowRightLeft, Bold, CalendarDays, ChartColumn, Check, ChevronRight, CirclePause, Code, Eye, EyeOff,
+    FileText, Italic, LayoutGrid, Link, List, ListChecks, ListOrdered, MessageSquare, Paperclip, Pencil, Plus,
+    Repeat, Rocket, Save, Scissors, Send, Tags, Trash2, Underline, Upload, Users, X,
 };
 use taskitty_model::{Attachment, Checklist, Member, Tag, Task};
 use wasm_bindgen::{closure::Closure, JsCast};
@@ -190,6 +190,10 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
     let location = m.board.get_untracked()
         .and_then(|board| board.lists.iter().find(|list| list.id == t.list_id).map(|list| format!("{} › {}", board.name, list.name)))
         .unwrap_or_else(|| "Task details".to_string());
+    // Shown on the "List" row, so moving starts from where the task is now.
+    let current_list = m.board.get_untracked()
+        .and_then(|board| board.lists.iter().find(|list| list.id == t.list_id).map(|list| list.name.clone()))
+        .unwrap_or_else(|| "Move to…".to_string());
     focus_editor_for_paste();
     view! {
         <div class="overlay" on:click=move |_| m.editing.set(None)>
@@ -202,55 +206,39 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                 let m2 = m.clone();
                 leptos::task::spawn_local(async move { paste_images_flow(m2, id, files).await });
             }>
+                // The sheet reads top to bottom as: what the task is (head), the
+                // work itself (main column), its properties (details column),
+                // and what to do with it (footer).
                 <header class="ed-head">
-                    <span class="ed-tile ico-violet" aria-hidden="true"><Pencil size=20 /></span>
-                    <div class="ed-head-text">
-                        <h3>"Edit task"</h3>
-                        <p>{location}</p>
-                    </div>
-                    <button class="icon-btn ed-close" title="Close" on:click=move |_| m.editing.set(None)><X size=16 /></button>
-                </header>
-
-                <div class="ed-field">
-                    <div class="ed-field-head">
-                        <label class="ed-label" for="ed-title">"Title"<span class="req">*</span></label>
+                    <div class="ed-head-bar">
+                        <span class="ed-crumb"><Pencil size=14 /><span class="ed-crumb-path">{location}</span><span class="ed-crumb-id">{format!("#{id}")}</span></span>
+                        <h3 class="sr-only">"Edit task"</h3>
                         <span class="meta-spacer"></span>
                         <span class="ed-count" class:over=move || m.edit_title.get().chars().count().gt(&255)>{move || format!("{}/255", m.edit_title.get().chars().count())}</span>
                         {preview_toggle(title_preview)}
+                        <button class="icon-btn ed-close" title="Close" aria-label="Close" on:click=move |_| m.editing.set(None)><X size=16 /></button>
                     </div>
+                    <label class="sr-only" for="ed-title">"Title"</label>
                     {move || if title_preview.get() {
                         let html = crate::markdown::render_rich_inline_named(&m.edit_title.get(), &crate::app::tk_names(&m));
                         view! { <div class="ed-title-preview" on:click=move |ev| open_editor_rich_link(&ev, m.clone()) inner_html=html></div> }.into_any()
                     } else {
                         view! { {crate::reference_picker::reference_textarea(m, m.edit_title, "ed-title", "task-title-input ed-title", "Task title", 1, Some(255))} }.into_any()
                     }}
-                </div>
+                </header>
 
-                <div class="ed-dates">
-                    <label class="field ed-date-field">
-                        <span>"Start date"</span>
-                        <span class="ed-date-wrap"><Calendar size=15 /><input type="datetime-local" aria-label="Start date" prop:value=move || m.edit_start.get() on:input=move |ev| m.edit_start.set(crate::app::event_target_value(&ev)) /></span>
-                    </label>
-                    <label class="field ed-date-field">
-                        <span>"Due date"</span>
-                        <span class="ed-date-wrap"><Calendar size=15 /><input type="datetime-local" aria-label="Due date" prop:value=move || m.edit_due.get() on:input=move |ev| m.edit_due.set(crate::app::event_target_value(&ev)) /></span>
-                    </label>
-                    <div class="ed-state-group" aria-label="Task state">
-                        <button type="button" class:active=move || m.edit_due.get().is_empty() title="Clear the due date (saved with this card)" on:click=move |_| m.edit_due.set(String::new())>{"No date"}</button>
-                        <button type="button" class:active=move || !m.edit_due.get().is_empty() title="Set the due date to now if empty (saved with this card)" on:click=move |_| { if m.edit_due.get().is_empty() { m.edit_due.set(now_local_input()); } }>{"Due"}</button>
-                        <button type="button" class:active=t.on_hold on:click=move |_| { let m2=m.clone(); leptos::task::spawn_local(async move { toggle_on_hold_flow(m2, id).await }); }>{"On hold"}</button>
-                        <button type="button" class:active=t.released on:click=move |_| { let m2=m.clone(); leptos::task::spawn_local(async move { toggle_released_flow(m2, id).await }); }>{"Released"}</button>
-                    </div>
-                </div>
-
+                <div class="ed-body">
+                    <div class="ed-main">
                 <section class="ed-card ed-desc">
                     <header class="ed-card-head">
-                        <span class="ed-ico ico-blue" aria-hidden="true"><FileText size=16 /></span>
+                        <span class="ed-ico" aria-hidden="true"><FileText size=18 /></span>
                         <h4>"Description"</h4>
                         <span class="meta-spacer"></span>
                         <span class="ed-count">{move || format!("{}/5000", m.edit_desc.get().chars().count())}</span>
                         {preview_toggle(desc_preview)}
                     </header>
+                    // Text and its formatting bar share one outlined box.
+                    <div class="ed-desc-box">
                     {move || if desc_preview.get() {
                         let html = crate::markdown::render_rich_named(&m.edit_desc.get(), &crate::app::tk_names(&m));
                         view! { <div class="field-preview ed-desc-preview" on:click=move |ev| open_editor_rich_link(&ev, m.clone()) inner_html=html></div> }.into_any()
@@ -260,131 +248,24 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                         }.into_any()
                     }}
                     <div class="ed-toolbar" class:previewing=move || desc_preview.get()>
-                        <button type="button" class="tb-fmt" title="Bold (**text**)" on:click=move |_| apply_markdown(m.clone(), MdKind::Bold)><Bold size=14 /></button>
-                        <button type="button" class="tb-fmt" title="Italic (*text*)" on:click=move |_| apply_markdown(m.clone(), MdKind::Italic)><Italic size=14 /></button>
-                        <button type="button" class="tb-fmt" title="Underline (__text__)" on:click=move |_| apply_markdown(m.clone(), MdKind::Underline)><Underline size=14 /></button>
+                        <button type="button" class="tb-fmt" title="Bold (**text**)" on:click=move |_| apply_markdown(m.clone(), MdKind::Bold)><Bold size=15 /></button>
+                        <button type="button" class="tb-fmt" title="Italic (*text*)" on:click=move |_| apply_markdown(m.clone(), MdKind::Italic)><Italic size=15 /></button>
+                        <button type="button" class="tb-fmt" title="Underline (__text__)" on:click=move |_| apply_markdown(m.clone(), MdKind::Underline)><Underline size=15 /></button>
                         <span class="tb-sep"></span>
-                        <button type="button" class="tb-fmt" title="Bulleted list" on:click=move |_| apply_markdown(m.clone(), MdKind::BulletList)><List size=14 /></button>
-                        <button type="button" class="tb-fmt" title="Numbered list" on:click=move |_| apply_markdown(m.clone(), MdKind::NumberedList)><ListOrdered size=14 /></button>
+                        <button type="button" class="tb-fmt" title="Bulleted list" on:click=move |_| apply_markdown(m.clone(), MdKind::BulletList)><List size=15 /></button>
+                        <button type="button" class="tb-fmt" title="Numbered list" on:click=move |_| apply_markdown(m.clone(), MdKind::NumberedList)><ListOrdered size=15 /></button>
                         <span class="tb-sep"></span>
-                        <button type="button" class="tb-fmt" title="Link ([text](url))" on:click=move |_| apply_markdown(m.clone(), MdKind::Link)><Link size=14 /></button>
-                        <button type="button" class="tb-fmt" title="Code (`code`)" on:click=move |_| apply_markdown(m.clone(), MdKind::Code)><Code size=14 /></button>
+                        <button type="button" class="tb-fmt" title="Link ([text](url))" on:click=move |_| apply_markdown(m.clone(), MdKind::Link)><Link size=15 /></button>
+                        <button type="button" class="tb-fmt" title="Code (`code`)" on:click=move |_| apply_markdown(m.clone(), MdKind::Code)><Code size=15 /></button>
                         <span class="meta-spacer"></span>
                         <button type="button" class="tb-help" title="Markdown help" class:active=move || desc_help.get() on:click=move |_| desc_help.update(|v| *v = !*v)>{"?"}</button>
                     </div>
+                    </div>
                     {move || if desc_help.get() { view! { <p class="ed-help-note">"Markdown supported: **bold**, *italic*, __underline__, - bulleted lists, 1. numbered lists, [text](url) links and `code`."</p> }.into_any() } else { view! {}.into_any() }}
                 </section>
-
-                <div class="ed-grid">
-                    <div class="ed-col ed-col-left">
                         <section class="ed-card">
                             <header class="ed-card-head">
-                                <span class="ed-ico ico-violet" aria-hidden="true"><CalendarDays size=16 /></span>
-                                <div><h4>"Schedule & recurrence"</h4><p>"When should this task happen?"</p></div>
-                            </header>
-                            <button type="button" class="ed-row" on:click=move |_| recurrence_open.update(|v| *v = !*v)>
-                                <span class="ed-ico-sm ico-violet" aria-hidden="true"><Repeat size=14 /></span>
-                                <span class="ed-row-label">"Recurrence"</span>
-                                <span class="ed-row-value">{recurrence_summary(&t)}</span>
-                                <ChevronRight size=14 class:open=move || recurrence_open.get() />
-                            </button>
-                            {move || if recurrence_open.get() {
-                                view! {
-                                    <div class="ed-recurrence-body">
-                                        <label class="field check ed-repeat-toggle">
-                                            <span>"Repeat this card"</span>
-                                            <Checkbox checked=repeat_enabled on_change=Callback::new(move |_| repeat_enabled.update(|enabled| *enabled = !*enabled)) />
-                                        </label>
-                                        {move || if repeat_enabled.get() {
-                                            view! {
-                                                <div class="recurrence-grid">
-                                                    <label class="field"><span>"Every"</span><Input input_type="number" value=repeat_interval on_change=Callback::new(move |v: String| repeat_interval.set(v)) /></label>
-                                                    <label class="field"><span>"Unit"</span><select prop:value=move || repeat_unit.get() on:change=move |ev| repeat_unit.set(crate::app::event_target_value(&ev))><option value="day">"Days"</option><option value="week">"Weeks"</option><option value="month">"Months"</option><option value="year">"Years"</option></select></label>
-                                                    <label class="field"><span>"Weekday (0-6)"</span><Input input_type="number" value=repeat_day_of_week on_change=Callback::new(move |v: String| repeat_day_of_week.set(v)) /></label>
-                                                    <label class="field"><span>"Month ordinal"</span><Input input_type="number" value=repeat_ordinal_in_month on_change=Callback::new(move |v: String| repeat_ordinal_in_month.set(v)) /></label>
-                                                    <label class="field"><span>"Month (1-12)"</span><Input input_type="number" value=repeat_month_of_year on_change=Callback::new(move |v: String| repeat_month_of_year.set(v)) /></label>
-                                                    <label class="field"><span>"Ends"</span><input type="datetime-local" aria-label="Recurrence end date" prop:value=move || repeat_end.get() on:input=move |ev| repeat_end.set(crate::app::event_target_value(&ev)) /></label>
-                                                </div>
-                                                <p class="muted small">"The schedule is saved with this card. Completing it does not create a new card automatically."</p>
-                                            }.into_any()
-                                        } else { view! { <p class="muted small">"Enable a daily, weekly, monthly, or yearly schedule."</p> }.into_any() }}
-                                    </div>
-                                }.into_any()
-                            } else { view! {}.into_any() }}
-                        </section>
-
-                        <section class="ed-card">
-                            <header class="ed-card-head">
-                                <span class="ed-ico ico-blue" aria-hidden="true"><Users size=16 /></span>
-                                <div><h4>"Members"</h4><p>"People working on this task."</p></div>
-                            </header>
-                            <div class="ed-members-strip">
-                                {assignees.iter().take(4).map(|(name, avatar)| {
-                                    let initial = name.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
-                                    match avatar {
-                                        Some(url) => view! { <span class="ed-avatar" title={name.clone()}><img src=url alt="" /></span> }.into_any(),
-                                        None => view! { <span class="ed-avatar ed-avatar-initial" title={name.clone()} aria-hidden="true">{initial}</span> }.into_any(),
-                                    }
-                                }).collect::<Vec<_>>()}
-                                {move || if assignees.len() > 4 { view! { <span class="ed-avatar ed-avatar-more">{format!("+{}", assignees.len() - 4)}</span> }.into_any() } else { view! {}.into_any() }}
-                                <button type="button" class="ed-add-avatar" title="Manage members" on:click=move |_| members_open.update(|v| *v = !*v)><Plus size=14 /></button>
-                                <span class="meta-spacer"></span>
-                                <span class="muted small">{format!("{} assigned", t.members.len())}</span>
-                            </div>
-                            {move || if members_open.get() { view! { {member_section(m, &t_members)} }.into_any() } else { view! {}.into_any() }}
-                        </section>
-
-                        <section class="ed-card">
-                            <header class="ed-card-head">
-                                <span class="ed-ico ico-violet" aria-hidden="true"><MessageSquare size=16 /></span>
-                                <div><h4>"Activity"</h4><p>"Comments and history."</p></div>
-                            </header>
-                            {if let Some(note_text) = &done_note_text { view! { <p class="done-note-preview"><span class="done-note-badge">{"Completion note"}</span><span>{note_text.clone()}</span></p> }.into_any() } else { view! {}.into_any() }}
-                            {if let Some(comment) = &latest_comment {
-                                let author = comment.author_name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or("You").to_string();
-                                let initial = author.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
-                                // The preview renders as Markdown with clickable #tk: references (task 220); CSS clamps it to two lines.
-                                let preview_html = crate::markdown::render_rich_named(&comment.message, &crate::app::tk_names(&m));
-                                view! {
-                                    <div class="ed-comment-preview">
-                                        <span class="ed-avatar ed-avatar-initial" aria-hidden="true">{initial}</span>
-                                        <div class="ed-comment-body" on:click=move |ev| open_editor_rich_link(&ev, m.clone())><strong>{author.clone()}</strong>{" • "}{relative_time(&comment.added_datetime)}<div class="ed-comment-text" inner_html=preview_html></div></div>
-                                    </div>
-                                }.into_any()
-                            } else { view! {}.into_any() }}
-                            <button class="btn ed-btn-wide" type="button" on:click=move |_| { let m2=m; leptos::task::spawn_local(async move { crate::app::ensure_detail(m2, id).await; }); m.comments_task_id.set(Some(id)); m.comments_pinned.set(false); }>{if t.comments.is_empty() { "Start discussion" } else { "Open comments" }}</button>
-                        </section>
-                        {links::links_card(m, id)}
-                    </div>
-
-                    <div class="ed-col ed-col-right">
-                        <section class="ed-card">
-                            <header class="ed-card-head">
-                                <span class="ed-ico ico-blue" aria-hidden="true"><Tags size=16 /></span>
-                                <div><h4>"Tags & estimates"</h4><p>"Organize and estimate effort."</p></div>
-                            </header>
-                            <div class="ed-row ed-row-static">
-                                <span class="ed-ico-sm ico-blue" aria-hidden="true"><TagIcon size=14 /></span>
-                                <span class="ed-row-label">"Tags"</span>
-                                {tag_chips(m, id, &t.tags)}
-                                <button type="button" class="chip ed-add-tag" title="Manage tags" on:click=move |_| tags_open.update(|v| *v = !*v)><Plus size=12 /></button>
-                                <span class="meta-spacer"></span>
-                                <span class="muted small">{format!("{} assigned", t.tags.len())}</span>
-                            </div>
-                            {move || if tags_open.get() { view! { {tag_section(m, &t_tags)} }.into_any() } else { view! {}.into_any() }}
-                            <button type="button" class="ed-row" on:click=move |_| estimate_open.update(|v| *v = !*v)>
-                                <span class="ed-ico-sm ico-blue" aria-hidden="true"><ChartColumn size=14 /></span>
-                                <span class="ed-row-label">"Estimate"</span>
-                                <span class="ed-row-value">{estimate_summary(&t.tags)}</span>
-                                <ChevronRight size=14 class:open=move || estimate_open.get() />
-                            </button>
-                            {move || if estimate_open.get() { view! { <div class="ed-estimate-body">{est_tags.iter().map(|tag| tag_row(m, id, tag.clone())).collect::<Vec<_>>()}</div> }.into_any() } else { view! {}.into_any() }}
-                        </section>
-                        {milestones::milestones_card(m, &t_milestones)}
-
-                        <section class="ed-card">
-                            <header class="ed-card-head">
-                                <span class="ed-ico ico-blue" aria-hidden="true"><List size=16 /></span>
+                                <span class="ed-ico" aria-hidden="true"><ListChecks size=18 /></span>
                                 <div><h4>"Checklists"</h4><p>"Break this task into steps."</p></div>
                             </header>
                             // Re-read from the live board graph (see `fresh_checklists`).
@@ -427,14 +308,13 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                                             leptos::task::spawn_local(async move { add_checklist_flow(m2, id, name).await });
                                         }
                                     })
-                                >+
-                                </Button>
+                                ><Plus size=14 />"Add checklist"</Button>
                             </div>
                         </section>
 
-                        <section class="ed-card" class:hidden=move || !fresh_checklists(m, t.list_id, id).is_some_and(|cs| cs.iter().any(|c| !c.todos.is_empty()))>
+                        <section class="ed-card ed-split" class:hidden=move || !fresh_checklists(m, t.list_id, id).is_some_and(|cs| cs.iter().any(|c| !c.todos.is_empty()))>
                             <header class="ed-card-head">
-                                <span class="ed-ico ico-blue" aria-hidden="true"><Scissors size=16 /></span>
+                                <span class="ed-ico" aria-hidden="true"><Scissors size=18 /></span>
                                 <div><h4>"Split"</h4><p>"Turn checklist items into separate cards."</p></div>
                             </header>
                             // Re-read from the live board graph (see `fresh_checklists`).
@@ -485,22 +365,182 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                             }}
                         </section>
 
-                        // Scripts run on this computer only, so the card is desktop-only.
-                        {if crate::ipc::is_tauri() { scripts_card(m, id) } else { view! {}.into_any() }}
+                        <section class="ed-card">
+                            <header class="ed-card-head">
+                                <span class="ed-ico" aria-hidden="true"><MessageSquare size=18 /></span>
+                                <div><h4>"Activity"</h4><p>"Comments and history."</p></div>
+                            </header>
+                            {if let Some(note_text) = &done_note_text { view! { <p class="done-note-preview"><span class="done-note-badge">{"Completion note"}</span><span>{note_text.clone()}</span></p> }.into_any() } else { view! {}.into_any() }}
+                            // The completion note is a comment too; when it is the latest one, showing it twice says nothing new.
+                            {if let Some(comment) = latest_comment.as_ref().filter(|comment| done_note_text.as_deref() != Some(comment.message.as_str())) {
+                                let author = comment.author_name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or("You").to_string();
+                                let initial = author.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
+                                // The preview renders as Markdown with clickable #tk: references (task 220); CSS clamps it to two lines.
+                                let preview_html = crate::markdown::render_rich_named(&comment.message, &crate::app::tk_names(&m));
+                                view! {
+                                    <div class="ed-comment-preview">
+                                        <span class="ed-avatar ed-avatar-initial" aria-hidden="true">{initial}</span>
+                                        <div class="ed-comment-body" on:click=move |ev| open_editor_rich_link(&ev, m.clone())><strong>{author.clone()}</strong>{" • "}{relative_time(&comment.added_datetime)}<div class="ed-comment-text" inner_html=preview_html></div></div>
+                                    </div>
+                                }.into_any()
+                            } else { view! {}.into_any() }}
+                            <button class="btn ed-btn-wide" type="button" on:click=move |_| { let m2=m; leptos::task::spawn_local(async move { crate::app::ensure_detail(m2, id).await; }); m.comments_task_id.set(Some(id)); m.comments_pinned.set(false); }><MessageSquare size=14 />{if t.comments.is_empty() { "Start discussion".to_string() } else { format!("Open comments ({})", t.comments.len()) }}</button>
+                        </section>
 
                         <section class="ed-card">
                             <header class="ed-card-head">
-                                <span class="ed-ico ico-blue" aria-hidden="true"><LayoutGrid size=16 /></span>
-                                <div><h4>"Move or visibility"</h4><p>"Board controls."</p></div>
+                                <span class="ed-ico" aria-hidden="true"><Paperclip size=18 /></span>
+                                <div><h4>"Attachments"</h4><p>"Files and cover image."</p></div>
+                            </header>
+                            {move || {
+                                if !attachments_loaded.get() {
+                                    view! { <p class="muted small">"Loading files…"</p> }.into_any()
+                                } else if attachments.get().is_empty() {
+                                    view! { <p class="muted small">{ "No files attached yet.".to_string() }</p> }.into_any()
+                                } else {
+                                    let items = attachments.get();
+                                    items.iter().map(|a| attachment_view(m, a, id, cover_attachment_id)).collect::<Vec<_>>().into_any()
+                                }
+                            }}
+                            // A label styled as a button opens the native file picker.
+                            <label class="att-add">
+                                <Upload size=14 />{ "Add a file".to_string() }
+                                <input
+                                    type="file"
+                                    style="display:none"
+                                    on:change=move |ev| {
+                                        let Some(target) = ev.target() else { return };
+                                        let Some(input) = target.dyn_ref::<web_sys::HtmlInputElement>() else { return };
+                                        if let Some(file) = input.files().and_then(|f| f.item(0)) {
+                                            let m2 = m;
+                                            leptos::task::spawn_local(async move { upload_picked_file(m2, id, file).await });
+                                        }
+                                        // Allow picking the same file twice in a row.
+                                        let _ = input.set_value("");
+                                    }
+                                />
+                            </label>
+                        </section>
+
+                        {links::links_card(m, id)}
+
+                        // Scripts run on this computer only, so the card is desktop-only.
+                        {if crate::ipc::is_tauri() { scripts_card(m, id) } else { view! {}.into_any() }}
+                    </div>
+
+                    <aside class="ed-side" aria-label="Task details">
+                        <section class="ed-card ed-when">
+                            <header class="ed-card-head">
+                                <span class="ed-ico" aria-hidden="true"><CalendarDays size=16 /></span>
+                                <h4>"Status and dates"</h4>
+                            </header>
+                            <div class="ed-state-group" role="group" aria-label="Task state">
+                                <button type="button" class:active=t.on_hold aria-pressed=t.on_hold.to_string() on:click=move |_| { let m2=m.clone(); leptos::task::spawn_local(async move { toggle_on_hold_flow(m2, id).await }); }><CirclePause size=14 />{"On hold"}</button>
+                                <button type="button" class:active=t.released aria-pressed=t.released.to_string() on:click=move |_| { let m2=m.clone(); leptos::task::spawn_local(async move { toggle_released_flow(m2, id).await }); }><Rocket size=14 />{"Released"}</button>
+                            </div>
+                            <label class="ed-date-field">
+                                <span>"Start"</span>
+                                <input type="datetime-local" aria-label="Start date" prop:value=move || m.edit_start.get() on:input=move |ev| m.edit_start.set(crate::app::event_target_value(&ev)) />
+                            </label>
+                            <label class="ed-date-field">
+                                <span>"Due"</span>
+                                <input type="datetime-local" aria-label="Due date" prop:value=move || m.edit_due.get() on:input=move |ev| m.edit_due.set(crate::app::event_target_value(&ev)) />
+                            </label>
+                            // Quick ways to fill or empty the due date; both are saved with the card.
+                            <div class="ed-date-quick" role="group" aria-label="Due date shortcuts">
+                                <button type="button" class:active=move || m.edit_due.get().is_empty() title="Clear the due date (saved with this card)" on:click=move |_| m.edit_due.set(String::new())>{"No date"}</button>
+                                <button type="button" class:active=move || !m.edit_due.get().is_empty() title="Set the due date to now if empty (saved with this card)" on:click=move |_| { if m.edit_due.get().is_empty() { m.edit_due.set(now_local_input()); } }>{"Due"}</button>
+                            </div>
+                            <button type="button" class="ed-row" on:click=move |_| recurrence_open.update(|v| *v = !*v)>
+                                <span class="ed-ico-sm" aria-hidden="true"><Repeat size=14 /></span>
+                                <span class="ed-row-label">"Repeat"</span>
+                                <span class="ed-row-value">{recurrence_summary(&t)}</span>
+                                <ChevronRight size=14 class:open=move || recurrence_open.get() />
+                            </button>
+                            {move || if recurrence_open.get() {
+                                view! {
+                                    <div class="ed-recurrence-body">
+                                        <label class="field check ed-repeat-toggle">
+                                            <span>"Repeat this card"</span>
+                                            <Checkbox checked=repeat_enabled on_change=Callback::new(move |_| repeat_enabled.update(|enabled| *enabled = !*enabled)) />
+                                        </label>
+                                        {move || if repeat_enabled.get() {
+                                            view! {
+                                                <div class="recurrence-grid">
+                                                    <label class="field"><span>"Every"</span><Input input_type="number" value=repeat_interval on_change=Callback::new(move |v: String| repeat_interval.set(v)) /></label>
+                                                    <label class="field"><span>"Unit"</span><select prop:value=move || repeat_unit.get() on:change=move |ev| repeat_unit.set(crate::app::event_target_value(&ev))><option value="day">"Days"</option><option value="week">"Weeks"</option><option value="month">"Months"</option><option value="year">"Years"</option></select></label>
+                                                    <label class="field"><span>"Weekday (0-6)"</span><Input input_type="number" value=repeat_day_of_week on_change=Callback::new(move |v: String| repeat_day_of_week.set(v)) /></label>
+                                                    <label class="field"><span>"Month ordinal"</span><Input input_type="number" value=repeat_ordinal_in_month on_change=Callback::new(move |v: String| repeat_ordinal_in_month.set(v)) /></label>
+                                                    <label class="field"><span>"Month (1-12)"</span><Input input_type="number" value=repeat_month_of_year on_change=Callback::new(move |v: String| repeat_month_of_year.set(v)) /></label>
+                                                    <label class="field"><span>"Ends"</span><input type="datetime-local" aria-label="Recurrence end date" prop:value=move || repeat_end.get() on:input=move |ev| repeat_end.set(crate::app::event_target_value(&ev)) /></label>
+                                                </div>
+                                                <p class="muted small">"The schedule is saved with this card. Completing it does not create a new card automatically."</p>
+                                            }.into_any()
+                                        } else { view! { <p class="muted small">"Enable a daily, weekly, monthly, or yearly schedule."</p> }.into_any() }}
+                                    </div>
+                                }.into_any()
+                            } else { view! {}.into_any() }}
+                        </section>
+
+                        <section class="ed-card ed-people">
+                            <header class="ed-card-head">
+                                <span class="ed-ico" aria-hidden="true"><Users size=16 /></span>
+                                <h4>"Members"</h4>
+                                <span class="meta-spacer"></span>
+                                <span class="ed-tally">{format!("{} assigned", t.members.len())}</span>
+                            </header>
+                            <div class="ed-members-strip">
+                                {assignees.iter().take(4).map(|(name, avatar)| {
+                                    let initial = name.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
+                                    match avatar {
+                                        Some(url) => view! { <span class="ed-avatar" title={name.clone()}><img src=url alt="" /></span> }.into_any(),
+                                        None => view! { <span class="ed-avatar ed-avatar-initial" title={name.clone()} aria-hidden="true">{initial}</span> }.into_any(),
+                                    }
+                                }).collect::<Vec<_>>()}
+                                {move || if assignees.len() > 4 { view! { <span class="ed-avatar ed-avatar-more">{format!("+{}", assignees.len() - 4)}</span> }.into_any() } else { view! {}.into_any() }}
+                                {(t.members.is_empty()).then(|| view! { <span class="muted small">"Nobody yet"</span> })}
+                                <span class="meta-spacer"></span>
+                                <button type="button" class="ed-mini-btn" title="Manage members" aria-expanded=move || members_open.get().to_string() on:click=move |_| members_open.update(|v| *v = !*v)><Plus size=13 />"Assign"</button>
+                            </div>
+                            {move || if members_open.get() { view! { {member_section(m, &t_members)} }.into_any() } else { view! {}.into_any() }}
+                        </section>
+
+                        <section class="ed-card ed-tags">
+                            <header class="ed-card-head">
+                                <span class="ed-ico" aria-hidden="true"><Tags size=16 /></span>
+                                <h4>"Tags and estimate"</h4>
+                                <span class="meta-spacer"></span>
+                                <span class="ed-tally">{format!("{} assigned", t.tags.len())}</span>
+                            </header>
+                            <div class="ed-tag-strip">
+                                {tag_chips(m, id, &t.tags)}
+                                <button type="button" class="ed-mini-btn ed-add-tag" title="Manage tags" aria-expanded=move || tags_open.get().to_string() on:click=move |_| tags_open.update(|v| *v = !*v)><Plus size=13 />"Tag"</button>
+                            </div>
+                            {move || if tags_open.get() { view! { {tag_section(m, &t_tags)} }.into_any() } else { view! {}.into_any() }}
+                            <button type="button" class="ed-row" on:click=move |_| estimate_open.update(|v| *v = !*v)>
+                                <span class="ed-ico-sm" aria-hidden="true"><ChartColumn size=14 /></span>
+                                <span class="ed-row-label">"Estimate"</span>
+                                <span class="ed-row-value">{estimate_summary(&t.tags)}</span>
+                                <ChevronRight size=14 class:open=move || estimate_open.get() />
+                            </button>
+                            {move || if estimate_open.get() { view! { <div class="ed-estimate-body">{est_tags.iter().map(|tag| tag_row(m, id, tag.clone())).collect::<Vec<_>>()}</div> }.into_any() } else { view! {}.into_any() }}
+                        </section>
+
+                        {milestones::milestones_card(m, &t_milestones)}
+
+                        <section class="ed-card ed-board">
+                            <header class="ed-card-head">
+                                <span class="ed-ico" aria-hidden="true"><LayoutGrid size=16 /></span>
+                                <h4>"On the board"</h4>
                             </header>
                             { if other_lists.is_empty() {
                                 view! {}.into_any()
                             } else {
                                 view! {
                                     <button type="button" class="ed-row" on:click=move |_| board_move_open.update(|v| *v = !*v)>
-                                        <span class="ed-ico-sm ico-blue" aria-hidden="true"><LayoutGrid size=14 /></span>
-                                        <span class="ed-row-label">"Board"</span>
-                                        <span class="ed-row-value muted">"Move to…"</span>
+                                        <span class="ed-ico-sm" aria-hidden="true"><ArrowRightLeft size=14 /></span>
+                                        <span class="ed-row-label">"List"</span>
+                                        <span class="ed-row-value">{current_list.clone()}</span>
                                         <ChevronRight size=14 class:open=move || board_move_open.get() />
                                     </button>
                                 }.into_any()
@@ -508,7 +548,7 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                             {move || if board_move_open.get() {
                                 view! {
                                     <div class="ed-move-body">
-                                        <span class="muted small">"Move to:"</span>
+                                        <span class="muted small">"Move this task to"</span>
                                         { other_lists.iter().map(|l| {
                                             let name = l.name.clone();
                                             let list_id = l.id;
@@ -520,14 +560,14 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                                                         let m2 = m.clone();
                                                         leptos::task::spawn_local(async move { move_task_flow(m2, t.id, list_id).await });
                                                     })
-                                                >{ format!("\u{2192} {name}") }</Button>
+                                                >{name}</Button>
                                             }
                                         }).collect::<Vec<_>>()}
                                     </div>
                                 }.into_any()
                             } else { view! {}.into_any() }}
                             <button type="button" class="ed-row" on:click=move |_| visibility_open.update(|v| *v = !*v)>
-                                <span class="ed-ico-sm ico-blue" aria-hidden="true">{if is_hidden { view! { <EyeOff size=14 /> }.into_any() } else { view! { <Eye size=14 /> }.into_any() }}</span>
+                                <span class="ed-ico-sm" aria-hidden="true">{if is_hidden { view! { <EyeOff size=14 /> }.into_any() } else { view! { <Eye size=14 /> }.into_any() }}</span>
                                 <span class="ed-row-label">{"Visibility"}</span>
                                 <span class="ed-row-value muted">{if is_hidden { "Hidden from board" } else { "Visible on board" }}</span>
                                 <ChevronRight size=14 class:open=move || visibility_open.get() />
@@ -546,75 +586,43 @@ fn editor_view(m: AppModel, t: Task) -> AnyView {
                                 }.into_any()
                             } else { view! {}.into_any() }}
                         </section>
-
-                        <section class="ed-card">
-                            <header class="ed-card-head">
-                                <span class="ed-ico ico-blue" aria-hidden="true"><Paperclip size=16 /></span>
-                                <div><h4>"Attachments"</h4><p>"Files and cover image."</p></div>
-                            </header>
-                            {move || {
-                                if !attachments_loaded.get() {
-                                    view! { <p class="muted small">"Loading files…"</p> }.into_any()
-                                } else if attachments.get().is_empty() {
-                                    view! { <p class="muted small">{ "No files attached yet.".to_string() }</p> }.into_any()
-                                } else {
-                                    let items = attachments.get();
-                                    items.iter().map(|a| attachment_view(m, a, id, cover_attachment_id)).collect::<Vec<_>>().into_any()
-                                }
-                            }}
-                            // A label styled as a button opens the native file picker.
-                            <label class="att-add">
-                                { "+ Add a file".to_string() }
-                                <input
-                                    type="file"
-                                    style="display:none"
-                                    on:change=move |ev| {
-                                        let Some(target) = ev.target() else { return };
-                                        let Some(input) = target.dyn_ref::<web_sys::HtmlInputElement>() else { return };
-                                        if let Some(file) = input.files().and_then(|f| f.item(0)) {
-                                            let m2 = m;
-                                            leptos::task::spawn_local(async move { upload_picked_file(m2, id, file).await });
-                                        }
-                                        // Allow picking the same file twice in a row.
-                                        let _ = input.set_value("");
-                                    }
-                                />
-                            </label>
-                        </section>
-                    </div>
+                    </aside>
                 </div>
 
                 <footer class="ed-footer">
-                    <button type="button" class="btn ed-btn-ghost" on:click=move |_| m.editing.set(None)>{"Cancel"}</button>
                     <button
                         type="button"
                         class="btn ed-btn-danger"
+                        title="Delete task"
                         on:click=move |_| {
                             if confirm_task_deletion(is_recurring) {
                                 let m2 = m.clone();
                                 leptos::task::spawn_local(async move { delete_task_flow(m2, id).await });
                             }
                         }
-                    ><Trash2 size=14 />{"Delete task"}</button>
+                    ><Trash2 size=14 /><span class="ed-btn-label">{"Delete task"}</span></button>
                     <button
                         type="button"
                         class="btn ed-btn-ghost"
+                        title=if is_hidden { "Show task on the board" } else { "Hide task from the board" }
                         on:click=move |_| {
                             let m2 = m.clone();
                             leptos::task::spawn_local(async move { toggle_visibility_flow(m2, id, is_hidden).await });
                         }
-                    >{if is_hidden { "Show task" } else { "Hide task" }}</button>
+                    >{if is_hidden { view! { <Eye size=14 /><span class="ed-btn-label">"Show task"</span> }.into_any() } else { view! { <EyeOff size=14 /><span class="ed-btn-label">"Hide task"</span> }.into_any() }}</button>
                     <button
                         type="button"
                         class="btn ed-btn-llm"
+                        title="Tell the LLM to work on this"
                         on:click=move |_| {
                             let mut task = llm_task.clone();
                             task.name = m.edit_title.get_untracked();
                             task.description = Some(m.edit_desc.get_untracked());
                             crate::automation::open_llm_prompt(m, task);
                         }
-                    ><Send size=14 />{"Tell the LLM to work on this"}</button>
+                    ><Send size=14 /><span class="ed-btn-label">{"Tell the LLM to work on this"}</span></button>
                     <span class="meta-spacer"></span>
+                    <button type="button" class="btn ed-btn-ghost" on:click=move |_| m.editing.set(None)>{"Cancel"}</button>
                     <button
                         type="button"
                         class="btn ed-btn-primary"

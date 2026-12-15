@@ -4,7 +4,7 @@
 use crate::app::{event_target_value, set_status, AppModel};
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 use leptos::prelude::*;
-use lucide_leptos::{ChevronDown, Download, Eye, FileCode, FileText, Map as MapIcon, Pencil, RefreshCw, ScrollText, TrendingUp, X};
+use lucide_leptos::{LoaderCircle, ChevronDown, Download, Eye, FileCode, FileText, Map as MapIcon, Pencil, RefreshCw, ScrollText, TrendingUp, X};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use taskitty_model::ReportTask;
@@ -1017,7 +1017,15 @@ pub fn ReportArea(m: AppModel) -> impl IntoView {
                 {crate::header_tools::menu_item(view! { <RefreshCw size=16 /> }.into_any(), "Refresh", "Reload report data", "tb-ovf-item", None, move |_| { let copy = m; leptos::task::spawn_local(async move { load(copy, set_rows, set_loaded).await }); })}
             }.into_any(), false)}
         </div></header>
-        {move || { let now = rows.get(); if !loaded.get() && now.is_empty() { return view! { <p class="muted">"Loading report..."</p> }.into_any(); } let active_filter = filter.get(); let shown = active_filter.visible(&now); let total = shown.len(); let done = shown.iter().filter(|t| t.done).count(); let released = shown.iter().filter(|t| t.released).count(); let pct = if total == 0 { 0. } else { (done as f64 / total as f64 * 100.).round() }; let report_kind = kind.get(); let generated_text = generated.get(); let roadmap_controls = if report_kind == ReportKind::Roadmap && !source.get() { RoadmapControls(roadmap_date, roadmap_lane_period, roadmap_task_period, roadmap_order) } else { view! {}.into_any() }; if source.get() { view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone(), filters_open)}<section class="rep-document"><textarea class="rep-editor" prop:value=move || draft.get() on:input=move |ev| draft.set(event_target_value(&ev))></textarea></section></> }.into_any() } else { let preview = match report_kind { ReportKind::Roadmap => RoadmapView(&m, active_filter, now.clone(), roadmap_date.get(), roadmap_lane_period.get(), roadmap_task_period.get(), roadmap_order.get()), ReportKind::Progress => ProgressDoc(&m, now.clone(), active_filter), ReportKind::Changelog => MarkdownPreview(generated_text) }; view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone(), filters_open)}{roadmap_controls}<section class="rep-document roadmap-document">{preview}</section></> }.into_any() } }}
+        {move || { let now = rows.get(); if !loaded.get() && now.is_empty() { return view! {
+                // A sheet-shaped placeholder where the report will appear, so the page does not jump when it arrives.
+                <div class="rep-loading" role="status" aria-live="polite">
+                    <span class="rep-loading-mark" aria-hidden="true"><LoaderCircle size=22 /></span>
+                    <strong>"Building your report…"</strong>
+                    <p>"Reading every task in this workspace."</p>
+                    <div class="rep-loading-lines" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+                </div>
+            }.into_any(); } let active_filter = filter.get(); let shown = active_filter.visible(&now); let total = shown.len(); let done = shown.iter().filter(|t| t.done).count(); let released = shown.iter().filter(|t| t.released).count(); let pct = if total == 0 { 0. } else { (done as f64 / total as f64 * 100.).round() }; let report_kind = kind.get(); let generated_text = generated.get(); let roadmap_controls = if report_kind == ReportKind::Roadmap && !source.get() { RoadmapControls(roadmap_date, roadmap_lane_period, roadmap_task_period, roadmap_order) } else { view! {}.into_any() }; if source.get() { view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone(), filters_open)}<section class="rep-document"><textarea class="rep-editor" prop:value=move || draft.get() on:input=move |ev| draft.set(event_target_value(&ev))></textarea></section></> }.into_any() } else { let preview = match report_kind { ReportKind::Roadmap => RoadmapView(&m, active_filter, now.clone(), roadmap_date.get(), roadmap_lane_period.get(), roadmap_task_period.get(), roadmap_order.get()), ReportKind::Progress => ProgressDoc(&m, now.clone(), active_filter), ReportKind::Changelog => MarkdownPreview(generated_text) }; view! { <>{ReportSummary(total, done, released, pct)}{ReportFilters(filter, now.clone(), filters_open)}{roadmap_controls}<section class="rep-document roadmap-document">{preview}</section></> }.into_any() } }}
     </main> }
 }
 fn RoadmapControls(

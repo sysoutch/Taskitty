@@ -143,8 +143,11 @@ pub(super) fn tag_chips(m: AppModel, card_id: i64, tags: &[Tag]) -> AnyView {
     let chips = tags.iter().map(|tag| {
         let tag_id = tag.id;
         let name = tag.name.clone();
+        // Same colour dot as the board filter's tag chips, so a tag looks the same everywhere.
+        let style = tag.color.as_deref().filter(|c| !c.is_empty()).map(|c| format!("--chip-color:{c}"));
+        let has_color = style.is_some();
         view! {
-            <button class="chip" type="button" title="Remove tag from this card" on:click=move |_| { let m2=m; leptos::task::spawn_local(async move { remove_tag_flow(m2, card_id, tag_id).await }); }>{name}<span class="chip-x" aria-hidden="true">{"×"}</span></button>
+            <button class="chip ed-tag-chip" type="button" style=style title="Remove tag from this card" on:click=move |_| { let m2=m; leptos::task::spawn_local(async move { remove_tag_flow(m2, card_id, tag_id).await }); }>{has_color.then(|| view! { <span class="chip-dot" aria-hidden="true"></span> })}{name}<span class="chip-x" aria-hidden="true">{"×"}</span></button>
         }
     }).collect::<Vec<_>>();
     view! { <span class="ed-chips">{chips}</span> }.into_any()
@@ -232,48 +235,102 @@ pub(super) fn apply_markdown(m: AppModel, kind: MdKind) {
     el.focus();
 }
 
+/// Days between 1970-01-01 and a civil date (proleptic Gregorian; Howard
+/// Hinnant's `days_from_civil`). Kept here because `SystemTime` and chrono's
+/// clock are unavailable on wasm32-unknown-unknown.
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    // The count runs on years that start in March, so leap days fall at the end.
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let year_of_era = y - era * 400;
+    let month_from_march = (month as i64 + 9) % 12;
+    let day_of_year = (153 * month_from_march + 2) / 5 + day as i64 - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// Unix seconds of a timestamp given as epoch seconds or as ISO-8601 UTC
+/// ("2025-01-02T03:04:05Z", with or without fractional seconds).
+fn timestamp_seconds(value: &str) -> Option<i64> {
+    if let Ok(seconds) = value.parse::<i64>() {
+        return Some(seconds);
+    }
+    let digits: String = value.chars().filter(|c| c.is_ascii_digit()).take(14).collect();
+    if digits.len() != 14 {
+        return None;
+    }
+    let year = digits.get(0..4)?.parse::<i64>().ok()?;
+    let month = digits.get(4..6)?.parse::<u32>().ok()?;
+    let day = digits.get(6..8)?.parse::<u32>().ok()?;
+    let hour = digits.get(8..10)?.parse::<i64>().ok()?;
+    let minute = digits.get(10..12)?.parse::<i64>().ok()?;
+    let second = digits.get(12..14)?.parse::<i64>().ok()?;
+    Some(days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+/// "x ago" wording for a gap in seconds, in the largest unit that fits.
+fn ago_label(gap_seconds: i64) -> String {
+    const MINUTE: i64 = 60;
+    const HOUR: i64 = 60 * MINUTE;
+    const DAY: i64 = 24 * HOUR;
+    const WEEK: i64 = 7 * DAY;
+    const MONTH: i64 = 30 * DAY;
+    const YEAR: i64 = 365 * DAY;
+    match gap_seconds {
+        gap if gap < MINUTE => "just now".to_string(),
+        gap if gap < HOUR => format!("{}m ago", gap / MINUTE),
+        gap if gap < DAY => format!("{}h ago", gap / HOUR),
+        gap if gap < 2 * WEEK => format!("{}d ago", gap / DAY),
+        gap if gap < 2 * MONTH => format!("{}w ago", gap / WEEK),
+        gap if gap < YEAR => format!("{}mo ago", gap / MONTH),
+        gap => format!("{}y ago", gap / YEAR),
+    }
+}
+
 /// Relative "x ago" label for the Activity card's latest comment (also used by the profile Mentions tab).
 pub(crate) fn relative_time(iso_utc: &str) -> String {
-    let seconds = iso_utc.parse::<i64>().ok().or_else(|| {
-        // ISO-8601 UTC ("2025-01-02T03:04:05Z" or with fractional seconds).
-        let digits: String = iso_utc
-            .chars()
-            .filter(|c| c.is_ascii_digit())
-            .take(14)
-            .collect();
-        if digits.len() != 14 {
-            return None;
-        }
-        let (y, mo, d, h, mi, s) = (
-            digits.get(0..4)?.parse::<i64>().ok()?,
-            digits.get(4..6)?.parse::<u32>().ok()?,
-            digits.get(6..8)?.parse::<u32>().ok()?,
-            digits.get(8..10)?.parse::<u32>().ok()?,
-            digits.get(10..12)?.parse::<u32>().ok()?,
-            digits.get(12..14)?.parse::<u32>().ok()?,
-        );
-        // Days from 1970-01-01 (civil calendar; display-only precision).
-        let era = if y >= 1971 { 0 } else { -1 };
-        let y4 = y + 4800 - era;
-        let mp = if mo > 2 { mo as i64 - 3 } else { mo as i64 + 9 };
-        let ddn = (153 * mp + 2) / 5 + d as i64 - 1;
-        let era_day = 365 * y4 + y4 / 4 - y4 / 100 + y4 / 400 + ddn;
-        Some(era_day * 86400 + h as i64 * 3600 + mi as i64 * 60 + s as i64)
-    });
-    let Some(secs) = seconds else {
+    let Some(then) = timestamp_seconds(iso_utc) else {
         return String::new();
     };
     // Portable clock: SystemTime/Instant panic on wasm32-unknown-unknown.
     let now = (now_ms() / 1000) as i64;
-    let diff = (secs - now).abs();
-    if diff < 60 {
-        "just now".to_string()
-    } else if diff < 3600 {
-        format!("{}m ago", diff / 60)
-    } else if diff < 86400 {
-        format!("{}h ago", diff / 3600)
-    } else {
-        format!("{}d ago", diff / 86400)
+    ago_label((now - then).abs())
+}
+
+/// A timestamp as people write it, in local time: "21 Nov 2026, 15:03".
+/// Falls back to the raw value when the browser cannot parse it.
+pub(crate) fn readable_datetime(iso_utc: &str) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_str(iso_utc));
+    if date.get_time().is_nan() {
+        return iso_utc.to_string();
+    }
+    let month = MONTHS.get(date.get_month() as usize).copied().unwrap_or("");
+    format!("{} {} {}, {:02}:{:02}", date.get_date(), month, date.get_full_year(), date.get_hours(), date.get_minutes())
+}
+
+#[cfg(test)]
+mod time_tests {
+    use super::*;
+
+    #[test]
+    fn iso_timestamps_convert_to_unix_seconds() {
+        // The old formula was off by about 2.47 million days ("2472608d ago").
+        assert_eq!(timestamp_seconds("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(timestamp_seconds("2000-03-01T00:00:00Z"), Some(951_868_800));
+        assert_eq!(timestamp_seconds("2026-12-15T09:30:57.469Z"), Some(1_797_327_057));
+        assert_eq!(timestamp_seconds("1797327057"), Some(1_797_327_057));
+        assert_eq!(timestamp_seconds("not a date"), None);
+    }
+
+    #[test]
+    fn gaps_use_the_largest_fitting_unit() {
+        assert_eq!(ago_label(30), "just now");
+        assert_eq!(ago_label(5 * 60), "5m ago");
+        assert_eq!(ago_label(3 * 3_600), "3h ago");
+        assert_eq!(ago_label(26 * 86_400), "3w ago");
+        assert_eq!(ago_label(100 * 86_400), "3mo ago");
+        assert_eq!(ago_label(800 * 86_400), "2y ago");
     }
 }
 

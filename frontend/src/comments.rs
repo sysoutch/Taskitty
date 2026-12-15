@@ -2,7 +2,7 @@
 //! Tauri WebView window.
 
 use leptos::prelude::*;
-use lucide_leptos::{ExternalLink, Paperclip, Pencil, Pin, PinOff, Send, Trash2, X};
+use lucide_leptos::{ExternalLink, MessageSquare, Paperclip, Pencil, Pin, PinOff, Send, Trash2, X};
 use taskitty_model::{Attachment, Task};
 use wasm_bindgen::JsCast;
 
@@ -94,7 +94,7 @@ fn comments_window(m: AppModel, task: Task, draft: RwSignal<String>, detached: b
         }.into_any()
     };
     let entries = if task.comments.is_empty() {
-        view! { <p class="muted small">{"No comments yet."}</p> }.into_any()
+        view! { <p class="comments-empty"><MessageSquare size=20 />{"No comments yet. Write the first one below."}</p> }.into_any()
     } else {
         task.comments
             .iter()
@@ -113,7 +113,7 @@ fn comments_window(m: AppModel, task: Task, draft: RwSignal<String>, detached: b
     view! {
         <div class=shell on:click=move |_| if !detached { m.comments_task_id.set(None); m.comments_pinned.set(false); }>
             <div class=move || if detached { "comments-content" } else { "comments-window" } on:click=move |ev| ev.stop_propagation()>
-                <header class="comments-head"><div><span class="eyebrow">{"Task comments"}</span><h3>{task.name}</h3></div><div class="row">{header_controls}<button class="modal-close" type="button" title="Close comments" on:click=move |_| { if detached { leptos::task::spawn_local(async move { let _ = crate::ipc::close_window().await; }); } else { m.comments_task_id.set(None); m.comments_pinned.set(false); } }><X size=18 /></button></div></header>
+                <header class="comments-head"><div><span class="comments-kicker"><MessageSquare size=14 />{format!("Comments ({})", task.comments.len())}</span><h3>{task.name}</h3></div><div class="row comments-head-tools">{header_controls}<button class="modal-close" type="button" title="Close comments" on:click=move |_| { if detached { leptos::task::spawn_local(async move { let _ = crate::ipc::close_window().await; }); } else { m.comments_task_id.set(None); m.comments_pinned.set(false); } }><X size=18 /></button></div></header>
                 <div class="comments-list">{entries}</div>
                 <footer class="comments-compose">{move || staged_chips(staged_files)}{crate::reference_picker::reference_textarea(m, draft, "comments-draft", "comments-draft-input", "Write a comment...", 3, None)}<label class="att-add att-clip" title="Attach files to the new comment"><Paperclip size=16 /><input type="file" multiple style="display:none" on:change=move |ev| { let Some(target) = ev.target() else { return }; let Some(input) = target.dyn_ref::<web_sys::HtmlInputElement>() else { return }; let files = input.files().map(|list| (0..list.length()).filter_map(|i| list.item(i)).collect::<Vec<_>>()).unwrap_or_default(); if !files.is_empty() { stage_composer_files(m, staged_files, files); } let _ = input.set_value(""); }/></label><button class="btn primary" type="button" title="Add comment" on:click=move |_| post_comment(m, card_id, draft, staged_files)><Send size=16 />{"Add"}</button></footer>
             </div>
@@ -133,7 +133,10 @@ fn comment_row(
         .author_name
         .clone()
         .unwrap_or_else(|| "Unknown member".to_string());
-    let added = comment.added_datetime.clone();
+    // Shown as "3d ago"; the exact local time is the tooltip.
+    let added_label = crate::editor::relative_time(&comment.added_datetime);
+    let added_exact = crate::editor::readable_datetime(&comment.added_datetime);
+    let initial = author.chars().next().unwrap_or('?').to_uppercase().to_string();
     let message = comment.message.clone();
     let edit_message = crate::markdown::display_mentions(&message, &crate::app::tk_names(&m));
     // Comments render as Markdown with clickable #tk: references and external links (task 220).
@@ -143,7 +146,9 @@ fn comment_row(
     } else {
         "comment"
     };
-    view! { <article class=article_class data-comment-id=move || comment_id.to_string()><div class="comment-meta"><strong>{author}</strong><span>{added}</span>{if is_done_note { view! { <span class="done-note-badge">{"Completion note"}</span> }.into_any() } else { view! {}.into_any() }}<button class="icon-btn" type="button" title="Edit comment" on:click=move |_| { let Some(window) = web_sys::window() else { return; }; let Ok(Some(updated)) = window.prompt_with_message_and_default("Edit comment", &edit_message) else { return; }; let updated = updated.trim().to_string(); if updated.is_empty() || updated == edit_message { return; } let updated = crate::markdown::encode_mentions(&updated, &crate::app::tk_names(&m)); let m2=m; leptos::task::spawn_local(async move { match crate::ipc::edit_comment(comment_id, updated).await { Ok(()) => crate::app::refresh_task_details(m2, card_id).await, Err(error) => set_status(m2, format!("could not edit comment: {error}")), } }); }><Pencil size=14 /></button><button class="icon-btn danger" type="button" title="Delete comment" on:click=move |_| { if confirm("Delete this comment?") { let m2=m; leptos::task::spawn_local(async move { match crate::ipc::delete_comment(comment_id).await { Ok(()) => { crate::app::refresh_task_details(m2, card_id).await; }, Err(error) => set_status(m2, format!("could not delete comment: {error}")), } }); } }><Trash2 size=14 /></button></div><div class="comment-body" inner_html=body_html on:click=move |ev| open_comment_link(&ev, m)></div>{move || { let items: Vec<Attachment> = attachments.get().into_iter().filter(|(cid, _)| *cid == comment_id).map(|(_, a)| a).collect(); if items.is_empty() { view! {}.into_any() } else { view! { <div class="comment-attachments">{items.iter().map(|a| attachment_chip(m, card_id, a)).collect::<Vec<_>>()}</div> }.into_any() } }}<label class="att-add att-clip" title="Attach a file to this comment"><Paperclip size=14 /><input type="file" style="display:none" on:change=move |ev| { let Some(target) = ev.target() else { return }; let Some(input) = target.dyn_ref::<web_sys::HtmlInputElement>() else { return }; if let Some(file) = input.files().and_then(|files| files.item(0)) { leptos::task::spawn_local(async move { attach_picked_file(m, card_id, comment_id, file).await }); } let _ = input.set_value(""); }/></label></article> }.into_any()
+    // Lives in the comment's action row, next to edit and delete.
+    let attach_control = view! { <label class="icon-btn comment-attach" title="Attach a file to this comment"><Paperclip size=14 /><input type="file" style="display:none" on:change=move |ev| { let Some(target) = ev.target() else { return }; let Some(input) = target.dyn_ref::<web_sys::HtmlInputElement>() else { return }; if let Some(file) = input.files().and_then(|files| files.item(0)) { leptos::task::spawn_local(async move { attach_picked_file(m, card_id, comment_id, file).await }); } let _ = input.set_value(""); }/></label> };
+    view! { <article class=article_class data-comment-id=move || comment_id.to_string()><div class="comment-meta"><span class="comment-avatar" aria-hidden="true">{initial}</span><strong>{author}</strong><time title=added_exact.clone()>{if added_label.is_empty() { added_exact.clone() } else { added_label }}</time>{if is_done_note { view! { <span class="done-note-badge">{"Completion note"}</span> }.into_any() } else { view! {}.into_any() }}<span class="meta-spacer"></span>{attach_control}<button class="icon-btn" type="button" title="Edit comment" on:click=move |_| { let Some(window) = web_sys::window() else { return; }; let Ok(Some(updated)) = window.prompt_with_message_and_default("Edit comment", &edit_message) else { return; }; let updated = updated.trim().to_string(); if updated.is_empty() || updated == edit_message { return; } let updated = crate::markdown::encode_mentions(&updated, &crate::app::tk_names(&m)); let m2=m; leptos::task::spawn_local(async move { match crate::ipc::edit_comment(comment_id, updated).await { Ok(()) => crate::app::refresh_task_details(m2, card_id).await, Err(error) => set_status(m2, format!("could not edit comment: {error}")), } }); }><Pencil size=14 /></button><button class="icon-btn danger" type="button" title="Delete comment" on:click=move |_| { if confirm("Delete this comment?") { let m2=m; leptos::task::spawn_local(async move { match crate::ipc::delete_comment(comment_id).await { Ok(()) => { crate::app::refresh_task_details(m2, card_id).await; }, Err(error) => set_status(m2, format!("could not delete comment: {error}")), } }); } }><Trash2 size=14 /></button></div><div class="comment-body" inner_html=body_html on:click=move |ev| open_comment_link(&ev, m)></div>{move || { let items: Vec<Attachment> = attachments.get().into_iter().filter(|(cid, _)| *cid == comment_id).map(|(_, a)| a).collect(); if items.is_empty() { view! {}.into_any() } else { view! { <div class="comment-attachments">{items.iter().map(|a| attachment_chip(m, card_id, a)).collect::<Vec<_>>()}</div> }.into_any() } }}</article> }.into_any()
 }
 
 /// Posts the draft comment and attaches any staged files to it (task 178). If posting fails, the staged selection is restored.

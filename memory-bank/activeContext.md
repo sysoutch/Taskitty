@@ -1,5 +1,20 @@
 > **Repository move note (2026-09-30):** The former in-tree `global-data-service/` is now the independent sibling repository `../taskitty-server/` inside `taskitty-suite/`. Older entries below retain the former path as historical context; do not use it for current commands.
 
+## 2026-12-15 — Task #359: dialog and popover interiors ("sheets")
+
+The user rejected the sticker pass because the *inside* of dialogs was still boxes in boxes. Rules now, in `frontend/style/scss/base/_sheets.scss` (loaded after `_sticker.scss`, same `html .app.app` prefix):
+1. Only the dialog floats: no outlined/filled box inside one; sections are a heading plus content, parted by space or a hairline (`--hair`).
+2. A dialog reads head (tinted band `--sheet-head`), body, foot (stays in view).
+3. One look per control: toggle pill, small dashed "add" pill (`.ed-mini-btn`), light chips (1.5px), one switch (`input.filter-switch` / `.dark-switch`), component-library buttons (`button.ring-offset-background`) styled as `.btn`.
+- Task dialog (`editor.rs`): `.ed-head` (breadcrumb, `#id`, big title) → `.ed-body` = `.ed-main` (description, checklists, split, activity, files, links, scripts) + `.ed-side` (status and dates, members, tags and estimate, milestones, on the board) → sticky `.ed-footer`. `.overlay > .editor` is still the one scroller (scroll restore and paste focus rely on it). Foldouts hang off their row behind an accent rule.
+- Filter dialog: fixed size, four equal tabs, flat sections. Toolbar popovers (`.pop-sheet`: `.pop-head/.pop-body/.pop-foot`) for workflow routing and bulk list operations; the move-status block is text with a state mark, not disabled checkboxes.
+- Dropdown lists are app-drawn via `appearance: base-select` inside `@supports` (Chromium 135+ / WebView2); older engines keep the system list.
+- Paw layer (`scripts/build-paw-tile.js`) moved from z-index 999 to 25: above page content, below everything floating (those start at 30), so forms and menus have no paws.
+- Comments window is a feed (avatar, name, relative time with exact local time as tooltip, actions on hover). `relative_time` was off by ~2.47 million days ("2472608d ago"); fixed with `days_from_civil`, tests in `sections.rs`.
+- Settings sections, calendar schedule, milestone rows and the workspace summary are flat rows inside their panel; side panels are solid `--surface` (they used to fade into the shell colour).
+- Progress Report: `query::get_report_tasks` no longer runs two correlated comment subqueries per card (`comment.card_id` is unindexed in the Unity schema; 3,544 cards took ~24 s). `fill_done_messages` reads the comment table once. Measured in the real app on Bottlefield: 24 s → 0.5 s. The view shows a `.rep-loading` placeholder while it reads. Project Outlook and report tiles share one outlined panel style.
+- Click-through check lives outside the repo (scratchpad `audit.cjs`, Playwright, `--cdp` for the real app); `scripts/ui-shots.js` covers views and Settings tabs.
+
 ## 2026-12-15 — Task #357 follow-up: visible redesign ("sticker" look + layout)
 
 The first pass only unified tokens, so the app looked the same to the user. Second pass:

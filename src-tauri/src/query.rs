@@ -1530,10 +1530,6 @@ pub fn get_report_tasks(conn: &Connection) -> Result<Vec<ReportTask>, Error> {
     let sql = "SELECT c.id, b.id, b.name, l.name, c.name, c.description, c.hidden, l.hidden, \
                 c.done, c.released, c.added_datetime, c.doneInVersion, \
                 c.releasedInVersion, c.done_datetime, c.released_datetime, \
-                CASE WHEN c.done_datetime IS NOT NULL THEN COALESCE( \
-                    (SELECT co.message FROM comment co WHERE co.card_id = c.id AND co.added_datetime >= c.done_datetime ORDER BY co.added_datetime DESC, co.id DESC LIMIT 1), \
-                    (SELECT co2.message FROM comment co2 WHERE co2.card_id = c.id ORDER BY co2.added_datetime DESC, co2.id DESC LIMIT 1) \
-                ) END, \
                 c.coverAttachmentId \
                FROM card c \
                JOIN list l ON l.id = c.list_id AND l.deleted = 0 \
@@ -1557,8 +1553,8 @@ pub fn get_report_tasks(conn: &Connection) -> Result<Vec<ReportTask>, Error> {
             released_in_version: opt_str(r, 12)?,
             done_datetime: opt_str(r, 13)?,
             released_datetime: opt_str(r, 14)?,
-            done_message: opt_str(r, 15)?,
-            cover_attachment_id: opt_int(r, 16)?,
+            done_message: None, // filled below
+            cover_attachment_id: opt_int(r, 15)?,
             tags: Vec::new(), // filled below
             milestones: Vec::new(), // filled below
         })
@@ -1587,6 +1583,8 @@ pub fn get_report_tasks(conn: &Connection) -> Result<Vec<ReportTask>, Error> {
         }
     }
 
+    fill_done_messages(conn, &mut tasks, &task_index)?;
+
     // Milestone links (`card_milestone`); milestones are hard-deleted, so no
     // soft-delete filter is needed. Id + name only — the report filters by id.
     let ms_sql = "SELECT cm.card_id, m.id, m.name \
@@ -1606,6 +1604,55 @@ pub fn get_report_tasks(conn: &Connection) -> Result<Vec<ReportTask>, Error> {
     }
 
     Ok(tasks)
+}
+
+/// Sets each done card's completion note: its latest comment written at or
+/// after the card was done, else its latest comment overall.
+///
+/// One pass over the comment table. This used to be two correlated subqueries
+/// per card; `comment.card_id` has no index in the Unity-compatible schema, so
+/// each one scanned every comment and a 3,500-card workspace took about 24
+/// seconds to open its report.
+fn fill_done_messages(
+    conn: &Connection,
+    tasks: &mut [ReportTask],
+    task_index: &std::collections::HashMap<i64, usize>,
+) -> Result<(), Error> {
+    // "Latest" means highest (added_datetime, id); a missing date sorts first,
+    // as NULL does in SQLite's descending order.
+    type CommentKey = (Option<String>, i64);
+    struct Latest {
+        key: CommentKey,
+        message: Option<String>,
+    }
+    fn keep_latest(slot: &mut Option<Latest>, key: &CommentKey, message: &Option<String>) {
+        if slot.as_ref().is_none_or(|current| *key > current.key) {
+            *slot = Some(Latest { key: key.clone(), message: message.clone() });
+        }
+    }
+
+    let mut after_done: Vec<Option<Latest>> = Vec::new();
+    let mut overall: Vec<Option<Latest>> = Vec::new();
+    after_done.resize_with(tasks.len(), || None);
+    overall.resize_with(tasks.len(), || None);
+
+    let mut stmt = conn.prepare("SELECT card_id, added_datetime, id, message FROM comment")?;
+    let comments = stmt.query_map([], |row| Ok((int_(row, 0)?, opt_str(row, 1)?, int_(row, 2)?, opt_str(row, 3)?)))?;
+    for comment in comments {
+        let (card_id, added, id, message) = comment?;
+        let Some(&index) = task_index.get(&card_id) else { continue };
+        let Some(done_at) = tasks[index].done_datetime.as_deref() else { continue };
+        let key: CommentKey = (added, id);
+        if key.0.as_deref().is_some_and(|added| added >= done_at) {
+            keep_latest(&mut after_done[index], &key, &message);
+        }
+        keep_latest(&mut overall[index], &key, &message);
+    }
+    for (index, task) in tasks.iter_mut().enumerate() {
+        let after = after_done[index].take().and_then(|latest| latest.message);
+        task.done_message = after.or_else(|| overall[index].take().and_then(|latest| latest.message));
+    }
+    Ok(())
 }
 
 /// Workspace-wide, forecast-oriented task snapshot for Project Outlook.

@@ -466,15 +466,13 @@ html .app.app {
         font-weight: var(--fw-bold);
     }
 
-    // Panels inside dialogs and settings: outlined, but flat (no drop), so the
-    // dialog itself stays the only thing that floats.
-    .ed-card,
+    // Panels inside settings: outlined, but flat (no drop), so the dialog
+    // itself stays the only thing that floats. (Dialog insides: _sheets.scss.)
     .settings-section {
         border: var(--ink-w) solid color-mix(in srgb, var(--ink) 55%, transparent);
         border-radius: var(--sticker-radius);
     }
 
-    .ed-card-head h4,
     .settings-section h3 {
         font-weight: var(--fw-bold);
     }

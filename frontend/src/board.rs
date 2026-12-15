@@ -14,7 +14,7 @@ use either_of::Either;
 use js_sys::{Array, Float32Array, Function, Object, Promise, Reflect};
 use leptos::prelude::*;
 use lucide_leptos::{
-    ArrowRightLeft, ListPlus, Route, Settings2, ArrowDownWideNarrow, ArrowUpNarrowWide, BookmarkPlus, BookmarkX, EyeOff, Milestone, Package,
+    ArrowRight, ArrowRightLeft, CircleCheck, CirclePause, CirclePlay, ListPlus, Minus, Route, Save, Settings2, ArrowDownWideNarrow, ArrowUpNarrowWide, BookmarkPlus, BookmarkX, EyeOff, Milestone, Package,
     RotateCcw, Tag as TagIcon, UserRound, Check, Copy, Download, EllipsisVertical, Eye, FileText, GitMerge, ListX, MessageSquare, Mic,
     CalendarDays, Maximize, Minimize, Pause, Play, Plus, Search, Send, SlidersHorizontal,
     SquareCheckBig, Star, Tags, Trash2, Users, X,

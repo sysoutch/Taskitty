@@ -830,10 +830,10 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
             } else { view! {}.into_any()}}
 
             <section class="ws-overview">
-                <article><span>"REGISTERED"</span><strong>{move || m.workspaces.get().len()}</strong><small>"workspace databases"</small></article>
-                <article><span>"GROUPS"</span><strong>{move || m.workspace_groups.get().len()}</strong><small>"workspace groups"</small></article>
-                <article class="active"><span>"CURRENT WORKSPACE"</span><strong>{move || m.active_workspace_name.get()}</strong><small>"Boards and reports read from here"</small></article>
-                <article><span>"STORAGE"</span><strong>"Local"</strong><small>"Unity-compatible SQLite files"</small></article>
+                <article><span>"Registered"</span><strong>{move || m.workspaces.get().len()}</strong><small>"workspace databases"</small></article>
+                <article><span>"Groups"</span><strong>{move || m.workspace_groups.get().len()}</strong><small>"workspace groups"</small></article>
+                <article class="active"><span>"Current workspace"</span><strong>{move || m.active_workspace_name.get()}</strong><small>"Boards and reports read from here"</small></article>
+                <article><span>"Storage"</span><strong>"Local"</strong><small>"Unity-compatible SQLite files"</small></article>
             </section>
 
             // --- known workspaces -------------------------------------------------
