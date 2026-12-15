@@ -179,6 +179,8 @@ pub(super) fn Sidebar(m: AppModel) -> impl IntoView {
                 </div>
                 <div class="flow-help-card"><strong>"Connect mode"</strong><p>"Choose a source node, then a destination. Select mode lets you move and edit components."</p></div>
             </div>
+            // Views without a list of their own dock a panel here (see `dock_sidebar`).
+            <div class="sidebar-view-slot" node_ref=m.sidebar_slot></div>
             <div class="sidekitty-foot"><img src={sidekitty_src()} alt="" aria-hidden="true" /></div>
 
         </aside>

@@ -20,11 +20,14 @@ async fn load_folder(
     listing: RwSignal<Option<ipc::DirListing>>,
     picked: RwSignal<String>,
 ) {
-    let dir = browse_path.get_untracked();
+    // The Workspaces view may have been left while this ran (it is started
+    // after another request): its state is disposed then, and plain reads or
+    // writes would abort the app. `try_*` simply does nothing in that case.
+    let Some(dir) = browse_path.try_get_untracked() else { return };
     match ipc::list_dir(dir.clone()).await {
-        Ok(l) if browse_path.get_untracked() == dir => {
-            picked.set(String::new());
-            listing.set(Some(l));
+        Ok(l) if browse_path.try_get_untracked().as_ref() == Some(&dir) => {
+            picked.try_set(String::new());
+            listing.try_set(Some(l));
         }
         Ok(_) => {} // stale response — the user navigated in the meantime
         Err(e) => app::set_status(m, format!("cannot open folder: {e}")),
@@ -773,8 +776,9 @@ pub fn WorkspaceArea(m: AppModel) -> impl IntoView {
     // Entering the manager refreshes both lists; the browser starts at cwd.
     leptos::task::spawn_local(async move {
         app::refresh_workspaces(m).await;
-        if let Ok(version) = ipc::workspace_version().await { workspace_version.set(version); }
-        if let Ok(description) = ipc::workspace_description().await { workspace_description.set(description); }
+        // `try_set`: the view can be gone before these answers arrive.
+        if let Ok(version) = ipc::workspace_version().await { workspace_version.try_set(version); }
+        if let Ok(description) = ipc::workspace_description().await { workspace_description.try_set(description); }
         load_folder(m, browse_path, listing, picked).await;
     });
 

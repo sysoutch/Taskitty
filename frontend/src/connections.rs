@@ -106,7 +106,10 @@ async fn load(cx: Cx, filter: GraphFilter) {
     cx.loading.set(true);
     let graph = crate::ipc::load_connection_graph(&filter).await;
     let tags = crate::ipc::list_all_tags().await;
-    if cx.generation.get_value() != generation {
+    // The view may be gone by the time both answers arrive (the user moved
+    // on): its state is disposed then, and reading it would abort the app.
+    // A newer load also makes this one stale.
+    if cx.generation.try_get_value() != Some(generation) {
         return;
     }
     cx.loading.set(false);

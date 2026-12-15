@@ -1,5 +1,12 @@
 > **Repository move note (2026-09-30):** The former in-tree `global-data-service/` is now the independent sibling repository `../taskitty-server/` inside `taskitty-suite/`. Older entries below retain the former path as historical context; do not use it for current commands.
 
+## 2026-12-15 — Task #367: views dock a panel in the sidebar
+
+- `app::dock_sidebar(m, || view)` renders a view's panel inside the sidebar's `.sidebar-view-slot` (a `NodeRef` on `AppModel`, filled through `leptos::portal::Portal`). The panel stays owned by its view (same signals and handlers) and leaves when the view does. The closure must be `Fn + Clone + Send + Sync`: clone captured `Vec`s inside it.
+- Docked today: Calendar → schedule (`.cal-agenda`); Milestones → release overview (`.ms-overview`); Mind map → idea details (`.mind-inspector`); Progress Report → the figures (`ReportSummary`); Project Outlook → Filters / Work schedule / Estimate assumptions (`.outlook-grid`); Blog → local drafts (`.blog-drafts`). Boards, Notes, Flow chart, Links and Workspaces already had sidebar content. The user does not want the sidebar hidden on any view.
+- `.cal-content`, `.mind-workspace` and `.ms-layout` are single-column now; the docked panels lose their own box inside the slot (`_sheets.scss`, "Panels docked in the sidebar").
+- Task #358 ("page error unreachable") root cause: async loads finishing after their view was left read disposed signals and aborted wasm. Fixed in `connections.rs::load` (`generation.try_get_value()`) and `workspace.rs` (`try_get_untracked` / `try_set`). Any `spawn_local` that touches view-local signals after an `.await` needs the `try_*` form.
+
 ## 2026-12-15 — Task #366: workspace switcher in the rail
 
 - `workspace_switcher` is rendered by `AppRail` in `.rail-workspace`, above the view buttons (it was in the sidebar under a "Workspace" label). In the rail it shows the coloured mark and the name; the group path, chevron and online badge are hidden there and shown in the menu. The menu is `position: fixed` beside the rail because the rail scrolls and would clip it.

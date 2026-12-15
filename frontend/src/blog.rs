@@ -528,11 +528,13 @@ pub fn BlogArea(m: AppModel) -> impl IntoView {
                         {move || show_preview.get().then(|| view! { <section class="blog-preview"><div class="preview-label">Frontend preview</div><article class="markdown-preview" inner_html=move || crate::markdown::render(&content.get())></article></section> })}
                     </div>
                     <div class="blog-local-actions"><button class="btn quiet" type="button" on:click=move |_| { let m2=m; let post_title=title.get().trim().to_string(); let post_content=content.get(); if post_title.is_empty() { set_status(m2, "Blog post title is required"); return; } let active_id=active_draft_id.get(); leptos::task::spawn_local(async move { match active_id { Some(id) => match crate::ipc::save_note(id, format!("Blog draft: {post_title}"), Some(post_content)).await { Ok(()) => set_status(m2, "Local draft updated in Taskitty Notes"), Err(e) => set_status(m2, format!("Could not update local draft: {e}")), }, None => match crate::ipc::create_note(format!("Blog draft: {post_title}"), Some(post_content)).await { Ok(id) => { active_draft_id.set(Some(id)); set_status(m2, "Blog draft saved in Taskitty Notes"); }, Err(e) => set_status(m2, format!("Could not save blog draft: {e}")), }, }; refresh_local_drafts(draft_notes).await.ok(); }); }>{"Save a local Taskitty draft"}</button><span class="muted small">{"Local drafts never leave your workspace."}</span></div>
+                    {crate::app::dock_sidebar(m, move || view! {
                     <section class="blog-drafts" aria-label="Local drafts">
                         <div class="blog-drafts-head"><span class="field-label">{"Local drafts"}</span><small>{"Notes titled \"Blog…\" — click one to resume it in the editor; saving then updates that note."}</small></div>
                         {move || draft_notes.get().is_empty().then(|| view! { <p class="muted small blog-drafts-empty">{"No local drafts yet — save one above and it will appear here."}</p> })}
                         {move || (!draft_notes.get().is_empty()).then(|| { let notes = draft_notes.get(); view! { <ul class="blog-draft-list">{notes.iter().map(|note| local_draft_row(note.clone(), title, content, active_draft_id, m)).collect::<Vec<_>>()}</ul> } })}
                     </section>
+                    }.into_any())}
                 </div>
                 <aside class="blog-publish-card">
                     <div class="blog-card-heading"><span class="eyebrow">Post settings</span><h3>Ready to publish</h3></div>

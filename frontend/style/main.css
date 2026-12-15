@@ -22048,6 +22048,118 @@ html .app.app .boards-only > .sidebar-section-title:first-child {
   }
 }
 
+html .app.app .sidebar-view-slot {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden auto;
+}
+html .app.app .sidebar-view-slot:empty {
+  display: none;
+}
+html .app.app .sidebar-view-slot > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+html .app.app .sidebar-view-slot :is(.cal-agenda, .ms-overview, .mind-inspector, .rep-overview, .outlook-grid, .blog-drafts) {
+  position: static;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  padding: 4px 2px 12px;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+html .app.app .cal-content,
+html .app.app .mind-workspace,
+html .app.app .ms-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+html .app.app .sidebar-view-slot .rep-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+html .app.app .sidebar-view-slot :is(.rep-overall, .rep-metric-card) {
+  min-height: 0;
+  padding: 12px 2px;
+  overflow: hidden;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+html .app.app .sidebar-view-slot .rep-metric-card::after,
+html .app.app .sidebar-view-slot .rep-metric-card::before {
+  display: none;
+}
+html .app.app .sidebar-view-slot .rep-metric-card:last-child {
+  border-bottom: 0;
+}
+html .app.app .sidebar-view-slot .outlook-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+html .app.app .sidebar-view-slot .outlook-panel {
+  padding: 10px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+html .app.app .sidebar-view-slot .outlook-panel:last-child {
+  border-bottom: 0;
+}
+html .app.app .sidebar-view-slot .outlook-panel summary {
+  font-weight: var(--fw-bold);
+  cursor: pointer;
+}
+html .app.app .sidebar-view-slot .ms-overview-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+html .app.app .sidebar-view-slot .ms-overview-grid span {
+  white-space: normal;
+}
+html .app.app .sidebar-view-slot .mind-inspector :is(input, textarea, select) {
+  width: 100%;
+  min-width: 0;
+}
+html .app.app .sidebar-view-slot .blog-drafts {
+  display: grid;
+  gap: 8px;
+}
+
+html .app.app .sidebar-view-slot .cal-agenda {
+  display: flex;
+  flex-direction: column;
+}
+html .app.app .sidebar-view-slot .mind-inspector {
+  display: block;
+}
+
+html .app.app .sidebar-view-slot .outlook-days {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+html .app.app .sidebar-view-slot .outlook-days label {
+  grid-template-columns: 38px 84px auto;
+}
+html .app.app .sidebar-view-slot .outlook-range,
+html .app.app .sidebar-view-slot .outlook-off {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 * {
   user-select: none;
   -webkit-user-select: none;

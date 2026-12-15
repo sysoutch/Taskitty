@@ -300,6 +300,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                         </div>
                     </section> }.into_any(),
                 }}
+                {crate::app::dock_sidebar(m, move || view! {
                 <aside class="cal-agenda">
                     <header><span>"UPCOMING"</span><strong>"Schedule"</strong></header>
                     {move || {
@@ -312,6 +313,7 @@ pub fn CalendarArea(m: AppModel) -> impl IntoView {
                         }
                     }}
                 </aside>
+                }.into_any())}
             </div>
             {move || more_tasks_day.get().map(|key| {
                 let shown = chips_for_day(&tasks.get(), &dates.get(), &key);

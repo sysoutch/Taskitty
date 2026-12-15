@@ -3568,3 +3568,156 @@ html .app.app {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Panels docked in the sidebar
+// ---------------------------------------------------------------------------
+// Views without a list of their own put the panel that steers or summarises
+// them in the sidebar (`dock_sidebar` in app.rs). There the sidebar is the
+// panel: the docked block drops its own outline, fill and drop shadow.
+html .app.app {
+    // The slot takes the room under the logo and scrolls by itself.
+    .sidebar-view-slot {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        min-height: 0;
+        overflow: hidden auto;
+    }
+
+    .sidebar-view-slot:empty {
+        display: none;
+    }
+
+    .sidebar-view-slot > div {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    .sidebar-view-slot :is(.cal-agenda, .ms-overview, .mind-inspector, .rep-overview, .outlook-grid, .blog-drafts) {
+        position: static;
+        width: 100%;
+        max-width: none;
+        min-width: 0;
+        height: auto;
+        max-height: none;
+        margin: 0;
+        padding: 4px 2px 12px;
+        overflow: visible;
+        border: 0;
+        border-radius: 0;
+        background: none;
+        box-shadow: none;
+    }
+
+    // The views get the freed column back.
+    .cal-content,
+    .mind-workspace,
+    .ms-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    // Report figures: one column of figures, parted by hairlines.
+    .sidebar-view-slot .rep-overview {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+
+    .sidebar-view-slot :is(.rep-overall, .rep-metric-card) {
+        min-height: 0;
+        padding: 12px 2px;
+        overflow: hidden;
+        border: 0;
+        border-bottom: 1px solid var(--hair);
+        border-radius: 0;
+        background: none;
+        box-shadow: none;
+    }
+
+    .sidebar-view-slot .rep-metric-card::after,
+    .sidebar-view-slot .rep-metric-card::before {
+        display: none;
+    }
+
+    .sidebar-view-slot .rep-metric-card:last-child {
+        border-bottom: 0;
+    }
+
+    // Project Outlook settings: three foldouts, one under the other.
+    .sidebar-view-slot .outlook-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+
+    .sidebar-view-slot .outlook-panel {
+        padding: 10px 2px;
+        border: 0;
+        border-bottom: 1px solid var(--hair);
+        border-radius: 0;
+        background: none;
+        box-shadow: none;
+    }
+
+    .sidebar-view-slot .outlook-panel:last-child {
+        border-bottom: 0;
+    }
+
+    .sidebar-view-slot .outlook-panel summary {
+        font-weight: var(--fw-bold);
+        cursor: pointer;
+    }
+
+    // Milestone figures: the three numbers stack instead of squeezing.
+    .sidebar-view-slot .ms-overview-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .sidebar-view-slot .ms-overview-grid span {
+        white-space: normal;
+    }
+
+    // Mind map details and blog drafts: fields fill the column.
+    .sidebar-view-slot .mind-inspector :is(input, textarea, select) {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .sidebar-view-slot .blog-drafts {
+        display: grid;
+        gap: 8px;
+    }
+}
+
+html .app.app {
+    // Small windows used to hide these two panels to make room. In the
+    // sidebar they cost the view nothing, so they stay.
+    .sidebar-view-slot .cal-agenda {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .sidebar-view-slot .mind-inspector {
+        display: block;
+    }
+}
+
+html .app.app {
+    // Outlook work schedule in the sidebar: one day per line, so each hours
+    // field is wide enough to read (two per line squeezed them to dots).
+    .sidebar-view-slot .outlook-days {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 6px;
+    }
+
+    .sidebar-view-slot .outlook-days label {
+        grid-template-columns: 38px 84px auto;
+    }
+
+    .sidebar-view-slot .outlook-range,
+    .sidebar-view-slot .outlook-off {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

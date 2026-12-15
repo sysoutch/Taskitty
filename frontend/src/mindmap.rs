@@ -472,7 +472,7 @@ pub fn MindMapArea(m: AppModel) -> impl IntoView {
                         </div>
                     </div>
                 </section>
-                {inspector(c)}
+                {crate::app::dock_sidebar(c.m, move || inspector(c).into_any())}
             </div>
         </main>
     }

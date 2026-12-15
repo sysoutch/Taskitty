@@ -134,6 +134,7 @@ pub fn MilestonesArea(m: AppModel) -> impl IntoView {
                         }
                     }}
                 </section>
+                {crate::app::dock_sidebar(m, move || view! {
                 <aside class="ms-overview">
                     <header><span class="ms-kicker">"DELIVERY HEALTH"</span><h3>"Release overview"</h3><p>"Live totals from every milestone category."</p></header>
                     {move || {
@@ -153,6 +154,7 @@ pub fn MilestonesArea(m: AppModel) -> impl IntoView {
                         }
                     }}
                 </aside>
+                }.into_any())}
             </div>
 
             {move || match dialog.get() {

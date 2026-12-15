@@ -52,6 +52,30 @@ use chrome::*;
 /// milestones panel (`UR_TkMilestonesPanel`), the progress report
 /// (`UR_TkProgressReporterViewPanel`) and a workspaces manager for switching
 /// between database files.
+/// Renders a panel of the current view inside the sidebar instead of in the
+/// view's own area.
+///
+/// Views without a list of their own (calendar, milestones, report, outlook,
+/// mind map, blog) left the sidebar empty. Each now docks the panel that
+/// steers or summarises it there, which also gives its main area the room
+/// back. The panel stays part of its view: same state, same handlers, and it
+/// leaves the sidebar when the view does.
+pub fn dock_sidebar<F>(m: AppModel, panel: F) -> AnyView
+where
+    F: Fn() -> AnyView + Clone + Send + Sync + 'static,
+{
+    view! {
+        {move || {
+            // The slot exists once the sidebar is mounted; until then there is nowhere to dock.
+            let slot = m.sidebar_slot.get()?;
+            let mount: web_sys::Element = slot.into();
+            let panel = panel.clone();
+            Some(view! { <leptos::portal::Portal mount=mount>{panel()}</leptos::portal::Portal> })
+        }}
+    }
+    .into_any()
+}
+
 /// The pages of the Workspaces view. The sidebar's buttons switch between
 /// them, so the manager is three short pages instead of one long scroll.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -374,6 +398,8 @@ pub struct AppModel {
     pub done_note_task: RwSignal<Option<DoneNoteTarget>>,
     /// Page of the Workspaces view picked in the sidebar.
     pub ws_page: RwSignal<WorkspacePage>,
+    /// The sidebar's slot for the current view's own panel (see `dock_sidebar`).
+    pub sidebar_slot: NodeRef<leptos::html::Div>,
     /// Doing / on-hold workflow flags of the card being edited.
     pub edit_doing: RwSignal<bool>,
     pub edit_onhold: RwSignal<bool>,
@@ -680,6 +706,7 @@ pub fn App() -> impl IntoView {
         edit_done: RwSignal::new(false),
         done_note_task: RwSignal::new(None),
         ws_page: RwSignal::new(WorkspacePage::Browse),
+        sidebar_slot: NodeRef::new(),
         edit_doing: RwSignal::new(false),
         edit_onhold: RwSignal::new(false),
         edit_released: RwSignal::new(false),
