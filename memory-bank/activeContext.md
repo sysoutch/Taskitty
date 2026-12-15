@@ -1,5 +1,12 @@
 > **Repository move note (2026-09-30):** The former in-tree `global-data-service/` is now the independent sibling repository `../taskitty-server/` inside `taskitty-suite/`. Older entries below retain the former path as historical context; do not use it for current commands.
 
+## 2026-12-15 — Task #362: header menus, report modes, scrollbars
+
+- Header menus (`.tb-tool` popovers: Export, More actions) are rendered inside their view, below the paw layer: `main:has(.tb-tool[open])` lifts the view while one is open. Menu rows use plain icons.
+- Progress Report: report type is one segmented control (`.rep-kind-tabs`), roadmap controls are one outlined bar with readable group names. `.roadmap-task` keeps its box on purpose: left edge and tint encode done/released and the lane is windowed by row height (`roadmap_row_outers()`), so never change its size in CSS.
+- Scrollbars: the themes set `scrollbar-color` and `_foundation.scss` sets `scrollbar-width: thin`, which makes Chromium draw its stock bar with arrow buttons and ignore `::-webkit-scrollbar`. `_sheets.scss` resets both to `auto` and styles one slim thumb; `.app-rail` and `.cards` re-declare `scrollbar-width: none`.
+- Quick preview without a build: inject the compiled `frontend/style/main.css` into the running app over its debug port (scratchpad `inject.cjs`); a reload removes it.
+
 ## 2026-12-15 — Tasks #360/#361: repeat choices, remaining dialogs
 
 - Repeat fields (`editor.rs`, helpers in `editor/sections.rs`): weekday, week of the month and month are named dropdowns (`WEEKDAY_CHOICES`, `WEEK_OF_MONTH_CHOICES`, `MONTH_CHOICES`) bound to the same numeric-string signals, so `save_task_flow` is unchanged. `repeat_field_shown` shows a field when it fits the unit (weekday: week/month/year; week of month: month/year; month: year) or already holds a value. Open point: stored weekdays are 0..=6 with 0 = not set, so Sunday has no value and is not offered.

@@ -19948,9 +19948,6 @@ html .app.app .chip-dot {
   height: 10px;
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 55%, transparent);
 }
-html .app.app * {
-  scrollbar-width: thin;
-}
 
 @supports (appearance: base-select) {
   html .app.app select:not([multiple], [size]) {
@@ -20509,7 +20506,6 @@ html .app.app .ws-switcher-groups {
   max-height: 104px;
   padding: 2px 12px 10px;
   overflow: hidden auto;
-  scrollbar-width: thin;
 }
 html .app.app .ws-switcher-list {
   padding: 0 8px 8px;
@@ -21593,6 +21589,140 @@ html .app.app .ms-empty strong {
 }
 html .app.app .ms-empty .muted {
   color: var(--text-soft);
+}
+
+html .app.app,
+html .app.app * {
+  scrollbar-color: auto;
+  scrollbar-width: auto;
+}
+
+html .app.app .app-rail,
+html .app.app .cards {
+  scrollbar-width: none;
+}
+
+html ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+html ::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+html ::-webkit-scrollbar-track,
+html ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+html ::-webkit-scrollbar-thumb,
+:root[data-theme] ::-webkit-scrollbar-thumb,
+:root[data-dark] ::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 34%, transparent);
+  background-clip: padding-box;
+}
+
+html ::-webkit-scrollbar-thumb:hover,
+:root[data-theme] ::-webkit-scrollbar-thumb:hover,
+:root[data-dark] ::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text) 58%, transparent);
+  background-clip: padding-box;
+}
+
+html .app.app main:has(.tb-tool[open]) {
+  z-index: 40;
+}
+html .app.app .tb-menu-icon {
+  border: 0;
+  color: var(--text);
+  background: none;
+  box-shadow: none;
+}
+html .app.app .tb-menu-item {
+  border-radius: var(--sticker-radius-sm);
+}
+html .app.app .tb-menu-item:hover,
+html .app.app .tb-menu-item:focus-visible {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+html .app.app .tb-menu-copy strong {
+  font-weight: var(--fw-bold);
+}
+html .app.app .rep-kind-tabs {
+  gap: 0;
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--sticker-radius-sm);
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: var(--drop-xs);
+}
+html .app.app .rep-kind-tabs .rep-tab,
+html .app.app .rep-kind-tabs .rep-tab:hover:not(:disabled),
+html .app.app .rep-kind-tabs .rep-tab:active:not(:disabled) {
+  border: 0;
+  border-right: 1.5px solid var(--ink);
+  border-radius: 0;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: none;
+  transform: none;
+}
+html .app.app .rep-kind-tabs .rep-tab:last-child {
+  border-right: 0;
+}
+html .app.app .rep-kind-tabs .rep-tab:hover:not(.active) {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+html .app.app .rep-kind-tabs .rep-tab.active,
+html .app.app .rep-kind-tabs .rep-tab.active:hover:not(:disabled) {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+html .app.app .roadmap-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin: 0 30px 14px;
+  padding: 10px 14px;
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--sticker-radius);
+  background: var(--surface);
+  box-shadow: var(--drop-xs);
+}
+html .app.app .roadmap-controls .muted {
+  margin: 0 2px 0 12px;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+}
+html .app.app .roadmap-controls .muted:first-child {
+  margin-left: 0;
+}
+html .app.app .roadmap-quarter {
+  border: var(--ink-w) solid var(--ink);
+  border-radius: var(--sticker-radius);
+  background: var(--surface);
+  box-shadow: var(--drop-sm);
+}
+html .app.app .rep-editor,
+html .app.app .rep-editor:focus {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+html .app.app .outlook-toggles label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
 }
 
 * {
