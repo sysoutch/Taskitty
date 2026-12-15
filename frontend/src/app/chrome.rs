@@ -25,7 +25,7 @@ pub(super) fn WindowChrome(m: AppModel) -> impl IntoView {
         });
     };
     view! { <header class="window-chrome" on:mousedown=start_drag on:dblclick=toggle>
-        <div class="window-title"><span class="window-mark">"T"</span><span>"Taskitty"</span></div>
+        <div class="window-title"><img class="window-mark" src={cat_logo_src()} alt="" /><span>"Taskitty"</span></div>
         <div class="window-controls" on:mousedown=move |ev| ev.stop_propagation()>
             <select class="theme-select" title="Theme" aria-label="Theme" prop:value=move || m.theme.get() on:input=move |ev| { let theme = event_target_value(&ev); if is_known_theme(&theme) { m.theme.set(theme); } } on:change=move |ev| { let theme = event_target_value(&ev); if is_known_theme(&theme) { m.theme.set(theme); } }>{THEME_OPTIONS.iter().map(|(key, label)| view! { <option value=(*key).to_string()>{(*label).to_string()}</option> }).collect_view()}</select><button class="window-control" type="button" title=move || if m.dark_mode.get() { "Switch to light mode" } else { "Switch to dark mode" } aria-label="Toggle dark mode" on:click=move |_| m.dark_mode.update(|d| *d = !*d)>{move || if m.dark_mode.get() { view! { <Sun size=15 /> }.into_any() } else { view! { <Moon size=15 /> }.into_any() }}</button>
             <button class="window-control" type="button" title="Minimize" aria-label="Minimize" on:click=move |_| { leptos::task::spawn_local(async move { let _ = crate::ipc::minimize_window().await; }); }><Minus size=15 /></button>
@@ -56,7 +56,6 @@ pub(super) fn AppRail(m: AppModel) -> impl IntoView {
     let ws_group_filter: RwSignal<Option<i64>> = RwSignal::new(None);
     view! {
         <nav class="app-rail" aria-label="Application">
-            <div class="brand-mark" aria-label="Taskitty"><img src={cat_logo_src()} alt="" /></div>
             // The workspace decides what every view below shows, so it sits
             // first in the rail, above the views, on every screen.
             <div class="rail-workspace">

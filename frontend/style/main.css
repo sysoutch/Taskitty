@@ -22160,6 +22160,17 @@ html .app.app .sidebar-view-slot .outlook-off {
   grid-template-columns: minmax(0, 1fr);
 }
 
+html .app.app .window-mark {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  background: none;
+  object-fit: contain;
+}
+html .app.app .rail-workspace {
+  margin-top: 0;
+}
+
 * {
   user-select: none;
   -webkit-user-select: none;

@@ -3721,3 +3721,20 @@ html .app.app {
         grid-template-columns: minmax(0, 1fr);
     }
 }
+
+html .app.app {
+    // The app's mark in the window frame is the cat, not a letter.
+    .window-mark {
+        width: 20px;
+        height: 20px;
+        border-radius: var(--radius-sm);
+        background: none;
+        object-fit: contain;
+    }
+
+    // The rail starts with the workspace switcher now that the logo tile
+    // (which did nothing when clicked) is gone.
+    .rail-workspace {
+        margin-top: 0;
+    }
+}
