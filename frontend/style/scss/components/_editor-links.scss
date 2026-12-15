@@ -30,7 +30,7 @@
     padding: 4px 4px 4px 8px;
     border: 1px solid var(--line);
     border-left: 3px solid var(--kind);
-    border-radius: 9px;
+    border-radius: var(--radius-md);
     background: var(--surface);
 }
 
@@ -46,8 +46,8 @@
     gap: 5px;
     min-width: 104px;
     color: var(--kind);
-    font-size: 11.5px;
-    font-weight: 700;
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
 }
 
 .ed-link-task {
@@ -58,10 +58,10 @@
     min-width: 0;
     padding: 4px 6px;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--radius-md);
     color: var(--text);
     background: transparent;
-    font-size: 12.5px;
+    font-size: var(--fs-sm);
     text-align: left;
     cursor: pointer;
 }
@@ -84,8 +84,8 @@
 .ed-link-id {
     flex: 0 0 auto;
     color: var(--muted);
-    font-size: 11px;
-    font-weight: 700;
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
     font-variant-numeric: tabular-nums;
 }
 
@@ -103,10 +103,10 @@
     height: 34px;
     padding: 0 8px;
     border: 1px solid var(--line);
-    border-radius: 9px;
+    border-radius: var(--radius-md);
     color: var(--text);
     background: var(--surface);
-    font-size: 12.5px;
+    font-size: var(--fs-sm);
 }
 
 .ed-link-search {
@@ -139,9 +139,9 @@
     margin: 0;
     padding: 4px;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius-lg);
     background: var(--surface);
-    box-shadow: 0 14px 30px rgba(0, 0, 0, .18);
+    box-shadow: var(--shadow-md);
     list-style: none;
 }
 
@@ -152,10 +152,10 @@
     width: 100%;
     padding: 6px 8px;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--radius-md);
     color: var(--text);
     background: transparent;
-    font-size: 12.5px;
+    font-size: var(--fs-sm);
     text-align: left;
     cursor: pointer;
 }
@@ -192,9 +192,9 @@
     gap: 3px;
     margin-left: auto;
     padding: 1px 7px;
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
     color: var(--muted);
     background: color-mix(in srgb, var(--text) 8%, transparent);
-    font-size: 10.5px;
-    font-weight: 700;
+    font-size: var(--fs-2xs);
+    font-weight: var(--fw-bold);
 }

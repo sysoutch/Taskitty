@@ -1,0 +1,208 @@
+// Cross-cutting behaviour every surface shares: keyboard focus, reduced
+// motion, selectable content, dialog backdrops and entrances, menus, and the
+// states (done, empty, disabled) that used to be styled view by view.
+//
+// Loaded last on purpose. Rules here are deliberately low in specificity
+// (mostly one class, or :where()), so a view keeps the final say over its own
+// layout; this file only settles what should look the same everywhere.
+
+// ---------------------------------------------------------------------------
+// Keyboard focus
+// ---------------------------------------------------------------------------
+// One ring for every focusable control. Text fields keep their border-glow
+// focus from components/_controls.scss, so they are not listed here.
+:where(button, summary, a[href], [role="button"], [role="tab"], [role="menuitem"], [tabindex="0"]):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+// Rows inside clipped menus and lists cannot show an outer ring.
+:where(.tb-menu-item, .context-popover button, .ws-switcher-row, .board-row):focus-visible {
+    outline-offset: -2px;
+}
+
+// ---------------------------------------------------------------------------
+// Motion
+// ---------------------------------------------------------------------------
+// People who ask the system for less motion get none of the decorative kind.
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: .001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .001ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Selectable content
+// ---------------------------------------------------------------------------
+// The app chrome is not selectable (main.scss), like a native window. Written
+// content is: descriptions, comments, notes, reports and blog previews can be
+// copied out with the mouse.
+:where(.markdown-preview, .rep-document, .field-preview, .ed-title-preview, .ed-comment-text,
+    .note-markdown, .blog-preview, .tk-preview-excerpt, .ws-path, .ws-ref-token, .api-token-value, code, pre),
+:where(.markdown-preview, .rep-document, .field-preview, .ed-comment-text, .note-markdown, .blog-preview) * {
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+::selection {
+    color: var(--text);
+    background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+// ---------------------------------------------------------------------------
+// Dialogs
+// ---------------------------------------------------------------------------
+// Every modal backdrop dims with the same scrim, and every dialog surface
+// arrives the same way: a short rise that shows where it came from.
+.overlay,
+.modal-backdrop,
+.entity-overlay:not(.pinned),
+.settings-backdrop,
+.comments-overlay:not(.pinned),
+.go-to-overlay,
+.rep-filter-backdrop,
+.filter-backdrop {
+    background: var(--scrim);
+    backdrop-filter: blur(3px);
+    animation: tk-scrim-in var(--dur-base) ease both;
+}
+
+.editor,
+.done-note-overlay,
+.entity-overlay-content,
+.settings-panel,
+.comments-overlay:not(.pinned) > .comments-window,
+.go-to-dialog,
+.ms-dialog,
+.llm-dialog {
+    border-color: var(--line);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-xl);
+    animation: tk-dialog-in var(--dur-base) var(--ease-out) both;
+}
+
+// Dialog bodies sit on a flat surface. The old fade into the shell colour made
+// the lower half of a dialog look washed out on the bright themes.
+.entity-overlay-content {
+    background: var(--surface);
+}
+
+@keyframes tk-scrim-in {
+    from { opacity: 0; }
+}
+
+@keyframes tk-dialog-in {
+    from {
+        opacity: 0;
+        transform: translateY(8px) scale(.985);
+    }
+}
+
+// The centred filter panel positions itself with a transform, so it fades only.
+.filter-panel {
+    border-color: var(--line);
+    animation: tk-scrim-in var(--dur-base) ease both;
+}
+
+.modal-close {
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-md);
+}
+
+// ---------------------------------------------------------------------------
+// Menus and popovers
+// ---------------------------------------------------------------------------
+.context-menu[open] .context-popover,
+.tb-pop,
+.ws-switcher-menu {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+}
+
+.context-menu[open] .context-popover {
+    padding: 6px;
+}
+
+// The app-root menu hosts are <details> with no visible trigger. Without a
+// <summary> the browser prints its own "Details" label in the window corner,
+// so the hosts carry an empty one that never renders.
+.context-anchor {
+    display: none;
+}
+
+.context-popover button {
+    border-radius: var(--radius-sm);
+    transition: background-color var(--dur-quick) ease, color var(--dur-quick) ease;
+}
+
+// ---------------------------------------------------------------------------
+// Board cards and columns
+// ---------------------------------------------------------------------------
+.list {
+    border-radius: var(--radius-lg);
+}
+
+.card {
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-xs);
+    transition: box-shadow var(--dur-quick) ease, border-color var(--dur-quick) ease;
+}
+
+.card:hover {
+    box-shadow: var(--shadow-sm);
+}
+
+// A done card stays readable: only its title steps back. Fading the whole card
+// made tags, notes and actions look disabled.
+.card.done {
+    opacity: 1;
+}
+
+.card.done .card-title {
+    color: var(--muted);
+    text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent);
+}
+
+.card.done .task-tags {
+    opacity: .72;
+}
+
+// ---------------------------------------------------------------------------
+// Small text that carries meaning
+// ---------------------------------------------------------------------------
+// Kickers above titles: quieter tracking than before so they label instead of
+// shouting.
+.view-header.view-header :is(.eyebrow, [class$="-kicker"]),
+.eyebrow {
+    letter-spacing: .06em;
+    font-weight: var(--fw-bold);
+}
+
+// The purple theme's accent is yellow, which nearly vanishes on its violet
+// shell; its kickers take the header's own deep text colour instead.
+:root[data-theme="taskitty-purple"]:not([data-dark]) .view-header.view-header :is(.eyebrow, [class$="-kicker"]) {
+    color: var(--shell-text);
+}
+
+// Counters and chips share one number style so columns of them line up.
+.count,
+.badge,
+.board-summary span {
+    font-variant-numeric: tabular-nums;
+}
+
+// ---------------------------------------------------------------------------
+// Notification toast
+// ---------------------------------------------------------------------------
+.status {
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+}

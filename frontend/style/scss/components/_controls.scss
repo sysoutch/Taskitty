@@ -1,26 +1,154 @@
-/* Shared controls */
-input,
+/* Shared controls: text fields, selects, checkboxes, radios, buttons and icon
+   buttons. Every view builds on these, so sizes, radii, weights and motion all
+   come from base/_tokens.scss. */
+
+// Text-like fields. Checkboxes, radios and the other non-text inputs get their
+// own rules below, so the field padding and full width never leak into them.
+$non-text-inputs: '[type="checkbox"], [type="radio"], [type="color"], [type="range"], [type="file"]';
+
+// :where() keeps these at plain element specificity, so a view's single-class
+// rule (.go-to-input, .rename, ...) still restyles its own field.
+input:where(:not(#{$non-text-inputs})),
 textarea,
 select {
     width: 100%;
     color: var(--text);
     background: #12161b;
     border: 1px solid var(--line-strong);
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     padding: 8px 10px;
     outline: none;
+    transition: border-color var(--dur-quick) ease, box-shadow var(--dur-quick) ease,
+        background-color var(--dur-quick) ease;
 }
 
 input::placeholder,
 textarea::placeholder {
     color: var(--muted);
+    opacity: 1;
 }
 
-input:focus,
+:where(input:not(#{$non-text-inputs}), textarea, select):hover:where(:not(:focus, :disabled)) {
+    border-color: color-mix(in srgb, var(--accent) 38%, var(--line-strong));
+}
+
+input:where(:not(#{$non-text-inputs})):focus,
 textarea:focus,
 select:focus {
     border-color: var(--accent);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+input:disabled,
+textarea:disabled,
+select:disabled {
+    cursor: not-allowed;
+    opacity: .6;
+}
+
+// Selects: the native arrow differs per platform and ignores the theme, so the
+// control draws its own chevron in the current text colour. The chevron
+// longhands are !important on purpose: dozens of theme and view rules set a
+// `background:` shorthand on selects, which would silently wipe the arrow
+// from a control that no longer has a native one.
+select:where(:not([multiple], [size])) {
+    appearance: none;
+    padding-right: 30px !important;
+    background-image:
+        linear-gradient(45deg, transparent 50%, currentColor 50%),
+        linear-gradient(135deg, currentColor 50%, transparent 50%) !important;
+    background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50% !important;
+    background-size: 5px 5px, 5px 5px !important;
+    background-repeat: no-repeat !important;
+    cursor: pointer;
+    text-overflow: ellipsis;
+}
+
+// Checkboxes and radios: one themed look instead of the platform's. Controls
+// that draw their own (the filter switch, script checks) opt out or restyle.
+input[type="checkbox"]:where(:not(.filter-switch)),
+input[type="radio"] {
+    appearance: none;
+    position: relative;
+    display: inline-grid;
+    place-content: center;
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    padding: 0;
+    vertical-align: middle;
+    border: 1.5px solid var(--line-strong);
+    border-radius: var(--radius-xs);
+    background: var(--surface);
+    cursor: pointer;
+    transition: background-color var(--dur-quick) ease, border-color var(--dur-quick) ease,
+        box-shadow var(--dur-quick) ease;
+}
+
+input[type="radio"] {
+    border-radius: 50%;
+}
+
+input[type="checkbox"]:where(:not(.filter-switch))::before,
+input[type="radio"]::before {
+    content: "";
+    width: 62%;
+    height: 62%;
+    min-width: 9px;
+    min-height: 9px;
+    background: var(--on-accent);
+    transform: scale(0);
+    transition: transform var(--dur-quick) var(--ease-out);
+}
+
+// The tick is a clipped square, so it scales with the box and takes the
+// theme's on-accent colour (dark on the yellow accent, white elsewhere).
+input[type="checkbox"]:where(:not(.filter-switch))::before {
+    clip-path: polygon(12% 50%, 0 64%, 40% 100%, 100% 22%, 87% 9%, 39% 72%);
+}
+
+input[type="radio"]::before {
+    width: 44%;
+    height: 44%;
+    min-width: 7px;
+    min-height: 7px;
+    border-radius: 50%;
+}
+
+input[type="checkbox"]:where(:not(.filter-switch)):hover:not(:disabled),
+input[type="radio"]:hover:not(:disabled) {
+    border-color: var(--accent);
+}
+
+// :root lifts these above the per-theme `input { background }` surface rules,
+// which would otherwise paint a checked box in the plain field colour.
+:root input[type="checkbox"]:where(:not(.filter-switch)):checked,
+:root input[type="checkbox"]:where(:not(.filter-switch)):indeterminate,
+:root input[type="radio"]:checked {
+    border-color: var(--accent);
+    background: var(--accent);
+}
+
+input[type="checkbox"]:where(:not(.filter-switch)):checked::before,
+input[type="radio"]:checked::before {
+    transform: scale(1);
+}
+
+input[type="checkbox"]:where(:not(.filter-switch)):indeterminate::before {
+    clip-path: polygon(10% 40%, 90% 40%, 90% 60%, 10% 60%);
+    transform: scale(1);
+}
+
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+input[type="range"] {
+    accent-color: var(--accent);
+    cursor: pointer;
 }
 
 .text {
@@ -29,18 +157,22 @@ select:focus {
 }
 
 .btn {
-    min-height: 36px;
+    min-height: var(--control-md);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 7px;
     padding: 7px 13px;
     border: 1px solid var(--line-strong);
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     color: var(--text-soft);
     background: var(--surface-raised);
+    font-weight: var(--fw-semibold);
     cursor: pointer;
     white-space: nowrap;
+    transition: color var(--dur-quick) ease, background-color var(--dur-quick) ease,
+        border-color var(--dur-quick) ease, box-shadow var(--dur-quick) ease,
+        transform var(--dur-quick) ease;
 }
 
 .btn:hover {
@@ -48,15 +180,29 @@ select:focus {
     background: var(--surface-hover);
 }
 
+// A pressed button gives a little: the one piece of feedback every button shares.
+.btn:active:not(:disabled) {
+    transform: translateY(1px);
+}
+
+.btn:disabled,
+.btn[aria-disabled="true"] {
+    cursor: not-allowed;
+    opacity: .5;
+}
+
 .btn.primary {
-    color: white;
+    color: var(--on-accent);
     border-color: var(--accent-hover);
-    background: linear-gradient(135deg, var(--accent-gradient-start), var(--accent-gradient-end));
-    box-shadow: 0 5px 14px color-mix(in srgb, var(--accent) 28%, transparent);
+    background: linear-gradient(180deg, var(--accent-gradient-start), var(--accent-gradient-end));
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--accent-gradient-end) 40%, transparent),
+        0 4px 10px color-mix(in srgb, var(--accent) 22%, transparent),
+        inset 0 1px 0 rgba(255, 255, 255, .28);
 }
 
 .btn.primary:hover {
-    background: linear-gradient(135deg, var(--accent-hover), var(--accent));
+    color: var(--on-accent);
+    background: linear-gradient(180deg, var(--accent-hover), var(--accent-gradient-end));
 }
 
 .btn.quiet {
@@ -69,14 +215,21 @@ select:focus {
     background: transparent;
 }
 
+.btn.danger:hover {
+    color: var(--danger);
+    border-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
 .icon-btn,
 .star-btn,
 .modal-close {
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--radius-sm);
     color: var(--muted);
     background: transparent;
     cursor: pointer;
+    transition: color var(--dur-quick) ease, background-color var(--dur-quick) ease;
 }
 
 .icon-btn {
@@ -92,6 +245,7 @@ select:focus {
 
 .icon-btn.danger:hover {
     color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 
 .board-row .icon-btn,

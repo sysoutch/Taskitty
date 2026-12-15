@@ -59,14 +59,14 @@
   padding: 7px 11px;
   color: var(--muted);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--shell);
-  font-size: 9px
+  font-size: var(--fs-2xs)
 }
 
 .flow-document-stat strong {
   color: var(--text-soft);
-  font-size: 11px
+  font-size: var(--fs-xs)
 }
 
 .flow-editor-shell {
@@ -100,7 +100,7 @@
 .flow-inspector h3 {
   margin: 3px 0 0;
   color: var(--text);
-  font-size: 16px;
+  font-size: var(--fs-lg);
   letter-spacing: -.02em
 }
 
@@ -119,9 +119,9 @@
   padding: 8px 4px;
   color: var(--muted);
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   background: var(--surface-raised);
-  font-size: 9px;
+  font-size: var(--fs-2xs);
   cursor: pointer
 }
 
@@ -136,9 +136,9 @@
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   font-style: normal;
-  font-size: 16px;
+  font-size: var(--fs-lg);
   background: color-mix(in srgb, currentColor 12%, transparent)
 }
 
@@ -176,8 +176,8 @@
 .flow-palette-section>span {
   margin-bottom: 2px;
   color: var(--muted);
-  font-size: 8px;
-  font-weight: 800;
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
   letter-spacing: .12em
 }
 
@@ -189,9 +189,9 @@
   padding: 7px 9px;
   color: var(--text-soft);
   border: 1px dashed var(--line-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: transparent;
-  font-size: 9px;
+  font-size: var(--fs-2xs);
   cursor: pointer
 }
 
@@ -205,19 +205,19 @@
   margin-top: 8px;
   padding: 11px;
   border-left: 2px solid var(--accent);
-  border-radius: 7px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--accent) 8%, var(--surface))
 }
 
 .flow-help-card strong {
   color: var(--text-soft);
-  font-size: 10px
+  font-size: var(--fs-2xs)
 }
 
 .flow-help-card p {
   margin: 5px 0 0;
   color: var(--muted);
-  font-size: 8px;
+  font-size: var(--fs-2xs);
   line-height: 1.5
 }
 
@@ -249,9 +249,9 @@
 .flow-canvas-tools>div {
   padding: 3px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--surface) 94%, transparent);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, .2);
+  box-shadow: var(--shadow-md);
   pointer-events: auto
 }
 
@@ -263,9 +263,9 @@
   padding: 5px 8px;
   color: var(--muted);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
-  font-size: 9px;
+  font-size: var(--fs-2xs);
   cursor: pointer
 }
 
@@ -277,7 +277,7 @@
 .flow-canvas-tools>div>span {
   min-width: 39px;
   color: var(--text-soft);
-  font-size: 9px;
+  font-size: var(--fs-2xs);
   text-align: center
 }
 
@@ -300,7 +300,7 @@
   padding: 0;
   color: var(--muted);
   border: 1px dashed color-mix(in srgb, var(--group-color) 55%, var(--line));
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   background: color-mix(in srgb, var(--group-color) 4%, transparent);
   text-align: left;
   cursor: pointer
@@ -311,7 +311,7 @@
   position: absolute;
   inset: 0 0 auto;
   height: 3px;
-  border-radius: 16px 16px 0 0;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   background: linear-gradient(90deg, var(--group-color), transparent 80%);
   opacity: .7
 }
@@ -321,8 +321,8 @@
   top: 13px;
   left: 17px;
   color: color-mix(in srgb, var(--group-color) 74%, var(--text));
-  font-size: 9px;
-  font-weight: 850;
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
   letter-spacing: .13em
 }
 
@@ -369,7 +369,7 @@
   stroke: var(--shell);
   stroke-width: 4px;
   paint-order: stroke;
-  font-size: 9px;
+  font-size: var(--fs-2xs);
   text-anchor: middle;
   transform: translateY(-8px);
   pointer-events: none
@@ -392,7 +392,7 @@
   padding: 14px;
   color: var(--text);
   border: 1px solid color-mix(in srgb, var(--node-color) 54%, var(--line));
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: linear-gradient(145deg, color-mix(in srgb, var(--surface-raised) 93%, var(--node-color)), var(--surface));
   box-shadow: 0 13px 28px rgba(0, 0, 0, .25), inset 0 1px rgba(255, 255, 255, .035);
   cursor: grab;
@@ -404,7 +404,7 @@
   position: absolute;
   inset: 0 auto 0 0;
   width: 3px;
-  border-radius: 12px 0 0 12px;
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
   background: var(--node-color)
 }
 
@@ -426,9 +426,9 @@
   height: 38px;
   color: var(--node-color);
   border: 1px solid color-mix(in srgb, var(--node-color) 44%, transparent);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--node-color) 10%, transparent);
-  font-size: 18px
+  font-size: var(--fs-xl)
 }
 
 .flow-card>div:nth-of-type(2) {
@@ -439,15 +439,15 @@
 
 .flow-card>div>span {
   color: var(--node-color);
-  font-size: 7px;
-  font-weight: 850;
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
   letter-spacing: .12em;
   text-transform: uppercase
 }
 
 .flow-card strong {
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   text-overflow: ellipsis;
   white-space: nowrap
 }
@@ -455,7 +455,7 @@
 .flow-card small {
   overflow: hidden;
   color: var(--muted);
-  font-size: 8px;
+  font-size: var(--fs-2xs);
   text-overflow: ellipsis;
   white-space: nowrap
 }
@@ -497,15 +497,15 @@
   padding: 6px 9px;
   color: var(--text-soft);
   border: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--surface) 88%, var(--accent));
-  font-size: 11px;
+  font-size: var(--fs-xs);
   white-space: nowrap;
 }
 
 .cal-summary strong {
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .cal-summary span:has(.cal-legend) {
@@ -568,11 +568,11 @@
   min-width: 17px;
   height: 17px;
   padding: 0 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--accent) 18%, var(--surface-raised));
   color: var(--text-soft);
-  font-size: 10px;
-  font-weight: 750;
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
 }
 
 .cal-cell:has(.cal-chip) {
@@ -606,9 +606,9 @@
   display: flex;
   flex-direction: column;
   border: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   background: linear-gradient(145deg, color-mix(in srgb, var(--surface) 95%, var(--accent)), var(--surface));
-  box-shadow: 0 18px 42px rgba(0, 0, 0, .18);
+  box-shadow: var(--shadow-lg);
 }
 
 .cal-month-panel .cal-weekdays {
@@ -674,9 +674,9 @@
   gap: 12px;
   padding: 16px;
   border: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   background: linear-gradient(155deg, color-mix(in srgb, var(--surface-raised) 91%, var(--accent)), var(--surface));
-  box-shadow: 0 18px 42px rgba(0, 0, 0, .18);
+  box-shadow: var(--shadow-lg);
 }
 
 .cal-agenda>header {
@@ -688,14 +688,14 @@
 
 .cal-agenda>header span {
   color: color-mix(in srgb, var(--accent) 78%, var(--text-soft));
-  font-size: 10px;
-  font-weight: 750;
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
   letter-spacing: .11em;
 }
 
 .cal-agenda>header strong {
   color: var(--text);
-  font-size: 17px;
+  font-size: var(--fs-lg);
 }
 
 .cal-agenda-empty {
@@ -706,7 +706,7 @@
   padding: 24px 15px;
   color: var(--muted);
   border: 1px dashed color-mix(in srgb, var(--line) 74%, var(--accent));
-  border-radius: 11px;
+  border-radius: var(--radius-lg);
   text-align: center;
 }
 
@@ -717,13 +717,13 @@
 
 .cal-agenda-empty strong {
   color: var(--text-soft);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .cal-agenda-empty p {
   max-width: 190px;
   margin: 7px 0 0;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.5;
 }
 
@@ -739,7 +739,7 @@
   gap: 10px;
   padding: 10px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--surface-raised) 94%, var(--agenda-color));
 }
 
@@ -761,14 +761,14 @@
 .cal-agenda-item strong {
   overflow: hidden;
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .cal-agenda-item span {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
 }
 
 .cal-cell,
@@ -821,7 +821,7 @@
 .mind-task:hover,
 .mind-note:hover {
   border-color: color-mix(in srgb, var(--accent) 52%, var(--line-strong));
-  box-shadow: 0 16px 34px rgba(0, 0, 0, .2);
+  box-shadow: var(--shadow-lg);
 }
 
 .cal-cell.today,
@@ -878,9 +878,9 @@
   margin: 14px 30px 0;
   padding: 13px 15px;
   border: 1px solid color-mix(in srgb, var(--line) 78%, var(--accent));
-  border-radius: 11px;
+  border-radius: var(--radius-lg);
   background: linear-gradient(100deg, color-mix(in srgb, var(--surface-raised) 90%, var(--accent)), var(--surface));
-  box-shadow: 0 12px 28px rgba(0, 0, 0, .13);
+  box-shadow: var(--shadow-md);
 }
 
 .outlook-brief>div {
@@ -890,15 +890,15 @@
 
 .outlook-brief span:not(.outlook-scope) {
   color: var(--text-soft);
-  font-size: 10px;
-  font-weight: 750;
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
   letter-spacing: .09em;
   text-transform: uppercase;
 }
 
 .outlook-brief strong {
   color: var(--text);
-  font-size: 17px;
+  font-size: var(--fs-lg);
   letter-spacing: -.025em;
 }
 
@@ -906,7 +906,7 @@
 .outlook-brief p {
   margin: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.45;
 }
 
@@ -915,7 +915,7 @@
   max-width: 220px;
   overflow: hidden;
   color: var(--text-soft);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -925,7 +925,7 @@
   content: "Configured";
   margin-left: 8px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   font-weight: 500;
   letter-spacing: 0;
 }
@@ -946,9 +946,9 @@
   margin: 14px 30px 0;
   padding: 14px 16px;
   border: 1px solid color-mix(in srgb, var(--line) 78%, var(--accent));
-  border-radius: 11px;
+  border-radius: var(--radius-lg);
   background: linear-gradient(108deg, color-mix(in srgb, var(--surface-raised) 93%, var(--accent)), var(--surface));
-  box-shadow: 0 12px 28px rgba(0, 0, 0, .13);
+  box-shadow: var(--shadow-md);
 }
 
 .outlook-capacity header {
@@ -963,15 +963,15 @@
 
 .outlook-capacity header span {
   color: var(--text-soft);
-  font-size: 10px;
-  font-weight: 750;
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
   letter-spacing: .1em;
 }
 
 .outlook-capacity header strong {
   display: block;
   color: var(--text);
-  font-size: 17px;
+  font-size: var(--fs-lg);
   letter-spacing: -.025em;
   white-space: nowrap;
 }
@@ -979,7 +979,7 @@
 .outlook-capacity header p {
   margin: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.45;
 }
 
@@ -998,7 +998,7 @@
   gap: 3px;
   height: 100%;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
 }
 
 .outlook-bar i {
@@ -1006,7 +1006,7 @@
   display: block;
   width: min(28px, 80%);
   min-height: 3px;
-  border-radius: 7px 7px 3px 3px;
+  border-radius: var(--radius-md) var(--radius-md) 3px 3px;
   background: color-mix(in srgb, var(--line-strong) 80%, var(--shell));
 }
 
@@ -1017,12 +1017,12 @@
 
 .outlook-bar span {
   color: var(--text-soft);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
 }
 
 .outlook-bar small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--fs-2xs);
 }
 
 .outlook-dashboard {
@@ -1039,9 +1039,9 @@
 .outlook-health {
   padding: 15px;
   border: 1px solid color-mix(in srgb, var(--line) 78%, var(--accent));
-  border-radius: 11px;
+  border-radius: var(--radius-lg);
   background: linear-gradient(145deg, color-mix(in srgb, var(--surface-raised) 92%, #805ad5), var(--surface));
-  box-shadow: 0 12px 28px rgba(0, 0, 0, .14);
+  box-shadow: var(--shadow-md);
 }
 
 .outlook-health>header {
@@ -1051,14 +1051,14 @@
 
 .outlook-health>header span {
   color: var(--text-soft);
-  font-size: 10px;
-  font-weight: 750;
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
   letter-spacing: .1em;
 }
 
 .outlook-health>header strong {
   color: var(--text);
-  font-size: 15px;
+  font-size: var(--fs-lg);
 }
 
 .outlook-health-body {
@@ -1082,12 +1082,12 @@
 
 .outlook-donut strong {
   color: var(--text);
-  font-size: 19px;
+  font-size: var(--fs-xl);
 }
 
 .outlook-donut span {
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--fs-2xs);
 }
 
 .outlook-health ul {
@@ -1102,7 +1102,7 @@
   position: relative;
   padding-left: 13px;
   color: var(--text-soft);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
 }
 
 .outlook-health li::before {
@@ -1137,7 +1137,7 @@
   min-height: 30px;
   padding: 0 10px;
   border: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--surface-raised) 90%, var(--accent));
   color: var(--text-soft);
   box-shadow: inset 0 1px rgba(255, 255, 255, .035);
@@ -1158,7 +1158,7 @@
 
 .rep-progress {
   height: 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--line-strong) 74%, var(--shell));
   overflow: hidden;
 }
@@ -1176,8 +1176,8 @@
   display: block;
   margin-bottom: 14px;
   color: var(--text-soft);
-  font-size: 10px;
-  font-weight: 750;
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
   letter-spacing: .11em;
 }
 
@@ -1200,9 +1200,9 @@
 .rep-metric-card {
   min-height: 126px;
   border: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: linear-gradient(145deg, color-mix(in srgb, var(--surface-raised) 94%, var(--accent)), var(--surface));
-  box-shadow: 0 14px 32px rgba(0, 0, 0, .16);
+  box-shadow: var(--shadow-lg);
 }
 
 .rep-overall {
@@ -1220,20 +1220,20 @@
 .rep-overall span,
 .rep-metric-card span {
   color: var(--text-soft);
-  font-size: 10px;
-  font-weight: 750;
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
   letter-spacing: .09em;
 }
 
 .rep-overall>div:last-child strong {
   color: var(--text);
-  font-size: 18px;
+  font-size: var(--fs-xl);
 }
 
 .rep-overall small,
 .rep-metric-card small {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
 }
 
 .rep-donut {
@@ -1250,12 +1250,12 @@
 
 .rep-donut strong {
   color: var(--text);
-  font-size: 19px;
+  font-size: var(--fs-xl);
 }
 
 .rep-donut span {
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--fs-2xs);
   letter-spacing: 0;
 }
 
@@ -1280,7 +1280,7 @@
 
 .rep-metric-card strong {
   color: var(--text);
-  font-size: 28px;
+  font-size: var(--fs-3xl);
   line-height: 1;
 }
 
@@ -1300,9 +1300,9 @@
 .ms-head .ms-tools {
   padding: 4px;
   border: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--surface-raised) 93%, var(--accent));
-  box-shadow: 0 10px 26px rgba(0, 0, 0, .13);
+  box-shadow: var(--shadow-md);
 }
 
 .ms-head .ms-tools input {
@@ -1338,7 +1338,7 @@
   place-items: center;
   min-width: 20px;
   height: 20px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--accent) 16%, var(--surface-raised));
   color: var(--text-soft);
 }
@@ -1357,11 +1357,11 @@
 .ws-row .ws-path {
   color: var(--text-soft);
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .ws-row .icon-btn {
-  border-radius: 7px;
+  border-radius: var(--radius-md);
 }
 
 .ws-pg-grid {
@@ -1385,7 +1385,7 @@
 .ws-new-row {
   padding: 5px;
   border: 1px solid color-mix(in srgb, var(--line) 82%, var(--accent));
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--surface-raised) 92%, var(--accent));
 }
 
@@ -1457,21 +1457,21 @@
   margin: 0 auto 30px;
   padding: 20px 22px;
   border: 1px solid color-mix(in srgb, var(--line) 84%, var(--accent));
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   background: linear-gradient(135deg, color-mix(in srgb, var(--surface) 92%, var(--accent)), var(--surface));
-  box-shadow: 0 18px 44px rgba(0, 0, 0, .18);
+  box-shadow: var(--shadow-lg);
 }
 
 .diagram-toolbar h2 {
   margin: 3px 0 4px;
-  font-size: 28px;
+  font-size: var(--fs-3xl);
   letter-spacing: -.04em;
 }
 
 .diagram-toolbar .muted {
   max-width: 560px;
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .flowchart-view {
@@ -1505,7 +1505,7 @@
 
 .flow-canvas>header h2 {
   margin: 4px 0 5px;
-  font-size: 26px;
+  font-size: var(--fs-3xl);
   letter-spacing: -.035em;
 }
 
@@ -1513,7 +1513,7 @@
   max-width: 620px;
   margin: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   text-align: left;
 }
 
@@ -1524,18 +1524,18 @@
   height: 58px;
   padding: 6px 14px;
   border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--line));
-  border-radius: 11px;
+  border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--accent) 10%, var(--surface));
 }
 
 .flow-summary strong {
   color: var(--text);
-  font-size: 20px;
+  font-size: var(--fs-xl);
 }
 
 .flow-summary span {
   color: var(--muted);
-  font-size: 8px;
+  font-size: var(--fs-2xs);
   letter-spacing: .08em;
   text-transform: uppercase;
 }
@@ -1558,9 +1558,9 @@
   min-height: 330px;
   padding: 0;
   overflow: visible;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: linear-gradient(160deg, color-mix(in srgb, var(--surface) 94%, var(--accent)), var(--surface));
-  box-shadow: 0 16px 36px rgba(0, 0, 0, .17);
+  box-shadow: var(--shadow-lg);
 }
 
 .flow-stage:nth-child(4n+2) {
@@ -1619,14 +1619,14 @@
   padding: 0;
   border: 0;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .flow-stage header small {
   color: var(--muted);
-  font-size: 8px;
+  font-size: var(--fs-2xs);
 }
 
 .flow-stage-index {
@@ -1637,8 +1637,8 @@
   border: 1px solid var(--flow-color);
   border-radius: 50%;
   color: var(--flow-color);
-  font-size: 11px;
-  font-weight: 800;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
 }
 
 .flow-stage>header .count {
@@ -1664,8 +1664,8 @@
 .flow-node strong {
   overflow: hidden;
   color: var(--text);
-  font-size: 11px;
-  font-weight: 650;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
   line-height: 1.4;
   text-overflow: ellipsis;
 }
@@ -1675,7 +1675,7 @@
   align-items: center;
   gap: 6px;
   color: var(--muted);
-  font-size: 8px;
+  font-size: var(--fs-2xs);
 }
 
 .flow-node span i,
@@ -1724,13 +1724,13 @@
   color: var(--muted);
   border-top: 1px solid var(--line);
   background: var(--surface);
-  font-size: 9px;
+  font-size: var(--fs-2xs);
 }
 
 .flow-legend>span {
   margin-right: 12px;
   color: var(--text-soft);
-  font-weight: 750;
+  font-weight: var(--fw-bold);
   letter-spacing: .1em;
 }
 
@@ -1764,7 +1764,7 @@
   padding: 0;
   overflow: hidden;
   border-color: color-mix(in srgb, var(--line) 78%, var(--ms-color));
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
 }
 
@@ -1789,11 +1789,11 @@
   height: 34px;
   flex: none;
   border: 1px solid color-mix(in srgb, var(--ms-color) 55%, var(--line));
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   color: var(--ms-color);
   background: color-mix(in srgb, var(--ms-color) 12%, transparent);
-  font-size: 13px;
-  font-weight: 800;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
 }
 
 .ms-cat-head>div:not(.ms-actions) {
@@ -1807,7 +1807,7 @@
 
 .ms-cat-head>div>small {
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--fs-2xs);
 }
 
 .ms-rows {
@@ -1852,9 +1852,9 @@
   gap: 15px;
   padding: 18px;
   border: 1px solid color-mix(in srgb, var(--line) 76%, var(--accent));
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: linear-gradient(155deg, color-mix(in srgb, var(--surface-raised) 92%, var(--accent)), var(--surface));
-  box-shadow: 0 18px 38px rgba(0, 0, 0, .2);
+  box-shadow: var(--shadow-lg);
 }
 
 .ms-overview>header {
@@ -1865,13 +1865,13 @@
 .ms-overview h3 {
   margin: 3px 0 5px;
   color: var(--text);
-  font-size: 18px;
+  font-size: var(--fs-xl);
 }
 
 .ms-overview header p {
   margin: 0;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
 }
 
 .ms-health {
@@ -1893,12 +1893,12 @@
 
 .ms-health-donut strong {
   color: var(--text);
-  font-size: 18px;
+  font-size: var(--fs-xl);
 }
 
 .ms-health-donut span {
   color: var(--muted);
-  font-size: 8px;
+  font-size: var(--fs-2xs);
 }
 
 .ms-health>div:last-child {
@@ -1908,12 +1908,12 @@
 
 .ms-health>div:last-child strong {
   color: var(--text);
-  font-size: 15px;
+  font-size: var(--fs-lg);
 }
 
 .ms-health>div:last-child span {
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--fs-2xs);
 }
 
 .ms-overview-grid {
@@ -1927,21 +1927,21 @@
   gap: 5px;
   padding: 11px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   background: var(--surface);
 }
 
 .ms-overview-grid span,
 .ms-overview-note>span {
   color: var(--muted);
-  font-size: 8px;
-  font-weight: 750;
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
   letter-spacing: .09em;
 }
 
 .ms-overview-grid strong {
   color: var(--text);
-  font-size: 19px;
+  font-size: var(--fs-xl);
 }
 
 .ms-overview-note {
@@ -1949,26 +1949,26 @@
   gap: 5px;
   padding: 13px;
   border-left: 3px solid var(--accent);
-  border-radius: 7px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--accent) 9%, var(--surface));
 }
 
 .ms-overview-note strong {
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .ms-overview-note p {
   margin: 0;
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--fs-2xs);
   line-height: 1.5;
 }
 
 .ms-empty {
   padding: 50px;
   border: 1px dashed var(--line-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   text-align: center;
 }
 
@@ -2012,18 +2012,18 @@
   padding: 18px;
   background: var(--surface-raised);
   border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   box-shadow: 0 18px 50px rgb(0 0 0 / .45);
 }
 
 .ms-dialog h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--fs-lg);
 }
 
 .ms-dialog p.muted {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .ms-dialog .row {
@@ -2041,7 +2041,7 @@
   text-align: left;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 
@@ -2051,11 +2051,11 @@
 }
 
 .ms-template-row strong {
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .ms-template-row span.muted {
-  font-size: 10px;
+  font-size: var(--fs-2xs);
 }
 
 @media (max-width: 900px) {
@@ -2065,7 +2065,7 @@
   .rep-document,
   .outlook-stat,
   .outlook-panel {
-    box-shadow: 0 8px 22px rgba(0, 0, 0, .13);
+    box-shadow: var(--shadow-md);
   }
 
   .cal-summary {

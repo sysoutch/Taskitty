@@ -331,9 +331,9 @@ pub(super) fn apply_accent_override(_theme: &str, color: Option<&str>) {
     }
 }
 
-/// Dark or white text for a `#rrggbb` accent fill, by relative luminance;
-/// any other color syntax keeps white text.
-pub(super) fn on_accent_color(color: &str) -> &'static str {
+/// Dark or white text for a `#rrggbb` fill (accent buttons, tag chips), by
+/// relative luminance; any other color syntax keeps white text.
+pub(crate) fn on_accent_color(color: &str) -> &'static str {
     let hex = color.trim().trim_start_matches('#');
     let channel = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok().map(|v| {
         let c = f64::from(v) / 255.0;

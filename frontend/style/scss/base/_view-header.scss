@@ -18,8 +18,8 @@
 @mixin title {
   margin: 0;
   color: var(--shell-text);
-  font-size: 26px;
-  font-weight: 700;
+  font-size: var(--fs-3xl);
+  font-weight: var(--fw-bold);
   line-height: 1.2;
   letter-spacing: -.035em;
 }
@@ -27,7 +27,7 @@
 @mixin description {
   margin: 7px 0 0;
   color: var(--shell-soft);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 // Authoritative rendered header contract. Keep this stylesheet last in main.scss
@@ -63,8 +63,8 @@
   display: block;
   margin-bottom: 7px;
   color: var(--accent);
-  font-size: 10px;
-  font-weight: 750;
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
   line-height: 1.2;
   letter-spacing: .11em;
   text-transform: uppercase;
@@ -86,7 +86,7 @@
   }
 
   .view-header.view-header :is(h2, h3) {
-    font-size: 22px;
+    font-size: var(--fs-2xl);
   }
 
   .view-header.view-header > p,
@@ -252,8 +252,8 @@
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--line-strong);
-  border-radius: 12px;
-  box-shadow: 0 18px 42px rgba(0, 0, 0, .32);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
 }
 
 .tb-menu {
@@ -270,7 +270,7 @@
   width: 100%;
   padding: 9px 10px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   color: var(--text);
   background: transparent;
   text-align: left;
@@ -290,7 +290,7 @@
   flex: 0 0 auto;
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, var(--surface));
 }
@@ -303,13 +303,13 @@
 }
 
 .tb-menu-copy strong {
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .tb-menu-copy small {
   overflow: hidden;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -429,7 +429,7 @@
   }
 
   .view-header.view-header :is(h2, h3) {
-    font-size: 20px;
+    font-size: var(--fs-xl);
   }
 }
 
@@ -445,7 +445,7 @@
   display: inline-flex;
   gap: 3px;
   padding: 3px;
-  border-radius: 11px;
+  border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 

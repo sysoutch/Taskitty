@@ -54,7 +54,7 @@ pub(super) fn checklist_view(m: AppModel, c: &Checklist) -> AnyView {
                 } else {
                     let m2 = m.clone();
                     view! {
-                        <button class="icon-btn" title="Rename checklist" on:click=move |_| { renaming.set(true); focus_rename_input(cid); }>{ "\u{270E}".to_string() }</button>
+                        <button class="icon-btn" title="Rename checklist" on:click=move |_| { renaming.set(true); focus_rename_input(cid); }><lucide_leptos::Pencil size=14 /></button>
                         <button
                             class="icon-btn danger"
                             title="Remove checklist"
@@ -63,7 +63,7 @@ pub(super) fn checklist_view(m: AppModel, c: &Checklist) -> AnyView {
                                     leptos::task::spawn_local(async move { remove_checklist_flow(m2, cid).await });
                                 }
                             }
-                        >{ "\u{1F5D1}".to_string() }</button>
+                        ><lucide_leptos::Trash2 size=14 /></button>
                     }.into_any()
                 }}
             </div>
@@ -160,14 +160,14 @@ pub(super) fn todo_view(m: AppModel, td: &taskitty_model::Todo) -> AnyView {
             } else {
                 let m2 = m.clone();
                 view! {
-                    <button class="icon-btn" title="Rename item" on:click=move |_| { renaming.set(true); focus_rename_input(tid); }>{ "\u{270E}".to_string() }</button>
+                    <button class="icon-btn" title="Rename item" on:click=move |_| { renaming.set(true); focus_rename_input(tid); }><lucide_leptos::Pencil size=14 /></button>
                     <button
                         class="icon-btn"
                         title="Remove item"
                         on:click=move |_| {
                             leptos::task::spawn_local(async move { remove_todo_flow(m2, tid).await });
                         }
-                    >{ "\u{2715}".to_string() }</button>
+                    ><lucide_leptos::X size=14 /></button>
                 }.into_any()
             }}
         </label>

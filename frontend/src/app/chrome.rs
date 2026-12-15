@@ -262,13 +262,13 @@ pub(super) fn board_row(m: AppModel, b: Board) -> impl IntoView {
                             m.rename_text.set(name);
                         }
                         m.rename_target.set(Some(RenameTarget::Board(bid)));
-                    }>{ "\u{270E}".to_string() }</button>
+                    }><lucide_leptos::Pencil size=14 /></button>
                     <button class="icon-btn danger" title="Delete board" on:click=move |ev| {
                         stop_propagation(&ev);
                         if confirm("Delete this board and all its lists and cards?") {
                             leptos::task::spawn_local(async move { remove_board_flow(m2, bid).await });
                         }
-                    }>{ "\u{1F5D1}".to_string() }</button>
+                    }><lucide_leptos::Trash2 size=14 /></button>
                 }.into_any()
             } else {
                 view! {}.into_any()

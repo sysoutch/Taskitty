@@ -257,14 +257,14 @@ fn attachment_chip(m: AppModel, card_id: i64, a: &Attachment) -> AnyView {
         {if let Some(src) = &preview {
             view! { <img src=src.clone() alt="" /> }.into_any()
         } else {
-            view! { <span class="att-ico">{ "\u{1F4C4}".to_string() }</span> }.into_any()
+            view! { <span class="att-ico"><lucide_leptos::FileText size=16 /></span> }.into_any()
         }}
         <span class="att-meta"><strong>{name}</strong><span class="muted small">{crate::editor::format_size(size_bytes)}</span></span>
         <button class="icon-btn danger" title="Remove file" on:click=move |_| {
             if confirm("Remove this file?") {
                 leptos::task::spawn_local(async move { remove_comment_attachment_flow(m, card_id, aid).await });
             }
-        }>{ "\u{1F5D1}".to_string() }</button>
+        }><lucide_leptos::Trash2 size=14 /></button>
     </span> }.into_any()
 }
 

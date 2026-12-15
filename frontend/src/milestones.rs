@@ -230,10 +230,10 @@ fn CategoryBlock(
                 <div class="ms-actions">
                     <button class="icon-btn" title="Rename category" on:click=move |_| {
                         dialog.set(Some(MsDialog::RenameCategory(cid, rename_prefill.clone())));
-                    }>{ "✎" }</button>
+                    }><lucide_leptos::Pencil size=14 /></button>
                     <button class="icon-btn danger" title="Delete category" on:click=move |_| {
                         dialog.set(Some(MsDialog::DeleteCategory(cid, "Delete this category and all its milestones?".to_string())));
-                    }>{ "🗑" }</button>
+                    }><lucide_leptos::Trash2 size=14 /></button>
                 </div>
             </header>
 
@@ -333,10 +333,10 @@ fn MilestoneRow(m: AppModel, ms: &Milestone, dialog: RwSignal<Option<MsDialog>>)
 
                 <button class="icon-btn" title="Rename milestone" on:click=move |_| {
                         dialog.set(Some(MsDialog::RenameMilestone(ms_copy.clone())));
-                    }>{ "✎" }</button>
+                    }><lucide_leptos::Pencil size=14 /></button>
                 <button class="icon-btn danger" title="Delete milestone" on:click=move |_| {
                         dialog.set(Some(MsDialog::DeleteMilestone(id, "Delete this milestone?".to_string())));
-                    }>{ "🗑" }</button>
+                    }><lucide_leptos::Trash2 size=14 /></button>
             </div>
         </div>
     }

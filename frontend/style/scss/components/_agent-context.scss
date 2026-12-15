@@ -47,7 +47,7 @@
   span {
     flex: 1;
     height: 4px;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--line-strong);
     transition: background 0.2s ease;
   }
@@ -63,7 +63,7 @@
   align-self: flex-start;
   padding: 3px 10px;
   border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   font-size: 0.8rem;
 }
@@ -72,7 +72,7 @@
 .agent-ctx-doc {
   width: 100%;
   resize: vertical;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   line-height: 1.5;
 }
 

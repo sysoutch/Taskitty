@@ -79,7 +79,7 @@ pub fn TaskContextMenuOverlay(m: AppModel) -> impl IntoView {
                 // Cursor coordinates captured at open time; the post-render clamp may adjust them for the bottom edge.
                 let style = format!("--context-x:{:.1}px;--context-y:{:.1}px", ctx.x, ctx.y);
                 view! {
-                    <details class="context-menu dismiss-on-outside task-context task-context-overlay" open style=style on:click=move |ev| stop_propagation(&ev)>
+                    <details class="context-menu dismiss-on-outside task-context task-context-overlay" open style=style on:click=move |ev| stop_propagation(&ev)><summary class="context-anchor" aria-hidden="true"></summary>
                         <div class="context-popover">
                             <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::set_task_hidden(task_id, !task_hidden).await { Ok(()) => crate::app::refresh_task_details(m2, task_id).await, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Eye size=14 />{if task_hidden { "Show task" } else { "Hide task" }}</button>
                             <button type="button" on:click=move |_| { let m2 = m.clone(); crate::app::close_task_context(m2); leptos::task::spawn_local(async move { match crate::ipc::toggle_done(task_id).await { Ok(done) => { crate::app::reconcile_task(m2, task_id).await; if done { m2.done_note_task.set(Some(crate::app::DoneNoteTarget { task_id, source_list_id: list_id })); } }, Err(e) => set_status(m2, format!("could not update card: {e}")) } }); }><Check size=14 />{if task_done { "Unmark as done" } else { "Mark as done" }}</button>
@@ -127,7 +127,7 @@ pub fn SurfaceContextOverlay(m: AppModel) -> impl IntoView {
                             let export_text_board = b.clone();
                             let export_html_board = b.clone();
                             view! {
-                                <details class="context-menu dismiss-on-outside surface-context surface-context-overlay" open style=format!("--context-x:{x:.1}px;--context-y:{y:.1}px") on:click=move |ev| stop_propagation(&ev)>
+                                <details class="context-menu dismiss-on-outside surface-context surface-context-overlay" open style=format!("--context-x:{x:.1}px;--context-y:{y:.1}px") on:click=move |ev| stop_propagation(&ev)><summary class="context-anchor" aria-hidden="true"></summary>
                                     <div class="context-popover">
                                         <button type="button" on:click=move |_| { crate::app::close_surface_context(m); m.filter_panel_open.update(|open| *open = !*open); }><Star size=14 />{"Filter cards"}</button>
                                         <button type="button" on:click=move |_| { crate::app::close_surface_context(m); crate::header_tools::open_tool(".board-header .tb-workflow"); }><Play size=14 />{"Workflow routing"}</button>
@@ -155,7 +155,7 @@ pub fn SurfaceContextOverlay(m: AppModel) -> impl IntoView {
                         (if active { "color-swatch active".to_string() } else { "color-swatch".to_string() }, format!("background:{hex};"), format!("Set list color to {hex}"), hex.to_string())
                     }).collect();
                     view! {
-                        <details class="context-menu dismiss-on-outside surface-context surface-context-overlay" open style=format!("--context-x:{x:.1}px;--context-y:{y:.1}px") on:click=move |ev| stop_propagation(&ev)>
+                        <details class="context-menu dismiss-on-outside surface-context surface-context-overlay" open style=format!("--context-x:{x:.1}px;--context-y:{y:.1}px") on:click=move |ev| stop_propagation(&ev)><summary class="context-anchor" aria-hidden="true"></summary>
                             <div class="context-popover">
                                 <button type="button" on:click=move |_| { crate::app::close_surface_context(m); leptos::task::spawn_local(async move { add_task_flow(m, list_id, "New Task".to_string(), Vec::new()).await; }); }><Play size=14 />{"New task"}</button>
                                 <button type="button" on:click=move |_| { crate::app::close_surface_context(m); focus_list(m, list_id); schedule_board_viewport_recompute(m); set_status(m, "List focused; use the footer tabs to switch lists"); }><Maximize size=14 />{"Focus this list"}</button>
@@ -327,7 +327,9 @@ leptos::task::spawn_local(async move { move_task_flow(m2, task_id, list_id, Some
                     <div class="task-tags">
                         {t.tags.iter().take(3).map(|tag| {
                             let color = tag_display_color(tag);
-                            let style = format!("--tag-color:{color};background-color:{color};border-color:{color}");
+                            // Light tag colours (yellow, pink) get dark text; white on them was unreadable.
+                            let text = crate::app::on_accent_color(&color);
+                            let style = format!("--tag-color:{color};background-color:{color};border-color:{color};color:{text}");
                             view! { <span class="task-tag" style=style>{tag.name.clone()}</span> }
                         }).collect::<Vec<_>>()}
                     </div>

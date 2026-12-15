@@ -33,8 +33,8 @@
     align-items: center;
     gap: 6px;
     color: var(--text-soft);
-    font-size: 11px;
-    font-weight: 700;
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
 }
 
 .flowchart-view .flow-document-name .flow-document-input {
@@ -43,9 +43,9 @@
     padding: 7px 11px;
     color: var(--text);
     border: 1px solid var(--line-strong);
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     background: var(--surface);
-    font-size: 13px;
+    font-size: var(--fs-sm);
 }
 
 .flowchart-view .flow-document-name .flow-document-input:focus-visible {
@@ -61,9 +61,9 @@
     width: 126px;
     padding: 6px;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     background: color-mix(in srgb, var(--surface) 94%, transparent);
-    box-shadow: 0 8px 22px rgba(0, 0, 0, .22)
+    box-shadow: var(--shadow-md)
 }
 
 .flow-minimap>div {
@@ -71,7 +71,7 @@
     height: 67px;
     overflow: hidden;
     border: 1px solid var(--line);
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     background: var(--shell)
 }
 
@@ -86,8 +86,8 @@
     display: block;
     padding-top: 5px;
     color: var(--muted);
-    font-size: 7px;
-    font-weight: 800;
+    font-size: var(--fs-2xs);
+    font-weight: var(--fw-bold);
     letter-spacing: .13em;
     text-align: center
 }
@@ -106,7 +106,7 @@
     color: var(--muted);
     border-top: 1px solid var(--line);
     background: var(--surface);
-    font-size: 8px
+    font-size: var(--fs-2xs)
 }
 
 .flow-status span {
@@ -138,8 +138,8 @@
     display: grid;
     gap: 6px;
     color: var(--text-soft);
-    font-size: 9px;
-    font-weight: 700
+    font-size: var(--fs-2xs);
+    font-weight: var(--fw-bold)
 }
 
 .flow-inspector-form input:not([type=color]),
@@ -148,7 +148,7 @@
     width: 100%;
     color: var(--text);
     border: 1px solid var(--line-strong);
-    border-radius: 7px;
+    border-radius: var(--radius-md);
     background: var(--shell)
 }
 
@@ -164,7 +164,7 @@
     height: 35px;
     padding: 3px;
     border: 1px solid var(--line-strong);
-    border-radius: 7px;
+    border-radius: var(--radius-md);
     background: var(--shell)
 }
 
@@ -183,20 +183,20 @@
     gap: 5px;
     padding: 11px;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     background: var(--surface-raised)
 }
 
 .flow-inspector-summary span {
     color: var(--accent-hover);
-    font-size: 7px;
-    font-weight: 850;
+    font-size: var(--fs-2xs);
+    font-weight: var(--fw-bold);
     letter-spacing: .12em
 }
 
 .flow-inspector-summary strong {
     color: var(--text-soft);
-    font-size: 10px;
+    font-size: var(--fs-2xs);
     line-height: 1.45
 }
 
@@ -215,7 +215,7 @@
 
 .flow-inspector-empty p {
     margin: 0;
-    font-size: 9px;
+    font-size: var(--fs-2xs);
     line-height: 1.5
 }
 

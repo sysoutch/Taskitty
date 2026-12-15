@@ -23,8 +23,8 @@
     color: var(--text);
     background: var(--surface-raised);
     border: 1px solid var(--line-strong);
-    border-radius: 11px;
-    box-shadow: 0 22px 56px rgba(0, 0, 0, .5);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
 }
 
 .go-to-input {
@@ -34,8 +34,8 @@
     color: var(--text);
     background: var(--shell);
     border: 1px solid var(--line-strong);
-    border-radius: 8px;
-    font-size: 15px;
+    border-radius: var(--radius-md);
+    font-size: var(--fs-lg);
     outline: none;
 
     &:focus {
@@ -53,11 +53,11 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
-    font-size: 12px;
+    font-size: var(--fs-xs);
 
     code {
         padding: 2px 7px;
-        border-radius: 5px;
+        border-radius: var(--radius-sm);
         color: var(--text-soft);
         background: var(--surface-hover);
         border: 1px solid var(--line);

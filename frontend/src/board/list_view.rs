@@ -152,7 +152,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                                 m.rename_text.set(name);
                             }
                             m.rename_target.set(Some(RenameTarget::List(lid)));
-                        }>{ "\u{270E}".to_string() }</button>
+                        }><lucide_leptos::Pencil size=14 /></button>
                         <button class="icon-btn" title="Search cards in this list" on:click=move |ev| {
                             stop_propagation(&ev);
                             // Opens the per-list search field in this list's own header (toggles closed when this list is already being searched).
@@ -181,7 +181,7 @@ on:dragend=move |_| m.dragging_list.set(None)
                             if confirm("Delete this list and all its cards?") {
                                 leptos::task::spawn_local(async move { remove_list_flow(m2, lid).await });
                             }
-                        }>{ "\u{1F5D1}".to_string() }</button>
+                        }><lucide_leptos::Trash2 size=14 /></button>
                         <button class="icon-btn list-options-trigger" title="List options" aria-label="List options" on:click=move |ev| { stop_propagation(&ev); open_surface_context_menu(m, crate::app::SurfaceContextMenu::List { list_id: lid, x: ev.client_x() as f64, y: ev.client_y() as f64 }, &ev) }><EllipsisVertical size=17 /></button>
                     }.into_any()
                 } else {

@@ -36,7 +36,6 @@
     --accent-gradient-end: #6256de;
     --danger: #ff6678;
     --success: #7ed957;
-    --radius: 10px;
 }
 
 /* Paper is a complete light theme. */
@@ -511,13 +510,13 @@ $font-display: "Quicksand", ui-sans-serif, system-ui, sans-serif;
 
 ::-webkit-scrollbar-track {
     background: #11161b;
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
 }
 
 ::-webkit-scrollbar-thumb {
     background: #53606e;
     border: 3px solid #11161b;
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
 }
 
 ::-webkit-scrollbar-thumb:hover {
@@ -559,8 +558,8 @@ button {
     align-items: center;
     gap: 8px;
     padding-left: 12px;
-    font-size: 12px;
-    font-weight: 650;
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-semibold);
 }
 
 .window-mark {
@@ -568,10 +567,10 @@ button {
     place-items: center;
     width: 17px;
     height: 17px;
-    border-radius: 5px;
+    border-radius: var(--radius-sm);
     color: white;
     background: var(--accent);
-    font-size: 10px;
+    font-size: var(--fs-2xs);
 }
 
 .window-controls {
@@ -607,17 +606,17 @@ button {
     margin: auto 5px;
     color: var(--text-soft);
     border: 1px solid var(--line);
-    border-radius: 5px;
+    border-radius: var(--radius-sm);
     background: var(--surface);
-    font-size: 11px;
+    font-size: var(--fs-xs);
 }
 
 /* @member mentions — clickable profile links rendered by markdown.rs (task 223). */
 span.tk-mention {
     padding: 0 4px;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     background: color-mix(in srgb, var(--accent) 12%, transparent);
-    font-weight: 600;
+    font-weight: var(--fw-semibold);
     cursor: pointer;
 }
 

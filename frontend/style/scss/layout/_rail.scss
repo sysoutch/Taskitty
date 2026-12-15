@@ -14,7 +14,7 @@
     display: grid;
     place-items: center;
     color: white;
-    font-weight: 800;
+    font-weight: var(--fw-bold);
     background: linear-gradient(145deg, var(--accent-gradient-start), var(--accent-gradient-end));
     box-shadow: 0 7px 22px color-mix(in srgb, var(--accent) 32%, transparent);
     overflow: hidden;
@@ -23,8 +23,8 @@
 .brand-mark {
     width: 36px;
     height: 36px;
-    border-radius: 12px 12px 12px 5px;
-    font-size: 16px;
+    border-radius: var(--radius-lg) var(--radius-lg) var(--radius-lg) var(--radius-sm);
+    font-size: var(--fs-lg);
 }
 
 /* The cat logo (res/svgs) fills the tile in place of the old "T" letter. */
@@ -55,11 +55,11 @@
     display: grid;
     place-items: center;
     border: 0;
-    border-radius: 9px;
+    border-radius: var(--radius-md);
     color: var(--muted);
     background: transparent;
     cursor: pointer;
-    font-size: 20px;
+    font-size: var(--fs-xl);
 }
 
 .rail-btn:hover {
@@ -80,7 +80,7 @@
     border-radius: 50%;
     color: #15171a;
     background: #d7aa7b;
-    font-weight: 800;
+    font-weight: var(--fw-bold);
 }
 
 .user-avatar {

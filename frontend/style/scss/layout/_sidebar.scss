@@ -66,10 +66,10 @@
     padding: 7px 10px 7px 7px;
     box-sizing: border-box;
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     color: var(--text);
     background: var(--surface);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, .05);
+    box-shadow: var(--shadow-sm);
     list-style: none;
     cursor: pointer;
     transition: border-color .15s ease, box-shadow .15s ease;
@@ -80,7 +80,7 @@
 .ws-switcher-current:hover,
 .ws-switcher[open] > .ws-switcher-current {
     border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong));
-    box-shadow: 0 6px 18px rgba(0, 0, 0, .09);
+    box-shadow: var(--shadow-md);
 }
 
 .ws-switcher-current:focus-visible {
@@ -95,11 +95,11 @@
     place-items: center;
     width: 32px;
     height: 32px;
-    border-radius: 9px;
+    border-radius: var(--radius-md);
     color: #fff;
     background: linear-gradient(140deg, color-mix(in srgb, var(--ws-color) 78%, white), var(--ws-color));
-    font-size: 12px;
-    font-weight: 800;
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
     letter-spacing: .02em;
     text-shadow: 0 1px 1px rgba(0, 0, 0, .2);
 }
@@ -116,7 +116,7 @@
 .ws-switcher-copy strong,
 .ws-switcher-row-copy strong {
     overflow: hidden;
-    font-size: 13.5px;
+    font-size: var(--fs-sm);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -125,7 +125,7 @@
 .ws-switcher-row-copy small {
     overflow: hidden;
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-xs);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -158,9 +158,9 @@
     max-height: min(520px, calc(100vh - 160px));
     overflow: hidden;
     border: 1px solid var(--line-strong);
-    border-radius: 14px;
+    border-radius: var(--radius-xl);
     background: var(--surface);
-    box-shadow: 0 22px 48px rgba(0, 0, 0, .28);
+    box-shadow: var(--shadow-lg);
 }
 
 .ws-switcher-search,
@@ -177,7 +177,7 @@
     padding: 0 11px;
     height: 36px;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius-lg);
     color: var(--muted);
     background: color-mix(in srgb, var(--text) 4%, var(--surface));
 }
@@ -194,7 +194,7 @@
     outline: none;
     color: var(--text);
     background: transparent;
-    font-size: 13px;
+    font-size: var(--fs-sm);
 }
 
 .ws-switcher-groups {
@@ -215,7 +215,7 @@
 .ws-switcher-group-mark {
     display: inline-grid;
     color: var(--ws-color, var(--accent));
-    font-size: 12px;
+    font-size: var(--fs-xs);
     line-height: 1;
 }
 
@@ -242,8 +242,8 @@
     padding: 9px 8px 5px;
     color: var(--muted);
     background: var(--surface);
-    font-size: 10.5px;
-    font-weight: 800;
+    font-size: var(--fs-2xs);
+    font-weight: var(--fw-bold);
     letter-spacing: .07em;
     text-transform: uppercase;
 }
@@ -255,7 +255,7 @@
     width: 100%;
     padding: 7px 8px;
     border: 0;
-    border-radius: 9px;
+    border-radius: var(--radius-md);
     color: var(--text);
     background: transparent;
     text-align: left;
@@ -265,8 +265,8 @@
 .ws-switcher-row .ws-avatar {
     width: 28px;
     height: 28px;
-    border-radius: 8px;
-    font-size: 11px;
+    border-radius: var(--radius-md);
+    font-size: var(--fs-xs);
 }
 
 .ws-switcher-row:hover,
@@ -285,7 +285,7 @@
     place-items: center;
     width: 24px;
     height: 24px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     color: var(--muted);
     opacity: 0;
     transition: opacity .12s ease, color .12s ease;
@@ -320,7 +320,7 @@
     margin: 0;
     padding: 18px 10px;
     color: var(--muted);
-    font-size: 12.5px;
+    font-size: var(--fs-sm);
     text-align: center;
 }
 
@@ -342,14 +342,14 @@
 
 .ws-switcher-count {
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-xs);
 }
 
 .eyebrow,
 .sidebar-section-title {
     color: var(--muted);
-    font-size: 11px;
-    font-weight: 700;
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
     letter-spacing: .09em;
     text-transform: uppercase;
 }
@@ -429,7 +429,7 @@
 .flow-sidebar-head h3 {
     margin: 3px 0 0;
     color: var(--text);
-    font-size: 16px;
+    font-size: var(--fs-lg);
     letter-spacing: -.02em;
 }
 
@@ -476,7 +476,7 @@
     align-items: center;
     gap: 8px;
     padding: 8px 9px;
-    border-radius: 7px;
+    border-radius: var(--radius-md);
     color: var(--text-soft);
     cursor: pointer;
     position: relative;
@@ -513,7 +513,7 @@
 .board-drag-handle {
     flex: none;
     width: 14px;
-    font-size: 11px;
+    font-size: var(--fs-xs);
     line-height: 1;
     color: var(--text-soft);
 }

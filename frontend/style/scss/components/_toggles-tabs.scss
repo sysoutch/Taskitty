@@ -36,11 +36,11 @@
     min-height: 36px;
     padding: 0 12px;
     border: 0;
-    border-radius: 8px 8px 0 0;
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
     color: var(--muted);
     background: transparent;
     box-shadow: none;
-    font-weight: 600;
+    font-weight: var(--fw-semibold);
     transition: color 0.15s ease, background-color 0.15s ease;
 }
 .entity-overlay-content .tabs button::after,
@@ -73,7 +73,7 @@
     border-color: transparent;
     background: transparent;
     box-shadow: none;
-    font-weight: 700;
+    font-weight: var(--fw-bold);
 }
 .entity-overlay-content .tabs button.active::after,
 .filter-section-tabs button.active::after,

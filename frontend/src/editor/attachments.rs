@@ -36,7 +36,7 @@ pub(super) fn attachment_view(
             {if let Some(src) = &preview {
                 view! { <img class="att-thumb" src=src.clone() alt="" /> }.into_any()
             } else {
-                view! { <span class="att-ico">{ "\u{1F4C4}".to_string() }</span> }.into_any()
+                view! { <span class="att-ico"><lucide_leptos::FileText size=16 /></span> }.into_any()
             }}
             <div class="att-meta">
                 <strong>{name}</strong>
@@ -52,7 +52,7 @@ pub(super) fn attachment_view(
                         leptos::task::spawn_local(async move { remove_attachment_flow(m2, task_id, aid).await });
                     }
                 }
-            >{ "\u{1F5D1}".to_string() }</button>
+            ><lucide_leptos::Trash2 size=14 /></button>
         </div>
         <details class="attachment-metadata">
             <summary>{ "Attachment details".to_string() }</summary>

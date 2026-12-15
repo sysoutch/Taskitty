@@ -8,7 +8,7 @@
 .blog-view h2 {
     margin: 3px 0;
     color: var(--shell-text);
-    font-size: 26px;
+    font-size: var(--fs-3xl);
 }
 
 .blog-head p {
@@ -24,10 +24,10 @@
 .blog-head-meta span {
     padding: 5px 9px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     color: var(--text-soft);
     background: var(--surface);
-    font-size: 12px;
+    font-size: var(--fs-xs);
     white-space: nowrap;
 }
 
@@ -46,7 +46,7 @@
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--surface);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, .12);
+    box-shadow: var(--shadow-lg);
 }
 
 .blog-writing {
@@ -65,7 +65,7 @@
 
 .blog-card-heading h3 {
     margin: 3px 0 0;
-    font-size: 18px;
+    font-size: var(--fs-xl);
 }
 
 .blog-view .field {
@@ -78,8 +78,8 @@
 .blog-view .field>span,
 .field-label {
     color: var(--text-soft);
-    font-size: 12px;
-    font-weight: 700;
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
     letter-spacing: .04em;
 }
 
@@ -89,7 +89,7 @@
     width: 100%;
     color: var(--text);
     border: 1px solid var(--line-strong);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: var(--shell);
     outline: none;
 }
@@ -109,7 +109,7 @@
 
 .blog-view small {
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: var(--fs-xs);
     line-height: 1.4;
 }
 
@@ -129,7 +129,7 @@
 
 .blog-title-field input {
     min-height: 46px;
-    font-size: 16px;
+    font-size: var(--fs-lg);
 }
 
 .blog-editor-head {
@@ -151,7 +151,7 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     min-height: 550px;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     overflow: hidden;
     background: var(--shell);
 }
@@ -190,8 +190,8 @@
 .preview-label {
     margin-bottom: 8px;
     color: var(--text-soft);
-    font-size: 12px;
-    font-weight: 700;
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
 }
 
 .blog-preview .markdown-preview {
@@ -207,7 +207,7 @@
 .blog-preview .markdown-preview code {
     padding: 1px 4px;
     border: 1px solid var(--line);
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     background: var(--surface-raised);
 }
 
@@ -251,7 +251,7 @@
     padding: 11px;
     overflow: hidden;
     border: 1px solid transparent;
-    border-radius: 9px;
+    border-radius: var(--radius-md);
     color: var(--text-soft);
     background: transparent;
     text-align: left;
@@ -261,8 +261,8 @@
 .blog-draft-item .blog-draft-title {
     overflow: hidden;
     color: var(--text);
-    font-size: 12px;
-    font-weight: 600;
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-semibold);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -271,7 +271,7 @@
     display: -webkit-box;
     overflow: hidden;
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-xs);
     line-height: 1.4;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -286,7 +286,7 @@
     border-color: color-mix(in srgb, var(--accent) 72%, var(--line));
     color: white;
     background: color-mix(in srgb, var(--accent) 17%, var(--surface-raised));
-    box-shadow: 0 8px 22px rgba(0, 0, 0, .17);
+    box-shadow: var(--shadow-md);
 }
 
 .blog-draft-item.active .blog-draft-title {
@@ -296,7 +296,7 @@
 .blog-drafts-empty {
     margin: 4px 2px 0;
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--fs-xs);
     line-height: 1.55;
 }
 
@@ -311,7 +311,7 @@
     max-height: 190px;
     object-fit: cover;
     border: 1px solid var(--line);
-    border-radius: 7px;
+    border-radius: var(--radius-md);
     background: var(--shell);
 }
 
@@ -351,7 +351,7 @@
     gap: 5px;
     padding: 6px;
     border: 1px solid var(--line);
-    border-radius: 7px;
+    border-radius: var(--radius-md);
     background: var(--shell);
     cursor: pointer;
     /* <figure> carries a UA default of margin-inline: 40px, which would shrink
@@ -374,14 +374,14 @@
     width: 100%;
     aspect-ratio: 4 / 3;
     object-fit: contain;
-    border-radius: 5px;
+    border-radius: var(--radius-sm);
     background: var(--surface-raised);
 }
 
 .blog-media-item figcaption {
     overflow: hidden;
     color: var(--text-soft);
-    font-size: 10.5px;
+    font-size: var(--fs-2xs);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -397,10 +397,10 @@
     height: 20px;
     padding: 0;
     border: 1px solid var(--line-strong);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     color: var(--text-soft);
     background: var(--surface);
-    font-size: 11px;
+    font-size: var(--fs-xs);
     line-height: 1;
     cursor: pointer;
 }
@@ -432,8 +432,8 @@
 .blog-existing-label {
     margin-top: 12px;
     color: var(--text-soft);
-    font-size: 12px;
-    font-weight: 700;
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
 }
 
 .blog-existing-list {
@@ -454,12 +454,12 @@
     gap: 10px;
     padding: 7px 9px;
     border: 1px solid var(--line);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: var(--shell);
 }
 
 .existing-title {
-    font-weight: 600;
+    font-weight: var(--fw-semibold);
     overflow-wrap: anywhere;
 }
 
@@ -471,7 +471,7 @@
 .blog-api summary {
     cursor: pointer;
     color: var(--text-soft);
-    font-weight: 700;
+    font-weight: var(--fw-bold);
 }
 
 .blog-api .field {
