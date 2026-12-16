@@ -11,30 +11,36 @@
 
 :root {
     // Outline and shadow ink. Light themes use the theme's own text colour.
-    --ink: var(--text);
-    --ink-drop: var(--text);
-    --ink-w: 2px;
+    // A quiet hairline, not a comic outline (task 370: "too much").
+    --ink: color-mix(in srgb, var(--text) 26%, transparent);
+    --ink-drop: rgb(0 0 0 / .12);
+    --ink-w: 1px;
 
     // Hard drops, by how far the surface sits above the board.
-    --drop-xs: 1px 2px 0 var(--ink-drop);
-    --drop-sm: 2px 3px 0 var(--ink-drop);
-    --drop-md: 3px 4px 0 var(--ink-drop);
-    --drop-lg: 6px 8px 0 var(--ink-drop);
+    --drop-xs: 0 1px 1px rgb(0 0 0 / .04);
+    --drop-sm: 0 1px 2px rgb(0 0 0 / .07);
+    --drop-md: 0 3px 10px rgb(0 0 0 / .09);
+    --drop-lg: 0 18px 48px rgb(0 0 0 / .20);
+
+    // Keyboard focus and "this is selected": a soft ring in the accent.
+    --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent);
 
     // Chunkier corners than the plain scale: stickers are round.
-    --sticker-radius: 14px;
-    --sticker-radius-sm: 10px;
+    --sticker-radius: 8px;
+    --sticker-radius-sm: 6px;
+    // Chips, counts and small buttons: a rounded rectangle, not a pill.
+    --chip-radius: 5px;
 
     // Marker-pen stripe behind view titles: the surface colour, so it reads
     // as a highlight on every shell colour.
-    --title-marker: color-mix(in srgb, var(--surface) 78%, transparent);
+    --title-marker: transparent;
 }
 
 // On dark shells a text-coloured outline would glow. The outline steps back
 // to a soft light line and the drop becomes pure black.
 :root[data-dark] {
-    --ink: color-mix(in srgb, var(--text) 46%, var(--surface));
-    --ink-drop: #000;
+    --ink: color-mix(in srgb, var(--text) 20%, transparent);
+    --ink-drop: rgb(0 0 0 / .4);
 }
 
 html .app.app {
@@ -70,7 +76,7 @@ html .app.app {
     .rail-btn:not(.user-avatar):hover {
         border-color: var(--ink);
         background: var(--surface);
-        transform: translate(-1px, -2px) rotate(-3deg);
+        transform: none;
         box-shadow: var(--drop-sm);
     }
 
@@ -101,7 +107,7 @@ html .app.app {
     }
 
     .brand-mark:hover {
-        transform: rotate(-6deg) scale(1.05);
+        transform: none;
     }
 
     // Sidebar section labels read as little hand-written tabs.
@@ -122,7 +128,7 @@ html .app.app {
 
     .board-search:focus-within,
     .sidebar-note-filter:focus-within {
-        box-shadow: 2px 3px 0 var(--accent);
+        box-shadow: var(--focus-ring);
     }
 
     .ws-switcher-current {
@@ -130,7 +136,7 @@ html .app.app {
     }
 
     .ws-switcher-current:hover {
-        transform: translate(-1px, -1px);
+        transform: none;
         box-shadow: var(--drop-sm);
     }
 
@@ -183,7 +189,7 @@ html .app.app {
     .board-summary span,
     .vh-meta > span {
         border: var(--ink-w) solid var(--ink);
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
         background: var(--surface);
         color: var(--text);
         font-weight: var(--fw-bold);
@@ -209,7 +215,7 @@ html .app.app {
     .quick-new-list-button:hover,
     .flow-palette-grid button:hover,
     summary.btn:hover {
-        transform: translate(-1px, -1px);
+        transform: none;
         box-shadow: var(--drop-md);
     }
 
@@ -218,7 +224,7 @@ html .app.app {
     .flow-palette-grid button:active,
     summary.btn:active,
     details[open] > summary.btn {
-        transform: translate(2px, 3px);
+        transform: none;
         box-shadow: 0 0 0 var(--ink-drop);
     }
 
@@ -265,7 +271,7 @@ html .app.app {
     textarea:focus,
     select:focus {
         border-color: var(--ink);
-        box-shadow: 2px 3px 0 var(--accent);
+        box-shadow: var(--focus-ring);
     }
 
     // Fields that live inside an already-outlined shell stay bare.
@@ -312,7 +318,7 @@ html .app.app {
     .count {
         min-width: 26px;
         border: var(--ink-w) solid var(--ink);
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
         background: var(--surface);
         color: var(--text);
         font-weight: var(--fw-bold);
@@ -326,7 +332,7 @@ html .app.app {
     }
 
     .card:hover {
-        transform: translate(-1px, -2px) rotate(-.4deg);
+        transform: none;
         box-shadow: var(--drop-md);
     }
 
@@ -336,7 +342,7 @@ html .app.app {
 
     // Done work lies flat on the board: no drop, dashed outline.
     .card.done {
-        border-style: dashed;
+        border-style: solid;
         box-shadow: none;
         background: color-mix(in srgb, var(--surface) 78%, transparent);
     }
@@ -347,13 +353,13 @@ html .app.app {
     }
 
     .card.card-skeleton {
-        border-style: dashed;
+        border-style: solid;
         box-shadow: none;
     }
 
     .task-tag {
         border: 1.5px solid var(--ink);
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
         padding-inline: 9px;
         font-weight: var(--fw-bold);
     }
@@ -368,11 +374,11 @@ html .app.app {
     }
 
     .card-quick-actions button:hover {
-        transform: translateY(-1px) rotate(-4deg);
+        transform: none;
     }
 
     .quick-new-list {
-        border-style: dashed;
+        border-style: solid;
         box-shadow: none;
         background: color-mix(in srgb, var(--surface) 45%, transparent);
     }
@@ -432,7 +438,7 @@ html .app.app {
     .flow-card.active,
     .ws-row.active,
     .theme-card.active {
-        box-shadow: 3px 4px 0 var(--accent);
+        box-shadow: var(--focus-ring);
     }
 
     .theme-card,
@@ -443,7 +449,7 @@ html .app.app {
 
     .theme-card:hover,
     .ws-row:hover {
-        transform: translate(-1px, -2px);
+        transform: none;
     }
 
     .cal-agenda-item,
@@ -499,7 +505,7 @@ html .app.app {
     }
 
     .modal-close:hover {
-        transform: rotate(8deg);
+        transform: none;
     }
 }
 
@@ -629,7 +635,7 @@ html .app.app {
         width: 34px;
         height: var(--ink-w);
         margin: 5px 0;
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
         background: color-mix(in srgb, var(--ink) 22%, transparent);
     }
 

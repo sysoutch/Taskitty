@@ -16,8 +16,8 @@
 
 html .app.app {
     // Hairline between sections, and the soft fill of a side column or bar.
-    --hair: color-mix(in srgb, var(--ink) 18%, transparent);
-    --hair-strong: color-mix(in srgb, var(--ink) 42%, transparent);
+    --hair: color-mix(in srgb, var(--text) 11%, transparent);
+    --hair-strong: color-mix(in srgb, var(--text) 22%, transparent);
     --sheet-tint: color-mix(in srgb, var(--text) 4%, var(--surface));
     --sheet-head: color-mix(in srgb, var(--shell) 20%, var(--surface));
     --sheet-pad: 22px;
@@ -39,7 +39,7 @@ html .app.app {
         min-height: 30px;
         padding: 0 12px;
         border: 1.5px solid var(--ink);
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
         color: var(--text);
         background: var(--surface);
         box-shadow: none;
@@ -85,12 +85,12 @@ html .app.app {
     }
 
     button.ring-offset-background:hover:not(:disabled) {
-        transform: translate(-1px, -1px);
+        transform: none;
         box-shadow: var(--drop-sm);
     }
 
     button.ring-offset-background:active:not(:disabled) {
-        transform: translate(1px, 2px);
+        transform: none;
         box-shadow: 0 0 0 var(--ink-drop);
     }
 
@@ -163,7 +163,7 @@ html .app.app {
         flex: none;
         padding: 1px 9px;
         border: 1.5px solid var(--ink);
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
         color: var(--text);
         background: var(--surface);
         font-size: var(--fs-xs);
@@ -175,7 +175,7 @@ html .app.app {
         min-height: 30px;
         padding: 0 11px;
         border: 1.5px solid var(--hair-strong);
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
         color: var(--text);
         background: transparent;
         font-weight: var(--fw-bold);
@@ -198,7 +198,7 @@ html .app.app {
     }
 
     .ed-close:hover {
-        transform: rotate(8deg);
+        transform: none;
     }
 
     // The title is the dialog's headline. It only looks like a field while
@@ -226,7 +226,7 @@ html .app.app {
     .ed-title:focus {
         border-color: var(--ink);
         background: var(--surface);
-        box-shadow: 2px 3px 0 var(--accent);
+        box-shadow: var(--focus-ring);
     }
 
     .ed-head > .tk-picker-wrap {
@@ -328,7 +328,7 @@ html .app.app {
     }
 
     .ed-desc-box:focus-within {
-        box-shadow: 2px 3px 0 var(--accent);
+        box-shadow: var(--focus-ring);
     }
 
     .ed-desc-area,
@@ -563,7 +563,7 @@ html .app.app {
         min-height: 28px;
         padding: 0 6px 0 10px;
         border: 1.5px solid var(--ink);
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
         color: var(--text);
         background: var(--surface);
         font-size: var(--fs-xs);
@@ -626,7 +626,7 @@ html .app.app {
     .chip.ed-add-ms {
         min-height: 28px;
         border: 1.5px dashed var(--ink);
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
         color: var(--text);
         background: var(--surface);
         font-weight: var(--fw-bold);
@@ -753,7 +753,7 @@ html .app.app {
 
     .att-add:hover,
     .scr-btn:hover {
-        transform: translate(-1px, -1px);
+        transform: none;
         box-shadow: var(--drop-sm);
         background: var(--surface);
         filter: none;
@@ -761,7 +761,7 @@ html .app.app {
 
     .att-add:active,
     .scr-btn:active {
-        transform: translate(1px, 2px);
+        transform: none;
         box-shadow: 0 0 0 var(--ink-drop);
     }
 
@@ -916,7 +916,7 @@ html .app.app {
         min-height: 28px;
         padding: 0 11px;
         border: 1.5px solid var(--hair-strong);
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
         color: var(--text);
         background: var(--surface);
         box-shadow: none;
@@ -1136,7 +1136,7 @@ html .app.app {
 
     .filter-panel .chip {
         min-height: 30px;
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
     }
 
     .filter-subrow {
@@ -1207,7 +1207,7 @@ html .app.app {
         width: 16px;
         height: 16px;
         border-radius: 50%;
-        background: var(--ink);
+        background: color-mix(in srgb, var(--text) 62%, transparent);
         box-shadow: none;
         transition: transform var(--dur-quick) var(--ease-out), background-color var(--dur-quick) ease;
     }
@@ -1594,7 +1594,7 @@ html .app.app {
         height: 24px;
         padding: 0 26px 0 10px;
         border: 1.5px solid var(--hair-strong);
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
         color: var(--text);
         background-color: transparent;
         box-shadow: none;
@@ -1630,7 +1630,7 @@ html .app.app {
 
     .ws-switcher-search:focus-within {
         border-color: var(--ink);
-        box-shadow: 2px 3px 0 var(--accent);
+        box-shadow: var(--focus-ring);
     }
 
     // Group chips wrap so none is cut off at the edge; many groups scroll
@@ -1757,7 +1757,7 @@ html .app.app {
 html .app.app {
     .card.selected {
         border-color: var(--ink);
-        box-shadow: 4px 5px 0 var(--accent);
+        box-shadow: var(--focus-ring);
     }
 
     // The mark sits beside the card's menu button. It stays inside the card
@@ -1826,7 +1826,7 @@ html .app.app {
         min-height: 30px;
         padding: 0 11px;
         border-width: 1.5px;
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
         box-shadow: none;
         font-size: var(--fs-xs);
     }
@@ -2030,7 +2030,7 @@ html .app.app {
         left: 2px;
         width: 16px;
         height: 16px;
-        background: var(--ink);
+        background: color-mix(in srgb, var(--text) 62%, transparent);
         box-shadow: none;
     }
 
@@ -2229,7 +2229,7 @@ html .app.app {
     }
 
     .ws-row.active {
-        box-shadow: 3px 4px 0 var(--accent);
+        box-shadow: var(--focus-ring);
     }
 
     @media (max-width: 900px) {
@@ -2503,7 +2503,7 @@ html .app.app {
     .ms-template-count {
         padding: 2px 9px;
         border: 1.5px solid var(--ink);
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
         background: var(--surface);
         font-size: var(--fs-xs);
         font-weight: var(--fw-bold);
@@ -2611,7 +2611,7 @@ html .app.app {
 
     .cal-scope-group .chip {
         min-height: 30px;
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
     }
 
     // A filter with nothing to choose from says so, instead of leaving a gap.
@@ -2631,7 +2631,7 @@ html .app.app {
         min-height: 30px;
         padding: 0 13px;
         border: 1.5px solid var(--hair-strong);
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
         color: var(--text);
         background: var(--surface);
         font-size: var(--fs-xs);
@@ -2769,7 +2769,7 @@ html .app.app {
     }
 
     .rep-filter-grid .chip {
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
     }
 
     .rep-filter-footer {
@@ -3274,7 +3274,7 @@ html .app.app {
         min-width: 24px;
         padding: 0 7px;
         border: 1.5px solid var(--ink);
-        border-radius: var(--radius-pill);
+        border-radius: var(--chip-radius);
         background: var(--surface);
         font-size: var(--fs-xs);
         font-style: normal;
@@ -3736,5 +3736,67 @@ html .app.app {
     // (which did nothing when clicked) is gone.
     .rail-workspace {
         margin-top: 0;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Calm pass (task 370): the last pills and oversized corners.
+// Switches keep their track shape; everything that is a label, count, node or
+// container is a rounded rectangle on the shared chip / sticker radius.
+// ---------------------------------------------------------------------------
+html .app.app {
+    .card-milestone,
+    .done-note-badge,
+    .ms-done-badge,
+    .ws-badge,
+    .diagram-count,
+    .mind-inspector-state,
+    .workspace-page .muted.small,
+    .cal-legend span,
+    .cal-head span {
+        border-radius: var(--chip-radius);
+    }
+
+    .cal-view-toggle,
+    .mind-node,
+    .mind-node.root,
+    .mind-node.branch,
+    .flow-card-icon,
+    .cx-details-icon,
+    .ms-cat-icon,
+    .ws-card-mark,
+    .ws-new-row,
+    .vh-tools.ms-tools {
+        border-radius: var(--sticker-radius-sm);
+    }
+
+    .flow-group,
+    .cal-scope-filter-window {
+        border-radius: var(--sticker-radius);
+    }
+}
+
+html .app.app {
+    .cal-summary > span,
+    .ws-section-head .muted.small,
+    .ws-list-head span,
+    .section-head span.muted.small {
+        border-radius: var(--chip-radius);
+    }
+
+    // Icon-only buttons are rounded squares like every other button.
+    .add-card-btn,
+    .btn.add-card-btn {
+        border-radius: var(--sticker-radius-sm);
+    }
+}
+
+html .app.app {
+    // In narrow windows an old rule stretched the header tools to the full
+    // width, which squeezed the view title down to a sliver (Mind map, Links).
+    .view-header .diagram-actions {
+        width: auto;
+        flex: 0 0 auto;
+        justify-content: flex-end;
     }
 }

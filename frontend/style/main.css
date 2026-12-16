@@ -18662,21 +18662,23 @@ body::after {
 }
 
 :root {
-  --ink: var(--text);
-  --ink-drop: var(--text);
-  --ink-w: 2px;
-  --drop-xs: 1px 2px 0 var(--ink-drop);
-  --drop-sm: 2px 3px 0 var(--ink-drop);
-  --drop-md: 3px 4px 0 var(--ink-drop);
-  --drop-lg: 6px 8px 0 var(--ink-drop);
-  --sticker-radius: 14px;
-  --sticker-radius-sm: 10px;
-  --title-marker: color-mix(in srgb, var(--surface) 78%, transparent);
+  --ink: color-mix(in srgb, var(--text) 26%, transparent);
+  --ink-drop: rgb(0 0 0 / .12);
+  --ink-w: 1px;
+  --drop-xs: 0 1px 1px rgb(0 0 0 / .04);
+  --drop-sm: 0 1px 2px rgb(0 0 0 / .07);
+  --drop-md: 0 3px 10px rgb(0 0 0 / .09);
+  --drop-lg: 0 18px 48px rgb(0 0 0 / .20);
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent);
+  --sticker-radius: 8px;
+  --sticker-radius-sm: 6px;
+  --chip-radius: 5px;
+  --title-marker: transparent;
 }
 
 :root[data-dark] {
-  --ink: color-mix(in srgb, var(--text) 46%, var(--surface));
-  --ink-drop: #000;
+  --ink: color-mix(in srgb, var(--text) 20%, transparent);
+  --ink-drop: rgb(0 0 0 / .4);
 }
 
 html .app.app .window-chrome {
@@ -18702,7 +18704,7 @@ html .app.app .rail-btn:not(.user-avatar) {
 html .app.app .rail-btn:not(.user-avatar):hover {
   border-color: var(--ink);
   background: var(--surface);
-  transform: translate(-1px, -2px) rotate(-3deg);
+  transform: none;
   box-shadow: var(--drop-sm);
 }
 html .app.app .rail-btn.active:not(.user-avatar) {
@@ -18727,7 +18729,7 @@ html .app.app .brand-mark {
   transition: transform var(--dur-base) var(--ease-out);
 }
 html .app.app .brand-mark:hover {
-  transform: rotate(-6deg) scale(1.05);
+  transform: none;
 }
 html .app.app .eyebrow,
 html .app.app .sidebar-section-title {
@@ -18744,13 +18746,13 @@ html .app.app .ws-switcher-current {
 }
 html .app.app .board-search:focus-within,
 html .app.app .sidebar-note-filter:focus-within {
-  box-shadow: 2px 3px 0 var(--accent);
+  box-shadow: var(--focus-ring);
 }
 html .app.app .ws-switcher-current {
   transition: transform var(--dur-quick) var(--ease-out), box-shadow var(--dur-quick) ease;
 }
 html .app.app .ws-switcher-current:hover {
-  transform: translate(-1px, -1px);
+  transform: none;
   box-shadow: var(--drop-sm);
 }
 html .app.app .ws-avatar {
@@ -18790,7 +18792,7 @@ html .app.app .view-header h2 {
 html .app.app .board-summary span,
 html .app.app .vh-meta > span {
   border: var(--ink-w) solid var(--ink);
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   background: var(--surface);
   color: var(--text);
   font-weight: var(--fw-bold);
@@ -18810,7 +18812,7 @@ html .app.app .btn:hover:not(:disabled),
 html .app.app .quick-new-list-button:hover,
 html .app.app .flow-palette-grid button:hover,
 html .app.app summary.btn:hover {
-  transform: translate(-1px, -1px);
+  transform: none;
   box-shadow: var(--drop-md);
 }
 html .app.app .btn:active:not(:disabled),
@@ -18818,7 +18820,7 @@ html .app.app .quick-new-list-button:active,
 html .app.app .flow-palette-grid button:active,
 html .app.app summary.btn:active,
 html .app.app details[open] > summary.btn {
-  transform: translate(2px, 3px);
+  transform: none;
   box-shadow: 0 0 0 var(--ink-drop);
 }
 html .app.app .btn:disabled {
@@ -18854,7 +18856,7 @@ html .app.app input:where(:not([type=checkbox], [type=radio], [type=range], [typ
 html .app.app textarea:focus,
 html .app.app select:focus {
   border-color: var(--ink);
-  box-shadow: 2px 3px 0 var(--accent);
+  box-shadow: var(--focus-ring);
 }
 html .app.app .board-search input,
 html .app.app .sidebar-note-filter input,
@@ -18888,7 +18890,7 @@ html .app.app .list-title-dot {
 html .app.app .count {
   min-width: 26px;
   border: var(--ink-w) solid var(--ink);
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   background: var(--surface);
   color: var(--text);
   font-weight: var(--fw-bold);
@@ -18900,14 +18902,14 @@ html .app.app .card {
   transition: transform var(--dur-quick) var(--ease-out), box-shadow var(--dur-quick) ease;
 }
 html .app.app .card:hover {
-  transform: translate(-1px, -2px) rotate(-0.4deg);
+  transform: none;
   box-shadow: var(--drop-md);
 }
 html .app.app .card-title {
   font-weight: var(--fw-bold);
 }
 html .app.app .card.done {
-  border-style: dashed;
+  border-style: solid;
   box-shadow: none;
   background: color-mix(in srgb, var(--surface) 78%, transparent);
 }
@@ -18916,12 +18918,12 @@ html .app.app .card.done:hover {
   box-shadow: var(--drop-xs);
 }
 html .app.app .card.card-skeleton {
-  border-style: dashed;
+  border-style: solid;
   box-shadow: none;
 }
 html .app.app .task-tag {
   border: 1.5px solid var(--ink);
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   padding-inline: 9px;
   font-weight: var(--fw-bold);
 }
@@ -18933,10 +18935,10 @@ html .app.app .card-quick-actions button {
   border-radius: var(--radius-md);
 }
 html .app.app .card-quick-actions button:hover {
-  transform: translateY(-1px) rotate(-4deg);
+  transform: none;
 }
 html .app.app .quick-new-list {
-  border-style: dashed;
+  border-style: solid;
   box-shadow: none;
   background: color-mix(in srgb, var(--surface) 45%, transparent);
 }
@@ -18985,7 +18987,7 @@ html .app.app .dark-toggle-row {
 html .app.app .flow-card.active,
 html .app.app .ws-row.active,
 html .app.app .theme-card.active {
-  box-shadow: 3px 4px 0 var(--accent);
+  box-shadow: var(--focus-ring);
 }
 html .app.app .theme-card,
 html .app.app .ws-row,
@@ -18994,7 +18996,7 @@ html .app.app .flow-card {
 }
 html .app.app .theme-card:hover,
 html .app.app .ws-row:hover {
-  transform: translate(-1px, -2px);
+  transform: none;
 }
 html .app.app .cal-agenda-item,
 html .app.app .cal-scope-group,
@@ -19039,7 +19041,7 @@ html .app.app .modal-close {
   box-shadow: var(--drop-xs);
 }
 html .app.app .modal-close:hover {
-  transform: rotate(8deg);
+  transform: none;
 }
 
 html .app.app .view-header.view-header {
@@ -19136,7 +19138,7 @@ html .app.app .rail-sep {
   width: 34px;
   height: var(--ink-w);
   margin: 5px 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   background: color-mix(in srgb, var(--ink) 22%, transparent);
 }
 html .app.app .rail-btn.user-avatar {
@@ -19193,8 +19195,8 @@ html .app.app .brand-mark {
   }
 }
 html .app.app {
-  --hair: color-mix(in srgb, var(--ink) 18%, transparent);
-  --hair-strong: color-mix(in srgb, var(--ink) 42%, transparent);
+  --hair: color-mix(in srgb, var(--text) 11%, transparent);
+  --hair-strong: color-mix(in srgb, var(--text) 22%, transparent);
   --sheet-tint: color-mix(in srgb, var(--text) 4%, var(--surface));
   --sheet-head: color-mix(in srgb, var(--shell) 20%, var(--surface));
   --sheet-pad: 22px;
@@ -19211,7 +19213,7 @@ html .app.app .scr-days button {
   min-height: 30px;
   padding: 0 12px;
   border: 1.5px solid var(--ink);
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   color: var(--text);
   background: var(--surface);
   box-shadow: none;
@@ -19251,11 +19253,11 @@ html .app.app button.ring-offset-background {
   transition: transform var(--dur-quick) var(--ease-out), box-shadow var(--dur-quick) ease;
 }
 html .app.app button.ring-offset-background:hover:not(:disabled) {
-  transform: translate(-1px, -1px);
+  transform: none;
   box-shadow: var(--drop-sm);
 }
 html .app.app button.ring-offset-background:active:not(:disabled) {
-  transform: translate(1px, 2px);
+  transform: none;
   box-shadow: 0 0 0 var(--ink-drop);
 }
 html .app.app button.ring-offset-background.bg-destructive:hover:not(:disabled),
@@ -19311,7 +19313,7 @@ html .app.app .ed-crumb-id {
   flex: none;
   padding: 1px 9px;
   border: 1.5px solid var(--ink);
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   color: var(--text);
   background: var(--surface);
   font-size: var(--fs-xs);
@@ -19322,7 +19324,7 @@ html .app.app .ed-desc .ed-mode-toggle {
   min-height: 30px;
   padding: 0 11px;
   border: 1.5px solid var(--hair-strong);
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   color: var(--text);
   background: transparent;
   font-weight: var(--fw-bold);
@@ -19342,7 +19344,7 @@ html .app.app .ed-close {
   box-shadow: var(--drop-xs);
 }
 html .app.app .ed-close:hover {
-  transform: rotate(8deg);
+  transform: none;
 }
 html .app.app .ed-title,
 html .app.app .ed-title-preview {
@@ -19365,7 +19367,7 @@ html .app.app .ed-title:hover {
 html .app.app .ed-title:focus {
   border-color: var(--ink);
   background: var(--surface);
-  box-shadow: 2px 3px 0 var(--accent);
+  box-shadow: var(--focus-ring);
 }
 html .app.app .ed-head > .tk-picker-wrap {
   flex: none;
@@ -19445,7 +19447,7 @@ html .app.app .ed-desc-box {
   transition: box-shadow var(--dur-quick) ease;
 }
 html .app.app .ed-desc-box:focus-within {
-  box-shadow: 2px 3px 0 var(--accent);
+  box-shadow: var(--focus-ring);
 }
 html .app.app .ed-desc-area,
 html .app.app .ed-desc-area:focus {
@@ -19640,7 +19642,7 @@ html .app.app .ms-chip {
   min-height: 28px;
   padding: 0 6px 0 10px;
   border: 1.5px solid var(--ink);
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   color: var(--text);
   background: var(--surface);
   font-size: var(--fs-xs);
@@ -19692,7 +19694,7 @@ html .app.app .ms-chip.done {
 html .app.app .chip.ed-add-ms {
   min-height: 28px;
   border: 1.5px dashed var(--ink);
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   color: var(--text);
   background: var(--surface);
   font-weight: var(--fw-bold);
@@ -19797,14 +19799,14 @@ html .app.app .scr-btn {
 }
 html .app.app .att-add:hover,
 html .app.app .scr-btn:hover {
-  transform: translate(-1px, -1px);
+  transform: none;
   box-shadow: var(--drop-sm);
   background: var(--surface);
   filter: none;
 }
 html .app.app .att-add:active,
 html .app.app .scr-btn:active {
-  transform: translate(1px, 2px);
+  transform: none;
   box-shadow: 0 0 0 var(--ink-drop);
 }
 html .app.app .scr-btn-accent,
@@ -19923,7 +19925,7 @@ html .app.app .chip {
   min-height: 28px;
   padding: 0 11px;
   border: 1.5px solid var(--hair-strong);
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   color: var(--text);
   background: var(--surface);
   box-shadow: none;
@@ -20098,7 +20100,7 @@ html .app.app .filter-panel .chips {
 }
 html .app.app .filter-panel .chip {
   min-height: 30px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
 }
 html .app.app .filter-subrow {
   grid-template-columns: 76px minmax(0, 1fr);
@@ -20158,7 +20160,7 @@ html .app.app input.filter-switch::after {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: var(--ink);
+  background: color-mix(in srgb, var(--text) 62%, transparent);
   box-shadow: none;
   transition: transform var(--dur-quick) var(--ease-out), background-color var(--dur-quick) ease;
 }
@@ -20470,7 +20472,7 @@ html .app.app .theme-select {
   height: 24px;
   padding: 0 26px 0 10px;
   border: 1.5px solid var(--hair-strong);
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   color: var(--text);
   background-color: transparent;
   box-shadow: none;
@@ -20498,7 +20500,7 @@ html .app.app .ws-switcher-search {
 }
 html .app.app .ws-switcher-search:focus-within {
   border-color: var(--ink);
-  box-shadow: 2px 3px 0 var(--accent);
+  box-shadow: var(--focus-ring);
 }
 html .app.app .ws-switcher-groups {
   flex-wrap: wrap;
@@ -20598,7 +20600,7 @@ html .app.app .theme-select {
 
 html .app.app .card.selected {
   border-color: var(--ink);
-  box-shadow: 4px 5px 0 var(--accent);
+  box-shadow: var(--focus-ring);
 }
 html .app.app .card-select-badge {
   top: 8px;
@@ -20654,7 +20656,7 @@ html .app.app .ed-move-body button.ring-offset-background {
   min-height: 30px;
   padding: 0 11px;
   border-width: 1.5px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   box-shadow: none;
   font-size: var(--fs-xs);
 }
@@ -20815,7 +20817,7 @@ html .app.app .dark-switch::after {
   left: 2px;
   width: 16px;
   height: 16px;
-  background: var(--ink);
+  background: color-mix(in srgb, var(--text) 62%, transparent);
   box-shadow: none;
 }
 html .app.app .dark-toggle-row[aria-pressed=true] .dark-switch {
@@ -20972,7 +20974,7 @@ html .app.app .ws-row::after {
   display: none;
 }
 html .app.app .ws-row.active {
-  box-shadow: 3px 4px 0 var(--accent);
+  box-shadow: var(--focus-ring);
 }
 @media (max-width: 900px) {
   html .app.app .ws-overview {
@@ -21211,7 +21213,7 @@ html .app.app .ms-template-row span.muted {
 html .app.app .ms-template-count {
   padding: 2px 9px;
   border: 1.5px solid var(--ink);
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   background: var(--surface);
   font-size: var(--fs-xs);
   font-weight: var(--fw-bold);
@@ -21300,7 +21302,7 @@ html .app.app .cal-date-filters {
 }
 html .app.app .cal-scope-group .chip {
   min-height: 30px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
 }
 html .app.app .cal-scope-group .chips:empty::after {
   content: "Nothing to filter by yet";
@@ -21315,7 +21317,7 @@ html .app.app .cal-date-group .cal-date-toggle {
   min-height: 30px;
   padding: 0 13px;
   border: 1.5px solid var(--hair-strong);
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   color: var(--text);
   background: var(--surface);
   font-size: var(--fs-xs);
@@ -21428,7 +21430,7 @@ html .app.app .rep-filter-grid h4 {
   text-transform: none;
 }
 html .app.app .rep-filter-grid .chip {
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
 }
 html .app.app .rep-filter-footer {
   padding: 12px var(--sheet-pad);
@@ -21825,7 +21827,7 @@ html .app.app .ws-nav-group em {
   min-width: 24px;
   padding: 0 7px;
   border: 1.5px solid var(--ink);
-  border-radius: var(--radius-pill);
+  border-radius: var(--chip-radius);
   background: var(--surface);
   font-size: var(--fs-xs);
   font-style: normal;
@@ -22169,6 +22171,51 @@ html .app.app .window-mark {
 }
 html .app.app .rail-workspace {
   margin-top: 0;
+}
+
+html .app.app .card-milestone,
+html .app.app .done-note-badge,
+html .app.app .ms-done-badge,
+html .app.app .ws-badge,
+html .app.app .diagram-count,
+html .app.app .mind-inspector-state,
+html .app.app .workspace-page .muted.small,
+html .app.app .cal-legend span,
+html .app.app .cal-head span {
+  border-radius: var(--chip-radius);
+}
+html .app.app .cal-view-toggle,
+html .app.app .mind-node,
+html .app.app .mind-node.root,
+html .app.app .mind-node.branch,
+html .app.app .flow-card-icon,
+html .app.app .cx-details-icon,
+html .app.app .ms-cat-icon,
+html .app.app .ws-card-mark,
+html .app.app .ws-new-row,
+html .app.app .vh-tools.ms-tools {
+  border-radius: var(--sticker-radius-sm);
+}
+html .app.app .flow-group,
+html .app.app .cal-scope-filter-window {
+  border-radius: var(--sticker-radius);
+}
+
+html .app.app .cal-summary > span,
+html .app.app .ws-section-head .muted.small,
+html .app.app .ws-list-head span,
+html .app.app .section-head span.muted.small {
+  border-radius: var(--chip-radius);
+}
+html .app.app .add-card-btn,
+html .app.app .btn.add-card-btn {
+  border-radius: var(--sticker-radius-sm);
+}
+
+html .app.app .view-header .diagram-actions {
+  width: auto;
+  flex: 0 0 auto;
+  justify-content: flex-end;
 }
 
 * {

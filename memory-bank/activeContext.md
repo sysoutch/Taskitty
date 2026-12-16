@@ -1,5 +1,11 @@
 > **Repository move note (2026-09-30):** The former in-tree `global-data-service/` is now the independent sibling repository `../taskitty-server/` inside `taskitty-suite/`. Older entries below retain the former path as historical context; do not use it for current commands.
 
+## 2026-12-16 — Task #370: calmer look ("too much", "less round things")
+
+- The comic-sticker look is toned down at its tokens in `base/_sticker.scss`: `--ink` is a 1px translucent hairline (was a 2px solid text-coloured outline), `--drop-*` are soft blurred shadows (were hard offset drops), `--sticker-radius` 8px / `-sm` 6px (were 14 / 10), new `--chip-radius: 5px` replaces pills on chips, counts, badges and small buttons, new `--focus-ring` replaces the hard accent drop. No tilt or lift on hover; the marker stripe behind view titles is off (`--title-marker: transparent`). `--hair` now derives from `--text`, not `--ink`.
+- Still round on purpose: switch tracks, the user avatar, progress rings. Logo, mascot, paw background and theme colours are unchanged.
+- Do not bring back hard drops, tilts or pill chips without Rainer asking.
+
 ## 2026-12-15 — Task #367: views dock a panel in the sidebar
 
 - `app::dock_sidebar(m, || view)` renders a view's panel inside the sidebar's `.sidebar-view-slot` (a `NodeRef` on `AppModel`, filled through `leptos::portal::Portal`). The panel stays owned by its view (same signals and handlers) and leaves when the view does. The closure must be `Fn + Clone + Send + Sync`: clone captured `Vec`s inside it.
