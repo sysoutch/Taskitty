@@ -34,6 +34,17 @@ local files.
   them as `deleted = 0` throughout. Identifiers are unquoted and fold to lower case.
 - The `postgres` driver cannot run inside a Tokio runtime, so one worker thread owns
   each connection and the local API can call it from async handlers.
+- Opening a workspace (`AppDb::open_postgres`) creates missing tables and runs the
+  one-time milestone reconcile: milestones whose tasks were all done before
+  milestones completed themselves are marked done. Several clients can open the
+  same database at the same moment, so the reconcile writes its marker row
+  (`workspace_setting`, key `milestone_auto_done_v1`) first, in one transaction
+  with the update: one client runs it, the others wait and then skip it.
+- The column migrations and repairs that `AppDb::open` runs on a local file are not
+  run here. Every PostgreSQL workspace was created from a schema that already had
+  those columns, and the server enforces the foreign keys for every client. The
+  cross-board tag repair is left out because it takes several statements per card,
+  which is not safe from clients that open the workspace at the same moment.
 
 ## Credentials
 
@@ -91,7 +102,9 @@ TASKITTY_TEST_POSTGRES='postgres://postgres:test-only@127.0.0.1:55432/taskitty?s
 ```
 
 With `TASKITTY_TEST_POSTGRES` set, the database tests run on that server, each in
-its own schema. To compare a real workspace on both engines, use a disposable copy:
+its own schema. To compare a real workspace on both engines, use a disposable copy
+(with its `.taskitty-assets` folder beside it, if the workspace stores attachments
+as files):
 
 ```bash
 TASKITTY_TEST_COPY_SOURCE=/path/to/copy.sqlite TASKITTY_TEST_POSTGRES=... cargo test -p taskitty --lib copied_workspace -- --ignored --nocapture

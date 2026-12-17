@@ -35,7 +35,7 @@ impl AppDb {
         // failing a request with SQLite's "database is locked" error.
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
-        let conn = Connection::Sqlite(conn);
+        let mut conn = Connection::Sqlite(conn);
         conn.execute_batch(SCHEMA)?;
         migrate_board_position(&conn)?;
         migrate_card_attachments(&conn)?;
@@ -47,7 +47,7 @@ impl AppDb {
         crate::links::remove_orphan_links(&conn)?;
         crate::links::ensure_link_indexes(&conn)?;
         // Milestones whose tasks were all done before auto-completion existed (task #355).
-        crate::milestone_sync::complete_delivered_once(&conn)?;
+        crate::milestone_sync::complete_delivered_once(&mut conn)?;
         // Existing workspaces keep their saved value; new ones start at 0.1.0.
         conn.execute("INSERT INTO workspace_setting (key, value) VALUES ('version', '0.1.0') ON CONFLICT DO NOTHING", [])?;
         // The workspace description (task 283) lives in the same workspace-owned
@@ -60,8 +60,12 @@ impl AppDb {
     /// carries no password (it is what the workspace registry stores), and also
     /// serves as the workspace's `path`. The tables come straight from the current
     /// SQLite schema, so a PostgreSQL workspace never needs the file migrations.
+    /// The repairs `open` runs on a local file are not run here either: PostgreSQL
+    /// enforces the foreign keys for every client, so a link's card cannot vanish
+    /// under it, and the cross-board tag repair takes several statements per card,
+    /// which clients opening the workspace at the same moment could interleave.
     pub fn open_postgres(url: &str, password: Option<&str>) -> Result<Self, String> {
-        let conn = Connection::Postgres(crate::sql::PostgresConnection::connect(url, password)?);
+        let mut conn = Connection::Postgres(crate::sql::PostgresConnection::connect(url, password)?);
         let exists: bool = conn
             .query_row("SELECT to_regclass('board') IS NOT NULL", [], |r| r.get(0))
             .map_err(|e| format!("cannot read the PostgreSQL workspace: {e}"))?;
@@ -79,6 +83,10 @@ impl AppDb {
             }
         }
         crate::links::ensure_link_indexes(&conn).map_err(|e| format!("cannot index task links: {e}"))?;
+        // Milestones whose tasks were all done before auto-completion existed (task #355).
+        // A shared workspace is opened by several clients; only one of them runs this.
+        crate::milestone_sync::complete_delivered_once(&mut conn)
+            .map_err(|e| format!("cannot bring the milestones up to date: {e}"))?;
         for setting in ["INSERT INTO workspace_setting (key, value) VALUES ('version', '0.1.0') ON CONFLICT DO NOTHING",
             "INSERT INTO workspace_setting (key, value) VALUES ('description', '') ON CONFLICT DO NOTHING"] {
             conn.execute(setting, []).map_err(|e| e.to_string())?;

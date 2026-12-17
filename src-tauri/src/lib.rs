@@ -3492,6 +3492,92 @@ mod compatibility_tests {
         assert!(!is_done(&dbh));
     }
 
+    /// Another connection to the workspace behind `dbh`, the way a second client
+    /// (the local API, another desktop, the Unity app) opens it.
+    fn open_again(dbh: &db::AppDb) -> db::AppDb {
+        let reference = dbh.path.to_string_lossy().into_owned();
+        if crate::sql::is_postgres_url(&reference) {
+            db::AppDb::open_postgres(&reference, None).expect("the workspace opens a second time")
+        } else {
+            db::AppDb::open(&dbh.path).expect("the workspace opens a second time")
+        }
+    }
+
+    fn milestone_done(dbh: &db::AppDb, milestone_id: i64) -> bool {
+        dbh.with_conn(|c| c.query_row("SELECT done FROM milestone WHERE id = ?", [milestone_id], |r| r.get::<_, i64>(0))).unwrap() != 0
+    }
+
+    /// Leaves the workspace the way a build from before task #355 would have: a
+    /// milestone that is still open although its only task is done, and no
+    /// record that the one-time reconcile ever ran. Returns the milestone.
+    fn delivered_milestone_never_reconciled(dbh: &db::AppDb) -> i64 {
+        let (_bid, lid) = create_board_with_list(dbh, "Delivered");
+        let task: i64 = dbh.with_conn(|c| mutate::add_task(c, lid, "shipped")).unwrap();
+        let cat: i64 = dbh.with_conn(|c| mutate::add_milestone_category(c, "Release")).unwrap();
+        let ms: i64 = dbh.with_conn(|c| mutate::add_milestone(c, cat, "GA")).unwrap();
+        dbh.with_conn(|c| mutate::toggle_done(c, task)).unwrap();
+        dbh.with_conn(|c| mutate::link_card_to_milestone(c, task, ms)).unwrap();
+        dbh.with_conn(|c| c.execute("UPDATE milestone SET done = 0 WHERE id = ?", [ms])).unwrap();
+        dbh.with_conn(|c| c.execute("DELETE FROM workspace_setting WHERE key = ?", [crate::milestone_sync::RECONCILED_KEY])).unwrap();
+        ms
+    }
+
+    #[test]
+    fn opening_a_workspace_completes_delivered_milestones_once() {
+        let dbh = open_test_db();
+        let ms = delivered_milestone_never_reconciled(&dbh);
+
+        let second = open_again(&dbh);
+        assert!(milestone_done(&second, ms), "opening the workspace runs the one-time reconcile");
+
+        // Reopened by hand, it stays open however often the workspace is opened.
+        second.with_conn(|c| mutate::toggle_milestone_done(c, ms)).unwrap();
+        let third = open_again(&dbh);
+        assert!(!milestone_done(&third, ms), "later opens leave milestone flags alone");
+    }
+
+    #[test]
+    fn clients_opening_at_the_same_moment_reconcile_once() {
+        use crate::milestone_sync::{complete_delivered_once, RECONCILED_KEY};
+        const CLAIM: &str = "INSERT INTO workspace_setting (key, value) VALUES (?, '1') ON CONFLICT DO NOTHING";
+        // Long enough for the second client to reach the claim and start waiting.
+        const SECOND_CLIENT_HEAD_START: std::time::Duration = std::time::Duration::from_millis(300);
+
+        let first = open_test_db();
+        let mut second = open_again(&first);
+        let ms = delivered_milestone_never_reconciled(&first);
+
+        // The first client has claimed the reconcile and is still inside its
+        // transaction when the second one arrives. Here it never runs the update,
+        // so a milestone that ends up done was completed by the second client.
+        for first_client_succeeds in [true, false] {
+            let mut conn = first.conn();
+            let tx = conn.transaction().unwrap();
+            assert_eq!(tx.execute(CLAIM, [RECONCILED_KEY]).unwrap(), 1);
+            let waiting = std::thread::spawn(move || {
+                let changed = second.with_conn(|c| complete_delivered_once(c)).unwrap();
+                (changed, second)
+            });
+            std::thread::sleep(SECOND_CLIENT_HEAD_START);
+            assert!(!waiting.is_finished(), "the second client waits for the first one's transaction");
+
+            let changed;
+            if first_client_succeeds {
+                tx.commit().unwrap();
+                (changed, second) = waiting.join().unwrap();
+                assert_eq!(changed, 0, "the client that lost the claim leaves the milestones alone");
+                assert!(!milestone_done(&second, ms));
+                // Next round: the first client fails instead.
+                conn.execute("DELETE FROM workspace_setting WHERE key = ?", [RECONCILED_KEY]).unwrap();
+            } else {
+                tx.rollback().unwrap();
+                (changed, second) = waiting.join().unwrap();
+                assert_eq!(changed, 1, "a failed first client takes its claim back, so the next one reconciles");
+                assert!(milestone_done(&second, ms));
+            }
+        }
+    }
+
     #[test]
     fn milestones_crud_counts_and_card_links_cascade() {
         let dbh = open_test_db();

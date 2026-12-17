@@ -84,30 +84,47 @@ pub fn sync_card_milestones(conn: &Connection, card_id: i64) -> Result<(), Error
     Ok(())
 }
 
+/// The `workspace_setting` row that says [`complete_delivered_once`] has run here.
+pub(crate) const RECONCILED_KEY: &str = "milestone_auto_done_v1";
+
 /// Marks done, once per workspace, every open milestone whose linked tasks are
 /// all done already: workspaces from before auto-completion would otherwise keep
 /// delivered milestones open until one of their tasks changes. Later opens leave
 /// milestone flags alone, so a milestone the user reopens by hand stays open.
-pub fn complete_delivered_once(conn: &Connection) -> Result<usize, Error> {
+///
+/// Several clients can open one workspace at the same moment (the desktop app and
+/// its local API on a file; other desktops and the Unity app on PostgreSQL), so
+/// the marker is written first, in the same transaction as the update. Its key is
+/// the table's primary key: exactly one client inserts it, the others wait for
+/// that transaction and then insert nothing. If the winner fails, its marker is
+/// rolled back with it and the next client to open the workspace takes over.
+pub fn complete_delivered_once(conn: &mut Connection) -> Result<usize, Error> {
+    // Every later open stops here, without writing.
     let marker: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM workspace_setting WHERE key = 'milestone_auto_done_v1'",
-        [],
+        "SELECT COUNT(*) FROM workspace_setting WHERE key = ?",
+        [RECONCILED_KEY],
         |r| r.get(0),
     )?;
     if marker > 0 {
         return Ok(0);
     }
-    let changed = conn.execute(
+    let tx = conn.transaction()?;
+    let claimed = tx.execute(
+        "INSERT INTO workspace_setting (key, value) VALUES (?, '1') ON CONFLICT DO NOTHING",
+        [RECONCILED_KEY],
+    )?;
+    if claimed == 0 {
+        // Another client ran it between the check above and the insert.
+        return Ok(0);
+    }
+    let changed = tx.execute(
         "UPDATE milestone SET done = 1 WHERE done = 0 AND id IN ( \
             SELECT cm.milestone_id FROM card_milestone cm \
             JOIN card c ON c.id = cm.card_id AND c.deleted = 0 \
             GROUP BY cm.milestone_id HAVING COUNT(*) > 0 AND SUM(c.done) = COUNT(*))",
         [],
     )?;
-    conn.execute(
-        "INSERT INTO workspace_setting (key, value) VALUES ('milestone_auto_done_v1', '1') ON CONFLICT DO NOTHING",
-        [],
-    )?;
+    tx.commit()?;
     Ok(changed)
 }
 
