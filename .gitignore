@@ -17,6 +17,8 @@ target/site/
 
 # Tauri
 src-tauri/gen/
+# The API executable staged by scripts/copy-api-bin.js (only for bundle.externalBin)
+src-tauri/binaries/
 
 # Scratch
 .tmp_*

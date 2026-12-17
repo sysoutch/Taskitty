@@ -1,5 +1,11 @@
 > **Repository move note (2026-09-30):** The former in-tree `global-data-service/` is now the independent sibling repository `../taskitty-server/` inside `taskitty-suite/`. Older entries below retain the former path as historical context; do not use it for current commands.
 
+## 2026-12-17 — Task #372: GitHub release workflow
+
+- New `.github/workflows/release.yml` + `scripts/package-release.js`; details in `techContext.md` ("Releases and CI"). Tag `vX.Y.Z` → release with NSIS installer, portable zip, checksums.
+- CI's test job was red on GitHub because the runner's Rust (1.100.1) breaks `ort-sys`; both workflows now pin Rust 1.97.1.
+- Not yet run on GitHub when this was written: the workflow only exists once `main` is pushed, and Rainer decides when to push.
+
 ## 2026-12-16 — Task #370: calmer look ("too much", "less round things")
 
 - The comic-sticker look is toned down at its tokens in `base/_sticker.scss`: `--ink` is a 1px translucent hairline (was a 2px solid text-coloured outline), `--drop-*` are soft blurred shadows (were hard offset drops), `--sticker-radius` 8px / `-sm` 6px (were 14 / 10), new `--chip-radius: 5px` replaces pills on chips, counts, badges and small buttons, new `--focus-ring` replaces the hard accent drop. No tilt or lift on hover; the marker stripe behind view titles is off (`--title-marker: transparent`). `--hair` now derives from `--text`, not `--ink`.

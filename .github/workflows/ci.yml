@@ -11,15 +11,22 @@ permissions:
 jobs:
   test:
     runs-on: windows-latest
+    env:
+      # The compiler the app is developed with. The runner's default "stable" is
+      # newer, and its build-folder layout breaks ort-sys 2.0.0-rc.13 (the speech
+      # engine's runtime), which is why this job failed. Keep it in step with
+      # release.yml and raise both once that dependency is updated.
+      RUSTUP_TOOLCHAIN: "1.97.1"
+      TRUNK_VERSION: "0.21.14"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
-      - run: rustup target add wasm32-unknown-unknown
+      - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --target wasm32-unknown-unknown --no-self-update
       - uses: Swatinem/rust-cache@v2
-      - run: cargo install trunk --locked
+      - run: cargo install trunk --locked --version $env:TRUNK_VERSION
       - run: npm ci
       # Tauri embeds frontend/dist at compile time, so build it before the tests.
       - run: npm run css

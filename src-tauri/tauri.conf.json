@@ -37,6 +37,8 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "URage",
+    "homepage": "https://github.com/sysoutch/Taskitty",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

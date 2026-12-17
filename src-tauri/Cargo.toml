@@ -2,6 +2,10 @@
 name = "taskitty"
 version = "0.1.0"
 edition = "2021"
+# This package builds two programs (taskitty and taskitty-api). Naming the app
+# here tells Tauri's bundler which one the installer's shortcut starts; without
+# it the bundler picks taskitty-api.
+default-run = "taskitty"
 
 # The binary is produced by src/main.rs; the library holds all logic so it can
 # be unit-tested without spinning up a window.

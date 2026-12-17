@@ -443,6 +443,44 @@ cargo test -p taskitty
 npm run serve:browser
 ```
 
+### Releases
+
+Pushing a version tag publishes a release on GitHub
+([`.github/workflows/release.yml`](.github/workflows/release.yml)):
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+When the workflow has finished, "Taskitty 0.2.0" is under Releases with:
+
+- `Taskitty_0.2.0_x64-setup.exe`: the installer. It installs for the current
+  user and needs no administrator rights.
+- `Taskitty_0.2.0_x64_portable.zip`: the same files as a folder to unzip.
+- `SHA256SUMS.txt`: the checksums of both.
+
+The tag decides the version, so no file has to be edited first. A tag with a
+suffix (`v0.2.0-beta.1`) is published as a pre-release. To try the build without
+publishing anything, start the workflow by hand (Actions > Release > Run
+workflow); its files stay attached to that run for 14 days.
+
+Both downloads carry what a PC without developer tools is missing: the speech
+engine's ONNX Runtime DLLs and the Visual C++ runtime DLLs.
+[`scripts/package-release.js`](scripts/package-release.js) adds them, refuses to
+package when an executable imports a DLL that is neither in the package nor part
+of Windows, and starts the packaged API once on a test port. It also runs
+locally after `npm run build`. Close Taskitty and its API first, because the
+bundler rewrites the built `taskitty.exe`:
+
+```sh
+npm run package-release -- 0.2.0   # writes target/release-package/out/
+```
+
+The files are not code-signed, so Windows warns about an unknown publisher on
+first start. The CLI clients are not part of a release, because
+`.agents/skills/taskitty/scripts/` is not in this repository.
+
 Browser mode serves the same WASM/CSS bundle as desktop and reads the active
 Taskitty workspace through a localhost-only bridge: board summaries, metadata,
 lazy list pages, task details, and lazy-loaded card covers use the same
