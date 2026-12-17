@@ -19,7 +19,7 @@ jobs:
       RUSTUP_TOOLCHAIN: "1.97.1"
       TRUNK_VERSION: "0.21.14"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -45,6 +45,6 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: cargo install cargo-audit --locked
       - run: cargo audit
