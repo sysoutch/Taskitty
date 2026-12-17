@@ -10,7 +10,8 @@
 
 - New `.github/workflows/release.yml` + `scripts/package-release.js`; details in `techContext.md` ("Releases and CI"). Tag `vX.Y.Z` → release with NSIS installer, portable zip, checksums.
 - CI's test job was red on GitHub because the runner's Rust (1.100.1) breaks `ort-sys`; both workflows now pin Rust 1.97.1.
-- Not yet run on GitHub when this was written: the workflow only exists once `main` is pushed, and Rainer decides when to push.
+- 2026-12-17: `main` pushed and the workflow run by hand as a test build (run 50087963125): green in 32 minutes (Trunk install 11, interface 9.5, app 8.5, packaging 1.5). The runner-built installer and zip held the same 12 files and the app started from both in a sandbox. Still unproven on GitHub: the `publish` job, which only runs for a pushed tag. No tag exists yet; Rainer decides the first one.
+- Same push, CI: `audit` green, `cargo test --workspace` green (first time on a runner), but the PostgreSQL step fails in `compatibility_tests::milestone_follows_its_tasks_done_state`: `db::AppDb::open_postgres` never calls `milestone_sync::complete_delivered_once` (only the SQLite `open` does), so the one-time reconcile has not run when the test expects it. That step had never been reached before.
 
 ## 2026-12-16 — Task #370: calmer look ("too much", "less round things")
 
