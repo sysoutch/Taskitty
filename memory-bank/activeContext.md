@@ -1,5 +1,11 @@
 > **Repository move note (2026-09-30):** The former in-tree `global-data-service/` is now the independent sibling repository `../taskitty-server/` inside `taskitty-suite/`. Older entries below retain the former path as historical context; do not use it for current commands.
 
+## 2026-12-17 — Task #373: `cargo audit` passes
+
+- Lockfile-only updates cleared 7 vulnerabilities and 5 yanked versions; the one manifest change is `rusqlite` 0.40 → 0.41 (bundled SQLite 3.53.2 → 3.54.1), needed for `libsqlite3-sys` 0.39. No source change was needed.
+- 15 "unmaintained"/"unsound" warnings remain; they do not fail the job and have no compatible fix. The list and the reasons are in `techContext.md` ("Releases and CI").
+- Checked on Windows in the debug profile only. Not run: a release build, the desktop app on real workspaces with the new SQLite, the audit job on GitHub (nothing pushed).
+
 ## 2026-12-17 — Task #372: GitHub release workflow
 
 - New `.github/workflows/release.yml` + `scripts/package-release.js`; details in `techContext.md` ("Releases and CI"). Tag `vX.Y.Z` → release with NSIS installer, portable zip, checksums.
