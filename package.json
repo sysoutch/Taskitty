@@ -85,7 +85,7 @@
     "taskitty-server:password": "node ../taskitty-server/scripts/generate-password.mjs"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.10.1",
+    "@tauri-apps/cli": "2.13.1",
     "sass": "^1.103.1",
     "tailwindcss": "^3.4.17"
   },
