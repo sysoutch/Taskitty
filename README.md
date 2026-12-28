@@ -13,7 +13,28 @@ any time.
 Workspaces are local SQLite files by default and can also live on a PostgreSQL
 server: see [docs/postgresql.md](docs/postgresql.md).
 
-![Taskitty](docs/images/taskitty.png)
+![A Taskitty board with lists from Done to High Priority, tasks with tags, milestones, members and due dates](docs/images/board.png)
+
+## Screenshots
+
+The pictures show a made-up demo project ("Pocket Weather"), taken from the
+current build.
+
+| Task editor | Dark mode |
+| --- | --- |
+| ![Task editor with description, checklist progress, dates, members, tags and milestone](docs/images/task-editor.png) | ![The same board in dark mode](docs/images/board-dark.png) |
+
+| Calendar | Milestones |
+| --- | --- |
+| ![Month calendar with start dates, due dates and milestones](docs/images/calendar.png) | ![Milestones grouped by category with progress per milestone](docs/images/milestones.png) |
+
+| Connections | Mind map |
+| --- | --- |
+| ![Graph of tasks linked by blockers, follow-ups, tags, milestones and people](docs/images/connections.png) | ![Mind map of a release with four branches](docs/images/mind-map.png) |
+
+| Flow chart | Progress report |
+| --- | --- |
+| ![Flow chart of apps, an API and the services behind it](docs/images/flow-chart.png) | ![Progress report listing finished tasks by version and tag](docs/images/progress-report.png) |
 
 ## Workspace layout
 
