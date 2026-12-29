@@ -24,6 +24,12 @@ current build.
 | --- | --- |
 | ![Task editor with description, checklist progress, dates, members, tags and milestone](docs/images/task-editor.png) | ![The same board in dark mode](docs/images/board-dark.png) |
 
+| Blue theme | Orange theme |
+| --- | --- |
+| ![The board in the Taskitty Blue theme](docs/images/board-blue.png) | ![The board in the Taskitty Orange theme](docs/images/board-orange.png) |
+
+The theme picker in the title bar also has Purple, Green and Paper, each with a dark mode.
+
 | Calendar | Milestones |
 | --- | --- |
 | ![Month calendar with start dates, due dates and milestones](docs/images/calendar.png) | ![Milestones grouped by category with progress per milestone](docs/images/milestones.png) |
